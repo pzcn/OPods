@@ -6,121 +6,113 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// One outgoing front. Its radius never depends on the next spectrum sample.
+/// A packet keeps its launch direction while the spectrum moves on.
 class MistWave {
   double age = 1;
+  double x = 0;
+  double y = 0;
+  double _pitch = 0;
   double _strength = 0;
-  double get power => _strength * math.min(1, age * 10) * (1 - age * age);
+
+  double get radius => .20 + .42 * age;
+  double get focus => 5 + 18 * _pitch;
+  double get power {
+    final rise = (age * 7).clamp(0.0, 1.0);
+    return _strength * rise * rise * (3 - 2 * rise) * (1 - age * age);
+  }
+
+  void _launch(double angle, double pitch, double strength) {
+    age = 0;
+    x = math.cos(angle);
+    y = math.sin(angle);
+    _pitch = pitch;
+    _strength = strength * (1 - .28 * pitch);
+  }
+
+  void _advance(double dt) {
+    age = math.min(1, age + dt / (.96 - .30 * _pitch));
+  }
 }
 
-/// Integrate velocities and advance independent wave fronts. The shader
-/// never receives the instantaneous spectrum as a position or a scale.
 class MistMotion extends ChangeNotifier {
+  // Matches MusicSpectrum.levels, in ascending frequency order.
+  static const bands = 16;
+  static const _turn = 2 * math.pi;
+  final waves = List.generate(12, (_) => MistWave(), growable: false);
+  final _last = List.filled(bands, 0.0);
+  final _since = List.filled(bands, 1.0);
+  final _peaks = List.filled(bands, 0.0);
+  double _rotation = 0;
+  double _silence = 1;
   double time = 0;
-  double bass = 0;
-  double level = 0;
-  double mid = 0;
-  double high = 0;
-  double pulse = 0;
-  double tone = .5;
-  double _center = .5;
-  double get melody => ((tone - _center) * 2.9).clamp(-1.0, 1.0);
-  double leftAngle = 0;
-  double rightAngle = 0;
-  double music = 0;
-  final waves = List.generate(4, (_) => MistWave(), growable: false);
-  int _nextWave = 0;
-  double _sinceWave = 1;
-  double _lastOnset = 0;
-  double _low = 0;
-  double _full = 0;
-  double _body = 0;
-  double _air = 0;
-  double _attack = 0;
-  double _tone = .5;
-  double _age = 1;
 
-  void sample(
-    double low,
-    double full,
-    double body,
-    double air, {
-    double onset = 0,
-    double position = .5,
-  }) {
-    if (!low.isFinite ||
-        !full.isFinite ||
-        !body.isFinite ||
-        !air.isFinite ||
-        !onset.isFinite ||
-        !position.isFinite) {
-      return;
+  void sample(List<dynamic> levels) {
+    if (levels.length != bands) return;
+    for (final v in levels) {
+      if (v is! num || !v.isFinite || v < 0 || v > 1) return;
     }
-    final previousLow = _low;
-    _low = low.clamp(0.0, 1.0);
-    _full = full.clamp(0.0, 1.0);
-    _body = body.clamp(0.0, 1.0);
-    _air = air.clamp(0.0, 1.0);
-    // Keep the strongest hit between frames. Small spectral changes should
-    // move the texture, not trigger a new expansion.
-    _attack = math.max(_attack, ((onset - .16) / .84).clamp(0.0, 1.0));
-    // One front per leading edge. Four slots at 210 ms spacing let a
-    // previous wave finish its 820 ms journey even during a drum roll.
-    final rise = _low - previousLow;
-    final strike = onset > .34 && _lastOnset <= .34;
-    if (_sinceWave >= .21 && (strike || rise > .28)) {
-      final strength = math.max(onset, rise * 1.5).clamp(0.0, 1.0);
-      waves[_nextWave]
-        ..age = 0
-        .._strength = strength * (.52 + .48 * _low);
-      _nextWave = (_nextWave + 1) % waves.length;
-      _sinceWave = 0;
+    _silence = 0;
+    for (var i = 0; i < bands; i++) {
+      final energy = (levels[i] as num).toDouble();
+      final rise = (energy - _last[i]) * 2.8;
+      _last[i] = energy;
+      // Give sustained notes a softer follow-through between attacks.
+      final sustain = ((_since[i] - .30) * 3).clamp(0.0, .48);
+      _peaks[i] = _since[i] < .20
+          ? 0
+          : (energy - .16).clamp(0.0, .68) * rise.clamp(sustain, 1.0) / .68;
     }
-    _lastOnset = onset;
-    _tone = position.clamp(0.0, 1.0);
-    _age = 0;
+
+    // Merge neighbouring bins of a single note. Allow simultaneous voices
+    // without replacing a wave that is still travelling.
+    var sent = 0;
+    var active = waves.where((w) => w.age < 1).length;
+    for (final wave in waves) {
+      if (wave.age < 1) continue;
+      var peak = -1;
+      // As the field fills, leave room for the next strong accent.
+      var best = .16 + .09 * math.max(0, active - 6);
+      for (var i = 0; i < bands; i++) {
+        if (_peaks[i] > best) {
+          best = _peaks[i];
+          peak = i;
+        }
+      }
+      if (peak < 0) break;
+      final left = peak == 0 ? 0.0 : _peaks[peak - 1];
+      final right = peak == bands - 1 ? 0.0 : _peaks[peak + 1];
+      final bin = peak + (right - left) / (left + best + right);
+      wave._launch(
+        math.pi + _rotation + _turn * bin / bands,
+        bin / (bands - 1),
+        best,
+      );
+      final start = math.max(0, peak - 1);
+      final end = math.min(bands, peak + 2);
+      _peaks.fillRange(start, end, 0);
+      _since.fillRange(start, end, 0);
+      active++;
+      if (++sent == 3) break;
+    }
   }
 
   void advance(double dt) {
-    _age += dt;
-    _sinceWave += dt;
+    time += dt * .70;
+    _rotation = (_rotation + dt * _turn / 30) % _turn;
+    _silence += dt;
+    for (var i = 0; i < bands; i++) {
+      _since[i] += dt;
+      if (_silence > .18) _last[i] = 0;
+    }
     for (final wave in waves) {
-      wave.age = math.min(1, wave.age + dt / .82);
+      if (wave.age < 1) wave._advance(dt);
     }
-    if (_age > .18) {
-      _low = _full = _body = _air = _attack = 0;
-      _lastOnset = 0;
-      _tone = .5;
-    }
-    double follow(double from, double to, double attack, double release) =>
-        to + (from - to) * math.exp(-dt / (to > from ? attack : release));
-    // Spread a transient over several frames, letting nearby hits blend.
-    pulse = follow(pulse, _attack, .08, .19);
-    _attack *= math.exp(-dt / .095);
-    final change = follow(tone, _tone, .14, .14) - tone;
-    tone += change.clamp(-1.2 * dt, 1.2 * dt);
-    // Follow a phrase relative to the song's register, including bass-heavy tracks.
-    _center = follow(_center, tone, 1.5, 1.5);
-    bass = follow(bass, _low, .076, .24);
-    level = follow(level, _full, .10, .35);
-    mid = follow(mid, _body, .13, .42);
-    high = follow(high, _air, .095, .29);
-    // Let a rising phrase drive the right eddy, a falling one the left.
-    // Both keep turning after a beat instead of springing back to zero.
-    final drive = .36 * level + .46 * mid + 2.4 * pulse;
-    leftAngle += dt * (drive * (1 - .72 * melody) + .65 * bass);
-    rightAngle += dt * (drive * (1 + .72 * melody) + .52 * high);
-    // Background drift is independent of beats and recedes during music.
-    music = follow(music, _age <= .18 ? 1 : 0, .36, .5);
-    time += dt * (.70 - .55 * music);
     notifyListeners();
   }
 
   void reset() {
-    _low = _full = _body = _air = _attack = pulse = 0;
-    _tone = tone = _center = .5;
-    bass = level = mid = high = _lastOnset = 0;
-    _age = _sinceWave = 1;
+    _last.fillRange(0, bands, 0);
+    _since.fillRange(0, bands, 1);
     for (final wave in waves) {
       wave.age = 1;
     }
@@ -165,6 +157,7 @@ class _AmbientGlowState extends State<AmbientGlow>
   static const _music = EventChannel('opods/music');
   StreamSubscription<dynamic>? _samples;
   String? _address;
+  final _example = List.filled(MistMotion.bands, 0.0);
   // Start at a different point in the continuous field on each visit.
   final _motion = MistMotion()..time = math.Random().nextDouble() * 60;
   late final Ticker _ticker = createTicker(_tick);
@@ -178,7 +171,10 @@ class _AmbientGlowState extends State<AmbientGlow>
         duration: const Duration(milliseconds: 720),
         reverseDuration: const Duration(milliseconds: 520),
       )..addStatusListener((status) {
-        if (status == AnimationStatus.dismissed) _ticker.stop();
+        if (status == AnimationStatus.dismissed) {
+          _ticker.stop();
+          _motion.reset();
+        }
       });
 
   @override
@@ -212,6 +208,7 @@ class _AmbientGlowState extends State<AmbientGlow>
   @override
   void didUpdateWidget(AmbientGlow oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.example != widget.example) _motion.reset();
     if (oldWidget.playing != widget.playing ||
         oldWidget.reactiveAddress != widget.reactiveAddress ||
         oldWidget.online != widget.online ||
@@ -244,18 +241,15 @@ class _AmbientGlowState extends State<AmbientGlow>
     if (widget.example && _address == null) {
       // A silent phrase for the settings preview only. Never simulate a
       // device's spectrum when actual playback is in progress.
-      const notes = [.24, .39, .67, .55, .78, .65, .43, .34];
+      const notes = [5, 7, 8, 10, 9, 7, 6, 4];
       final beat = elapsed.inMicroseconds / 550000;
-      final phase = beat % 1.0;
-      final kick = math.exp(-7 * phase);
-      _motion.sample(
-        .78 * kick,
-        .34 + .52 * kick,
-        .56,
-        .29 * kick,
-        onset: phase < .075 ? .9 : 0,
-        position: notes[beat.floor() % notes.length],
-      );
+      final index = beat.floor() % notes.length;
+      final phase = beat % 1;
+      _example.fillRange(0, _example.length, 0);
+      if (index.isEven) _example[1] = .96 * math.exp(-7 * phase);
+      _example[notes[index]] = .82 * math.exp(-2.6 * phase);
+      if (phase >= .5) _example[13] = .76 * math.exp(-10 * (phase - .5));
+      _motion.sample(_example);
     }
     _motion.advance((delta.inMicroseconds / 1e6).clamp(0.0, .10));
   }
@@ -265,31 +259,18 @@ class _AmbientGlowState extends State<AmbientGlow>
     _address = address;
     unawaited(_samples?.cancel());
     _samples = null;
-    if (address == null) {
-      _motion.sample(0, 0, 0, 0);
-      return;
-    }
-    _motion.reset();
-    _samples = _music.receiveBroadcastStream(address).listen((event) {
-      if (_address != address) return;
-      if (event case [
-        num low,
-        num full,
-        num mid,
-        num high,
-        num attack,
-        num tone,
-      ]) {
-        _motion.sample(
-          low.toDouble(),
-          full.toDouble(),
-          mid.toDouble(),
-          high.toDouble(),
-          onset: attack.toDouble(),
-          position: tone.toDouble(),
+    if (address != null || widget.playing) _motion.reset();
+    if (address == null) return;
+    _samples = _music
+        .receiveBroadcastStream(address)
+        .listen(
+          (event) {
+            if (_address == address && event is List) _motion.sample(event);
+          },
+          onError: (Object _) {
+            // A missing spectrum naturally decays back to ambient flow.
+          },
         );
-      }
-    }, onError: (Object _) => _motion.reset());
   }
 
   void _syncPlayback() {
@@ -424,14 +405,25 @@ class _MistPainter extends CustomPainter {
       ..setFloat(7, fillColor.r)
       ..setFloat(8, fillColor.g)
       ..setFloat(9, fillColor.b)
-      ..setFloat(10, style.toDouble())
-      ..setFloat(11, motion.leftAngle)
-      ..setFloat(12, motion.rightAngle)
-      ..setFloat(13, motion.music);
-    for (final (i, wave) in motion.waves.indexed) {
+      ..setFloat(10, style.toDouble());
+    // Each group of four rays uses five vec4 uniforms. Clear only the
+    // last group's unused powers. Ambient frames skip all three groups.
+    var count = 0;
+    for (final wave in motion.waves) {
+      if (wave.age >= 1) continue;
+      final base = 12 + (count ~/ 4) * 20 + count % 4;
       shader
-        ..setFloat(14 + i, wave.age)
-        ..setFloat(18 + i, wave.power);
+        ..setFloat(base, wave.x)
+        ..setFloat(base + 4, wave.y)
+        ..setFloat(base + 8, wave.radius)
+        ..setFloat(base + 12, wave.focus)
+        ..setFloat(base + 16, wave.power);
+      count++;
+    }
+    shader.setFloat(11, count.toDouble());
+    while (count % 4 != 0) {
+      shader.setFloat(28 + (count ~/ 4) * 20 + count % 4, 0);
+      count++;
     }
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }

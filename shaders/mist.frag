@@ -6,10 +6,22 @@ uniform float uDark;
 uniform vec3 uKey;
 uniform vec3 uFill;
 uniform float uStyle;
-uniform vec2 uSpin;
-uniform float uMusic;
-uniform vec4 uWaveAge;
-uniform vec4 uWavePower;
+uniform float uCount;
+uniform vec4 uX0;
+uniform vec4 uY0;
+uniform vec4 uRadius0;
+uniform vec4 uFocus0;
+uniform vec4 uPower0;
+uniform vec4 uX1;
+uniform vec4 uY1;
+uniform vec4 uRadius1;
+uniform vec4 uFocus1;
+uniform vec4 uPower1;
+uniform vec4 uX2;
+uniform vec4 uY2;
+uniform vec4 uRadius2;
+uniform vec4 uFocus2;
+uniform vec4 uPower2;
 
 out vec4 fragColor;
 
@@ -42,24 +54,24 @@ vec2 turn(vec2 p, float angle) {
     return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
 }
 
-// Each beat travels from the earbuds to the sides. A new beat adds a
-// second front instead of pulling the preceding one back to the center.
-float waveAt(float distanceFromSource) {
-    vec4 radius = .175 + .49 * uWaveAge;
-    vec4 width = .041 + .06 * uWaveAge;
-    vec4 d = (vec4(distanceFromSource) - radius) / width;
-    return dot(uWavePower, exp2(-d * d));
+// Pressure follows a curved front within the launch sector. The leading
+// edge compresses the vapour, leaving a softer, less dense wake behind.
+vec2 fronts(vec2 dir, float r, vec4 x, vec4 y, vec4 radius, vec4 focus, vec4 power) {
+    vec4 angle = max(vec4(0.), 1. - (x * dir.x + y * dir.y));
+    vec4 d = (r - radius) * (10.5 + focus * .35 - radius * 6.);
+    vec4 pressure = power * exp2(-d * d - angle * focus);
+    return vec2(dot(pressure, vec4(1.)), dot(pressure, d));
 }
 
 void main() {
     vec2 uv = FlutterFragCoord().xy / uSize;
-    float mask = smoothstep(.17, .39, uv.y) * (1. - smoothstep(.63, .86, uv.y));
-    if (mask <= 0.) {
+    float y = uv.y;
+    float margin = uCount > 0. ? .10 : 0.;
+    if (y <= .17 - margin || y >= .86 + margin) {
         fragColor = vec4(0.);
         return;
     }
 
-    // Fixed silhouette and lighting. Only the material inside it moves.
     vec2 p = uv - vec2(.5, .505);
     p.x *= clamp(uSize.x / uSize.y, .82, 1.35);
     float t = uTime;
@@ -67,57 +79,66 @@ void main() {
     vec2 flow = vec2(field(3.1 * p + wind + 5.23),
                      field(3.5 * p - wind.yx + 8.72)) - .5;
     float radius = length(p * vec2(.87, 1.26));
+    vec2 wave = vec2(0.);
+    if (uCount > 0.) {
+        // Start near the product silhouette. The shorter vertical path
+        // slows down near the edge so upward gusts stay visible.
+        float distance = length(p);
+        vec2 dir = p / max(distance, .001);
+        float r = distance + .24 * smoothstep(.20, .50, abs(p.y)) + .055 * dot(flow, dir);
+        wave = fronts(dir, r, uX0, uY0, uRadius0, uFocus0, uPower0);
+        if (uCount > 4.) wave += fronts(dir, r, uX1, uY1, uRadius1, uFocus1, uPower1);
+        if (uCount > 8.) wave += fronts(dir, r, uX2, uY2, uRadius2, uFocus2, uPower2);
+        wave *= smoothstep(.06, .185, r) / (1. + .48 * wave.x);
+        vec2 tangent = vec2(-dir.y, dir.x);
+        p -= (.091 * dir + .057 * tangent * dot(flow, tangent)) * wave.x;
+        flow += tangent * (.24 * wave.y);
+        y -= dir.y * .098 * min(1., wave.x);
+    }
+    float mask = smoothstep(.17, .39, y) * (1. - smoothstep(.63, .86, y));
+    if (mask <= 0.) {
+        fragColor = vec4(0.);
+        return;
+    }
+
     float density;
     float hue;
-    if (uStyle < 1.5) {
-        // Rotate each local flow vector instead of rotating the whole image.
-        // Independent velocities bend the left and right banks differently.
-        float side = smoothstep(-.18, .18, p.x);
-        vec2 folds = mix(turn(flow, uSpin.x), turn(flow, -uSpin.y), side);
-        if (uStyle < .5) {
-            vec2 air = p + folds * .31;
-            float farCloud = vapor(octave(air) * 2.25 - wind + 19.8, -t);
-            vec2 eddies = (farCloud - .5) * vec2(-.27, .23);
-            float nearCloud = vapor((air + eddies) * vec2(7.6, 9.4) + wind + 7.75, t);
-            float wave = waveAt(radius + .09 * (farCloud - .5));
-            float cloud = smoothstep(.23, .77, nearCloud * .81 + farCloud * .23 + .19 * wave);
-            density = (.045 + .86 * cloud + .27 * farCloud) *
-                      (1. - smoothstep(.27, .64, radius));
-            hue = smoothstep(-.52, .5, air.x + .42 * (farCloud - nearCloud));
-        } else {
-            // The tide follows a fixed, irregular shore. Passing crests
-            // spread and fade even if the input immediately goes silent.
-            float fog = vapor((p + folds * .18) * 8.6 + wind + 4.6, t);
-            float front = length(p * vec2(.91, 1.13)) + .04 * flow.x + .063 * (fog - .5);
-            float crest = (front - .225) / .052;
-            float drift = (front - .331) / .077;
-            float banks = .91 * exp2(-crest * crest) + .51 * exp2(-drift * drift);
-            density = (.19 + banks * (1. - .68 * uMusic) + 1.15 * waveAt(front)) *
-                      (.44 + .9 * fog) * (1. - smoothstep(.38, .61, radius));
-            hue = smoothstep(.21, .44, front + .13 * flow.y);
-        }
+    if (uStyle < .5) {
+        vec2 air = p + flow * .31;
+        float farCloud = vapor(octave(air) * 2.25 - wind + 19.8, -t);
+        vec2 eddies = (farCloud - .5) * vec2(-.27, .23);
+        float nearCloud = vapor((air + eddies) * vec2(7.6, 9.4) + wind + 7.75, t);
+        float cloud = smoothstep(.23, .77, nearCloud * .81 + farCloud * .23);
+        density = (.045 + .86 * cloud + .27 * farCloud) *
+                  (1. - smoothstep(.27, .64, radius));
+        hue = smoothstep(-.52, .5, air.x + .42 * (farCloud - nearCloud));
+    } else if (uStyle < 1.5) {
+        float fog = vapor((p + flow * .18) * 8.6 + wind + 4.6, t);
+        float front = length(p * vec2(.91, 1.13)) + .04 * flow.x + .063 * (fog - .5);
+        float crest = (front - .225) / .052;
+        float drift = (front - .331) / .077;
+        float banks = .91 * exp2(-crest * crest) + .51 * exp2(-drift * drift);
+        density = (.19 + banks) * (.44 + .9 * fog) * (1. - smoothstep(.38, .61, radius));
+        hue = smoothstep(.21, .44, front + .13 * flow.y);
     } else {
-        // Spin texture around fixed centers. Blending the inner edges into a
-        // stationary veil keeps the two counter-rotating fields independent.
         float side = p.x < 0. ? -1. : 1.;
         vec2 center = vec2(side * .335, 0.);
         vec2 v = p - center;
         float dist = dot(v, v);
-        float phase = p.x < 0. ? uSpin.x : uSpin.y;
         float curl = exp2(-dist * 24.) * (2.85 + .48 * sin(t * 1.4 + side * .9));
-        vec2 eddy = turn(v, side * (curl + phase)) + center + flow * .085;
+        vec2 eddy = turn(v, side * curl) + center + flow * .085;
         float billow = vapor(eddy * 8.9 + vec2(.055 * t, .26 * t) + 2.18, t);
         float veil = vapor(p * 3.8 - wind * .69 + 5.13, t);
         float blend = smoothstep(.01, .16, abs(p.x));
-        float wake = waveAt(radius + .07 * (veil - .5));
-        float body = smoothstep(.27, .8, mix(veil, billow, .69 * blend) + .12 * wake);
+        float body = smoothstep(.27, .8, mix(veil, billow, .69 * blend));
         density = (.13 + 1.06 * body) * exp2(-dist * 9.);
         hue = smoothstep(-.34, .34, p.x + .22 * flow.x);
     }
 
+    density = density * (1. + .92 * wave.y) + .22 * wave.x;
     vec3 pigment = mix(uKey, uFill, hue);
-    float light = density * (.115 + .04 * uMusic);
+    float light = density * .115;
     vec3 color = mix(pigment, vec3(1.), light * mix(1.2, .84, uDark));
-    float alpha = min(.52, density * (.54 + .24 * uMusic) * mix(.53, .59, uDark));
+    float alpha = min(.52, density * .54 * mix(.53, .59, uDark));
     fragColor = vec4(color, 1.) * (alpha * mask);
 }

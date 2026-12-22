@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,67 +11,53 @@ import 'package:opods/ui/playback_effects.dart';
 import 'widget_test.dart' show Harness;
 
 void main() {
-  test('small transients stay quiet and rapid hits blend together', () {
-    final m = MistMotion();
-    const dt = 1 / 30;
-    m.advance(dt);
-    expect(m.time, closeTo(.7 * dt, .00001));
-    for (var i = 0; i < 30; i++) {
-      m.sample(.2, .3, .2, .1, onset: .12);
-      m.advance(dt);
-    }
-    expect(m.pulse, 0);
-    for (var i = 0; i < 90; i++) {
-      final lastPulse = m.pulse;
-      final lastMelody = m.melody;
-      m.sample(
-        .5,
-        .6,
-        .5,
-        .3,
-        onset: i.isEven ? 1 : 0,
-        position: i.isEven ? .9 : .1,
-      );
-      m.advance(dt);
-      expect((m.melody - lastMelody).abs(), lessThan(.13));
-      if (i > 30) {
-        expect(m.pulse, greaterThan(.4));
-        expect((m.pulse - lastPulse).abs(), lessThan(.1));
+  List<double> note(int index, [double power = 1]) =>
+      List.filled(MistMotion.bands, 0.0)..[index] = power;
+
+  test(
+    'each spectrum bin has a distinct launch direction around the earbuds',
+    () {
+      final m = MistMotion();
+      addTearDown(m.dispose);
+      for (var i = 0; i < 16; i++) {
+        m.reset();
+        m.sample(note(i));
+        final wave = m.waves.first;
+        final angle = math.pi + 2 * math.pi * i / 16;
+        expect(wave.x, closeTo(math.cos(angle), .00001));
+        expect(wave.y, closeTo(math.sin(angle), .00001));
       }
-    }
-    m.dispose();
-  });
+    },
+  );
 
-  test('attacks survive between frames and motion follows spectral shifts', () {
+  test('one turn takes 30 seconds and never changes a travelling wave', () {
     final m = MistMotion();
-    void note(double frequency, {double attack = 0}) {
-      m.sample(.2, .7, .7, .15, onset: attack, position: frequency);
-    }
-
-    for (var i = 0; i < 180; i++) {
-      note(.24);
-      m.advance(1 / 30);
-    }
-    expect(m.melody, closeTo(0, .025));
-    note(.46, attack: 1);
-    note(.46);
-    m.advance(1 / 30);
-    expect(m.pulse, inExclusiveRange(.25, .4));
-    expect(m.melody, inExclusiveRange(.08, .13));
-    final first = m.pulse;
-    for (var i = 0; i < 3; i++) {
-      note(.46);
-      m.advance(1 / 30);
-    }
-    expect(m.pulse, greaterThan(first));
-    expect(m.melody, greaterThan(.3));
+    addTearDown(m.dispose);
+    m.sample(note(0));
+    final first = m.waves.first;
     for (var i = 0; i < 15; i++) {
-      note(.12);
+      final before = first.radius;
+      m.advance(1 / 30);
+      expect(first.radius, greaterThan(before));
+      expect(first.x, closeTo(-1, .00001));
+      expect(first.y, closeTo(0, .00001));
+    }
+    m.sample(note(0));
+    expect(m.waves[1].age, 0);
+    expect(first.age, greaterThan(.5 - .00001));
+    expect(first.power, greaterThan(.6));
+    for (var i = 15; i < 900; i++) {
+      if (i == 225) {
+        m.sample(note(0));
+        expect(first.x, closeTo(0, .00001));
+        expect(first.y, closeTo(-1, .00001));
+      }
       m.advance(1 / 30);
     }
-    expect(m.pulse, lessThan(.07));
-    expect(m.melody, lessThan(-.25));
-    m.dispose();
+    m.sample(note(0));
+    expect(first.x, closeTo(-1, .00001));
+    expect(first.y, closeTo(0, .00001));
+    expect(m.time, closeTo(30 * .70, .00001));
   });
 
   testWidgets(
@@ -116,7 +104,7 @@ void main() {
       await select('旋流');
       expect(preview().style, 2);
       expect(requests, 0);
-      await select('随音乐');
+      await select('随声波动');
       expect(requests, 1);
       expect(preview().example, isTrue);
       expect(find.text('示例节奏'), findsOneWidget);
@@ -132,107 +120,104 @@ void main() {
     },
   );
 
-  test('a new beat never pulls the previous front back to its origin', () {
-    final m = MistMotion();
-    const dt = 1 / 30;
-    m.sample(.9, .9, .5, .2, onset: 1);
-    for (var i = 0; i < 9; i++) {
-      m.advance(dt);
-      m.sample(.1, .4, .3, 0);
-    }
-    final first = m.waves.first;
-    final before = first.age;
-    expect(first.power, greaterThan(.6));
-    m.sample(.85, .85, .4, .1, onset: 1);
-    m.advance(dt);
-    final second = m.waves[1];
-    expect(second.power, greaterThan(0));
-    expect(second.age, lessThan(first.age));
-    expect(first.age, greaterThan(before));
-    for (var i = 0; i < 16; i++) {
-      final age = first.age;
-      m.advance(dt);
-      expect(first.age, greaterThanOrEqualTo(age));
-    }
-    expect(first.power, 0);
-    expect(second.power, greaterThan(0));
-    m.dispose();
-  });
-
   test(
-    'pitch steers independent eddies without speeding up the whole scene',
+    'separate simultaneous peaks move independently while neighbours blend',
     () {
-      final low = MistMotion();
-      final high = MistMotion();
-      const dt = 1 / 30;
-      for (var i = 0; i < 24; i++) {
-        low.sample(.2, .6, .65, .2, position: .26);
-        high.sample(.2, .6, .65, .2, position: .74);
-        low.advance(dt);
-        high.advance(dt);
-      }
-      expect(low.leftAngle, greaterThan(high.leftAngle));
-      expect(high.rightAngle, greaterThan(low.rightAngle));
-      final angle = low.leftAngle;
-      low.sample(.95, .9, .8, .1, onset: 1);
-      high.sample(.2, .6, .65, .2);
-      for (var i = 0; i < 30; i++) {
-        final left = low.leftAngle;
-        final right = low.rightAngle;
-        low.advance(dt);
-        high.advance(dt);
-        expect(low.leftAngle, greaterThanOrEqualTo(left));
-        expect(low.rightAngle, greaterThanOrEqualTo(right));
-        expect(low.time, high.time);
-        expect(low.music, high.music);
-      }
-      expect(low.leftAngle, greaterThan(angle + .35));
-      low.dispose();
-      high.dispose();
+      final m = MistMotion();
+      addTearDown(m.dispose);
+      m.sample(
+        note(0)
+          ..[1] = .72
+          ..[8] = .95
+          ..[14] = .90,
+      );
+      m.advance(.1);
+      final active = m.waves.where((w) => w.power > 0).toList();
+      expect(active, hasLength(3));
+      final bass = active.first;
+      final mid = active[1];
+      final high = active.last;
+      expect(bass.x, lessThan(-.9));
+      expect(bass.y, lessThan(0));
+      expect(mid.x, closeTo(1, .001));
+      expect(high.y, greaterThan(.6));
+      expect(bass.focus, lessThan(mid.focus));
+      expect(mid.focus, lessThan(high.focus));
+      expect(bass.power, greaterThan(high.power));
+      m.advance(.6);
+      expect(bass.power, greaterThan(0));
+      expect(high.power, 0);
     },
   );
 
-  test('matching beats follow different paths after different passages', () {
-    final a = MistMotion();
-    final b = MistMotion();
-    for (var i = 0; i < 120; i++) {
-      final first = i < 60;
-      a.sample(.4, .6, first ? .9 : .2, first ? .2 : .9);
-      b.sample(.4, .6, first ? .2 : .9, first ? .9 : .2);
-      a.advance(1 / 30);
-      b.advance(1 / 30);
-    }
-    for (var i = 0; i < 120; i++) {
-      a.advance(1 / 30);
-      b.advance(1 / 30);
-    }
-    expect(a.bass, closeTo(0, .001));
-    expect(a.level, closeTo(0, .001));
-    expect(a.time, b.time);
-    expect((a.leftAngle - b.leftAngle).abs(), greaterThan(.01));
-    a.dispose();
-    b.dispose();
-  });
+  test(
+    'weak and malformed input stays quiet, a missing stream returns to drift',
+    () {
+      final m = MistMotion();
+      addTearDown(m.dispose);
+      m.sample(note(0, .15));
+      m.sample([1, .8, .5, .4, .2, .7]);
+      m.sample(note(0)..[8] = double.nan);
+      m.sample(note(0)..[4] = double.infinity);
+      m.sample(List<Object>.filled(16, 'invalid'));
+      m.advance(.1);
+      expect(m.waves.every((w) => w.power == 0), isTrue);
+      m.sample(note(3));
+      m.advance(.1);
+      expect(m.waves.first.power, greaterThan(0));
+      m.advance(1);
+      expect(m.waves.every((w) => w.power == 0), isTrue);
+      expect(m.time, closeTo(1.2 * .70, .0001));
+      m.sample(note(3));
+      expect(m.waves.first.age, 0);
+      m.reset();
+      expect(m.waves.every((w) => w.age == 1), isTrue);
+    },
+  );
 
-  test('a bass attack starts a wave and a missing stream fades to drift', () {
-    final m = MistMotion()
-      ..sample(1, .5, .3, .2)
-      ..advance(1 / 30);
-    expect(m.bass, inExclusiveRange(.3, .4));
-    expect(m.waves.first.power, greaterThan(0));
-    m.sample(double.nan, double.infinity, 1, 1);
-    for (var i = 0; i < 120; i++) {
-      m.advance(1 / 30);
-    }
-    expect(m.level, closeTo(0, .001));
-    expect(m.bass, closeTo(0, .001));
-    expect(m.music, closeTo(0, .001));
-    expect(m.waves.every((wave) => wave.power == 0), isTrue);
-    expect(m.time.isFinite, isTrue);
-    m.dispose();
-  });
+  test(
+    'rapid attacks merge and sustained sound sends a softer second wave',
+    () {
+      final m = MistMotion();
+      addTearDown(m.dispose);
+      m.sample(note(6, .85));
+      for (var i = 0; i < 5; i++) {
+        m.advance(1 / 30);
+        m.sample(note(6, i.isOdd ? .85 : .1));
+      }
+      expect(m.waves.where((w) => w.age < 1), hasLength(1));
+      for (var i = 0; i < 13; i++) {
+        m.sample(note(6, .85));
+        m.advance(1 / 30);
+      }
+      expect(m.waves[1].power, inExclusiveRange(0, .5));
+      expect(m.waves.first.age, greaterThan(m.waves[1].age));
+    },
+  );
 
-  testWidgets('permission is opt-in, denial never turns music sync on', (
+  test(
+    'busy passages leave room for accents without cutting off old waves',
+    () {
+      final m = MistMotion();
+      addTearDown(m.dispose);
+      int active() => m.waves.where((w) => w.age < 1).length;
+      // Seven non-adjacent peaks, then one much quieter note.
+      for (var bin = 0; bin < 14; bin += 2) {
+        m.sample(note(bin));
+        m.advance(.032);
+      }
+      expect(active(), 7);
+      m.sample(note(15, .31));
+      expect(active(), 7);
+      final age = m.waves.first.age;
+      m.sample(note(15));
+      m.advance(.032);
+      expect(active(), 8);
+      expect(m.waves.first.age, greaterThan(age));
+    },
+  );
+
+  testWidgets('permission is opt-in, denial never turns Sound waves on', (
     t,
   ) async {
     final d = Harness()..show();
@@ -315,7 +300,7 @@ void main() {
       expect(events, isEmpty);
       await show();
       expect(events, ['A']);
-      stream!.success([.8, .5, .4, .2, .7, .4]);
+      stream!.success(note(7));
       await t.pump(const Duration(milliseconds: 50));
       final paint = t.widget<CustomPaint>(
         find.descendant(

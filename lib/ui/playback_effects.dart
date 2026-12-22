@@ -12,7 +12,7 @@ extension PlaybackEffectLabel on PlaybackEffect {
   String get label => switch (this) {
     PlaybackEffect.off => tr('关闭', 'Off'),
     PlaybackEffect.ambient => tr('自由流动', 'Ambient'),
-    PlaybackEffect.music => tr('随音乐', 'Music sync'),
+    PlaybackEffect.music => tr('随声波动', 'Sound waves'),
   };
 }
 
@@ -26,7 +26,7 @@ class PlaybackEffectsPage extends StatelessWidget {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          tr('允许录音权限后可使用「随音乐」', 'Allow microphone access to use Music sync'),
+          tr('允许录音权限后可使用「随声波动」', 'Allow microphone access to use Sound waves'),
         ),
         action: SnackBarAction(
           label: tr('应用设置', 'App settings'),
@@ -60,8 +60,8 @@ class PlaybackEffectsPage extends StatelessWidget {
           hint(
             context,
             tr(
-              '仅「随音乐」需录音权限，只分析频谱，不保存音频。',
-              'Only Music sync needs microphone access to analyze the playback spectrum. No audio is saved.',
+              '仅「随声波动」需录音权限。只分析频谱，不保存音频。',
+              'Microphone access is only needed for Sound waves. OPods analyzes the playback spectrum without saving audio.',
             ),
           ),
           if (mode != PlaybackEffect.off) ...[
