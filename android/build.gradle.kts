@@ -1,7 +1,12 @@
 allprojects {
     repositories {
-        google()
-        mavenCentral()
+        // The Flutter plugin registers the engine repository, including local builds.
+        google {
+            content { excludeGroup("io.flutter") }
+        }
+        mavenCentral {
+            content { excludeGroup("io.flutter") }
+        }
     }
 }
 
