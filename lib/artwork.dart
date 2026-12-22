@@ -6,28 +6,39 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// The spectrum arrives more slowly than the display refreshes. Follow bass
-/// attacks quickly, let the surrounding mist settle on a longer time scale.
+/// One outgoing front. Its radius never depends on the next spectrum sample.
+class MistWave {
+  double age = 1;
+  double _strength = 0;
+  double get power => _strength * math.min(1, age * 10) * (1 - age * age);
+}
+
+/// Integrate velocities and advance independent wave fronts. The shader
+/// never receives the instantaneous spectrum as a position or a scale.
 class MistMotion extends ChangeNotifier {
   double time = 0;
   double bass = 0;
   double level = 0;
-  double trail = 0;
   double mid = 0;
   double high = 0;
   double pulse = 0;
   double tone = .5;
   double _center = .5;
   double get melody => ((tone - _center) * 2.9).clamp(-1.0, 1.0);
-  double windX = 0;
-  double windY = 0;
+  double leftAngle = 0;
+  double rightAngle = 0;
+  double music = 0;
+  final waves = List.generate(4, (_) => MistWave(), growable: false);
+  int _nextWave = 0;
+  double _sinceWave = 1;
+  double _lastOnset = 0;
   double _low = 0;
   double _full = 0;
   double _body = 0;
   double _air = 0;
   double _attack = 0;
   double _tone = .5;
-  double _age = 0;
+  double _age = 1;
 
   void sample(
     double low,
@@ -45,6 +56,7 @@ class MistMotion extends ChangeNotifier {
         !position.isFinite) {
       return;
     }
+    final previousLow = _low;
     _low = low.clamp(0.0, 1.0);
     _full = full.clamp(0.0, 1.0);
     _body = body.clamp(0.0, 1.0);
@@ -52,14 +64,32 @@ class MistMotion extends ChangeNotifier {
     // Keep the strongest hit between frames. Small spectral changes should
     // move the texture, not trigger a new expansion.
     _attack = math.max(_attack, ((onset - .16) / .84).clamp(0.0, 1.0));
+    // One front per leading edge. Four slots at 210 ms spacing let a
+    // previous wave finish its 820 ms journey even during a drum roll.
+    final rise = _low - previousLow;
+    final strike = onset > .34 && _lastOnset <= .34;
+    if (_sinceWave >= .21 && (strike || rise > .28)) {
+      final strength = math.max(onset, rise * 1.5).clamp(0.0, 1.0);
+      waves[_nextWave]
+        ..age = 0
+        .._strength = strength * (.52 + .48 * _low);
+      _nextWave = (_nextWave + 1) % waves.length;
+      _sinceWave = 0;
+    }
+    _lastOnset = onset;
     _tone = position.clamp(0.0, 1.0);
     _age = 0;
   }
 
   void advance(double dt) {
     _age += dt;
+    _sinceWave += dt;
+    for (final wave in waves) {
+      wave.age = math.min(1, wave.age + dt / .82);
+    }
     if (_age > .18) {
       _low = _full = _body = _air = _attack = 0;
+      _lastOnset = 0;
       _tone = .5;
     }
     double follow(double from, double to, double attack, double release) =>
@@ -75,20 +105,25 @@ class MistMotion extends ChangeNotifier {
     level = follow(level, _full, .10, .35);
     mid = follow(mid, _body, .13, .42);
     high = follow(high, _air, .095, .29);
-    trail = follow(trail, bass, .24, .48);
-    // Advect the noise field instead of choosing a new random seed on each
-    // beat. The route through the field depends on the order of the notes.
-    windX +=
-        dt * (.26 * mid * math.cos(.57 * time + windY) + .13 * (bass - trail));
-    windY += dt * (.19 * high + .24 * bass * math.sin(.43 * time - windX));
-    time += dt * (.70 + level * .56 + bass * .24 + pulse * .46);
+    // Let a rising phrase drive the right eddy, a falling one the left.
+    // Both keep turning after a beat instead of springing back to zero.
+    final drive = .36 * level + .46 * mid + 2.4 * pulse;
+    leftAngle += dt * (drive * (1 - .72 * melody) + .65 * bass);
+    rightAngle += dt * (drive * (1 + .72 * melody) + .52 * high);
+    // Background drift is independent of beats and recedes during music.
+    music = follow(music, _age <= .18 ? 1 : 0, .36, .5);
+    time += dt * (.70 - .55 * music);
     notifyListeners();
   }
 
   void reset() {
     _low = _full = _body = _air = _attack = pulse = 0;
     _tone = tone = _center = .5;
-    bass = level = mid = high = trail = 0;
+    bass = level = mid = high = _lastOnset = 0;
+    _age = _sinceWave = 1;
+    for (final wave in waves) {
+      wave.age = 1;
+    }
   }
 }
 
@@ -389,16 +424,15 @@ class _MistPainter extends CustomPainter {
       ..setFloat(7, fillColor.r)
       ..setFloat(8, fillColor.g)
       ..setFloat(9, fillColor.b)
-      ..setFloat(10, motion.bass)
-      ..setFloat(11, motion.level)
-      ..setFloat(12, motion.trail)
-      ..setFloat(13, style.toDouble())
-      ..setFloat(14, motion.windX)
-      ..setFloat(15, motion.windY)
-      ..setFloat(16, motion.mid)
-      ..setFloat(17, motion.high)
-      ..setFloat(18, motion.pulse)
-      ..setFloat(19, motion.melody);
+      ..setFloat(10, style.toDouble())
+      ..setFloat(11, motion.leftAngle)
+      ..setFloat(12, motion.rightAngle)
+      ..setFloat(13, motion.music);
+    for (final (i, wave) in motion.waves.indexed) {
+      shader
+        ..setFloat(14 + i, wave.age)
+        ..setFloat(18 + i, wave.power);
+    }
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
 

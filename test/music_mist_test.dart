@@ -132,6 +132,66 @@ void main() {
     },
   );
 
+  test('a new beat never pulls the previous front back to its origin', () {
+    final m = MistMotion();
+    const dt = 1 / 30;
+    m.sample(.9, .9, .5, .2, onset: 1);
+    for (var i = 0; i < 9; i++) {
+      m.advance(dt);
+      m.sample(.1, .4, .3, 0);
+    }
+    final first = m.waves.first;
+    final before = first.age;
+    expect(first.power, greaterThan(.6));
+    m.sample(.85, .85, .4, .1, onset: 1);
+    m.advance(dt);
+    final second = m.waves[1];
+    expect(second.power, greaterThan(0));
+    expect(second.age, lessThan(first.age));
+    expect(first.age, greaterThan(before));
+    for (var i = 0; i < 16; i++) {
+      final age = first.age;
+      m.advance(dt);
+      expect(first.age, greaterThanOrEqualTo(age));
+    }
+    expect(first.power, 0);
+    expect(second.power, greaterThan(0));
+    m.dispose();
+  });
+
+  test(
+    'pitch steers independent eddies without speeding up the whole scene',
+    () {
+      final low = MistMotion();
+      final high = MistMotion();
+      const dt = 1 / 30;
+      for (var i = 0; i < 24; i++) {
+        low.sample(.2, .6, .65, .2, position: .26);
+        high.sample(.2, .6, .65, .2, position: .74);
+        low.advance(dt);
+        high.advance(dt);
+      }
+      expect(low.leftAngle, greaterThan(high.leftAngle));
+      expect(high.rightAngle, greaterThan(low.rightAngle));
+      final angle = low.leftAngle;
+      low.sample(.95, .9, .8, .1, onset: 1);
+      high.sample(.2, .6, .65, .2);
+      for (var i = 0; i < 30; i++) {
+        final left = low.leftAngle;
+        final right = low.rightAngle;
+        low.advance(dt);
+        high.advance(dt);
+        expect(low.leftAngle, greaterThanOrEqualTo(left));
+        expect(low.rightAngle, greaterThanOrEqualTo(right));
+        expect(low.time, high.time);
+        expect(low.music, high.music);
+      }
+      expect(low.leftAngle, greaterThan(angle + .35));
+      low.dispose();
+      high.dispose();
+    },
+  );
+
   test('matching beats follow different paths after different passages', () {
     final a = MistMotion();
     final b = MistMotion();
@@ -149,23 +209,25 @@ void main() {
     expect(a.bass, closeTo(0, .001));
     expect(a.level, closeTo(0, .001));
     expect(a.time, b.time);
-    expect((a.windX - b.windX).abs(), greaterThan(.01));
+    expect((a.leftAngle - b.leftAngle).abs(), greaterThan(.01));
     a.dispose();
     b.dispose();
   });
 
-  test('a bass attack leads the wake and a missing stream fades to drift', () {
+  test('a bass attack starts a wave and a missing stream fades to drift', () {
     final m = MistMotion()
       ..sample(1, .5, .3, .2)
       ..advance(1 / 30);
     expect(m.bass, inExclusiveRange(.3, .4));
-    expect(m.trail, inExclusiveRange(0, m.bass));
+    expect(m.waves.first.power, greaterThan(0));
     m.sample(double.nan, double.infinity, 1, 1);
     for (var i = 0; i < 120; i++) {
       m.advance(1 / 30);
     }
     expect(m.level, closeTo(0, .001));
     expect(m.bass, closeTo(0, .001));
+    expect(m.music, closeTo(0, .001));
+    expect(m.waves.every((wave) => wave.power == 0), isTrue);
     expect(m.time.isFinite, isTrue);
     m.dispose();
   });
