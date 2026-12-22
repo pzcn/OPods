@@ -43,6 +43,7 @@ fun Context.prefs() = getSharedPreferences("obuds", Context.MODE_PRIVATE)
 // All session and channel callbacks run on Android's main looper. No Activity is kept.
 object Live {
     var appVisible = false
+    internal var music: MusicMeter? = null
     var lobbyVisible = false
     var sink: EventChannel.EventSink? = null
     var service: MonitorService? = null
@@ -67,6 +68,7 @@ object Live {
     val playing get() = SessionPolicy.playing(address, status, outputs)
     val preview get() = status == "preview"
     fun publish(artwork: JSONObject? = null) {
+        music?.sync()
         if (sink == null) return
         val model = snapshot.optString("model")
         val display = NativeLanguage.model(model)
@@ -231,6 +233,7 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        Live.music?.resumed = true
         if (lobby.visible) {
             lobby.resume()
             return
@@ -242,6 +245,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         resumed = false
+        Live.music?.resumed = false
         lobby.pause()
         routeCheck = null
         super.onPause()
@@ -313,6 +317,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         CompanionBridge.syncPresence(this)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        Live.music = MusicMeter(applicationContext, messenger)
         modelTextures = ModelTextures(this, flutterEngine)
         events = EventChannel(messenger, "opods/events").also {
             it.setStreamHandler(object : EventChannel.StreamHandler {
@@ -378,6 +383,21 @@ class MainActivity : FlutterActivity() {
                             require(url.scheme == "https" && url.authority == "github.com")
                             startActivity(Intent(Intent.ACTION_VIEW, url))
                             result.success(true)
+                            return@setMethodCallHandler
+                        }
+                        "requestMusicAccess" -> {
+                            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                result.success(true)
+                            } else if (!resumed || permission != null) {
+                                result.success(false)
+                            } else {
+                                permission = result
+                                runCatching { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 43) }
+                                    .onFailure {
+                                        permission = null
+                                        result.success(false)
+                                    }
+                            }
                             return@setMethodCallHandler
                         }
                         "authorize" -> {
@@ -531,8 +551,9 @@ class MainActivity : FlutterActivity() {
                                 val scale = j.getDouble("textScale").toFloat().coerceIn(0.85f, 1.35f)
                                 editor.putFloat("textScale", scale)
                             }
-                            for (key in listOf("floatingBar", "filledIcons"))
+                            for (key in listOf("floatingBar", "filledIcons", "musicReactive"))
                                 if (j.has(key)) editor.putBoolean(key, j.getBoolean(key))
+                            if (j.has("mistStyle")) editor.putInt("mistStyle", j.getInt("mistStyle").coerceIn(0, 2))
                             if (j.has("fontFamily")) editor.putString("fontFamily", j.getString("fontFamily"))
                             if (j.has("customColors")) editor.putString("customColors", j.getJSONArray("customColors").toString())
                             if (j.has("liquidGlass")) {
@@ -541,6 +562,7 @@ class MainActivity : FlutterActivity() {
                                 editor.putString("liquidGlass", glass)
                             }
                             editor.apply()
+                            if (j.has("musicReactive")) Live.music?.sync()
                         }
                         "modelAvailable", "modelFetch" -> {
                             val download = call.method == "modelFetch"
@@ -630,6 +652,9 @@ class MainActivity : FlutterActivity() {
         out.put("colorStyle", prefs().getString("colorStyle", "vivid"))
         out.put("seedColor", prefs().getInt("seedColor", 0xFF006D61.toInt()).toLong() and 0xFFFFFFFFL)
         out.put("pureBlack", prefs().getBoolean("pureBlack", false))
+        out.put("mistStyle", prefs().getInt("mistStyle", 0))
+        out.put("musicReactive", prefs().getBoolean("musicReactive", false) &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
         out.put("textScaleEnabled", prefs().getBoolean("textScaleEnabled", false))
         out.put("textScale", prefs().getFloat("textScale", 1.0f).toDouble())
         for (key in listOf("floatingBar", "filledIcons"))
@@ -690,6 +715,12 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 43) {
+            val result = permission
+            permission = null
+            result?.success(results.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            return
+        }
         if (code == 41) {
             lobby.permissionChanged()
             val result = permission
@@ -700,6 +731,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        Live.music?.close()
+        Live.music = null
         backup.dispose()
         lobby.pause()
         modelTextures?.close()

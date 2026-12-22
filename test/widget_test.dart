@@ -2166,7 +2166,7 @@ void main() {
     expect(t.binding.transientCallbackCount, 0);
   });
 
-  testWidgets('ambient glow tracks local and multipoint playback', (t) async {
+  testWidgets('only local playback animates the dashboard mist', (t) async {
     final d = Harness()..show();
     t.view.physicalSize = const Size(412, 915);
     t.view.devicePixelRatio = 1;
@@ -2216,13 +2216,14 @@ void main() {
     ]);
     await t.pumpAndSettle();
     expect(d.isPlaying, isFalse);
-    // Multipoint peer playback also brings the light back.
+    // A multipoint peer can play music without lighting up this phone.
     d.setPeers([
       {'name': 'Laptop', 'connected': true, 'playing': true},
     ]);
     await t.pump();
     await t.pump(const Duration(milliseconds: 350));
-    expect(opacity(), inExclusiveRange(0, 1));
+    expect(opacity(), 0);
+    expect(d.localPlaying, isFalse);
     expect(d.isPlaying, isTrue);
     expect(find.text('正在播放'), findsOneWidget);
 

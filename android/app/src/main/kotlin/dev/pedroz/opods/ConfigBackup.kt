@@ -21,7 +21,7 @@ internal object BackupCodec {
     private val switches = setOf(
         "autoConnect", "fast", "dynamic", "pureBlack", "textScaleEnabled", "floatingBar", "filledIcons",
         "low", "fallAlert", "live", "notifTitleAnc", "notifBuds", "notifCase", "notifWear", "notifAnc",
-        "notifCodec", "notifProgress",
+        "notifCodec", "notifProgress", "musicReactive",
     )
     private val choices = mapOf(
         "language" to setOf("system", "zh", "en"),
@@ -30,7 +30,7 @@ internal object BackupCodec {
         "liquidGlass" to setOf("off", "standard", "ultra"),
     )
     val keys = switches + choices.keys + setOf(
-        "seedColor", "customColors", "textScale", "fontFamily", "lowThreshold", "notifActions", "liveOptions",
+        "seedColor", "customColors", "textScale", "fontFamily", "mistStyle", "lowThreshold", "notifActions", "liveOptions",
     )
 
     fun encode(prefs: Map<String, *>): ByteArray {
@@ -93,6 +93,7 @@ internal object BackupCodec {
         in choices -> (value as String).also { require(it in choices.getValue(key)) }
         "seedColor" -> color(value).toInt()
         "lowThreshold" -> (value as Int).also { require(it in 10..30) }
+        "mistStyle" -> (value as Int).also { require(it in 0..2) }
         "textScale" -> (value as Number).toFloat().also { require(it in 0.85f..1.35f) }
         "fontFamily" -> (value as String).also { name ->
             require(name.length <= 128 && name.none { it.isISOControl() || it in ":/\\[{" })

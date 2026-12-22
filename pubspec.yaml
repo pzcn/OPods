@@ -24,4 +24,4 @@ flutter:
     - licenses/rust.txt
     - licenses/android.txt
   shaders:
-    - shaders/aurora.frag
+    - shaders/mist.frag

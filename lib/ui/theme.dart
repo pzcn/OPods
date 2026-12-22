@@ -224,6 +224,36 @@ class ThemePage extends StatelessWidget {
               ),
             ),
           ]),
+          SectionHeader(tr('首页雾效', 'Dashboard mist')),
+          Panel([
+            Padding(
+              padding: const EdgeInsets.fromLTRB(15, 15, 15, 6),
+              child: DraggableSegments<int>(
+                segments: [
+                  (0, tr('漫雾', 'Drift')),
+                  (1, tr('潮汐', 'Tide')),
+                  (2, tr('旋流', 'Swirl')),
+                ],
+                value: d.mistStyle,
+                onChanged: d.setMistStyle,
+              ),
+            ),
+            row(
+              context,
+              Icons.graphic_eq_rounded,
+              tr('音乐律动', 'Music sync'),
+              detail: tr(
+                '雾气随本机音乐起伏。需录音权限，仅分析播放频谱。',
+                'Sync with music on this phone. Microphone permission is needed to analyze playback.',
+              ),
+              tap: () => _musicSync(context, !d.musicReactive),
+              end: p.Switch(
+                semanticLabel: tr('音乐律动', 'Music sync'),
+                value: d.musicReactive,
+                onChanged: (value) => _musicSync(context, value),
+              ),
+            ),
+          ]),
           SectionHeader(tr('界面与字体', 'Interface and fonts')),
           Panel([
             row(
@@ -282,6 +312,21 @@ class ThemePage extends StatelessWidget {
       );
     },
   );
+
+  Future<void> _musicSync(BuildContext context, bool enabled) async {
+    if (await d.setMusicReactive(enabled) || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          tr('允许录音权限后可开启音乐律动', 'Allow microphone access to use Music sync'),
+        ),
+        action: SnackBarAction(
+          label: tr('应用设置', 'App settings'),
+          onPressed: () => d.settings('app'),
+        ),
+      ),
+    );
+  }
 
   String get _fontChoice =>
       d.fontFamily == systemFontFamily ? '' : d.fontFamily;

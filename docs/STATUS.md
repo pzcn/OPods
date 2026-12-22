@@ -16,6 +16,8 @@
 
 Release 构建使用网络权限按需下载设备图片，不申请蓝牙扫描或定位权限。前台服务维持当前会话。无需 Shizuku、Root 或系统签名。
 
+「设置 → 主题 → 音乐律动」默认关闭。用户主动开启时才请求录音权限。[Android Visualizer](https://developer.android.com/reference/android/media/audiofx/Visualizer) 需要 `RECORD_AUDIO` 和 `MODIFY_AUDIO_SETTINGS` 来读取本机输出混音频谱，同一输出中的其他声音也可能影响雾效。OPods 只在仪表盘可见、本机正通过当前耳机播放时订阅频谱，不录制麦克风、不保存或上传音频。拒绝授权或系统不提供频谱时，保留缓慢流动的雾效。系统开启减少动画后停止动态雾效。
+
 ## 分版本进度
 
 | 节点 | 已实现及验证方式 | 仍需验证或补齐 |

@@ -393,6 +393,8 @@ class Devices extends ChangeNotifier {
   String get colorStyle => _colorStyle;
   int get seedColor => _seedColor;
   bool get pureBlack => _pureBlack;
+  bool get musicReactive => env['musicReactive'] == true;
+  int get mistStyle => env['mistStyle'] as int? ?? 0;
   bool get textScaleEnabled => _textScaleEnabled;
   double get textScale => _textScale;
   String get liquidGlass => _liquidGlass;
@@ -438,6 +440,9 @@ class Devices extends ChangeNotifier {
   Set<int> get capabilities => isCurrentDeviceOnline
       ? ((device['capabilities'] as List?) ?? const []).whereType<int>().toSet()
       : const <int>{};
+  // The headset can also be playing media from a computer over multipoint.
+  // Only the local audio route can drive the dashboard's music visualization.
+  bool get localPlaying => isCurrentDeviceOnline && _playing;
   bool get isPlaying =>
       isCurrentDeviceOnline &&
       (_playing ||
@@ -1160,6 +1165,30 @@ class Devices extends ChangeNotifier {
     request('theme', {'pureBlack': enabled});
   }
 
+  void setMistStyle(int style) {
+    if (style < 0 || style > 2 || style == mistStyle) return;
+    env = {...env, 'mistStyle': style};
+    if (_alive) notifyListeners();
+    request('theme', {'mistStyle': style});
+  }
+
+  Future<bool> setMusicReactive(bool enabled) async {
+    if (enabled) {
+      try {
+        final granted = await endpoint.invokeMethod<bool>('requestMusicAccess');
+        if (!_alive || granted != true) return false;
+      } on PlatformException {
+        return false;
+      } on MissingPluginException {
+        return false;
+      }
+    }
+    env = {...env, 'musicReactive': enabled};
+    if (_alive) notifyListeners();
+    await request('theme', {'musicReactive': enabled});
+    return true;
+  }
+
   void setTextScale({bool? enabled, double? scale}) {
     final payload = <String, dynamic>{};
     if (enabled != null) {
@@ -1312,7 +1341,7 @@ class Devices extends ChangeNotifier {
     _textScaleEnabled = false;
     _textScale = 1.0;
     _liquidGlass = 'ultra';
-    env = {...env, 'dynamic': false};
+    env = {...env, 'dynamic': false, 'musicReactive': false, 'mistStyle': 0};
     if (_alive) notifyListeners();
     request('theme', {
       'floatingBar': true,
@@ -1323,6 +1352,8 @@ class Devices extends ChangeNotifier {
       'style': 'vivid',
       'seed': defaultSeedColor,
       'pureBlack': false,
+      'musicReactive': false,
+      'mistStyle': 0,
       'dynamic': false,
       'textScaleEnabled': false,
       'textScale': 1.0,
