@@ -342,6 +342,7 @@ class _AppShellState extends State<AppShell>
   late final _tabs = p.TabController(length: 3, vsync: this);
   int get _tab => _tabs.index;
   bool _editingDashboard = false;
+  bool _draggingCard = false;
 
   Devices get d => widget.d;
 
@@ -397,7 +398,7 @@ class _AppShellState extends State<AppShell>
   Widget build(BuildContext context) {
     final dockInset = !d.floatingBar ? 0.0 : p.NavigationDock.insetOf(context);
     final topInset = MediaQuery.paddingOf(context).top;
-    final showEditFab = _tab == 0 && _editingDashboard;
+    final showEditFab = _tab == 0 && _editingDashboard && !_draggingCard;
     final command = d.device['busy'];
 
     return PopScope(
@@ -441,6 +442,9 @@ class _AppShellState extends State<AppShell>
                   DashboardPage(
                     d: d,
                     editing: _editingDashboard,
+                    onDraggingChanged: (dragging) {
+                      if (mounted) setState(() => _draggingCard = dragging);
+                    },
                     onEditingChanged: (v) {
                       HapticFeedback.selectionClick();
                       setState(() => _editingDashboard = v);

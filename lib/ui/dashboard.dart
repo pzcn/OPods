@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/prism_ui.dart' as p;
@@ -141,12 +144,14 @@ class DashboardPage extends StatefulWidget {
     required this.d,
     required this.editing,
     required this.onEditingChanged,
+    required this.onDraggingChanged,
     required this.onOpenControl,
   });
 
   final Devices d;
   final bool editing;
   final ValueChanged<bool> onEditingChanged;
+  final ValueChanged<bool> onDraggingChanged;
   final VoidCallback onOpenControl;
 
   @override
@@ -372,7 +377,19 @@ class _DashboardPageState extends State<DashboardPage> {
                           ),
                         ),
                       ),
-                  ] else
+                  ] else if (editing)
+                    constrained(
+                      _EditableGrid(
+                        key: ValueKey(d.currentDeviceId),
+                        ids: visible,
+                        rowsFor: (ids) => _packRows(ids, twoCol: twoCol),
+                        card: (spec) => _buildGridItem(context, spec),
+                        onMove: _moveCard,
+                        onRemove: _removeCard,
+                        onDraggingChanged: widget.onDraggingChanged,
+                      ),
+                    )
+                  else
                     for (var r = 0; r < rows.length; r++) ...[
                       constrained(_buildRow(context, rows[r])),
                       if (r + 1 < rows.length) const SizedBox(height: 10),
@@ -452,13 +469,7 @@ class _DashboardPageState extends State<DashboardPage> {
     if (!widget.editing) {
       return KeyedSubtree(key: ValueKey('card.${spec.id}'), child: content);
     }
-    return _EditableCardShell(
-      key: ValueKey('edit.${spec.id}'),
-      spec: spec,
-      onRemove: () => _removeCard(spec.id),
-      onDrop: (fromId) => _moveCard(fromId, spec.id),
-      child: AbsorbPointer(child: content),
-    );
+    return AbsorbPointer(child: content);
   }
 
   Widget _buildCardContent(
@@ -1102,164 +1113,425 @@ class _CaseBatteryReadout extends StatelessWidget {
   }
 }
 
-class _EditableCardShell extends StatefulWidget {
-  const _EditableCardShell({
+class _EditableGrid extends StatefulWidget {
+  const _EditableGrid({
     super.key,
-    required this.spec,
+    required this.ids,
+    required this.rowsFor,
+    required this.card,
+    required this.onMove,
     required this.onRemove,
-    required this.onDrop,
-    required this.child,
+    required this.onDraggingChanged,
   });
 
-  final DashboardCardSpec spec;
-  final VoidCallback onRemove;
-  final ValueChanged<String> onDrop;
-  final Widget child;
+  final List<String> ids;
+  final List<List<String>> Function(List<String>) rowsFor;
+  final Widget Function(DashboardCardSpec) card;
+  final void Function(String, String) onMove;
+  final ValueChanged<String> onRemove;
+  final ValueChanged<bool> onDraggingChanged;
 
   @override
-  State<_EditableCardShell> createState() => _EditableCardShellState();
+  State<_EditableGrid> createState() => _EditableGridState();
 }
 
-class _EditableCardShellState extends State<_EditableCardShell>
-    with AutomaticKeepAliveClientMixin {
+class _EditableGridState extends State<_EditableGrid>
+    with SingleTickerProviderStateMixin {
+  late final _settle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+    value: 1,
+  )..addListener(() => _grid.markNeedsLayout());
+
+  _RenderCardGrid get _grid => context.findRenderObject()! as _RenderCardGrid;
   EdgeDraggingAutoScroller? _scroller;
-  Rect? _dragBounds;
+  ScrollPosition? _scroll;
+  Timer? _hover;
+  _CardDrag? _drag;
+  String? get _held => _drag?.id;
+  String? _raised, _pending, _preview;
+  Rect? _hoveredSlot;
+  Map<String, Rect> _from = {};
 
   @override
-  bool get wantKeepAlive => _scroller != null;
-
-  void _start() {
-    setState(() {
-      _scroller = EdgeDraggingAutoScroller(
-        Scrollable.of(context),
-        velocityScalar: 28,
-        onScrollViewScrolled: _scrollAtEdge,
-      );
-    });
-    updateKeepAlive();
-  }
-
-  void _update(DragUpdateDetails details) {
-    _dragBounds = Rect.fromCenter(
-      center: details.globalPosition,
-      width: 1,
-      height: 120,
-    );
-    _scrollAtEdge();
-  }
-
-  // The pointer stays in screen coordinates as the list moves beneath it.
-  void _scrollAtEdge() {
-    final bounds = _dragBounds;
-    if (bounds != null) _scroller?.startAutoScrollIfNecessary(bounds);
-  }
-
-  void _end(DraggableDetails details) {
-    _dragBounds = null;
-    _scroller?.stopAutoScroll();
-    setState(() => _scroller = null);
-    updateKeepAlive();
+  void didUpdateWidget(_EditableGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!listEquals(oldWidget.ids, widget.ids)) _stopDrag();
   }
 
   @override
   void dispose() {
-    _dragBounds = null;
-    _scroller?.stopAutoScroll();
+    _stopDrag();
+    _settle.dispose();
     super.dispose();
+  }
+
+  void _stopDrag() {
+    if (_drag != null) {
+      // A device change may also end the drag while the tree is rebuilding.
+      final notify = widget.onDraggingChanged;
+      scheduleMicrotask(() => notify(false));
+    }
+    _hover?.cancel();
+    _scroll?.removeListener(_onScroll);
+    _scroll = null;
+    _scroller?.stopAutoScroll();
+    _scroller = null;
+    _drag = null;
+    _pending = _preview = null;
+    _hoveredSlot = null;
+  }
+
+  Drag? _lift(String id, Offset pointer) {
+    if (_drag != null) return null;
+    final origin = _grid.shown[id]!;
+    final scrollable = Scrollable.of(context);
+    _scroll = scrollable.position..addListener(_onScroll);
+    _scroller = EdgeDraggingAutoScroller(
+      scrollable,
+      velocityScalar: 28,
+      // Re-evaluate the drop target after the scroller updates its state.
+      onScrollViewScrolled: () => scheduleMicrotask(_follow),
+    );
+    _drag = _CardDrag(
+      id: id,
+      pointer: pointer,
+      size: origin.size,
+      anchor: _grid.globalToLocal(pointer) - origin.topLeft,
+      move: _follow,
+      finish: _finish,
+    );
+    setState(() => _raised = _preview = id);
+    widget.onDraggingChanged(true);
+    HapticFeedback.mediumImpact();
+    return _drag;
+  }
+
+  void _finish(bool drop) {
+    final id = _held;
+    if (id == null) return;
+    final destination = _pending ?? _preview;
+    _animate();
+    setState(_stopDrag);
+    if (drop && destination != null && destination != id) {
+      widget.onMove(id, destination);
+    }
+  }
+
+  void _onScroll() => _grid.markNeedsPaint();
+
+  void _follow() {
+    final drag = _drag;
+    if (drag == null) return;
+    _grid.markNeedsPaint();
+    _scroller!.startAutoScrollIfNecessary(
+      Rect.fromCenter(center: drag.pointer, width: 1, height: 120),
+    );
+    String? target;
+    Rect? hover;
+    if (!_scroller!.scrolling) {
+      final point = _grid.globalToLocal(drag.pointer);
+      // Repacking can change a wide card's index without moving it.
+      // Keep the accepted slot until the pointer actually leaves it.
+      if (_hoveredSlot?.contains(point) == true) return;
+      // Hit the final slots, ignoring cards animating across the pointer.
+      for (final (index, slot) in _grid.targets.values.indexed) {
+        if (slot.contains(point)) {
+          target = widget.ids[index];
+          hover = slot;
+          break;
+        }
+      }
+    }
+    _hoveredSlot = null;
+    if (_pending == target) return;
+    _hover?.cancel();
+    _pending = target;
+    if (target == null || target == _preview) return;
+    _hover = Timer(const Duration(milliseconds: 150), () {
+      _hoveredSlot = hover;
+      _animate();
+      setState(() => _preview = target);
+      HapticFeedback.selectionClick();
+    });
+  }
+
+  void _animate() {
+    _from = Map.of(_grid.shown);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _settle.value = 1;
+    } else {
+      _settle.forward(from: 0);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    super.build(context);
-    final spec = widget.spec;
+    final ids = widget.ids.toList();
+    if (_held != null && _preview != _held) {
+      final to = ids.indexOf(_preview!);
+      ids.remove(_held);
+      ids.insert(to, _held!);
+    }
+    // Keep the lifted card on top until it has landed.
+    final paintOrder = [
+      for (final id in ids)
+        if (id != _raised) id,
+      if (ids.contains(_raised)) _raised!,
+    ];
+    return _CardGrid(
+      drag: _drag,
+      from: _from,
+      settle: _settle,
+      rows: widget.rowsFor(ids),
+      paintOrder: paintOrder,
+      children: [for (final id in paintOrder) _tile(_catalogById[id]!)],
+    );
+  }
+
+  Widget _tile(DashboardCardSpec spec) {
+    final id = spec.id;
     final colors = context.colors;
-    final feedback = p.Surface(
-      elevation: 6,
-      color: context.card,
-      shape: p.AppShape.all(18),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+    const badgeSpace = EdgeInsets.only(top: 6, right: 6);
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('edit.$id'),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      tween: Tween(end: id == _held ? 1 : 0),
+      builder: (_, lift, child) => Transform.scale(
+        scale: 1 + lift * (spec.wide ? .045 : .07),
+        child: Stack(
+          fit: StackFit.passthrough,
           children: [
-            Icon(spec.icon, size: 18, color: colors.primary),
-            const SizedBox(width: 8),
-            Text(spec.title, style: context.txt(14, weight: FontWeight.w700)),
+            if (lift > 0)
+              Positioned.fill(
+                child: Padding(
+                  padding: badgeSpace,
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
+                      shape: p.AppShape.all(22),
+                      shadows: [
+                        BoxShadow(
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                          color: Colors.black.withValues(alpha: lift * .2),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            child!,
           ],
         ),
       ),
-    );
-
-    Offset anchor(Draggable<Object> _, BuildContext ctx, Offset position) =>
-        const Offset(24, 24);
-
-    return DragTarget<String>(
-      onWillAcceptWithDetails: (details) => details.data != spec.id,
-      onAcceptWithDetails: (details) => widget.onDrop(details.data),
-      builder: (context, candidates, rejected) {
-        final hovering = candidates.isNotEmpty;
-        return AnimatedOpacity(
-          duration: const Duration(milliseconds: 140),
-          opacity: wantKeepAlive ? 0.35 : 1,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            foregroundDecoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: hovering ? colors.primary : Colors.transparent,
-                width: 2,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          RawGestureDetector(
+            key: ValueKey('drag.$id'),
+            behavior: HitTestBehavior.opaque,
+            gestures: {
+              DelayedMultiDragGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    DelayedMultiDragGestureRecognizer
+                  >(
+                    () => DelayedMultiDragGestureRecognizer(
+                      delay: const Duration(milliseconds: 160),
+                    ),
+                    (r) => r.onStart = (pointer) => _lift(id, pointer),
+                  ),
+            },
+            child: Semantics(
+              label: tr(
+                '长按拖动排序 ${spec.title}',
+                'Hold and drag to reorder ${spec.title}',
               ),
-              color: hovering
-                  ? colors.primary.withValues(alpha: .1)
-                  : Colors.transparent,
-            ),
-            child: Stack(
-              fit: StackFit.passthrough,
-              children: [
-                LongPressDraggable<String>(
-                  key: ValueKey('drag.${spec.id}'),
-                  data: spec.id,
-                  delay: const Duration(milliseconds: 220),
-                  feedback: feedback,
-                  dragAnchorStrategy: anchor,
-                  onDragStarted: () {
-                    HapticFeedback.mediumImpact();
-                    _start();
-                  },
-                  onDragUpdate: _update,
-                  onDragEnd: _end,
-                  child: Semantics(
-                    label: tr(
-                      '长按拖动排序 ${spec.title}',
-                      'Hold and drag to reorder ${spec.title}',
-                    ),
-                    child: widget.child,
-                  ),
-                ),
-                Positioned(
-                  top: 6,
-                  right: 6,
-                  child: p.IconButton(
-                    tooltip: tr('移除 ${spec.title}', 'Remove ${spec.title}'),
-                    icon: const Icon(Icons.close_rounded),
-                    style: p.ButtonStyle.from(
-                      foregroundColor: colors.error,
-                      backgroundColor: colors.surface,
-                      minimumSize: const Size.square(32),
-                      iconSize: 17,
-                    ),
-                    onPressed: () {
-                      HapticFeedback.selectionClick();
-                      widget.onRemove();
-                    },
-                  ),
-                ),
-              ],
+              child: Padding(
+                padding: badgeSpace,
+                child: RepaintBoundary(child: widget.card(spec)),
+              ),
             ),
           ),
-        );
-      },
+          Positioned(top: 0, right: 0, child: _removeBadge(spec, colors)),
+        ],
+      ),
     );
+  }
+
+  Widget _removeBadge(DashboardCardSpec spec, ColorScheme colors) {
+    return Tooltip(
+      message: tr('移除 ${spec.title}', 'Remove ${spec.title}'),
+      child: Semantics(
+        button: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (_held != null) return;
+            HapticFeedback.selectionClick();
+            widget.onRemove(spec.id);
+          },
+          child: SizedBox.square(
+            dimension: 44,
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Material(
+                color: colors.surfaceContainerHighest,
+                elevation: 2,
+                shape: const CircleBorder(),
+                child: SizedBox.square(
+                  dimension: 24,
+                  child: Icon(
+                    Icons.remove_rounded,
+                    size: 17,
+                    color: colors.onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CardDrag extends Drag {
+  _CardDrag({
+    required this.id,
+    required this.pointer,
+    required this.size,
+    required this.anchor,
+    required this.move,
+    required this.finish,
+  });
+
+  final String id;
+  Offset pointer;
+  final Size size;
+  final Offset anchor;
+  final VoidCallback move;
+  final ValueChanged<bool> finish;
+
+  @override
+  void update(DragUpdateDetails details) {
+    pointer = details.globalPosition;
+    move();
+  }
+
+  @override
+  void end(DragEndDetails details) => finish(true);
+
+  @override
+  void cancel() => finish(false);
+}
+
+class _CardGrid extends MultiChildRenderObjectWidget {
+  const _CardGrid({
+    required this.drag,
+    required this.from,
+    required this.settle,
+    required this.rows,
+    required this.paintOrder,
+    required super.children,
+  });
+
+  final _CardDrag? drag;
+  final Map<String, Rect> from;
+  final Animation<double> settle;
+  final List<List<String>> rows;
+  final List<String> paintOrder;
+
+  @override
+  _RenderCardGrid createRenderObject(BuildContext context) =>
+      _RenderCardGrid(this);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderCardGrid renderObject) {
+    renderObject
+      ..config = this
+      ..markNeedsLayout();
+  }
+}
+
+class _GridData extends ContainerBoxParentData<RenderBox> {}
+
+// A flat edit-only layout keeps each card mounted when it crosses rows. Its
+// natural height can change when two compact cards share a row.
+class _RenderCardGrid extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _GridData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _GridData> {
+  _RenderCardGrid(this.config);
+
+  _CardGrid config;
+  final targets = <String, Rect>{};
+  final shown = <String, Rect>{};
+
+  @override
+  void setupParentData(RenderObject child) => child.parentData = _GridData();
+
+  @override
+  void performLayout() {
+    final cards = Map.fromIterables(config.paintOrder, getChildrenAsList());
+    final t = Curves.easeOutCubic.transform(config.settle.value);
+    final width = constraints.maxWidth;
+    var y = 0.0;
+    targets.clear();
+    shown.clear();
+    for (final row in config.rows) {
+      if (y > 0) y += 6;
+      final w = row.length == 1 ? width : (width - 6) / 2;
+      var h = 0.0;
+      for (final id in row) {
+        final card = cards[id]!;
+        card.layout(BoxConstraints.tightFor(width: w), parentUsesSize: true);
+        if (card.size.height > h) h = card.size.height;
+      }
+      var x = 0.0;
+      for (final id in row) {
+        final card = cards[id]!;
+        final target = targets[id] = Rect.fromLTWH(x, y, w, h);
+        final start = config.from[id] ?? target;
+        final rect = shown[id] = id == config.drag?.id
+            ? target.topLeft & config.drag!.size
+            : Rect.lerp(start, target, t)!;
+        if (card.size != rect.size) {
+          card.layout(BoxConstraints.tight(rect.size), parentUsesSize: true);
+        }
+        (card.parentData! as _GridData).offset = rect.topLeft;
+        x += w + 6;
+      }
+      y += h;
+    }
+    size = constraints.constrain(Size(width, y));
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final drag = config.drag;
+    if (drag != null) {
+      // Pointer and auto-scroll updates only move the lifted layer. No card
+      // needs measuring again until the row arrangement actually changes.
+      final position = globalToLocal(drag.pointer) - drag.anchor;
+      (lastChild!.parentData! as _GridData).offset = position;
+      shown[drag.id] = position & drag.size;
+      final slot = const EdgeInsets.only(
+        top: 6,
+        right: 6,
+      ).deflateRect(targets[drag.id]!);
+      context.canvas.drawRRect(
+        RRect.fromRectAndRadius(slot.shift(offset), const Radius.circular(22)),
+        Paint()..color = const Color(0x10909090),
+      );
+    }
+    defaultPaint(context, offset);
   }
 }
 
