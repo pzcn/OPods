@@ -1,0 +1,1257 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import 'app_icon.dart';
+import 'i18n.dart';
+import 'discovery.dart';
+import 'endurance.dart';
+import 'live_options.dart';
+
+typedef Data = Map<String, dynamic>;
+
+List<PowerSample> _decodeHistory(String text) =>
+    (jsonDecode(text) as List).cast<Data>().map(PowerSample.fromJson).toList();
+
+Map<String, String> get resultMessages => {
+  'unsupported': tr(
+    '耳机未确认支持此项操作',
+    'The earbuds did not confirm support for this action',
+  ),
+  'busy': tr('耳机正在同步，请稍后重试', 'Syncing earbuds. Try again shortly.'),
+  'condition': tr(
+    '当前条件不允许修改，请检查佩戴和播放状态',
+    'Check whether the earbuds are in place and audio is playing.',
+  ),
+  'rejected': tr('耳机拒绝了操作，已重新查询', 'Action declined. Settings refreshed.'),
+  'checkWear': tr('正在确认佩戴情况，请再次操作', 'Checking fit. Try again.'),
+  'wear': tr('请先佩戴好左右耳机', 'Put in both earbuds first'),
+  'remove': tr(
+    '请把双耳都取出充电盒，摘下并放在桌面上',
+    'Take both earbuds out of the case and place them on a table',
+  ),
+  'mismatch': tr(
+    '耳机返回的状态与设置不一致，以实际读数为准',
+    'The earbuds reported a different setting. Showing the actual value.',
+  ),
+  'timeout': tr(
+    '操作超时，未能确认结果',
+    'Timed out before the change could be confirmed',
+  ),
+  'codec': tr(
+    '请在蓝牙设置中先启用设备支持的高清编码',
+    'Enable HD audio in Bluetooth settings first',
+  ),
+  'testing': tr('正在检测，请保持佩戴', 'Testing. Keep both earbuds in place.'),
+  'calibrated': tr('耳机已报告校准完成', 'Calibration complete'),
+  'calibrationFailed': tr(
+    '校准未完成，请检查佩戴和周围环境',
+    'Calibration failed. Check the fit and try in a quiet place.',
+  ),
+  'fitDone': tr('贴合度检测完成', 'Fit test complete'),
+  'accepted': tr('指令已接收', 'Command received'),
+  'unverified': tr('暂时无法核实设置结果', 'Unable to verify this setting'),
+  'dropped': tr('耳机可能已掉落，请及时查看', 'An earbud may have fallen out'),
+  'full': tr('自定义预设已满', 'No space for more presets'),
+  'range': tr('增益超出耳机支持的范围', 'Gain is outside the supported range'),
+};
+
+List<({int argb, String name})> get themePresets => [
+  (argb: 0xFF006D61, name: tr('翠青', 'Teal')),
+  (argb: 0xFF6750A4, name: tr('鸢尾紫', 'Iris')),
+  (argb: 0xFF007AFF, name: tr('晴空蓝', 'Sky blue')),
+  (argb: 0xFF1A73E8, name: tr('钴蓝', 'Cobalt')),
+  (argb: 0xFF2E7D32, name: tr('森绿', 'Forest')),
+  (argb: 0xFFD95D1E, name: tr('琥珀橙', 'Amber')),
+  (argb: 0xFFC8324B, name: tr('绯红', 'Crimson')),
+  (argb: 0xFF546E7A, name: tr('岩灰', 'Slate')),
+];
+
+/// The presentation-facing interface has no dependency on a component library.
+class Devices extends ChangeNotifier {
+  static const endpoint = MethodChannel('opods/control');
+  static const events = EventChannel('opods/events');
+  static const defaultSeedColor = 0xFF006D61;
+  static const defaultNotifActions = <String>['anc', 'game'];
+  static const notifActionIds = {...defaultNotifActions, 'spatial', 'wind'};
+
+  static List<String> _cleanNotifActions(Iterable<Object?> ids) =>
+      ids.whereType<String>().where(notifActionIds.contains).toSet().toList();
+
+  static const previewX3Id = 'preview:x3';
+  static const previewClip2Id = 'preview:clip2';
+  static const defaultWidePriority = <String>['anc', 'dual'];
+  static const defaultCompactPriority = <String>[
+    'spatial',
+    'hires',
+    'game',
+    'codec',
+    'wear',
+    'gestures',
+    'lost',
+    'wind',
+    'finder',
+    'fit',
+  ];
+  static const defaultDashboard = <String>[
+    'anc',
+    'dual',
+    'spatial',
+    'hires',
+    'game',
+    'codec',
+  ];
+  static const clipDefaultDashboard = <String>[
+    'dual',
+    'hires',
+    'game',
+    'codec',
+    'wear',
+  ];
+
+  static List<String> buildDefaultDashboard(Set<String> supported) {
+    final wide = <String>[
+      for (final id in defaultWidePriority)
+        if (supported.contains(id)) id,
+    ];
+    final compacts = <String>[
+      for (final id in defaultCompactPriority)
+        if (supported.contains(id)) id,
+    ];
+    final compactCount = compacts.length >= 4
+        ? 4
+        : compacts.length >= 2
+        ? 2
+        : compacts.length;
+    return [...wide, ...compacts.take(compactCount)];
+  }
+
+  static List<String> defaultDashboardFor(
+    String? product, {
+    Set<String>? supported,
+  }) => supported != null
+      ? buildDefaultDashboard(supported)
+      : product == '06E010'
+      ? clipDefaultDashboard
+      : defaultDashboard;
+
+  StreamSubscription<dynamic>? _events;
+  bool _alive = true;
+  Data env = {};
+  Data device = {};
+  String phase = 'idle';
+  int session = 0;
+  String? activeAddress;
+  String? problem;
+  String? _selectedAddress;
+  List<Data> _savedDevices = [];
+  Map<String, List<String>> _dashboards = {};
+  final _knownCards = <String, Set<String>>{};
+  final _lastCasePercent = <String, int>{};
+  bool _autoConnect = true;
+  bool _floatingBar = true, _filledIcons = true;
+  bool get floatingBar => _floatingBar;
+  bool get filledIcons => _filledIcons;
+  String _fontFamily = '';
+  String get fontFamily => _fontFamily;
+  Data displaySettings = const {};
+  int? get fontWeightScale => displaySettings['fontWeightScale'] as int?;
+  List<int> _customColors = [];
+  List<int> get customColors => List.unmodifiable(_customColors);
+  String _language = 'system';
+  String _appIcon = 'default';
+  Future<List<AppIconVariant>>? _appIcons;
+  String _theme = 'system';
+  String _colorStyle = 'vivid';
+  int _seedColor = defaultSeedColor;
+  bool _pureBlack = false;
+  bool _textScaleEnabled = false;
+  double _textScale = 1.0;
+  String _liquidGlass = 'ultra';
+  bool _live = false;
+  LiveOptions _liveOptions = const LiveOptions();
+  bool _notifTitleAnc = true;
+  bool _notifBuds = true;
+  bool _notifCase = true;
+  bool _notifWear = false;
+  bool _notifAnc = false;
+  bool _notifCodec = false;
+  bool _notifProgress = false;
+  List<String> _notifActions = List<String>.of(defaultNotifActions);
+  Map<String, String> _actionLabels = const {};
+  bool _lowAlert = true;
+  int _lowThreshold = 15;
+  bool _fallAlert = true;
+  bool _playing = false;
+  EnduranceEstimate? _endurance;
+  int _powerRevision = 0;
+  int get powerRevision => _powerRevision;
+  String? get enduranceAddress =>
+      mock ? null : selectedAddress ?? activeAddress;
+  EnduranceEstimate? get endurance =>
+      !mock && isCurrentDeviceOnline ? _endurance : null;
+
+  Future<List<PowerSample>> powerHistory(String address) async {
+    final raw = await endpoint.invokeMethod<String>(
+      'powerHistory',
+      jsonEncode({'address': address}),
+    );
+    if (raw == null) return const [];
+    return raw.length < 32000
+        ? _decodeHistory(raw)
+        : compute(_decodeHistory, raw);
+  }
+
+  Map<String, Data> _artwork = {};
+  String? _lastArtworkRequest;
+
+  List<Data> get savedDevices => List<Data>.unmodifiable(_savedDevices);
+  String? get selectedAddress => _selectedAddress;
+  bool get autoConnect => _autoConnect;
+  bool get companionSupported => env['companionSupported'] == true;
+
+  Data? get selectedSavedDevice {
+    final addr = _selectedAddress;
+    if (addr == null || addr.isEmpty) return null;
+    for (final item in _savedDevices) {
+      final a = item['address'] as String?;
+      if (a != null && a.toLowerCase() == addr.toLowerCase()) return item;
+    }
+    return null;
+  }
+
+  String get currentDeviceId {
+    if (mock) return clip ? previewClip2Id : previewX3Id;
+    if (_selectedAddress != null && _selectedAddress!.isNotEmpty) {
+      return _selectedAddress!;
+    }
+    if (activeAddress != null && activeAddress!.isNotEmpty) {
+      return activeAddress!;
+    }
+    return 'default';
+  }
+
+  bool get hasCurrentDevice => mock || selectedSavedDevice != null || active;
+
+  bool get isCurrentDeviceOnline {
+    if (mock) return true;
+    if (!online) return false;
+    if (_selectedAddress == null) return true;
+    if (activeAddress == null) return false;
+    return activeAddress!.toLowerCase() == _selectedAddress!.toLowerCase();
+  }
+
+  bool get isCurrentDeviceWorking {
+    if (mock || !working) return false;
+    if (_selectedAddress == null) return true;
+    if (activeAddress == null) return false;
+    return activeAddress!.toLowerCase() == _selectedAddress!.toLowerCase();
+  }
+
+  String get displayModel {
+    if (mock || isCurrentDeviceOnline) return model;
+    final saved = selectedSavedDevice;
+    if (saved != null) {
+      return ((saved['name'] as String?) ?? tr('我的耳机', 'My earbuds'))
+          .replaceFirst('OPPO ', '');
+    }
+    return model;
+  }
+
+  String? get displayProduct {
+    if (mock || isCurrentDeviceOnline) return device['product'] as String?;
+    return selectedSavedDevice?['product'] as String?;
+  }
+
+  int? get displayColor {
+    final saved = selectedSavedDevice;
+    if (!isCurrentDeviceOnline) return saved?['color'] as int?;
+    final color = device['color'] as int?;
+    if (color != null || mock || saved?['product'] != displayProduct) {
+      return color;
+    }
+    // On reconnect the color response may follow the product and battery.
+    return saved?['color'] as int?;
+  }
+
+  bool get displayClip => displayProduct == '06E010';
+
+  Data? artworkFor(String? product, int? color) {
+    final p = product?.trim().toUpperCase();
+    if (p == null || p.isEmpty) return null;
+    return _artwork[color == null ? p : '${p}_$color'];
+  }
+
+  Data? get currentArtwork => artworkFor(displayProduct, displayColor);
+  List<Data> artworkChoicesFor(String? product, int? color) {
+    final raw = artworkFor(product, color)?['choices'];
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map && item['image'] is String)
+          Map<String, dynamic>.from(item),
+    ];
+  }
+
+  bool get artworkAuto => env['artworkAuto'] != false;
+  int modelRevision = 0;
+  String get artworkSource => env['artworkSource'] as String? ?? '';
+  String get artworkKey => env['artworkKey'] as String? ?? '';
+  int get cachedImageCount =>
+      _artwork.values.map((e) => e['path']).whereType<String>().toSet().length;
+
+  // Some models expose only the long-press mode cycle.
+  static bool _hasGestures(Data controls) =>
+      controls['cycle']?['value'] != null ||
+      controls['cycleRight']?['value'] != null ||
+      controls.keys.any((key) => key.startsWith('gesture.'));
+
+  bool get hasGestureControls => _hasGestures(controls);
+
+  // Derive the card list from the same profile and live controls as the
+  // control page. A saved layout describes order, never device support.
+  static Set<String> _cardsFor(Data snapshot) {
+    final controls = snapshot['controls'] as Data? ?? const {};
+    bool hasValue(String key) => controls[key]?['value'] != null;
+    bool hasItems(String key) => (snapshot[key] as List?)?.isNotEmpty == true;
+    return {
+      if (snapshot['product'] != '06E010' && hasValue('anc')) 'anc',
+      for (final key in ['wear', 'hires', 'wind', 'lost', 'fit'])
+        if (controls.containsKey(key)) key,
+      if (controls.containsKey('game') || controls.containsKey('gaming'))
+        'game',
+      if (controls.containsKey('dual') || hasItems('peers')) 'dual',
+      if (hasValue('codec') ||
+          (snapshot['firmware'] as String?)?.isNotEmpty == true)
+        'codec',
+      if ((controls['eq']?['options'] as List?)?.isNotEmpty == true ||
+          hasItems('curves'))
+        'sound',
+      if (hasValue('spatial')) 'spatial',
+      if (controls.containsKey('ring')) 'finder',
+      if (_hasGestures(controls)) 'gestures',
+    };
+  }
+
+  Set<String> get supportedDashboardCards {
+    if (isCurrentDeviceOnline) return _cardsFor(device);
+    return _knownCards[currentDeviceId.toLowerCase()] ?? const <String>{};
+  }
+
+  bool get hasDashboardCapabilities =>
+      isCurrentDeviceOnline ||
+      _knownCards.containsKey(currentDeviceId.toLowerCase());
+
+  List<String> get dashboard {
+    final custom =
+        _dashboards[currentDeviceId] ??
+        (!hasCurrentDevice ? _dashboards['default'] : null);
+    if (custom != null) return List<String>.unmodifiable(custom);
+    if (hasDashboardCapabilities) {
+      return List<String>.unmodifiable(
+        buildDefaultDashboard(supportedDashboardCards),
+      );
+    }
+    return List<String>.unmodifiable(defaultDashboardFor(displayProduct));
+  }
+
+  String get language => _language;
+  String get appIcon => _appIcon;
+  String get theme => _theme;
+  String get colorStyle => _colorStyle;
+  int get seedColor => _seedColor;
+  bool get pureBlack => _pureBlack;
+  bool get textScaleEnabled => _textScaleEnabled;
+  double get textScale => _textScale;
+  String get liquidGlass => _liquidGlass;
+  bool get liveEnabled => _live;
+  LiveOptions get liveOptions => _liveOptions;
+  bool get notifTitleAnc => _notifTitleAnc;
+  bool get notifBuds => _notifBuds;
+  bool get notifCase => _notifCase;
+  bool get notifWear => _notifWear;
+  bool get notifAnc => _notifAnc;
+  bool get notifCodec => _notifCodec;
+  bool get notifProgress => _notifProgress;
+  List<String> get notifActions => List<String>.unmodifiable(_notifActions);
+  // Android resolves the next writable target, including model-specific modes.
+  // Only use sample labels when previewing settings without a connected device.
+  Map<String, String> get notifActionLabels => isCurrentDeviceOnline
+      ? _actionLabels
+      : {
+          'anc': tr('通透', 'Transparency'),
+          'game': tr('开启低延迟', 'Enable low latency'),
+          'spatial': tr('固定声场', 'Fixed audio'),
+          'wind': tr('开启抗风噪', 'Reduce wind noise'),
+        };
+
+  List<String> get visibleNotifActions {
+    final labels = notifActionLabels;
+    if (labels.containsKey('silence') || labels.containsKey('ring')) {
+      return ['silence', 'ring'].where(labels.containsKey).toList();
+    }
+    return _notifActions.where(labels.containsKey).take(3).toList();
+  }
+
+  bool get lowAlert => _lowAlert;
+  int get lowThreshold => _lowThreshold;
+  bool get fallAlert => _fallAlert;
+  Discovery get discovery => Discovery.fromJson(
+    isCurrentDeviceOnline ? device['discovery'] as Data? : null,
+  );
+  bool get canDiscover =>
+      editable &&
+      device['ready'] != false &&
+      device['firmwareChecked'] != false;
+  Set<int> get capabilities => isCurrentDeviceOnline
+      ? ((device['capabilities'] as List?) ?? const []).whereType<int>().toSet()
+      : const <int>{};
+  bool get isPlaying =>
+      isCurrentDeviceOnline &&
+      (_playing ||
+          peers.any(
+            (p) =>
+                p['local'] != true &&
+                p['connected'] == true &&
+                p['playing'] == true,
+          ));
+  bool get mock => phase == 'preview';
+  bool get online => mock || phase == 'connected';
+  bool get working =>
+      const ['connecting', 'identifying', 'reconnecting'].contains(phase);
+  bool get active => online || working;
+  bool get clip => device['product'] == '06E010';
+  bool get editable =>
+      isCurrentDeviceOnline &&
+      device['verified'] == true &&
+      device['busy'] == null;
+  String get model =>
+      (device['model'] as String?)?.replaceFirst('OPPO ', '') ??
+      tr('我的耳机', 'My earbuds');
+  Data get controls =>
+      isCurrentDeviceOnline ? ((device['controls'] as Data?) ?? {}) : {};
+  List<Data> get peers => isCurrentDeviceOnline
+      ? (device['peers'] as List? ?? []).cast<Data>()
+      : const [];
+  List<Data> get curves => isCurrentDeviceOnline
+      ? (device['curves'] as List? ?? []).cast<Data>()
+      : const [];
+  List<Data> get paired => (env['devices'] as List? ?? []).cast<Data>().toList()
+    ..sort(
+      (a, b) =>
+          (b['suggested'] == true ? 1 : 0) - (a['suggested'] == true ? 1 : 0),
+    );
+  int? value(String key) => controls[key]?['value'] as int?;
+  List<int> options(String key) =>
+      ((controls[key]?['options'] as List?) ?? []).cast<int>();
+  int? eqMode(int slot) {
+    if (!isCurrentDeviceOnline) return null;
+    final modes = device['eqModes'];
+    if (modes is! Map) return null;
+    final v = modes['$slot'] ?? modes[slot];
+    return v is int ? v : null;
+  }
+
+  Data part(int i) =>
+      isCurrentDeviceOnline && ((device['parts'] as List?)?.length ?? 0) > i
+      ? device['parts'][i] as Data
+      : {};
+
+  static int? _casePercent(Object? value) =>
+      value is int && value >= 1 && value <= 100 ? value : null;
+
+  int? get lastCasePercent =>
+      _lastCasePercent[currentDeviceId.toLowerCase()] ??
+      _casePercent(selectedSavedDevice?['lastCasePercent']);
+
+  bool get dynamicColors =>
+      env['dynamic'] == true && env['accent'] is int && env['accent'] != 0;
+  String? get issue => problem ?? resultMessages[device['result']];
+
+  void attach() {
+    _events = events.receiveBroadcastStream().listen(
+      (dynamic e) {
+        final event = jsonDecode(e as String) as Data;
+        final powerOnly =
+            !event.containsKey('phase') && event.containsKey('powerRevision');
+        if (powerOnly && event['id'] != session) return;
+        if (event['powerRevision'] != null || session != event['id']) {
+          _powerRevision = event['powerRevision'] as int? ?? 0;
+          final data = event['endurance'];
+          _endurance = data is Data ? EnduranceEstimate.fromJson(data) : null;
+        }
+        if (powerOnly) {
+          if (_alive) notifyListeners();
+          return;
+        }
+        // A notification can expire or receive its system result without a
+        // settings request. The history belongs to this earphone session only.
+        if (event.containsKey('liveStatus') || session != event['id']) {
+          for (final key in const [
+            'liveStatus',
+            'liveLastStatus',
+            'liveLastAt',
+          ]) {
+            if (event[key] == null) {
+              env.remove(key);
+            } else {
+              env[key] = event[key];
+            }
+          }
+        }
+        session = event['id'] as int;
+        phase = event['phase'] as String;
+        activeAddress = event['address'] as String?;
+        if (event['playing'] is bool) _playing = event['playing'] as bool;
+        if (event['artwork'] is Map) _mergeArtwork(event['artwork']);
+        device = event['device'] as Data;
+        _actionLabels = Map<String, String>.from(
+          event['notifActionLabels'] as Map? ?? const {},
+        );
+        // An event may still belong to the previous device during a switch.
+        final source = mock ? currentDeviceId : activeAddress;
+        if (online && source != null) {
+          final parts = device['parts'];
+          final box = parts is List && parts.length > 2 ? parts[2] : null;
+          final percent = box is Map ? _casePercent(box['percent']) : null;
+          if (percent != null) _lastCasePercent[source.toLowerCase()] = percent;
+        }
+        if (phase == 'connected' && activeAddress != null) {
+          if (device['verified'] == true) {
+            _knownCards[activeAddress!.toLowerCase()] = _cardsFor(device);
+          }
+          final liveModel = device['model'] as String?;
+          final liveProduct = device['product'] as String?;
+          final liveColor = device['color'] as int?;
+          _savedDevices = [
+            for (final item in _savedDevices)
+              if ((item['address'] as String?)?.toLowerCase() ==
+                  activeAddress!.toLowerCase())
+                {
+                  ...item,
+                  if (liveModel != null && liveModel.isNotEmpty)
+                    'name': liveModel,
+                  if (liveProduct != null && liveProduct.isNotEmpty)
+                    'product': liveProduct,
+                  'color': ?liveColor,
+                }
+              else
+                item,
+          ];
+        }
+        problem = null;
+        if (_alive) {
+          notifyListeners();
+          _maybeEnsureArtwork();
+        }
+      },
+      onError: (Object e) {
+        problem = tr('服务暂时不可用', 'Service unavailable');
+        if (_alive) notifyListeners();
+      },
+    );
+    // Android owns the single connection attempt on the first foreground entry.
+    request('status');
+  }
+
+  String? get appVersion => env['appVersion'] as String?;
+
+  Future<bool> openGitHub(String url) async {
+    try {
+      return await endpoint.invokeMethod<bool>(
+            'openGitHub',
+            jsonEncode({'url': url}),
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> request(String op, [Data args = const {}]) async {
+    try {
+      final reply = await endpoint.invokeMethod<String>(
+        op,
+        jsonEncode({'id': session, ...args}),
+      );
+      // A device command only acknowledges dispatch. Its state arrives via events.
+      if (reply == null) {
+        if (_alive && op == 'refresh') _maybeEnsureArtwork(recheck: true);
+        return;
+      }
+      if (_alive) {
+        env = jsonDecode(reply) as Data;
+        // Only status includes a display snapshot. Earbud commands must not
+        // reset the system weight between launch and the next foreground entry.
+        if (op == 'status') {
+          displaySettings = env['display'] as Data? ?? const {};
+          if (env['appIcon'] case final String icon) _appIcon = icon;
+        }
+        if (op == 'artworkClear' ||
+            op == 'artworkConfig' ||
+            (op == 'artworkFetch' && args['force'] == true)) {
+          modelRevision++;
+        }
+        final savedBoards = env['dashboards'];
+        if (savedBoards is Map) {
+          final parsed = <String, List<String>>{};
+          for (final entry in savedBoards.entries) {
+            if (entry.key is String && entry.value is List) {
+              parsed[entry.key as String] = (entry.value as List)
+                  .whereType<String>()
+                  .toList();
+            }
+          }
+          _dashboards = parsed;
+        }
+        final savedList = env['savedDevices'];
+        if (savedList is List) {
+          _savedDevices = savedList.whereType<Data>().toList();
+        }
+        if (env.containsKey('selectedDevice')) {
+          _selectedAddress = env['selectedDevice'] as String?;
+        }
+        if (env.containsKey('activeAddress')) {
+          activeAddress = env['activeAddress'] as String?;
+        }
+        if (env['autoConnect'] is bool) {
+          _autoConnect = env['autoConnect'] as bool;
+        }
+        _floatingBar = env['floatingBar'] != false;
+        _filledIcons = env['filledIcons'] != false;
+        _fontFamily = env['fontFamily'] as String? ?? '';
+        _customColors = (env['customColors'] as List? ?? [])
+            .whereType<int>()
+            .toSet()
+            .toList();
+        final language = env['language'];
+        if (language is String && languageChoices.contains(language)) {
+          _language = language;
+        }
+        final mode = env['theme'];
+        if (mode is String &&
+            const ['system', 'light', 'dark'].contains(mode)) {
+          _theme = mode;
+        }
+        final style = env['colorStyle'];
+        if (style is String &&
+            const ['vivid', 'tinted', 'soft', 'monochrome'].contains(style)) {
+          _colorStyle = style;
+        }
+        final seed = env['seedColor'];
+        if (seed is int) {
+          _seedColor = (seed & 0x00FFFFFF) | 0xFF000000;
+          if (!themePresets.any((p) => p.argb == _seedColor) &&
+              !_customColors.contains(_seedColor)) {
+            _customColors.add(_seedColor);
+          }
+        }
+        final black = env['pureBlack'];
+        if (black is bool) {
+          _pureBlack = black;
+        }
+        final scaleEnabled = env['textScaleEnabled'];
+        if (scaleEnabled is bool) {
+          _textScaleEnabled = scaleEnabled;
+        }
+        final scale = env['textScale'];
+        if (scale is num) {
+          _textScale = scale.toDouble().clamp(0.85, 1.35);
+        }
+        final glass = env['liquidGlass'];
+        if (glass is String &&
+            const ['off', 'standard', 'ultra'].contains(glass)) {
+          _liquidGlass = glass;
+        }
+        if (env['live'] is bool) _live = env['live'] as bool;
+        if (env.containsKey('liveOptions')) {
+          _liveOptions = LiveOptions.fromJson(env['liveOptions']);
+        }
+        if (env['notifTitleAnc'] is bool) {
+          _notifTitleAnc = env['notifTitleAnc'] as bool;
+        }
+        if (env['notifBuds'] is bool) _notifBuds = env['notifBuds'] as bool;
+        if (env['notifCase'] is bool) _notifCase = env['notifCase'] as bool;
+        if (env['notifWear'] is bool) _notifWear = env['notifWear'] as bool;
+        if (env['notifAnc'] is bool) _notifAnc = env['notifAnc'] as bool;
+        if (env['notifCodec'] is bool) _notifCodec = env['notifCodec'] as bool;
+        if (env['notifProgress'] is bool) {
+          _notifProgress = env['notifProgress'] as bool;
+        }
+        final savedActions = env['notifActions'];
+        if (savedActions is List) {
+          _notifActions = _cleanNotifActions(savedActions);
+        }
+        if (env['low'] is bool) _lowAlert = env['low'] as bool;
+        final threshold = env['lowThreshold'];
+        if (threshold is int) _lowThreshold = threshold.clamp(10, 30);
+        if (env['fallAlert'] is bool) _fallAlert = env['fallAlert'] as bool;
+        if (env['playing'] is bool) _playing = env['playing'] as bool;
+        if (env['artwork'] is Map) _mergeArtwork(env['artwork']);
+        problem = null;
+      }
+    } on PlatformException {
+      problem = op.startsWith('artwork')
+          ? tr(
+              '图片操作失败，请检查图源地址或存储空间',
+              'Check the image source or available storage',
+            )
+          : tr(
+              '操作未完成，请检查附近设备权限和蓝牙状态',
+              'Check Bluetooth and Nearby devices permission',
+            );
+    } on MissingPluginException {
+      problem = tr('此环境尚未连接 Android 服务', 'Android service unavailable');
+    }
+    if (_alive) {
+      notifyListeners();
+      if (!op.startsWith('artwork')) {
+        _maybeEnsureArtwork(recheck: op == 'status');
+      }
+    }
+  }
+
+  void _mergeArtwork(Object? raw) {
+    if (raw is! Map) return;
+    final next = <String, Data>{};
+    for (final entry in raw.entries) {
+      if (entry.key is String && entry.value is Map) {
+        next[entry.key as String] = Map<String, dynamic>.from(
+          entry.value as Map,
+        );
+      }
+    }
+    _artwork = next;
+  }
+
+  void _maybeEnsureArtwork({bool recheck = false}) {
+    if (!artworkAuto) return;
+    final p = displayProduct?.trim().toUpperCase();
+    if (p == null || p.isEmpty) return;
+    final c = displayColor;
+    // Wait for 0x10b color response while the initial online read queue is still running.
+    if (c == null && isCurrentDeviceOnline && device['verified'] != true) {
+      return;
+    }
+    final key = c == null ? p : '${p}_$c';
+    final requestId = '$session:$key';
+    final existing = _artwork[key];
+    if (!recheck && _lastArtworkRequest == requestId) return;
+    _lastArtworkRequest = requestId;
+    final st = existing?['status'];
+    if ((st == 'ready' && existing?['needsUpgrade'] != true) ||
+        st == 'loading' ||
+        st == 'choose') {
+      return;
+    }
+    request('artworkFetch', {'product': p, 'color': ?c, 'force': false});
+  }
+
+  Future<void> selectArtwork(
+    String product,
+    int? color,
+    String imageUrl,
+  ) async {
+    final p = product.trim().toUpperCase();
+    final url = imageUrl.trim();
+    if (p.isEmpty || url.isEmpty) return;
+    await request('artworkSelect', {
+      'product': p,
+      'color': ?color,
+      'image': url,
+    });
+  }
+
+  String? artworkMappingSnippet() {
+    final p = displayProduct?.trim().toUpperCase();
+    final c = displayColor;
+    final art = currentArtwork;
+    final selected = art?['selectedImage'] as String?;
+    if (p == null ||
+        p.isEmpty ||
+        c == null ||
+        selected == null ||
+        selected.isEmpty) {
+      return null;
+    }
+    final colorName = art?['colorName'] as String?;
+    final colorHex = art?['colorHex'] as String?;
+    final entry = <String, dynamic>{
+      if (colorName != null && colorName.isNotEmpty) 'name': colorName,
+      if (colorHex != null && colorHex.isNotEmpty) 'hex': colorHex,
+      'image': selected,
+    };
+    return const JsonEncoder.withIndent('  ').convert({
+      'product': p,
+      'model': displayModel,
+      'colorId': c,
+      'color': entry,
+    });
+  }
+
+  Future<void> retryArtwork() async {
+    final product = displayProduct?.trim().toUpperCase();
+    if (product == null ||
+        product.isEmpty ||
+        currentArtwork?['status'] == 'loading') {
+      return;
+    }
+    await request('artworkFetch', {
+      'product': product,
+      'color': ?displayColor,
+      'force': true,
+    });
+  }
+
+  Future<void> configureArtwork({
+    bool? auto,
+    String? source,
+    String? key,
+  }) async {
+    await request('artworkConfig', {
+      'auto': ?auto,
+      'source': ?source,
+      'key': ?key,
+    });
+    if (!_alive || problem != null || !artworkAuto) return;
+    if (source != null || key != null) {
+      await retryArtwork();
+    } else {
+      _maybeEnsureArtwork(recheck: true);
+    }
+  }
+
+  void change(String key, int v, {List<int>? gains, int? expected}) {
+    if (!editable || (expected != null && expected != session)) return;
+    request('change', {'key': key, 'value': v, 'gains': ?gains});
+  }
+
+  void setFastPair(bool enabled) => request('fastPair', {'value': enabled});
+  void settings(String target) => request('settings', {'target': target});
+
+  Future<void> discover({List<String>? keys, bool auto = false}) async {
+    if (!canDiscover || discovery.running || (keys != null && keys.isEmpty)) {
+      return;
+    }
+    await request('discover', {if (auto) 'auto': true, 'keys': ?keys});
+  }
+
+  Future<void> selectFeature(String key, bool enabled) async {
+    if (!canDiscover || discovery.running) return;
+    await request('featureSelection', {'key': key, 'enabled': enabled});
+  }
+
+  Future<bool> exportDiscovery(String content) async =>
+      await endpoint.invokeMethod<bool>(
+        'exportDiscovery',
+        jsonEncode({'content': content}),
+      ) ??
+      false;
+
+  void addDevice(String address, String name) {
+    final normalized = address.trim();
+    if (normalized.isEmpty) return;
+    final cleanName = name.trim().isEmpty
+        ? tr('我的耳机', 'My earbuds')
+        : name.trim();
+    final exists = _savedDevices.any(
+      (item) =>
+          (item['address'] as String?)?.toLowerCase() ==
+          normalized.toLowerCase(),
+    );
+    if (!exists) {
+      _savedDevices = [
+        ..._savedDevices,
+        {'address': normalized, 'name': cleanName, 'companion': false},
+      ];
+    }
+    _select(normalized);
+    request('addDevice', {'address': normalized, 'name': cleanName});
+  }
+
+  void _select(String address) {
+    _selectedAddress = address;
+    if (mock) {
+      phase = 'idle';
+      session = 0;
+      device = {};
+    }
+    if (_alive) notifyListeners();
+  }
+
+  Future<void> selectDevice(String address) {
+    _select(address);
+    return request('selectDevice', {'address': address});
+  }
+
+  Future<void> refreshCurrentDevice() {
+    if (isCurrentDeviceOnline) return request('refresh');
+    final address = selectedAddress;
+    return address == null ? request('status') : selectDevice(address);
+  }
+
+  void removeDevice(String address) {
+    _savedDevices = [
+      for (final item in _savedDevices)
+        if ((item['address'] as String?)?.toLowerCase() !=
+            address.toLowerCase())
+          item,
+    ];
+    _dashboards.remove(address);
+    _knownCards.remove(address.toLowerCase());
+    _lastCasePercent.remove(address.toLowerCase());
+    if (_selectedAddress?.toLowerCase() == address.toLowerCase()) {
+      _selectedAddress = _savedDevices.isNotEmpty
+          ? _savedDevices.first['address'] as String?
+          : null;
+    }
+    if (activeAddress?.toLowerCase() == address.toLowerCase()) {
+      activeAddress = null;
+      phase = 'idle';
+      session = 0;
+      device = {};
+    }
+    if (_alive) notifyListeners();
+    request('removeDevice', {'address': address});
+  }
+
+  void associateCompanion(String address) {
+    request('companionAssociate', {'address': address});
+  }
+
+  void setAutoConnect(bool enabled) {
+    _autoConnect = enabled;
+    if (_alive) notifyListeners();
+    request('companionSync', {'autoConnect': enabled});
+  }
+
+  void saveDashboard(List<String> cards) {
+    final next = <String>[];
+    for (final id in cards) {
+      if (!next.contains(id)) next.add(id);
+    }
+    final targetId = currentDeviceId;
+    _dashboards = {..._dashboards, targetId: next};
+    if (_alive) notifyListeners();
+    request('dashboard', {'deviceId': targetId, 'cards': next});
+  }
+
+  void resetDashboard() => saveDashboard(
+    hasDashboardCapabilities
+        ? buildDefaultDashboard(supportedDashboardCards)
+        : defaultDashboardFor(displayProduct),
+  );
+
+  void setLanguage(String value) {
+    if (!languageChoices.contains(value) || value == _language) return;
+    _language = value;
+    if (_alive) notifyListeners();
+    request('language', {'value': value});
+  }
+
+  // Load native launcher artwork only when the appearance settings are shown.
+  Future<List<AppIconVariant>> appIcons({bool reload = false}) {
+    if (reload) _appIcons = null;
+    return _appIcons ??= _loadAppIcons();
+  }
+
+  Future<List<AppIconVariant>> _loadAppIcons() async {
+    try {
+      final items = await endpoint.invokeListMethod<Map<Object?, Object?>>(
+        'appIcons',
+      );
+      return items?.map(AppIconVariant.fromMap).toList() ?? const [];
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
+      return const [];
+    }
+  }
+
+  Future<bool> setAppIcon(String id) async {
+    if (id == _appIcon) return true;
+    try {
+      final applied = await endpoint.invokeMethod<bool>(
+        'setAppIcon',
+        jsonEncode({'icon': id}),
+      );
+      if (applied != true) return false;
+      _appIcon = id;
+      if (_alive) notifyListeners();
+      return true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  void setTheme(String mode) {
+    if (!const ['system', 'light', 'dark'].contains(mode)) return;
+    _theme = mode;
+    if (_alive) notifyListeners();
+    request('theme', {'value': mode});
+  }
+
+  void setColorStyle(String style) {
+    if (!const ['vivid', 'tinted', 'soft', 'monochrome'].contains(style)) {
+      return;
+    }
+    _colorStyle = style;
+    if (_alive) notifyListeners();
+    request('theme', {'style': style});
+  }
+
+  void setAppearance({
+    bool? floatingBar,
+    bool? filledIcons,
+    String? fontFamily,
+  }) {
+    _floatingBar = floatingBar ?? _floatingBar;
+    _filledIcons = filledIcons ?? _filledIcons;
+    _fontFamily = fontFamily ?? _fontFamily;
+    if (_alive) notifyListeners();
+    request('theme', {
+      'floatingBar': _floatingBar,
+      'filledIcons': _filledIcons,
+      'fontFamily': _fontFamily,
+    });
+  }
+
+  void changeSwatch(int? previous, int? color) {
+    final colors = {..._customColors}..remove(previous);
+    if (color != null) colors.add(color);
+    _customColors = colors.toList();
+    if (color != null || previous == _seedColor) {
+      _seedColor = color ?? defaultSeedColor;
+      if (color != null) env = {...env, 'dynamic': false};
+    }
+    if (_alive) notifyListeners();
+    request('theme', {
+      'customColors': _customColors,
+      'seed': _seedColor,
+      if (color != null) 'dynamic': false,
+    });
+  }
+
+  void setSeedColor(int argb) {
+    final normalized = (argb & 0x00FFFFFF) | 0xFF000000;
+    _seedColor = normalized;
+    env = {...env, 'dynamic': false};
+    if (_alive) notifyListeners();
+    request('theme', {
+      'seed': normalized,
+      'dynamic': false,
+      'customColors': _customColors,
+    });
+  }
+
+  void setDynamicColor(bool enabled) {
+    env = {...env, 'dynamic': enabled};
+    if (_alive) notifyListeners();
+    request('theme', {'dynamic': enabled});
+  }
+
+  void setPureBlack(bool enabled) {
+    _pureBlack = enabled;
+    if (_alive) notifyListeners();
+    request('theme', {'pureBlack': enabled});
+  }
+
+  void setTextScale({bool? enabled, double? scale}) {
+    final payload = <String, dynamic>{};
+    if (enabled != null) {
+      _textScaleEnabled = enabled;
+      payload['textScaleEnabled'] = enabled;
+    }
+    if (scale != null) {
+      final clamped = scale.clamp(0.85, 1.35);
+      _textScale = clamped;
+      payload['textScale'] = clamped;
+    }
+    if (payload.isEmpty) return;
+    if (_alive) notifyListeners();
+    request('theme', payload);
+  }
+
+  void setLiquidGlass(String mode) {
+    if (!const ['off', 'standard', 'ultra'].contains(mode)) return;
+    _liquidGlass = mode;
+    if (_alive) notifyListeners();
+    request('theme', {'liquidGlass': mode});
+  }
+
+  void updateNotification({
+    bool? live,
+    LiveOptions? liveOptions,
+    bool? titleAnc,
+    bool? buds,
+    bool? caseBattery,
+    bool? wear,
+    bool? anc,
+    bool? codec,
+    bool? progress,
+    List<String>? actions,
+    bool? low,
+    int? lowThreshold,
+    bool? fallAlert,
+  }) {
+    final payload = <String, dynamic>{};
+    if (live != null) {
+      _live = live;
+      env = {...env, 'live': live};
+      payload['live'] = live;
+    }
+    if (liveOptions != null) {
+      _liveOptions = liveOptions;
+      payload['liveOptions'] = liveOptions.toJson();
+    }
+    if (titleAnc != null) {
+      _notifTitleAnc = titleAnc;
+      payload['notifTitleAnc'] = titleAnc;
+    }
+    if (buds != null) {
+      _notifBuds = buds;
+      payload['notifBuds'] = buds;
+    }
+    if (caseBattery != null) {
+      _notifCase = caseBattery;
+      payload['notifCase'] = caseBattery;
+    }
+    if (wear != null) {
+      _notifWear = wear;
+      payload['notifWear'] = wear;
+    }
+    if (anc != null) {
+      _notifAnc = anc;
+      payload['notifAnc'] = anc;
+    }
+    if (codec != null) {
+      _notifCodec = codec;
+      payload['notifCodec'] = codec;
+    }
+    if (progress != null) {
+      _notifProgress = progress;
+      payload['notifProgress'] = progress;
+    }
+    if (actions != null) {
+      final clean = _cleanNotifActions(actions);
+      _notifActions = clean;
+      payload['notifActions'] = clean;
+    }
+    if (low != null) {
+      _lowAlert = low;
+      env = {...env, 'low': low};
+      payload['low'] = low;
+    }
+    if (lowThreshold != null) {
+      final clamped = lowThreshold.clamp(10, 30);
+      _lowThreshold = clamped;
+      payload['lowThreshold'] = clamped;
+    }
+    if (fallAlert != null) {
+      _fallAlert = fallAlert;
+      payload['fallAlert'] = fallAlert;
+    }
+    if (payload.isEmpty) return;
+    if (_alive) notifyListeners();
+    request('notification', payload);
+  }
+
+  bool toggleNotifAction(String id) {
+    final next = List<String>.of(_notifActions);
+    if (next.contains(id)) {
+      next.remove(id);
+      updateNotification(actions: next);
+      return true;
+    }
+    if (!notifActionIds.contains(id)) return false;
+    next.add(id);
+    updateNotification(actions: next);
+    return true;
+  }
+
+  void moveNotifAction(String id, int delta) {
+    final next = List<String>.of(_notifActions);
+    final idx = next.indexOf(id);
+    final target = idx + delta;
+    if (idx < 0 || target < 0 || target >= next.length) return;
+    final item = next.removeAt(idx);
+    next.insert(target, item);
+    updateNotification(actions: next);
+  }
+
+  void resetLiveNotification() {
+    updateNotification(live: false, liveOptions: const LiveOptions());
+  }
+
+  void resetNotifications() {
+    updateNotification(
+      titleAnc: true,
+      buds: true,
+      caseBattery: true,
+      wear: false,
+      anc: false,
+      codec: false,
+      progress: false,
+      low: true,
+      lowThreshold: 15,
+      fallAlert: true,
+    );
+  }
+
+  void resetTheme() {
+    _floatingBar = _filledIcons = true;
+    _fontFamily = '';
+    _theme = 'system';
+    _colorStyle = 'vivid';
+    _seedColor = defaultSeedColor;
+    _pureBlack = false;
+    _textScaleEnabled = false;
+    _textScale = 1.0;
+    _liquidGlass = 'ultra';
+    env = {...env, 'dynamic': false};
+    if (_alive) notifyListeners();
+    request('theme', {
+      'floatingBar': true,
+      'filledIcons': true,
+      'fontFamily': '',
+      'customColors': _customColors,
+      'value': 'system',
+      'style': 'vivid',
+      'seed': defaultSeedColor,
+      'pureBlack': false,
+      'dynamic': false,
+      'textScaleEnabled': false,
+      'textScale': 1.0,
+      'liquidGlass': 'ultra',
+    });
+  }
+
+  @visibleForTesting
+  void setSystemPlaying(bool playing) {
+    if (_playing == playing) return;
+    _playing = playing;
+    if (_alive) notifyListeners();
+  }
+
+  @visibleForTesting
+  void setArtworkEntries(Map<String, Data> entries) {
+    _artwork = {
+      for (final e in entries.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    };
+    if (_alive) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _alive = false;
+    _events?.cancel();
+    super.dispose();
+  }
+}

@@ -1,0 +1,256 @@
+//! Optional features share an allow-list of read commands. Discovery consumes
+//! replies separately from normal controls, so a scan can never unlock a write.
+use super::*;
+
+pub(super) struct InFlight {
+    index: usize,
+    started: u64,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|n| format!("{n:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn native_switch(p: &Profile, id: u8) -> bool {
+    p.switches.contains(&id) && (id != 22 || p.has("lost"))
+}
+
+impl Oplus {
+    pub(super) fn switch_enabled(&self, id: u8, key: &str) -> bool {
+        self.profile.is_some_and(|p| native_switch(p, id))
+            || (self.bit(7) && self.probe.enabled.contains(key))
+    }
+
+    /// Only commands implemented by this driver, excluding native controls.
+    /// The caller supplies either scan scope or the user's saved selection.
+    pub(super) fn extension_reads(
+        &self,
+        include: impl Fn(&str) -> bool,
+    ) -> Vec<(&'static str, u8, Query)> {
+        let Some(p) = self.profile else {
+            return Vec::new();
+        };
+        let mut reads = Vec::new();
+        let mut add = |key, bit: u8, cmd, data: &[u8]| {
+            if self.bit(bit.into()) && include(key) {
+                reads.push((
+                    key,
+                    bit,
+                    Query {
+                        cmd,
+                        data: data.to_vec(),
+                    },
+                ));
+            }
+        };
+        if !p.has("eq6") && !p.has("eq10") {
+            add("eq", 34, 0x122, &[]);
+        }
+        if !p.has("spatial") {
+            add("spatial", 47, 0x12a, &[]);
+        }
+        if !p.has("host") {
+            add("host", 59, 0x132, &[2]);
+        }
+        if !self.cycle_options().is_empty() {
+            add("cycleRight", 8, 0x10c, &[2, 2]);
+        }
+        for &(id, key) in parse::SWITCHES {
+            if native_switch(p, id) || (id == 27 && p.has("spatial") && self.bit(47)) {
+                continue;
+            }
+            add(key, 7, 0x10d, &[1, id]);
+        }
+        reads
+    }
+
+    pub(super) fn configure(&mut self, probe: Probe) {
+        if self.probe == probe {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.probe, probe);
+        let Some(p) = self.profile else { return };
+        let enabled = &self.probe.enabled;
+        let reads =
+            self.extension_reads(|key| enabled.contains(key) && !previous.enabled.contains(key));
+        if !self.can_custom_eq() {
+            self.state.bands.clear();
+            self.state.curves.clear();
+        }
+        let restore_surround = !self.can_spatial()
+            && self.state.controls.remove("spatial").is_some()
+            && self.switch_enabled(27, "surround");
+        if !enabled.contains("cycleRight") {
+            self.state.controls.remove("cycleRight");
+        }
+        if previous.enabled.contains("host") && !enabled.contains("host") && !p.has("host") {
+            self.priority_supported = false;
+            self.priority_mac = None;
+            self.sync_peers();
+        }
+        if previous.enabled.contains("gestures") != self.probe.enabled.contains("gestures") {
+            self.sync_gestures();
+        }
+        for &(id, key) in parse::SWITCHES {
+            if !self.switch_enabled(id, key) {
+                self.state.controls.remove(key);
+            }
+        }
+        if restore_surround {
+            self.enqueue(Query {
+                cmd: 0x10d,
+                data: vec![1, 27],
+            });
+        }
+        for (_, _, q) in reads {
+            self.enqueue(q);
+        }
+    }
+
+    pub(super) fn discover(&mut self, keys: &[String]) -> bool {
+        if self.state.discovery.as_ref().is_some_and(|r| r.running) {
+            return false;
+        }
+        let include = |key: &str| keys.is_empty() || keys.iter().any(|k| k == key);
+        let mut report = Discovery::default();
+        for (key, bit, q) in self.extension_reads(include) {
+            let index = report.items.len();
+            report.items.push(DiscoveryItem {
+                key: key.into(),
+                bit,
+                cmd: q.cmd,
+                status: "pending",
+                elapsed_ms: 0,
+                code: None,
+                request: hex(&q.data),
+                response: String::new(),
+            });
+            self.scans.push_back((index, q));
+        }
+        // The action palette is local. Reading a mapping cannot verify that a
+        // different action would be accepted; it has no corresponding query.
+        if include("gestures")
+            && self.bit(3)
+            && self.profile.is_some()
+            && !self.has("old")
+            && !self.has("legacy")
+        {
+            report.items.push(DiscoveryItem {
+                key: "gestures".into(),
+                bit: 3,
+                cmd: 0,
+                status: "experimental",
+                elapsed_ms: 0,
+                code: None,
+                request: String::new(),
+                response: String::new(),
+            });
+        }
+        report.running = !self.scans.is_empty();
+        self.state.discovery = Some(report);
+        true
+    }
+
+    pub(super) fn next_scan(&mut self, now: u64) -> Option<(Query, InFlight)> {
+        if self.pending.is_some() || self.stop.is_some() {
+            return None;
+        }
+        let report = self.state.discovery.as_mut()?;
+        let (index, q) = self.scans.pop_front()?;
+        let item = &mut report.items[index];
+        item.status = "reading";
+        report.current.clone_from(&item.key);
+        Some((
+            q,
+            InFlight {
+                index,
+                started: now,
+            },
+        ))
+    }
+
+    pub(super) fn complete_scan(
+        &mut self,
+        scan: InFlight,
+        q: &Query,
+        data: Option<&[u8]>,
+        now: u64,
+    ) {
+        let Some(report) = self.state.discovery.as_mut() else {
+            return;
+        };
+        let item = &mut report.items[scan.index];
+        report.current.clear();
+        report.running = !self.scans.is_empty();
+        item.elapsed_ms = now.saturating_sub(scan.started);
+        let Some(bytes) = data else {
+            item.status = "timeout";
+            return;
+        };
+        item.code = bytes.first().copied();
+        item.status = match bytes.split_first() {
+            Some((0, body)) if valid_reply(q, body) => {
+                // A priority reply can include a MAC; EQ records can include
+                // user-defined names. Expose only validated short numeric data.
+                if matches!(q.cmd, 0x10d | 0x10c | 0x12a) {
+                    item.response = hex(&body[..body.len().min(3)]);
+                }
+                "ok"
+            }
+            Some((1, _)) => "unsupported",
+            Some((2 | 14, _)) => "condition",
+            _ => "unknown",
+        };
+    }
+}
+
+// An ACK alone, an empty switch list, or a response for another side/ID
+// cannot establish support for the control we asked about.
+fn valid_reply(q: &Query, b: &[u8]) -> bool {
+    match q.cmd {
+        0x10d => matches!(b, [1, id, 0..=1] if q.data.get(1) == Some(id)),
+        0x10c => {
+            matches!(b, [2, 2, 3 | 5 | 6 | 7, upper @ ..] if upper.len() <= 3 && upper.iter().all(|n| *n == 0))
+        }
+        0x12a => matches!(b, [0..=2]),
+        0x132 => matches!(b, [2, 0] | [2, 0..=1, _, _, _, _, _, _]),
+        0x122 => Oplus::decode_curves(b).is_some(),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn firmware_gate_opens_without_support_or_after_first_reply_or_timeout() {
+        let mut no_version = Oplus::new("OPPO Enco X3");
+        no_version.update(Event::Poll, 0);
+        let caps = wire::encode(0x8100, 1, &[0, 0]);
+        no_version.update(Event::Received(&caps), 1);
+        assert!(no_version.state.firmware_checked);
+
+        for response in [None, Some(&[1][..]), Some(b"\x00\x011,2,101")] {
+            let mut d = Oplus::new("OPPO Enco X3");
+            d.queue = VecDeque::from([query(0x105)]);
+            let start = d.update(Event::Poll, 0);
+            assert!(!d.state.firmware_checked);
+            if let Some(body) = response {
+                let packet = wire::encode(0x8105, 1, body);
+                d.update(Event::Received(&packet), 1);
+            } else {
+                d.update(Event::Poll, start.wake_ms.unwrap());
+            }
+            assert!(d.state.firmware_checked);
+            assert_eq!(
+                !d.state.firmware.is_empty(),
+                response.is_some_and(|b| b[0] == 0)
+            );
+        }
+    }
+}

@@ -1,0 +1,99 @@
+package dev.pedroz.opods
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+/** History is local to the phone. One ordered queue for samples, reads and device removal. */
+internal object PowerLog {
+    private const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private var store: Store? = null
+
+    private class Store(context: Context) : SQLiteOpenHelper(context, "power.db", null, 1) {
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE readings(device TEXT, time INTEGER, sample TEXT)")
+            db.execSQL("CREATE INDEX timeline ON readings(device, time)")
+            db.execSQL("CREATE TABLE models(device TEXT PRIMARY KEY, state TEXT NOT NULL)")
+        }
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }
+
+    private fun submit(context: Context, onError: (() -> Unit)? = null, action: (SQLiteDatabase) -> Unit) {
+        val app = context.applicationContext
+        worker.execute {
+            try {
+                val db = store ?: Store(app).also { store = it }
+                action(db.writableDatabase)
+            } catch (e: Exception) {
+                // Statistics must not interrupt the headset control session.
+                Log.w("OPods", "Power history unavailable", e)
+                if (onError != null) main.post { onError() }
+            }
+        }
+    }
+
+    fun append(context: Context, session: PowerSession, sample: JSONObject) {
+        val device = session.address.uppercase()
+        val diagnostics = session.diagnostics()
+        submit(context) { db ->
+            val state = db.rawQuery("SELECT state FROM models WHERE device=?", arrayOf(device)).use {
+                if (it.moveToFirst()) JSONObject(it.getString(0)) else null
+            }
+            val request = JSONObject().put("v", 1).put("op", "endurance")
+                .put("model", state).put("input", modelInput(sample))
+            val result = JSONObject(Native.exchange(0, request.toString(), byteArrayOf(), 0))
+            val time = sample.getLong("time")
+            db.beginTransaction()
+            try {
+                db.execSQL("INSERT INTO readings VALUES(?,?,?)", arrayOf<Any>(device, time, sample.toString()))
+                db.execSQL("DELETE FROM readings WHERE time < ?", arrayOf(time - WEEK_MS))
+                result.optJSONObject("model")?.let {
+                    db.execSQL("INSERT OR REPLACE INTO models VALUES(?,?)", arrayOf(device, it.toString()))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            val estimate = result.optJSONObject("estimate")?.put("active", sample.getJSONArray("active"))
+                ?.put("diagnostics", diagnostics)
+            main.post {
+                if (Live.session == session.id && Live.status == "connected") {
+                    Live.updateEndurance(estimate)
+                }
+            }
+        }
+    }
+
+    fun history(context: Context, address: String, done: (String?) -> Unit) {
+        submit(context, { done(null) }) { db ->
+            val after = System.currentTimeMillis() - WEEK_MS
+            val rows = db.rawQuery(
+                "SELECT sample FROM readings WHERE device=? AND time>=? ORDER BY time,rowid",
+                arrayOf(address.uppercase(), after.toString()),
+            ).use { cursor ->
+                buildString {
+                    append('[')
+                    while (cursor.moveToNext()) {
+                        if (length > 1) append(',')
+                        append(cursor.getString(0))
+                    }
+                    append(']')
+                }
+            }
+            main.post { done(rows) }
+        }
+    }
+
+    fun remove(context: Context, address: String) = submit(context) { db ->
+        val where = arrayOf(address.uppercase())
+        db.delete("readings", "device=?", where)
+        db.delete("models", "device=?", where)
+    }
+}

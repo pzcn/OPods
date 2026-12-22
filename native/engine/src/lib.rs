@@ -1,0 +1,163 @@
+//! OPods device boundary. Times are monotonic milliseconds supplied by the host.
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+pub mod catalog;
+pub mod endurance;
+pub mod oplus;
+pub mod testkit;
+pub mod wire;
+
+#[derive(Debug, PartialEq)]
+pub struct Packet {
+    pub cmd: u16,
+    pub seq: u8,
+    pub data: Vec<u8>,
+}
+
+#[derive(Default, Clone, PartialEq, Debug, Serialize)]
+pub struct Part {
+    pub percent: Option<u8>,
+    pub charging: bool,
+    pub wear: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Control {
+    pub value: i32,
+    pub options: Vec<i32>,
+}
+#[derive(Default, Clone, PartialEq, Debug, Serialize)]
+pub struct Curve {
+    pub id: u8,
+    pub name: String,
+    pub low: i8,
+    pub high: i8,
+    pub frequencies: Vec<u16>,
+    pub gains: Vec<i8>,
+}
+#[derive(Default, Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Peer {
+    pub name: String,
+    pub connected: bool,
+    pub local: bool,
+    pub playing: bool,
+    pub device_type: u8,
+    pub priority: bool,
+    #[serde(skip)]
+    address: [u8; 6],
+}
+
+/// Optional controls chosen for this device. Discovery never changes this set.
+#[derive(Default, Clone, PartialEq, Eq, Debug, Deserialize, Serialize)]
+pub struct Probe {
+    pub enabled: BTreeSet<String>,
+}
+
+#[derive(Default, Clone, PartialEq, Debug, Serialize)]
+pub struct Discovery {
+    pub running: bool,
+    pub current: String,
+    pub items: Vec<DiscoveryItem>,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveryItem {
+    pub key: String,
+    pub bit: u8,
+    pub cmd: u16,
+    pub status: &'static str,
+    pub elapsed_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<u8>,
+    pub request: String,
+    pub response: String,
+}
+
+#[derive(Default, Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub product: String,
+    pub color: Option<u8>,
+    pub model: String,
+    pub firmware: String,
+    /// No version read is expected, or the first one has completed or expired.
+    pub firmware_checked: bool,
+    pub verified: bool,
+    pub ready: bool,
+    pub find_phone: bool,
+    /// Number of drop reports in this session, independent of command results.
+    pub drop_seq: u64,
+    pub parts: [Part; 3],
+    pub controls: BTreeMap<String, Control>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub eq_modes: BTreeMap<i32, i32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discovery: Option<Discovery>,
+    pub peers: Vec<Peer>,
+    pub curves: Vec<Curve>,
+    pub bands: Vec<u16>,
+    /// Per-side factory hearing values, no user name, record ID or scan blob.
+    pub hearing: Option<[[i8; 6]; 2]>,
+    pub busy: Option<String>,
+    pub result: String,
+    pub revision: u64,
+}
+impl Device {
+    pub fn value(&self, key: &str) -> Option<i32> {
+        self.controls.get(key).map(|c| c.value)
+    }
+    fn control(&mut self, key: &str, value: i32, options: Vec<i32>) {
+        self.controls
+            .insert(key.to_owned(), Control { value, options });
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Change {
+    pub key: String,
+    pub value: i32,
+    #[serde(default)]
+    pub gains: Vec<i8>,
+}
+pub enum Event<'a> {
+    Poll,
+    Refresh,
+    Configure(Probe),
+    Discover(Vec<String>),
+    Received(&'a [u8]),
+    FastPair(&'a [u8]),
+    Change(Change),
+    Silence,
+    DemoCase,
+    Halt,
+}
+/// Valid battery reports, including unchanged readings suppressed by snapshot diffing.
+#[derive(Serialize)]
+pub struct PowerReading {
+    pub parts: [Part; 3],
+    pub fresh: [bool; 3],
+    pub source: &'static str,
+}
+#[derive(Default, Serialize)]
+pub struct Batch {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub power: Vec<PowerReading>,
+    /// Wake up only for a deadline or a scheduled fallback read.
+    pub wake_ms: Option<u64>,
+    pub frames: Vec<Vec<u8>>,
+    /// Progress snapshots need the UI stream but no notification redraw.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub discovery_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<Device>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<&'static str>,
+}
+pub trait Driver: Send {
+    fn update(&mut self, event: Event, now: u64) -> Batch;
+    fn current(&self) -> &Device;
+}

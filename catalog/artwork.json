@@ -1,0 +1,1454 @@
+{
+  "version": 1,
+  "devices": {
+    "050410": {
+      "name": "OPPO Enco M31",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/m31/M31-navigation-Black-v2.png",
+          "hex": "#444448"
+        }
+      ]
+    },
+    "050414": {
+      "name": "OnePlus Bullets Wireless Z2",
+      "variants": [
+        {
+          "name": "魔力黑",
+          "image": "https://image01-in.oneplus.net/media/202406/19/b13684219522710eba2be468c9cb8c03.png",
+          "hex": "#232528"
+        },
+        {
+          "name": "极光蓝",
+          "image": "https://image01-in.oneplus.net/media/202406/19/c75bad81143be557839190d5a663e5cf.png",
+          "hex": "#3E78B2"
+        },
+        {
+          "name": "爵士绿",
+          "image": "https://image01-in.oneplus.net/media/202406/19/6783e8db7a66f631b55196d45bccefc2.png",
+          "hex": "#4C8C73"
+        },
+        {
+          "name": "声动红",
+          "image": "https://image01-in.oneplus.net/media/202406/19/dce1befbf587b24b46b0e6aede004a35.png",
+          "hex": "#C13B3B"
+        }
+      ]
+    },
+    "050810": {
+      "name": "OPPO Enco M32",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-m32/navigation/enco-m32-black_navigation.png",
+          "hex": "#26282B"
+        },
+        {
+          "name": "绿色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-m32/navigation/enco-m32-green_navigation.png",
+          "hex": "#6E9E86"
+        }
+      ]
+    },
+    "050C14": {
+      "name": "OnePlus BulletsWireless Z2 ANC",
+      "variants": [
+        {
+          "name": "深邃黑",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2023/global/product/darwin/darwin-specs-b.png",
+          "hex": "#232528",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202406/19/703dc812f259ce4cb605f4602ed12301.png"
+        },
+        {
+          "name": "森海绿",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2023/global/product/darwin/darwin-specs-g.png",
+          "hex": "#3B6B5A",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202406/19/0ee6077679397b28e4dd6556c79635b3.png"
+        }
+      ]
+    },
+    "051014": {
+      "name": "OnePlus Bullets Wireless Z3",
+      "variants": [
+        {
+          "name": "午夜黑",
+          "image": "https://image01-in.oneplus.net/media/202608/12/417c62bf204d39fdb8a29e8c0b54f211.png",
+          "hex": "#222429"
+        },
+        {
+          "name": "日落橙",
+          "image": "https://image01-in.oneplus.net/media/202608/12/3f337ccdb059120d52e814bb92af4721.png",
+          "hex": "#D96A3B"
+        },
+        {
+          "name": "绯红",
+          "image": "https://image01-in.oneplus.net/media/202608/12/c6f92a4a22d0eb71bba9bf9469cd834e.png",
+          "hex": "#A82E3B"
+        }
+      ]
+    },
+    "060410": {
+      "name": "OPPO Enco Free",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/enco-free/Enco%20Free-navigation-Black-v2.png",
+          "hex": "#26282B"
+        },
+        {
+          "name": "粉色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/enco-free/Enco%20Free-navigation-pink-v2.png",
+          "hex": "#E5BCC3"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/enco-free/Enco%20Free-navigation-White-v2.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "060414": {
+      "name": "OnePlus Buds",
+      "variants": [
+        {
+          "name": "冰川蓝",
+          "image": "https://image01.oneplus.net/ebp/202006/30/1-m00-15-97-rb8lb177riwab1iqaaf3eb3kfbg270.png",
+          "hex": "#6CB4C8"
+        },
+        {
+          "name": "灰色",
+          "image": "https://image01.oneplus.net/ebp/202006/30/1-m00-15-97-rb8bwl77rj2abstqaaepw-uczxm988.png",
+          "hex": "#5E6166"
+        },
+        {
+          "name": "白色",
+          "image": "https://image01.oneplus.net/ebp/202006/30/1-m00-15-97-rb8bwl77rf2arlaxaaeaq5hxrgk562.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "060810": {
+      "name": "OPPO Enco W31",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/w31/W31-navigation-Black-v2.png",
+          "hex": "#151516"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/w31/W31-navigation-white-v2.png",
+          "hex": "#FFFFFF"
+        }
+      ]
+    },
+    "060814": {
+      "name": "OnePlus Buds Z",
+      "variants": [
+        {
+          "name": "灰色",
+          "image": "https://image01.oneplus.net/ebp/202010/15/1-m00-1b-89-rb8lb1-ikvoax62naagomqfpe0c777.png",
+          "hex": "#6A6D73"
+        },
+        {
+          "name": "白色",
+          "image": "https://image01.oneplus.net/ebp/202009/27/1-m00-1a-a5-rb8bwl9wqhgavja5aakon6_rt6a328.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "060C10": {
+      "name": "OPPO Enco W51",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/w51/W51-navigation-Black-v2.png",
+          "hex": "#CFCFD1"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/w51/W51-navigation-White-v2.png",
+          "hex": "#FFFFFF"
+        }
+      ]
+    },
+    "060C14": {
+      "name": "OnePlus Buds Pro",
+      "variants": [
+        {
+          "name": "磨砂黑",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/new-navigation/cn/oneplus/listpage/oneplus-buds-pro/oneplus-buds-pro-02.png",
+          "hex": "#2C2E32"
+        },
+        {
+          "name": "亮面白",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/new-navigation/cn/oneplus/listpage/oneplus-buds-pro/oneplus-buds-pro-01.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "061010": {
+      "name": "OPPO Enco W11",
+      "variants": [
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/w11/W11-navigation-White-v2.png",
+          "hex": "#FFFFFF"
+        }
+      ]
+    },
+    "061014": {
+      "name": "OnePlus Buds Z2",
+      "variants": [
+        {
+          "name": "曜石黑",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202307/21/tQx3SHnDOpKOCDr8.png",
+          "hex": "#232528"
+        },
+        {
+          "name": "磨砂黑",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202307/21/0GisqpMvg6PWrSUs.png",
+          "hex": "#2C2E32"
+        },
+        {
+          "name": "珍珠白",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/09/ldAxHbBG9uwvgejb.png",
+          "hex": "#F3F2EE"
+        }
+      ]
+    },
+    "061410": {
+      "name": "OPPO Enco X",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/enco-x/Enco%20X-navigation-black-v2.png",
+          "hex": "#0D131B",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/enco-x/Enco%20X-navigation-black-v2.png.thumb.webp"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/enco-x/Enco%20X-navigation-white-v2.png",
+          "hex": "#FFFFFF",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/enco-x/Enco%20X-navigation-white-v2.png"
+        }
+      ]
+    },
+    "061414": {
+      "name": "OnePlus Nord Buds",
+      "variants": [
+        {
+          "name": "岩板黑",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/09/TpnucNCufeL8z8jD.png",
+          "hex": "#2A2C30",
+          "fallbackImage": "https://image01-eu.oneplus.net/ebp/202308/08/1-M00-3E-2B-CgSP5GTR6iyAduohAAES2mNoJIM320.png"
+        },
+        {
+          "name": "玛瑙蓝",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/09/LZ3FHv17lkKd5CXn.png",
+          "hex": "#6995B5"
+        },
+        {
+          "name": "大理石白",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/09/SH6fCq2jUAueYWd8.png",
+          "hex": "#EDECE8"
+        }
+      ]
+    },
+    "061810": {
+      "name": "OPPO Enco Air",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/listpage/Enco-air-listpage-black-v2.png",
+          "hex": "#26282B",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/listpage/Enco-air-listpage-black-v2.png.thumb.webp"
+        },
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/listpage/Enco-air-listpage-blue-v2.png",
+          "hex": "#6E9BC8",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/listpage/Enco-air-listpage-blue-v2.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/listpage/Enco-air-listpage-white-v2.png",
+          "hex": "#F0EFF2",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/navigation/Enco-air-navigation-white-v2.png"
+        }
+      ]
+    },
+    "061814": {
+      "name": "OnePlus Buds N",
+      "variants": [
+        {
+          "name": "岩板黑",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/09/TpnucNCufeL8z8jD.png",
+          "hex": "#2A2C30",
+          "fallbackImage": "https://image01-eu.oneplus.net/ebp/202308/08/1-M00-3E-2B-CgSP5GTR6iyAduohAAES2mNoJIM320.png"
+        },
+        {
+          "name": "玛瑙蓝",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/09/LZ3FHv17lkKd5CXn.png",
+          "hex": "#6995B5"
+        },
+        {
+          "name": "大理石白",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/09/SH6fCq2jUAueYWd8.png",
+          "hex": "#EDECE8"
+        }
+      ]
+    },
+    "061C14": {
+      "name": "OnePlus Nord Buds CE",
+      "variants": [
+        {
+          "name": "雾影灰",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/09/wxTgfLqgDbvsDa2R.png",
+          "hex": "#B9BDC2"
+        },
+        {
+          "name": "月光白",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/09/65DACb0wdhzm81GM.png",
+          "hex": "#EFEFF1"
+        }
+      ]
+    },
+    "062010": {
+      "name": "OPPO Enco Free2",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-free2/navigation/Enco%20free2-navigation-black-v2.png",
+          "hex": "#CFCFD1",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-free2/navigation/Enco%20free2-navigation-black-v2.png.thumb.webp"
+        },
+        {
+          "name": "银色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-free2/navigation/oppo_hp_serise_210901_427x600_100kb_oppoencofree2_B.png",
+          "hex": "#CFCFD1"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-free2/navigation/Enco%20free2-navigation-white-v2.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-free2/navigation/oppo_hp_serise_210901_427x600_100kb_oppoencofree2.png"
+        }
+      ]
+    },
+    "062014": {
+      "name": "OnePlus Buds Pro 2",
+      "variants": [
+        {
+          "name": "曜石黑",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202307/07/DCPpMNU6BQICHjUA.png",
+          "hex": "#232528",
+          "fallbackImage": "https://image01-eu.oneplus.net/media/202406/07/fdc2ad5732d344d3f8e05d4dee81191e.png"
+        },
+        {
+          "name": "乔木绿",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202307/07/v8pZqS3orldsDbua.png",
+          "hex": "#3E5649",
+          "fallbackImage": "https://image01-eu.oneplus.net/media/202406/07/7cb5f6d8dd36992484d41ef9e0e1a9eb.png"
+        }
+      ]
+    },
+    "062410": {
+      "name": "OPPO Enco Buds",
+      "variants": [
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds/listpage/Enco%20buds-listpage-blue-v2.png",
+          "hex": "#D9EAF2",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds/navigation/Enco-buds-navigation-blue-v2.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds/listpage/Enco%20buds-listpage-white-v2.png",
+          "hex": "#EEEEEE",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds/listpage/Enco-buds-listpage-white-v2.png"
+        }
+      ]
+    },
+    "062414": {
+      "name": "OnePlus Nord Buds 2",
+      "variants": [
+        {
+          "name": "雷霆灰",
+          "image": "https://image01-in.oneplus.net/ebp/202404/28/1-M00-52-A7-CpgM7WYuF7yAExJlAAEtuN10aWs414.png",
+          "hex": "#4E5156",
+          "fallbackImage": "https://image01-eu.oneplus.net/ebp/202404/28/1-M00-3E-80-CgSP5GYtxiOAfgK3AAIBGEfUgkM426.png"
+        },
+        {
+          "name": "闪电白",
+          "image": "https://image01-in.oneplus.net/ebp/202404/28/1-M00-52-A7-CpgM7WYuF9mAX8k5AADkjPUXsGc828.png",
+          "hex": "#ECECEB",
+          "fallbackImage": "https://image01-eu.oneplus.net/ebp/202404/28/1-M00-17-97-CgSWG2Ytxh2AAlaMAAGL37x-yTE472.png"
+        }
+      ]
+    },
+    "062810": {
+      "name": "OPPO Enco Air Lite",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/listpage/Enco-air-listpage-black-v2.png",
+          "hex": "#26282B",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/listpage/Enco-air-listpage-black-v2.png.thumb.webp"
+        },
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/listpage/Enco-air-listpage-blue-v2.png",
+          "hex": "#6E9BC8",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/listpage/Enco-air-listpage-blue-v2.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/listpage/Enco-air-listpage-white-v2.png",
+          "hex": "#F0EFF2",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air/navigation/Enco-air-navigation-white-v2.png"
+        }
+      ]
+    },
+    "062814": {
+      "name": "OnePlus Buds Ace",
+      "variants": [
+        {
+          "name": "雷霆灰",
+          "image": "https://image01-in.oneplus.net/ebp/202404/28/1-M00-52-A7-CpgM7WYuF7yAExJlAAEtuN10aWs414.png",
+          "hex": "#4E5156",
+          "fallbackImage": "https://image01-eu.oneplus.net/ebp/202404/28/1-M00-3E-80-CgSP5GYtxiOAfgK3AAIBGEfUgkM426.png"
+        },
+        {
+          "name": "闪电白",
+          "image": "https://image01-in.oneplus.net/ebp/202404/28/1-M00-52-A7-CpgM7WYuF9mAX8k5AADkjPUXsGc828.png",
+          "hex": "#ECECEB",
+          "fallbackImage": "https://image01-eu.oneplus.net/ebp/202404/28/1-M00-17-97-CgSWG2Ytxh2AAlaMAAGL37x-yTE472.png"
+        }
+      ]
+    },
+    "062C10": {
+      "name": "OPPO Enco W31 Lite",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/w31/W31-navigation-Black-v2.png",
+          "hex": "#151516"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/navigation/accessories/headset/w31/W31-navigation-white-v2.png",
+          "hex": "#FFFFFF"
+        }
+      ]
+    },
+    "062C14": {
+      "name": "OnePlus Nord Buds 2r",
+      "variants": [
+        {
+          "name": "晴空蓝",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2023/global/product/cauchy/cauahy-specs-blue.png",
+          "hex": "#6E98C2",
+          "fallbackImage": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/26/vTy6Lykij73iT9Jm.png"
+        },
+        {
+          "name": "深空灰",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2023/global/product/cauchy/cauahy-specs-black.png",
+          "hex": "#3E4146",
+          "fallbackImage": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/26/dx9eQGbWOFprutIq.png"
+        },
+        {
+          "name": "雾影灰",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202310/20/KzqgYwDEnz8yeZZu.png",
+          "hex": "#B9BDC2"
+        }
+      ]
+    },
+    "063014": {
+      "name": "OnePlus Buds Pro 2（轻享版）",
+      "variants": [
+        {
+          "name": "曜石黑",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202307/07/DCPpMNU6BQICHjUA.png",
+          "hex": "#232528",
+          "fallbackImage": "https://image01-eu.oneplus.net/media/202406/07/fdc2ad5732d344d3f8e05d4dee81191e.png"
+        },
+        {
+          "name": "乔木绿",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202307/07/v8pZqS3orldsDbua.png",
+          "hex": "#3E5649",
+          "fallbackImage": "https://image01-eu.oneplus.net/media/202406/07/7cb5f6d8dd36992484d41ef9e0e1a9eb.png"
+        }
+      ]
+    },
+    "063410": {
+      "name": "OPPO Enco Air2",
+      "variants": [
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2/navigation/enco-air2-navigation-blue.png",
+          "hex": "#6E9BC8",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2/navigation/enco-air2-navigation-blue.png.thumb.webp"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2/navigation/enco-air2-navigation-white.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2/navigation/enco-air2-navigation-white.png"
+        }
+      ]
+    },
+    "063414": {
+      "name": "OnePlus Buds Pro 2R",
+      "variants": [
+        {
+          "name": "曜石黑",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202307/07/DCPpMNU6BQICHjUA.png",
+          "hex": "#232528",
+          "fallbackImage": "https://image01-eu.oneplus.net/media/202406/07/fdc2ad5732d344d3f8e05d4dee81191e.png"
+        },
+        {
+          "name": "乔木绿",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202307/07/v8pZqS3orldsDbua.png",
+          "hex": "#3E5649",
+          "fallbackImage": "https://image01-eu.oneplus.net/media/202406/07/7cb5f6d8dd36992484d41ef9e0e1a9eb.png"
+        },
+        {
+          "name": "云雾白",
+          "image": "https://image01-eu.oneplus.net/ebp/202309/06/1-M00-3E-38-CgSP5GT4KK2AFOMbAAQD-6XNA2s923.png",
+          "hex": "#EFEFED"
+        }
+      ]
+    },
+    "063810": {
+      "name": "OPPO Enco Air2 Pro",
+      "variants": [
+        {
+          "name": "灰色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2-pro/listpage/gray_listpage-600_490.png",
+          "hex": "#7C8087",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2-pro/navigation/gray_inavigation_600_490.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2-pro/listpage/white_listpage-600_490.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2-pro/navigation/white_inavigation_600_490.png"
+        }
+      ]
+    },
+    "063C10": {
+      "name": "OPPO Enco X2",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-x2/listpage/listpage_427x600_pc2_black.png",
+          "hex": "#000000",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-x2/navigation/navigation_427x600_black.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-x2/listpage/listpage_427x660_pc2_white.png",
+          "hex": "#FFFFFF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-x2/navigation/navigation_427x660_white.png"
+        },
+        {
+          "name": "金色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-x2/navigation/navigation_427x600_gold.png",
+          "hex": "#D6C4A6"
+        }
+      ]
+    },
+    "063C14": {
+      "name": "OnePlus Buds 3",
+      "variants": [
+        {
+          "name": "晴海蓝",
+          "image": "https://oasisstatics.oneplus.cn/content/dam/oasis/page/2024/global/product/euler/spec_blue.png",
+          "hex": "#4F83B8",
+          "fallbackImage": "https://oasis.opstatics.com/content/dam/oasis/page/2024/global/product/euler/spec_blue.png"
+        },
+        {
+          "name": "深空灰",
+          "image": "https://oasisstatics.oneplus.cn/content/dam/oasis/page/2024/global/product/euler/spec_gray.png",
+          "hex": "#3E4146",
+          "fallbackImage": "https://oasis.opstatics.com/content/dam/oasis/page/2024/global/product/euler/spec_gray.png"
+        },
+        {
+          "name": "薄荷绿",
+          "image": "https://image01-in.oneplus.net/media/202502/07/bbb3553037b9d945c8e768853f301ab4.png",
+          "hex": "#9EC7B5"
+        }
+      ]
+    },
+    "064010": {
+      "name": "OPPO Enco Free2i",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-free2/navigation/Enco%20free2-navigation-black-v2.png",
+          "hex": "#CFCFD1",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-free2/navigation/Enco%20free2-navigation-black-v2.png.thumb.webp"
+        },
+        {
+          "name": "银色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-free2/navigation/oppo_hp_serise_210901_427x600_100kb_oppoencofree2_B.png",
+          "hex": "#CFCFD1"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-free2/navigation/Enco%20free2-navigation-white-v2.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-free2/navigation/oppo_hp_serise_210901_427x600_100kb_oppoencofree2.png"
+        }
+      ]
+    },
+    "064014": {
+      "name": "OnePlus Buds Pro 3",
+      "variants": [
+        {
+          "name": "曜石黑",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2024/global/product/oneplus-buds-pro-3/specs-black.png",
+          "hex": "#242529",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202408/16/ee0fbf7ee1845d4993715f01791f85a2.png"
+        },
+        {
+          "name": "蓝宝石",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2024/global/phones/oneplus-buds-pro-3/specs/Gauss-blue.png",
+          "hex": "#2E4E7E",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202501/07/d7144d6c06114b897eaeb29e4a246cd4.png"
+        },
+        {
+          "name": "月光银",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2024/global/product/oneplus-buds-pro-3/specs-white.png",
+          "hex": "#DDD6CC",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202408/16/1a6fba7d5b80dc79e9e547bebd9849cd.png"
+        }
+      ]
+    },
+    "064410": {
+      "name": "OPPO Enco Air2i",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2i-cn/navigation/enco-air2i-navigation-black.png",
+          "hex": "#26282B"
+        },
+        {
+          "name": "绿色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2i-cn/navigation/enco-air2i-navigation-green.png",
+          "hex": "#6E9E86"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2i-cn/navigation/enco-air2i-navigation-white.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "064414": {
+      "name": "OnePlus Nord Buds 3 Pro",
+      "variants": [
+        {
+          "name": "星夜黑",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2024/global/product/franklin/black.png",
+          "hex": "#25272B",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202407/10/ee9d6e311be1a3a33c8f0c33fe16c8fd.png"
+        },
+        {
+          "name": "柔玉绿",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2024/global/product/franklin/green.png",
+          "hex": "#96B5A7",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202407/10/a700f81af68e78de5ee5729fb51ce742.png"
+        }
+      ]
+    },
+    "064810": {
+      "name": "OPPO Enco Buds2",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds2/navigation/Enco-Buds2-black-600_600.png",
+          "hex": "#26282B"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds2/navigation/Enco-buds2-600_600-v2.png",
+          "hex": "#EFEFEF"
+        },
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds2-blue-en/listpage/enco-buds2-600_600.png",
+          "hex": "#6E9BC8"
+        },
+        {
+          "name": "绿色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds2-green-en/listpage/enco-buds2-green-600_600.png",
+          "hex": "#6E9E86"
+        }
+      ]
+    },
+    "064814": {
+      "name": "OnePlus Buds V",
+      "variants": [
+        {
+          "name": "晴空蓝",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2023/global/product/cauchy/cauahy-specs-blue.png",
+          "hex": "#6E98C2",
+          "fallbackImage": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/26/vTy6Lykij73iT9Jm.png"
+        },
+        {
+          "name": "深空灰",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2023/global/product/cauchy/cauahy-specs-black.png",
+          "hex": "#3E4146",
+          "fallbackImage": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202306/26/dx9eQGbWOFprutIq.png"
+        },
+        {
+          "name": "雾影灰",
+          "image": "https://image01-in.oneplus.net/india-oneplus-statics-file/epb/202310/20/KzqgYwDEnz8yeZZu.png",
+          "hex": "#B9BDC2"
+        }
+      ]
+    },
+    "064C10": {
+      "name": "OPPO Enco Air3",
+      "variants": [
+        {
+          "name": "紫色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-air3-cn/listpage/enco-air3-purple.png",
+          "hex": "#A99BC8",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3-en/listpage/enco-air3-600x600.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-air3-cn/listpage/enco-air3-white.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3-en/listpage/enco-air3-white-600x600.png"
+        }
+      ]
+    },
+    "064C14": {
+      "name": "OnePlus Buds Ace 2",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/new-navigation/cn/oneplus/listpage/ace-5/OnePlus-BudsaAce-black-1200x1200.png",
+          "hex": "#939597"
+        },
+        {
+          "name": "极光蓝",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/new-navigation/cn/oneplus/listpage/ace-5/OnePlus-BudsaAce-blue-1200x1200.png",
+          "hex": "#DBE7EE",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202411/25/33732f100dac3d79771cd021eab99b88.png"
+        },
+        {
+          "name": "和声灰",
+          "image": "https://image01-in.oneplus.net/media/202409/02/94234eb859fb2c66e39137e1d000eb89.png",
+          "hex": "#8C8F94"
+        }
+      ]
+    },
+    "065014": {
+      "name": "OnePlus Nord Buds 3",
+      "variants": [
+        {
+          "name": "极光蓝",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/new-navigation/cn/oneplus/listpage/ace-5/OnePlus-BudsaAce-blue-1200x1200.png",
+          "hex": "#DBE7EE",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202411/25/33732f100dac3d79771cd021eab99b88.png"
+        },
+        {
+          "name": "和声灰",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/new-navigation/cn/oneplus/listpage/ace-5/OnePlus-BudsaAce-black-1200x1200.png",
+          "hex": "#939597",
+          "fallbackImage": "https://oasis.opstatics.com/content/dam/oasis/page/2024/global/product/mendel/Mendel_black_specs.png"
+        },
+        {
+          "name": "乐动白",
+          "image": "https://oasis.opstatics.com/content/dam/oasis/page/2024/global/product/mendel/Mendel_white_specs.png",
+          "hex": "#F0F0EE",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202409/13/a6ed6fed83c71283e824c7d52c78d4ad.png"
+        }
+      ]
+    },
+    "065414": {
+      "name": "OnePlus Buds 4",
+      "variants": [
+        {
+          "name": "风暴灰",
+          "image": "https://www.oppo.com/content/dam/oppo_com/cn/oneplus/listpage/buds4/buds4-gray.png",
+          "hex": "#646569",
+          "fallbackImage": "https://www.oneplus.com/content/dam/oneplus/2025/specs/buds4/images/Storm_Gray_1080x1080.png"
+        },
+        {
+          "name": "禅意绿",
+          "image": "https://www.oppo.com/content/dam/oppo_com/cn/oneplus/listpage/buds4/buds4-green.png",
+          "hex": "#BACDC7",
+          "fallbackImage": "https://www.oneplus.com/content/dam/oneplus/2025/specs/buds4/images/Zen_Green_1080x1080.png"
+        }
+      ]
+    },
+    "065854": {
+      "name": "OnePlus Nord Buds 3r",
+      "variants": [
+        {
+          "name": "炭灰黑",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2025/specs/nord-buds-3r/Ash-Black_1080x1080.png",
+          "hex": "#34363A",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202508/29/d875c2b0e1de3a4d0d04949612026160.png"
+        },
+        {
+          "name": "极光蓝",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2025/specs/nord-buds-3r/Aura-Blue_1080x1080.png",
+          "hex": "#7DA7CC",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202508/29/a80dc980db7d2a0465f2af5f4f3b0ab7.png"
+        },
+        {
+          "name": "翠雾绿",
+          "image": "https://image01-in.oneplus.net/media/202609/20/238c443bc78266b18d02bac71b8f8e8a.png",
+          "hex": "#A3C2B4"
+        }
+      ]
+    },
+    "065C10": {
+      "name": "OPPO Enco Air3 Pro",
+      "variants": [
+        {
+          "name": "绿色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3-pro-en/listpage/enco-air3-pro-600x600-green.png",
+          "hex": "#6E9E86"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3-pro-en/listpage/enco-air3-pro-600x600-white.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "066010": {
+      "name": "OPPO Enco Free3",
+      "variants": [
+        {
+          "name": "绿色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-free3-cn/listpage/oppo-enco-free3-green.png",
+          "hex": "#6E9E86"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-free3-cn/listpage/oppo-enco-free3-white.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "066054": {
+      "name": "OnePlus Buds 3V",
+      "variants": [
+        {
+          "name": "炭灰黑",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2025/specs/nord-buds-3r/Ash-Black_1080x1080.png",
+          "hex": "#34363A",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202508/29/d875c2b0e1de3a4d0d04949612026160.png"
+        },
+        {
+          "name": "极光蓝",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2025/specs/nord-buds-3r/Aura-Blue_1080x1080.png",
+          "hex": "#7DA7CC",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202508/29/a80dc980db7d2a0465f2af5f4f3b0ab7.png"
+        },
+        {
+          "name": "翠雾绿",
+          "image": "https://image01-in.oneplus.net/media/202609/20/238c443bc78266b18d02bac71b8f8e8a.png",
+          "hex": "#A3C2B4"
+        }
+      ]
+    },
+    "066414": {
+      "name": "OnePlus Buds Ace 3",
+      "variants": [
+        {
+          "name": "鸦羽黑",
+          "image": "https://www.oppo.com/content/dam/oppo_com/cn/oneplus/listpage/headphones/OnePlus-Buds-Ace-3_Raven-Black.png",
+          "hex": "#323333",
+          "fallbackImage": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/einstein/specs/Raven-Black_1080x1080.png"
+        },
+        {
+          "name": "星耀灰",
+          "image": "https://www.oppo.com/content/dam/oppo_com/cn/oneplus/listpage/headphones/OnePlus-Buds-Ace-3_Radiant-Gray.png",
+          "hex": "#BFBFC0",
+          "fallbackImage": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/einstein/specs/Radiant-Gray_1080x1080.png"
+        }
+      ]
+    },
+    "066810": {
+      "name": "OPPO Enco X3i",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3i-en/listpage/600_600-black.png",
+          "hex": "#26282B",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3i-en/listpage/600_600-black.png.thumb.webp"
+        },
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3i-en/listpage/600_600-blue.png",
+          "hex": "#6E9BC8",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3i-en/listpage/600_600-blue.png"
+        }
+      ]
+    },
+    "066814": {
+      "name": "OnePlus Nord Buds 4 Pro",
+      "variants": [
+        {
+          "name": "鸦羽黑",
+          "image": "https://www.oppo.com/content/dam/oppo_com/cn/oneplus/listpage/headphones/OnePlus-Buds-Ace-3_Raven-Black.png",
+          "hex": "#323333",
+          "fallbackImage": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/einstein/specs/Raven-Black_1080x1080.png"
+        },
+        {
+          "name": "星耀灰",
+          "image": "https://www.oppo.com/content/dam/oppo_com/cn/oneplus/listpage/headphones/OnePlus-Buds-Ace-3_Radiant-Gray.png",
+          "hex": "#BFBFC0",
+          "fallbackImage": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/einstein/specs/Radiant-Gray_1080x1080.png"
+        }
+      ]
+    },
+    "066C10": {
+      "name": "OPPO Enco Air2（新声版）",
+      "variants": [
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2/navigation/enco-air2-navigation-blue.png",
+          "hex": "#6E9BC8",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2/navigation/enco-air2-navigation-blue.png.thumb.webp"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2/navigation/enco-air2-navigation-white.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air2/navigation/enco-air2-navigation-white.png"
+        }
+      ]
+    },
+    "067010": {
+      "name": "OPPO Enco Air3i",
+      "variants": [
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3i-en/listpage/enco-air3i-600_600-blue.png",
+          "hex": "#E5E9F1",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3i-en/listpage/enco-air3i-600_600-blue.png.thumb.webp"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3i-en/listpage/enco-air3i-600_600-white.png",
+          "hex": "#FFFFFF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3i-en/navigation/Frame%202085660180.png"
+        }
+      ]
+    },
+    "067014": {
+      "name": "OnePlus Nord Buds 4",
+      "variants": [
+        {
+          "name": "星耀黑",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/oneplus-nord-buds-4/specs/StellarBlack_02.png",
+          "hex": "#24262A",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202606/24/953d324c1d987e0da651493a586607c3.png"
+        },
+        {
+          "name": "星澜青",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/oneplus-nord-buds-4/specs/AstralTeal_02.png",
+          "hex": "#4D8A8C",
+          "fallbackImage": "https://image01-in.oneplus.net/media/202606/24/3bf01be2b63dc3ecf9b6b56e2e7fe5f4.png"
+        }
+      ]
+    },
+    "067410": {
+      "name": "OPPO Enco X3",
+      "defaultColor": 1,
+      "colors": {
+        "0": {
+          "name": "雅黑",
+          "hex": "#232528",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3-cn/listpage/600-600-black.png"
+        },
+        "1": {
+          "name": "米白",
+          "hex": "#EAE6DF",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3-cn/listpage/600-600-white.png",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3-cn/navigation/440-440-white.png"
+        },
+        "2": {
+          "name": "雅黑",
+          "hex": "#232528",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3-cn/listpage/600-600-black.png"
+        },
+        "3": {
+          "name": "米白",
+          "hex": "#EAE6DF",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3-cn/listpage/600-600-white.png",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3-cn/navigation/440-440-white.png"
+        }
+      },
+      "variants": [
+        {
+          "name": "雅黑",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3-cn/listpage/600-600-black.png",
+          "hex": "#232528"
+        },
+        {
+          "name": "米白",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3-cn/listpage/600-600-white.png",
+          "hex": "#EAE6DF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-x3-cn/navigation/440-440-white.png"
+        }
+      ]
+    },
+    "067810": {
+      "name": "OPPO Enco Air3s",
+      "variants": [
+        {
+          "name": "香槟金",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3s-en/listpage/enco-air3s-427_600-v2.png",
+          "hex": "#E0DBD2",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3s-en/listpage/enco-air3s-427_600.png"
+        }
+      ]
+    },
+    "067814": {
+      "name": "OnePlus Buds Pro 4",
+      "variants": [
+        {
+          "name": "钛影灰",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/oneplus-buds-pro-4/nav1080_1080_purple.png",
+          "hex": "#5A5860",
+          "fallbackImage": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/oneplus-buds-pro-4/384_384Titanium-Shadow.png"
+        },
+        {
+          "name": "极地白",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/oneplus-buds-pro-4/nav1080_1080_white.png",
+          "hex": "#F3F3F1",
+          "fallbackImage": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/oneplus-buds-pro-4/384_384Polar-White.png"
+        }
+      ]
+    },
+    "067C10": {
+      "name": "OPPO Enco Air4 Pro",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-air4-pro-en/listpage/600-600-black.png",
+          "hex": "#26282B",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-air4-pro-en/listpage/600-600-black.png.thumb.webp"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-air4-pro-en/listpage/Air4-600-600-white.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-air4-pro-en/listpage/Air4-600-600-white.png"
+        }
+      ]
+    },
+    "068010": {
+      "name": "OPPO Enco Buds2 Pro",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds2-pro-en/listpage/enco-buds2-pro-427_600-black.png",
+          "hex": "#26282B",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds2-pro-en/listpage/enco-buds2-pro-427_600-black.png.thumb.webp"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds2-pro-en/listpage/enco-buds2-pro-427_600-white.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds2-pro-en/listpage/enco-buds2-pro-427_600-white.png"
+        }
+      ]
+    },
+    "068414": {
+      "name": "OnePlus Buds",
+      "variants": [
+        {
+          "name": "冰川蓝",
+          "image": "https://image01.oneplus.net/ebp/202006/30/1-m00-15-97-rb8lb177riwab1iqaaf3eb3kfbg270.png",
+          "hex": "#6CB4C8"
+        },
+        {
+          "name": "灰色",
+          "image": "https://image01.oneplus.net/ebp/202006/30/1-m00-15-97-rb8bwl77rj2abstqaaepw-uczxm988.png",
+          "hex": "#5E6166"
+        },
+        {
+          "name": "白色",
+          "image": "https://image01.oneplus.net/ebp/202006/30/1-m00-15-97-rb8bwl77rf2arlaxaaeaq5hxrgk562.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "068810": {
+      "name": "OPPO Enco Air 3i",
+      "variants": [
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3i-en/listpage/enco-air3i-600_600-blue.png",
+          "hex": "#E5E9F1",
+          "fallbackImage": "https://image.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3i-en/listpage/enco-air3i-600_600-blue.png.thumb.webp"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3i-en/listpage/enco-air3i-600_600-white.png",
+          "hex": "#FFFFFF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-air3i-en/navigation/Frame%202085660180.png"
+        }
+      ]
+    },
+    "068814": {
+      "name": "OnePlus Buds Z",
+      "variants": [
+        {
+          "name": "灰色",
+          "image": "https://image01.oneplus.net/ebp/202010/15/1-m00-1b-89-rb8lb1-ikvoax62naagomqfpe0c777.png",
+          "hex": "#6A6D73"
+        },
+        {
+          "name": "白色",
+          "image": "https://image01.oneplus.net/ebp/202009/27/1-m00-1a-a5-rb8bwl9wqhgavja5aakon6_rt6a328.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "068C10": {
+      "name": "OPPO Enco Free4",
+      "variants": [
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-free4-cn/listpage/600-600-blue.png",
+          "hex": "#6E9BC8"
+        },
+        {
+          "name": "银色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-free4-cn/listpage/600-600-silver.png",
+          "hex": "#C6C9CE"
+        }
+      ]
+    },
+    "069010": {
+      "name": "OPPO Enco Air4",
+      "variants": [
+        {
+          "name": "绿色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-air4-cn/list-page/green-oppo-enco-air4.png",
+          "hex": "#6E9E86",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-air4/list-page/green_1.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-air4-cn/list-page/white-oppo-enco-air4.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-air4/list-page/white_2.png"
+        }
+      ]
+    },
+    "069850": {
+      "name": "OPPO Enco Air4i",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/enco-air4i-cn/listpage/600-600-black.png",
+          "hex": "#26282B"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/enco-air4i-cn/listpage/600-600-white.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "06A010": {
+      "name": "OPPO Enco Buds3 Pro+",
+      "variants": [
+        {
+          "name": "配色 1",
+          "image": "https://opsg-img-cdn-gl.heytapimg.com/epb/202511/04/mfT0ga4PQPuopAwH.png"
+        },
+        {
+          "name": "配色 2",
+          "image": "https://opsg-img-cdn-gl.heytapimg.com/epb/202511/04/12vQTt3pqO1blHby.png"
+        }
+      ]
+    },
+    "06A450": {
+      "name": "OPPO Enco Buds3",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-buds3-en/listpage/600-600-black.png",
+          "hex": "#26282B"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/oppo-enco-buds3-en/listpage/600-600-white.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "06A850": {
+      "name": "OPPO Enco Buds3 Pro",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds3-pro/list-page/black-600-600-v1.png",
+          "hex": "#26282B"
+        },
+        {
+          "name": "紫色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds3-pro/list-page/purple-600-600.png",
+          "hex": "#A99BC8"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds3-pro/list-page/white-600-600-v1.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-buds3-pro/navigation/white-440-440-v2.png"
+        }
+      ]
+    },
+    "06B050": {
+      "name": "OPPO Enco Air4（新声版）",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/enco-air4-fresh-cn/600-600-black.png",
+          "hex": "#26282B"
+        },
+        {
+          "name": "绿色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/enco-air4-fresh-cn/600-600-green.png",
+          "hex": "#6E9E86"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/enco-air4-fresh-cn/600-600-white.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "06BC10": {
+      "name": "OPPO Enco X3s",
+      "variants": [
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo/common/mkt/v2-2/enco-x3s/list-page/600-600-white.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "06C010": {
+      "name": "OPPO Enco Free4（丹拿版）",
+      "variants": [
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-free4-cn/listpage/600-600-blue.png",
+          "hex": "#6E9BC8"
+        },
+        {
+          "name": "银色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-free4-cn/listpage/600-600-silver.png",
+          "hex": "#C6C9CE"
+        }
+      ]
+    },
+    "06C410": {
+      "name": "OPPO Enco Air5 Pro",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5-pro-cn/listpage/600-600-black.png",
+          "hex": "#26282B",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5-pro-en/list-page/600-600-black.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5-pro-cn/listpage/600-600-white.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5-pro-en/list-page/600-600-white.png"
+        }
+      ]
+    },
+    "06C810": {
+      "name": "OPPO Enco Air5s",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-cn/600-600-black-v5.png",
+          "hex": "#26282B",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-en/listpage/600-600-black.png"
+        },
+        {
+          "name": "紫色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-cn/600-600-purple-v5.png",
+          "hex": "#A99BC8",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-en/listpage/600-600-purple-v2.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-cn/600-600-white-v5.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-en/listpage/600-600-white.png"
+        }
+      ]
+    },
+    "06D810": {
+      "name": "OPPO Enco Air5",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5-cn/600-600-black.png",
+          "hex": "#26282B",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5-en/list-page/600-600-black.png"
+        },
+        {
+          "name": "紫色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5-cn/600-600-purple.png",
+          "hex": "#A99BC8"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5-cn/600-600-white.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5-en/list-page/600-600-white.png"
+        }
+      ]
+    },
+    "06E010": {
+      "name": "OPPO Enco Clip2",
+      "defaultColor": 0,
+      "colors": {
+        "0": {
+          "name": "高光金",
+          "hex": "#D8C8AE",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-cn/list-page/600-600-gold.png",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-open-earbuds-en/listpage/600-600-gold.png"
+        },
+        "1": {
+          "name": "深空灰",
+          "hex": "#3A3C40",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-cn/list-page/600-600-black.png",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-open-earbuds-en/listpage/600-600-black.png"
+        }
+      },
+      "variants": [
+        {
+          "name": "高光金",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-cn/list-page/600-600-gold.png",
+          "hex": "#D8C8AE",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-open-earbuds-en/listpage/600-600-gold.png"
+        },
+        {
+          "name": "深空灰",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-cn/list-page/600-600-black.png",
+          "hex": "#3A3C40",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-open-earbuds-en/listpage/600-600-black.png"
+        },
+        {
+          "name": "粉色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-cn/list-page/600-600-pink.png",
+          "hex": "#E5BCC3",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-open-earbuds-en/listpage/600-600-pink.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-clip2-cn/list-page/600-600-white.png",
+          "hex": "#EFEFEF"
+        }
+      ]
+    },
+    "06E410": {
+      "name": "OnePlus Buds Clip",
+      "variants": [
+        {
+          "name": "鹅卵石灰",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/oneplus-buds-clip/384_black.png",
+          "hex": "#6D7075"
+        },
+        {
+          "name": "暮光粉",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/oneplus-buds-clip/384_pink.png",
+          "hex": "#D8A6B2"
+        },
+        {
+          "name": "珍珠白",
+          "image": "https://www.oneplus.com/content/dam/oneplus/2026/product-station/oneplus-buds-clip/384_white.png",
+          "hex": "#F3F2EE"
+        }
+      ]
+    },
+    "06E810": {
+      "name": "OPPO Enco Air5s（星光版）",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-cn/600-600-black-v5.png",
+          "hex": "#26282B",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-en/listpage/600-600-black.png"
+        },
+        {
+          "name": "紫色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-cn/600-600-purple-v5.png",
+          "hex": "#A99BC8",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-en/listpage/600-600-purple-v2.png"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-cn/600-600-white-v5.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-air5s-en/listpage/600-600-white.png"
+        }
+      ]
+    },
+    "06EC10": {
+      "name": "OPPO Enco X4",
+      "variants": [
+        {
+          "name": "粉色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-x4-cn/listpage/600-600-pink.png",
+          "hex": "#E5BCC3"
+        },
+        {
+          "name": "银色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-x4-cn/listpage/600-600-silver.png",
+          "hex": "#C6C9CE"
+        },
+        {
+          "name": "白色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-x4-cn/listpage/600-600-white.png",
+          "hex": "#EFEFEF",
+          "fallbackImage": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-x4-en/listpage/600-600-white.png"
+        },
+        {
+          "name": "紫色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-x4-en/listpage/600-600-purple.png",
+          "hex": "#A99BC8"
+        }
+      ]
+    },
+    "06F450": {
+      "name": "OPPO Enco Buds3s",
+      "variants": [
+        {
+          "name": "黑色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-buds3s/list-page/600-600-black.png",
+          "hex": "#26282B"
+        },
+        {
+          "name": "蓝色",
+          "image": "https://www.oppo.com/content/dam/oppo_com/common/mkt/v2-2/oppo-enco-buds3s/list-page/600-600-blue.png",
+          "hex": "#6E9BC8"
+        }
+      ]
+    }
+  }
+}

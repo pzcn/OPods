@@ -1,0 +1,209 @@
+import 'package:flutter/foundation.dart' show ValueKey;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:opods/device.dart';
+import 'package:opods/main.dart';
+import 'package:opods/ui/shared.dart' show CheckOptionTile;
+import 'package:prism_ui/prism_ui.dart' as p;
+
+import 'widget_test.dart' show Harness, scrollAndTap;
+
+Future<Harness> openControls(
+  WidgetTester t,
+  Data controls, {
+  List<Data> peers = const [],
+}) async {
+  final d = Harness()..show();
+  d.device = {
+    ...d.device,
+    'controls': controls,
+    'peers': peers,
+    'bands': <int>[],
+  };
+  await t.pumpWidget(OPods(source: d));
+  await t.pumpAndSettle();
+  await t.tap(find.text('控制'));
+  await t.pumpAndSettle();
+  return d;
+}
+
+void main() {
+  testWidgets('master tuning follows the reported EQ slot and custom curves', (
+    t,
+  ) async {
+    final d = await openControls(t, {
+      'eq': {
+        'value': 7,
+        'options': [0, 2, 7],
+      },
+    });
+    Finder preset(int slot) => find.byKey(ValueKey('preset.$slot'));
+    bool checked(int slot) => t.widget<CheckOptionTile>(preset(slot)).checked;
+    expect(find.text('大师调音'), findsOneWidget);
+    expect(find.text('均衡器与音效'), findsNothing);
+    expect([0, 2, 7].where(checked), [7]);
+    d.calls.clear();
+    await t.tap(preset(7));
+    await t.pumpAndSettle();
+    expect(d.calls, isEmpty);
+    await t.tap(preset(2));
+    await t.pumpAndSettle();
+    expect(d.calls.single.$2, {'key': 'eq', 'value': 2});
+    expect([0, 2, 7].where(checked), [7]);
+
+    d.controls['eq']['value'] = 2;
+    d.emit();
+    await t.pumpAndSettle();
+    expect([0, 2, 7].where(checked), [2]);
+    d.device['curves'] = [
+      {'id': 4, 'name': 'Studio'},
+    ];
+    d.controls['eq']['value'] = 4;
+    d.emit();
+    await t.pumpAndSettle();
+    expect([0, 2, 7].where(checked), isEmpty);
+    expect(find.text('Studio'), findsOneWidget);
+    await scrollAndTap(t, find.text('均衡器与音效'));
+    expect(find.text('当前预设'), findsOneWidget);
+    expect(find.text('大师调音'), findsNothing);
+  });
+
+  testWidgets('wind reduction stays directly accessible without ANC modes', (
+    t,
+  ) async {
+    final d = await openControls(t, {
+      'wind': {
+        'value': 0,
+        'options': [0, 1],
+      },
+    });
+    expect(find.text('降噪控制'), findsOneWidget);
+    expect(find.text('降噪强度'), findsNothing);
+    expect(find.text('大师调音'), findsNothing);
+    await t.tap(find.text('抗风噪'));
+    await t.pumpAndSettle();
+    expect(d.calls.last.$2, {'key': 'wind', 'value': 1});
+  });
+
+  testWidgets(
+    'device summary opens live details and invalidates on disconnect',
+    (t) async {
+      final d = await openControls(t, {
+        'codec': {'value': 8, 'options': <int>[]},
+      });
+      for (final label in ['声音', '操控与佩戴', '连接与查找', '产品 ID']) {
+        expect(find.text(label), findsNothing);
+      }
+      await t.tap(find.text('Enco X3'));
+      await t.pumpAndSettle();
+      for (final label in ['设备信息', '产品 ID', '101.101', 'LHDC V5']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      d.phase = 'idle';
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text('连接已变化，请返回后重新打开'), findsOneWidget);
+      expect(find.text('101.101'), findsNothing);
+    },
+  );
+
+  testWidgets('earbuds with only a long-press cycle show its controls inline', (
+    t,
+  ) async {
+    await openControls(t, {
+      'cycleRight': {
+        'value': 7,
+        'options': [3, 5, 6, 7],
+      },
+    });
+    expect(find.text('降噪控制'), findsNothing);
+    expect(find.text('操控与佩戴'), findsOneWidget);
+    expect(find.text('耳机手势'), findsNothing);
+    expect(find.text('右耳长按切换模式'), findsOneWidget);
+  });
+
+  testWidgets('spatial audio uses a switch or menu without an empty EQ page', (
+    t,
+  ) async {
+    final d = await openControls(t, {
+      'surround': {
+        'value': 0,
+        'options': [0, 1],
+      },
+    });
+    expect(find.text('均衡器与音效'), findsNothing);
+    await t.tap(find.text('空间音频'));
+    await t.pumpAndSettle();
+    expect(d.calls.last.$2, {'key': 'surround', 'value': 1});
+    d.setPeers(
+      [],
+      extraControls: {
+        'spatial': {
+          'value': 1,
+          'options': [0, 1, 2],
+        },
+      },
+    );
+    await t.pumpAndSettle();
+    expect(find.text('空间音频'), findsOneWidget);
+    expect(find.text('固定声场'), findsOneWidget);
+    await t.tap(find.text('固定声场'));
+    await t.pumpAndSettle();
+    expect(find.byType(p.PopupMenu), findsOneWidget);
+    expect(
+      t
+          .getRect(find.byType(p.PopupMenu))
+          .overlaps(t.getRect(find.text('空间音频'))),
+      isFalse,
+    );
+    await t.tap(find.text('头部追踪'));
+    await t.pumpAndSettle();
+    expect(d.calls.last.$2, {'key': 'spatial', 'value': 2});
+    expect(find.text('均衡器与音效'), findsNothing);
+  });
+
+  testWidgets(
+    'multipoint summarizes connected peers and keeps the management switch',
+    (t) async {
+      final d = await openControls(
+        t,
+        {
+          'dual': {
+            'value': 1,
+            'options': [0, 1],
+          },
+        },
+        peers: [
+          {'name': 'Phone', 'local': true, 'connected': true},
+          {'name': 'Notebook', 'connected': false},
+        ],
+      );
+      expect(find.text('已连接 1 台'), findsOneWidget);
+      await scrollAndTap(t, find.text('多设备连接'));
+      expect(d.calls.last.$2, {'key': 'dual', 'value': 0});
+      await scrollAndTap(t, find.text('多设备管理'));
+      expect(find.text('Notebook'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ringing still requires confirmation and cannot target another session',
+    (t) async {
+      final d = await openControls(t, {
+        'ring': {
+          'value': 0,
+          'options': [0, 1],
+        },
+      });
+      await scrollAndTap(t, find.text('查找耳机'));
+      expect(find.text('确认已摘下双耳？'), findsOneWidget);
+      expect(d.sent, isNot(contains('change')));
+      d.show(isClip: true);
+      d.emit();
+      await t.pumpAndSettle();
+      await t.tap(find.text('已摘下，播放'));
+      await t.pumpAndSettle();
+      expect(d.sent, isNot(contains('change')));
+      expect(t.takeException(), isNull);
+    },
+  );
+}

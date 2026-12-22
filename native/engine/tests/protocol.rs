@@ -1,0 +1,989 @@
+use opods_core::{
+    catalog::{firmware_marker, product, resolve, Profile, PROFILES},
+    oplus::Oplus,
+    testkit::Preview,
+    wire::{encode, FastPair, Stream},
+    *,
+};
+use std::collections::BTreeSet;
+
+fn change(key: &str, value: i32) -> Event<'static> {
+    Event::Change(Change {
+        key: key.to_owned(),
+        value,
+        ..Default::default()
+    })
+}
+fn preview(clip: bool) -> Preview {
+    let mut p = Preview::new(clip);
+    let result = p.update(Event::Poll, 1);
+    assert!(result.frames.is_empty());
+    assert!(p.current().verified && p.current().ready);
+    p
+}
+#[test]
+fn profile_sanity() {
+    assert_eq!(PROFILES.len(), 137);
+    let mut ids = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    for p in PROFILES.iter() {
+        assert!(ids.insert(p.id));
+        names.insert(p.name);
+        assert_eq!(resolve(p.id, p.name).unwrap().name, p.name);
+        assert_eq!(product(u32::from_str_radix(p.id, 16).unwrap()), p.id);
+        assert!(p.modes.iter().all(|x| x.0 < 32));
+    }
+    assert_eq!(names.len(), 134);
+    assert!(resolve("067410", "OPPO Enco X3i").is_none());
+    assert!(resolve("060C12", "My buds").is_none());
+    assert_eq!(product(0x108101), "068414");
+}
+#[test]
+fn split_combined_and_multibyte() {
+    assert_eq!(encode(0x100, 1, &[]), [0xaa, 7, 0, 0, 0, 1, 1, 0, 0]);
+    let packet = encode(0x8106, 240, &[0, 3, 1, 82, 2, 76, 3, 188]);
+    assert_eq!(
+        packet,
+        [170, 15, 0, 0, 6, 129, 240, 8, 0, 0, 3, 1, 82, 2, 76, 3, 188]
+    );
+    let mut raw = vec![17, 31, 170, 1, 0, 33];
+    raw.extend(packet);
+    raw.extend(encode(0x103, 4, &[7; 300]));
+    for n in 1..24 {
+        let mut s = Stream::default();
+        let all = raw.chunks(n).flat_map(|b| s.feed(b)).collect::<Vec<_>>();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].data, [7; 300]);
+    }
+}
+#[test]
+fn checked_slices() {
+    let mut s = Stream::default();
+    let a = [170, 6, 9, 0, 0, 4, 2, 255];
+    let z = [170, 6, 11, 0, 1, 1, 0, 5];
+    assert!(s.feed(&z).is_empty());
+    assert!(s.feed(&a).is_empty());
+    let mut bad = z;
+    bad[4] = 7;
+    assert!(s.feed(&bad).is_empty());
+    assert!(s.feed(&a).is_empty());
+    assert_eq!(s.feed(&z)[0].data, [5]);
+}
+#[test]
+fn battery_observations_are_independent_of_ui_changes() {
+    let mut d = Oplus::new("Enco");
+    d.state.product = "067410".into();
+    let frame = encode(0x204, 255, &[1, 2, 1, 80, 2, 71]);
+    d.update(Event::Received(&frame), 0);
+    let repeated = d.update(Event::Received(&frame), 1);
+    assert!(repeated.snapshot.is_none());
+    assert_eq!(repeated.power[0].source, "push");
+    assert_eq!(repeated.power[0].fresh, [true, true, false]);
+    let mut joined = frame.clone();
+    joined.extend(encode(0x204, 255, &[1, 1, 1, 79]));
+    let both = d.update(Event::Received(&joined), 2);
+    assert_eq!(both.power.len(), 2);
+    assert_eq!(both.power[0].parts[0].percent, Some(80));
+    assert_eq!(both.power[1].parts[0].percent, Some(79));
+    let fast = d.update(Event::FastPair(&[3, 3, 0, 3, 44, 55, 66]), 3);
+    assert_eq!(fast.power[0].source, "fast");
+    assert_eq!(fast.power[0].fresh, [false, true, true]);
+    let bad = encode(0x204, 255, &[1, 2, 1, 109, 2, 78]);
+    assert!(d.update(Event::Received(&bad), 4).power.is_empty());
+    assert!(d.update(Event::Poll, 300_005).power.is_empty());
+}
+#[test]
+fn fast_pair_stream() {
+    let mut s = FastPair::default();
+    assert_eq!(s.feed(&[3, 3, 0, 3, 78]), None);
+    assert_eq!(s.feed(&[58, 90]), Some([78, 58, 90]));
+}
+#[test]
+fn capabilities() {
+    let x = preview(false);
+    let c = preview(true);
+    assert_eq!(x.current().value("anc"), Some(7));
+    assert_eq!(c.current().value("anc"), None);
+    assert_eq!(x.current().color, Some(2));
+    assert_eq!(c.current().color, Some(1));
+    assert!(x.current().bands.len() == 6 && c.current().bands.is_empty());
+    assert_eq!(c.current().value("lost"), Some(1));
+    assert!(x.current().parts[2].charging);
+    assert_eq!(x.current().parts[2].percent, Some(60));
+}
+#[test]
+fn write_is_not_authoritative() {
+    let mut x = preview(false);
+    x.ignore = true;
+    x.update(change("anc", 2), 2);
+    assert_eq!(x.current().result, "mismatch");
+    assert_eq!(x.current().value("anc"), Some(7));
+    x.ignore = false;
+    x.reject = Some(14);
+    x.update(change("anc", 1), 3);
+    assert_eq!(x.current().result, "wear");
+    x.update(change("anc", 2), 4);
+    assert_eq!(x.current().value("anc"), Some(2));
+    assert_eq!(x.current().result, "confirmed");
+    x.update(change("anc", 911), 5);
+    assert_eq!(x.current().result, "unsupported");
+    let mut clip = preview(true);
+    clip.update(change("anc", 1), 2);
+    assert_eq!(clip.current().result, "unsupported");
+}
+
+fn noise_driver(p: &Profile) -> Oplus {
+    driver_with_capabilities(p, &[7, 8]) // Switch writes and noise control.
+}
+
+fn driver_with_capabilities(p: &Profile, bits: &[usize]) -> Oplus {
+    let id = u32::from_str_radix(p.id, 16).unwrap().to_le_bytes();
+    let mut driver = Oplus::new(p.name);
+    let mut batch = driver.update(Event::Poll, 0);
+    for now in 1..=20 {
+        let Some(frame) = batch.frames.first() else {
+            break;
+        };
+        let packet = Stream::default().feed(frame).remove(0);
+        let body = match packet.cmd {
+            0x100 => {
+                let mut reply = vec![0; 9];
+                for &bit in bits {
+                    reply[1 + bit / 8] |= 1 << (bit % 8);
+                }
+                reply
+            }
+            0x103 => vec![0, id[0], id[1], id[2]],
+            0x106 => vec![0, 1, 1, 80],
+            0x10c if packet.data == [1, 1] => vec![0, 1, 1, 1],
+            0x10c => vec![0, 2, 1, 7],
+            0x10d if p.switches.contains(&9) => vec![0, 1, 9, 0],
+            _ => vec![0, 0],
+        };
+        let reply = encode(packet.cmd | 0x8000, packet.seq, &body);
+        batch = driver.update(Event::Received(&reply), now);
+    }
+    assert!(
+        driver.current().verified && driver.current().ready,
+        "{}",
+        p.id
+    );
+    driver
+}
+
+fn noise_round_trip(d: &mut Oplus, now: u64, target: i32, slot: u8, reported: u8) {
+    let write = d.update(change("anc", target), now);
+    assert_eq!(write.frames.len(), 1, "{}", d.current().product);
+    let packet = Stream::default().feed(&write.frames[0]).remove(0);
+    let mask = (1u32 << slot).to_le_bytes();
+    let bytes = &mask[..=usize::from(slot / 8)];
+    assert_eq!(packet.cmd, 0x404);
+    assert_eq!(
+        packet.data,
+        [&[1, 1], bytes].concat(),
+        "{}",
+        d.current().product
+    );
+    let ack = encode(0x8404, packet.seq, &[0]);
+    let read = d.update(Event::Received(&ack), now + 1);
+    let query = Stream::default().feed(&read.frames[0]).remove(0);
+    assert_eq!(query.cmd, 0x10c);
+    assert_eq!(query.data, [1, 1]);
+    let mut body = vec![0, 1, 1];
+    body.extend((1u32 << reported).to_le_bytes());
+    let reply = encode(0x810c, query.seq, &body);
+    let done = d.update(Event::Received(&reply), now + 2);
+    assert!(
+        done.frames.is_empty(),
+        "unexpected follow-up after noise change"
+    );
+}
+
+#[test]
+fn entering_anc_uses_the_group_and_accepts_the_headsets_strength() {
+    for p in PROFILES.iter() {
+        let mut d = noise_driver(p);
+        let Some(group) = p.anc_slot(5) else {
+            assert!(d.update(change("anc", 5), 21).frames.is_empty(), "{}", p.id);
+            assert_eq!(d.current().result, "unsupported", "{}", p.id);
+            continue;
+        };
+        let mut now = 21;
+        for &(slot, mode) in &p.modes {
+            if matches!(mode, 3 | 4 | 5 | 7 | 8) {
+                noise_round_trip(&mut d, now, 5, group, slot);
+                assert_eq!(d.current().value("anc"), Some(mode), "{}", p.id);
+                assert_eq!(d.current().result, "confirmed", "{}", p.id);
+                now += 3;
+            }
+        }
+    }
+}
+
+#[test]
+fn transparency_writes_and_readbacks_follow_each_profiles_variants() {
+    for p in PROFILES.iter() {
+        let mut d = noise_driver(p);
+        let Some(voice) = p.anc_slot(6) else {
+            assert!(d.update(change("anc", 6), 21).frames.is_empty(), "{}", p.id);
+            assert_eq!(d.current().result, "unsupported", "{}", p.id);
+            if let Some(group) = p.anc_slot(2) {
+                noise_round_trip(&mut d, 22, 2, group, group);
+                assert_eq!(d.current().result, "confirmed", "{}", p.id);
+            } else {
+                assert!(d.update(change("anc", 2), 22).frames.is_empty(), "{}", p.id);
+            }
+            continue;
+        };
+
+        // Fixtures for both protocol layouts, independent of the slot resolver.
+        let standard = match voice {
+            3 => 2,
+            9 => {
+                assert_eq!(d.current().value("cycle"), Some(7), "{}", p.id);
+                8
+            }
+            _ => panic!("missing transparency fixture for {}", p.id),
+        };
+        let group = 2;
+        let off = p.anc_slot(1).unwrap();
+        noise_round_trip(&mut d, 21, 1, off, off);
+        // Only a dedicated group can recall voice enhancement on entry.
+        noise_round_trip(&mut d, 24, 2, group, voice);
+        let expected = if group != standard {
+            "confirmed"
+        } else {
+            "mismatch"
+        };
+        assert_eq!(d.current().result, expected, "{}", p.id);
+        assert_eq!(d.current().value("anc"), Some(6), "{}", p.id);
+        let anc = p.anc_slot(5).unwrap();
+        noise_round_trip(&mut d, 27, 5, anc, anc);
+        noise_round_trip(&mut d, 30, 2, group, standard);
+        assert_eq!(d.current().result, "confirmed", "{}", p.id);
+        assert_eq!(d.current().value("anc"), Some(2), "{}", p.id);
+        let mut now = 33;
+        for (target, sent, report, actual) in [
+            (6, voice, voice, 6),
+            (2, standard, voice, 6),
+            (2, standard, standard, 2),
+            (6, voice, standard, 2),
+        ] {
+            noise_round_trip(&mut d, now, target, sent, report);
+            let result = if target == actual {
+                "confirmed"
+            } else {
+                "mismatch"
+            };
+            assert_eq!(d.current().value("anc"), Some(actual), "{}", p.id);
+            assert_eq!(d.current().result, result, "{}", p.id);
+            now += 3;
+        }
+    }
+}
+
+#[test]
+fn transparency_recalled_before_ack_does_not_trigger_another_write() {
+    for p in PROFILES.iter().filter(|p| p.anc_slot(6) == Some(9)) {
+        let mut d = noise_driver(p);
+        let write = d.update(change("anc", 2), 21);
+        let packet = Stream::default().feed(&write.frames[0]).remove(0);
+        assert_eq!(packet.data, [1, 1, 4]);
+        let push = encode(0x204, 255, &[3, 1, 1, 0, 2]);
+        assert!(d.update(Event::Received(&push), 22).frames.is_empty());
+        let ack = encode(0x8404, packet.seq, &[0]);
+        assert!(d.update(Event::Received(&ack), 23).frames.is_empty());
+        assert_eq!(d.current().result, "confirmed", "{}", p.id);
+        assert_eq!(d.current().value("anc"), Some(6), "{}", p.id);
+        noise_round_trip(&mut d, 24, 2, 8, 8);
+        assert_eq!(d.current().result, "confirmed", "{}", p.id);
+        assert_eq!(d.current().value("anc"), Some(2), "{}", p.id);
+    }
+}
+
+#[test]
+fn independent_voice_switch_does_not_change_transparency() {
+    for p in PROFILES.iter().filter(|p| p.switches.contains(&9)) {
+        let mut d = noise_driver(p);
+        let anc = d.current().value("anc");
+        let write = d.update(change("voice", 1), 21);
+        let packet = Stream::default().feed(&write.frames[0]).remove(0);
+        assert_eq!(packet.cmd, 0x403);
+        assert_eq!(packet.data, [9, 1], "{}", p.id);
+        let ack = encode(0x8403, packet.seq, &[0]);
+        let read = d.update(Event::Received(&ack), 22);
+        let query = Stream::default().feed(&read.frames[0]).remove(0);
+        assert_eq!(query.cmd, 0x10d);
+        assert_eq!(query.data, [1, 9]);
+        let reply = encode(0x810d, query.seq, &[0, 1, 9, 1]);
+        d.update(Event::Received(&reply), 23);
+        assert_eq!(d.current().value("voice"), Some(1), "{}", p.id);
+        assert_eq!(d.current().result, "confirmed", "{}", p.id);
+        assert_eq!(d.current().value("anc"), anc, "{}", p.id);
+    }
+}
+
+#[test]
+fn timeout_recovers() {
+    let mut x = preview(false);
+    x.silent = true;
+    x.update(change("eq", 2), 3);
+    assert_eq!(x.current().value("eq"), Some(0));
+    x.silent = false;
+    x.update(Event::Poll, 3100);
+    assert_eq!(x.current().result, "timeout");
+    assert!(x.current().busy.is_none());
+    x.update(change("eq", 2), 3200);
+    assert_eq!(x.current().value("eq"), Some(2));
+}
+#[test]
+fn invalid_and_missing_parts() {
+    let mut x = preview(false);
+    for t in [
+        vec![1, 0],
+        vec![1, 2, 1, 4],
+        vec![1, 1, 2, 126],
+        vec![1, 1, 4, 60],
+    ] {
+        x.update(Event::Received(&encode(0x204, 255, &t)), 5);
+        assert_eq!(x.current().parts[0].percent, Some(82));
+    }
+    x.update(Event::DemoCase, 6);
+    assert_eq!(x.current().parts[2].percent, None);
+    assert_eq!(x.current().parts[1].percent, None);
+    x.update(Event::DemoCase, 7);
+    assert_eq!(x.current().parts[1].percent, Some(76));
+}
+#[test]
+fn settings_and_gestures() {
+    let mut x = preview(false);
+    for (key, v) in [
+        ("eq", 7),
+        ("spatial", 2),
+        ("game", 1),
+        ("gesture.1.1.2", 5),
+        ("prompt", 9),
+        ("cycle", 6),
+    ] {
+        x.update(change(key, v), 10);
+        assert_eq!(x.current().value(key), Some(v), "{key}");
+        assert_eq!(x.current().result, "confirmed");
+    }
+    assert_eq!(x.current().value("gesture.2.1.2"), Some(6));
+}
+#[test]
+fn custom_curve_bounds_and_round_trip() {
+    let mut x = preview(false);
+    let curve = |v, n| {
+        Event::Change(Change {
+            key: "curve".into(),
+            value: v,
+            gains: vec![n; 6],
+        })
+    };
+    x.update(curve(-1, 12), 10);
+    assert_eq!(x.current().result, "range");
+    x.update(curve(-1, -3), 11);
+    assert_eq!(x.current().curves[0].gains, vec![-3; 6]);
+    x.update(curve(4, 2), 12);
+    assert_eq!(x.current().curves[0].gains, vec![2; 6]);
+    x.update(change("eq", 4), 13);
+    assert_eq!(x.current().result, "confirmed");
+    assert_eq!(x.current().value("eq"), Some(4));
+}
+#[test]
+fn test_and_find_are_exclusive() {
+    let mut x = preview(false);
+    x.update(change("ring", 1), 4);
+    assert_eq!(x.current().result, "remove");
+    x.update(change("fit", 1), 6);
+    assert_eq!(x.current().value("fitLeft"), Some(1));
+    x.update(Event::Poll, 10);
+    x.update(change("ring", 1), 42000);
+    assert_eq!(x.current().result, "checkWear");
+}
+#[test]
+fn host_state() {
+    let mut x = preview(true);
+    assert_eq!(x.current().peers.len(), 2);
+    assert_eq!(x.current().peers[0].device_type, 1);
+    assert_eq!(x.current().peers[1].device_type, 2);
+    assert_eq!(x.current().value("priority"), Some(-1));
+    assert!(x.current().controls.contains_key("forget.1"));
+    assert!(!x.current().controls.contains_key("forget.0"));
+
+    // Connect remote peer -> forget is disallowed while connected.
+    x.update(change("peer.1", 1), 7);
+    assert!(x.current().peers[1].connected);
+    assert!(!x.current().controls.contains_key("forget.1"));
+    x.update(change("forget.1", 1), 8);
+    assert_eq!(x.current().result, "unsupported");
+    x.update(change("peer.0", 0), 9);
+    assert_eq!(x.current().result, "unsupported");
+
+    // Set priority to peer 1 and verify readback via 0x132.
+    x.update(change("priority", 1), 10);
+    assert_eq!(x.current().result, "confirmed");
+    assert_eq!(x.current().value("priority"), Some(1));
+    assert!(x.current().peers[1].priority);
+    assert!(!x.current().peers[0].priority);
+
+    // Revert priority to automatic (-1).
+    x.update(change("priority", -1), 11);
+    assert_eq!(x.current().result, "confirmed");
+    assert_eq!(x.current().value("priority"), Some(-1));
+    assert!(!x.current().peers[1].priority);
+
+    // Pin peer 1 as priority again, then disconnect and forget it -> priority clears automatically.
+    x.update(change("priority", 1), 12);
+    assert_eq!(x.current().value("priority"), Some(1));
+    x.update(change("peer.1", 0), 13);
+    assert!(!x.current().peers[1].connected);
+    assert!(x.current().controls.contains_key("forget.1"));
+    x.update(change("forget.1", 1), 14);
+    assert_eq!(x.current().result, "confirmed");
+    assert_eq!(x.current().peers.len(), 1);
+    assert_eq!(x.current().value("priority"), Some(-1));
+    assert!(!x.current().peers[0].priority);
+}
+#[test]
+fn unknown_device_no_write() {
+    let mut x = Oplus::new("Other");
+    x.update(Event::Poll, 0);
+    x.update(Event::Received(&encode(0x8100, 1, &[0, 255, 255, 255])), 2);
+    x.update(Event::Received(&encode(0x8103, 2, &[0, 255, 1, 1])), 3);
+    assert!(!x.current().verified);
+    let result = x.update(change("anc", 1), 4);
+    assert!(result.frames.is_empty());
+    assert_eq!(x.current().result, "unsupported");
+}
+#[test]
+fn malformed_inputs_never_override_identification() {
+    let mut demo = preview(false);
+    let mut seed = 0x12345678u32;
+    for i in 0..900 {
+        let mut data = vec![];
+        for _ in 0..i % 37 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            data.push((seed >> 24) as u8)
+        }
+        demo.update(
+            Event::Received(&encode([0x503, 0x204, 0x506, 0x508][i % 4], 255, &data)),
+            i as u64,
+        );
+    }
+    assert_eq!(demo.current().product, "067410");
+}
+
+#[test]
+fn hearing_snapshot_has_both_sides_only_when_reported() {
+    let mut x = preview(false);
+    let before = x.current().hearing.unwrap();
+    assert_eq!(before[0], [1, 0, -2, 3, 4, 2]);
+    assert_eq!(before[1][0], 0);
+    x.update(Event::Received(&encode(0x8115, 74, &[0, 3, 12, 1, 1])), 22);
+    assert_eq!(x.current().hearing, Some(before));
+    assert_eq!(preview(true).current().hearing, None);
+}
+
+#[test]
+fn eq_modes_and_firmware_gated_presets() {
+    assert_eq!(firmware_marker(""), 0);
+    assert_eq!(firmware_marker("101.101"), 101);
+    assert_eq!(firmware_marker("118.119.0"), 118);
+    assert_eq!(firmware_marker("0.130.0"), 130);
+    assert_eq!(firmware_marker("0.130"), 130);
+    assert_eq!(firmware_marker("136.136.0.136.136.0"), 136);
+
+    let x3 = preview(false);
+    assert_eq!(x3.current().eq_modes.get(&0), Some(&26));
+    assert_eq!(x3.current().eq_modes.get(&1), Some(&27));
+    assert_eq!(x3.current().eq_modes.get(&7), Some(&30));
+
+    // Enco Clip2 on firmware 101 hides slot 1 (requires >=130), then unlocks on >=130.
+    let clip = preview(true);
+    assert_eq!(
+        clip.current().controls.get("eq").unwrap().options,
+        vec![0, 3, 2, 4]
+    );
+    assert_eq!(clip.current().eq_modes.get(&0), Some(&26));
+    assert_eq!(clip.current().eq_modes.get(&1), Some(&41));
+
+    let mut d = Oplus::new("OPPO Enco Clip2");
+    d.update(Event::Poll, 0);
+    d.update(Event::Received(&encode(0x8100, 1, &[0, 255, 255])), 1);
+    let mut batch = d.update(
+        Event::Received(&encode(0x8103, 2, &[0, 0x10, 0xE0, 0x06])),
+        2,
+    );
+    d.update(Event::Received(&encode(0x504, 255, &[0])), 3);
+    assert_eq!(
+        d.current().controls.get("eq").unwrap().options,
+        vec![0, 3, 2, 4]
+    );
+
+    let mut fw = vec![0u8];
+    fw.extend_from_slice(b"\x021,2,130,2,2,130");
+    let mut now = 4u64;
+    for _ in 0..8 {
+        let Some(frame) = batch.frames.first() else {
+            break;
+        };
+        let packets = Stream::default().feed(frame);
+        let Some(pkt) = packets.first() else {
+            break;
+        };
+        let reply = if pkt.cmd == 0x105 {
+            fw.clone()
+        } else {
+            vec![0, 0]
+        };
+        batch = d.update(
+            Event::Received(&encode(pkt.cmd | 0x8000, pkt.seq, &reply)),
+            now,
+        );
+        if pkt.cmd == 0x105 {
+            break;
+        }
+        now += 10;
+    }
+    assert_eq!(d.current().firmware, "130.130");
+    assert_eq!(
+        d.current().controls.get("eq").unwrap().options,
+        vec![0, 3, 2, 4, 1]
+    );
+}
+
+#[test]
+fn fast_pair_does_not_overwrite_primary_or_closed_case() {
+    let mut x = preview(false);
+    x.update(Event::FastPair(&[3, 3, 0, 3, 44, 55, 66]), 100);
+    assert_eq!(x.current().parts[0].percent, Some(82));
+    x.update(Event::Received(&encode(0x204, 255, &[1, 1, 1, 79])), 111);
+    x.update(Event::FastPair(&[3, 3, 0, 3, 44, 55, 66]), 112);
+    assert_eq!(x.current().parts[2].percent, Some(66));
+    x.update(Event::FastPair(&[3, 3, 0, 3, 44, 51, 63]), 113);
+    assert_eq!(x.current().parts[2].percent, Some(63));
+    x.update(Event::DemoCase, 115);
+    x.update(Event::FastPair(&[3, 3, 0, 3, 44, 51, 63]), 116);
+    assert_eq!(x.current().parts[2].percent, None);
+}
+#[test]
+fn finder_has_deadline_and_wearing_stops_it() {
+    let mut x = preview(false);
+    x.update(
+        Event::Received(&encode(0x204, 255, &[2, 3, 1, 5, 2, 5, 3, 4])),
+        10,
+    );
+    let r = x.update(change("ring", 1), 12);
+    assert_eq!(x.current().value("ring"), Some(1));
+    assert_eq!(r.wake_ms, Some(8000));
+    x.update(
+        Event::Received(&encode(0x204, 255, &[2, 3, 1, 7, 2, 5, 3, 4])),
+        12,
+    );
+    x.update(Event::Poll, 14);
+    assert_eq!(x.current().value("ring"), Some(0));
+}
+#[test]
+fn legacy_realme_only_relaxes_seq_for_known_device() {
+    let mut x = Oplus::new("realme Buds T100");
+    x.update(Event::Poll, 0);
+    let mut wire = encode(0x8100, 93, &[0, 255, 255]);
+    wire[2] = 4;
+    assert!(!x.update(Event::Received(&wire), 10).frames.is_empty());
+    x.update(
+        Event::Received(&encode(0x8103, 17, &[0, 0x20, 0x00, 0x06])),
+        12,
+    );
+    assert_eq!(x.current().product, "060020");
+    let mut other = Oplus::new("Enco X3");
+    other.update(Event::Poll, 0);
+    assert!(other.update(Event::Received(&wire), 10).frames.is_empty());
+    assert_eq!(other.update(Event::Poll, 4501).error, Some("handshake"));
+}
+
+#[test]
+fn different_brands_decode_modes_by_slot() {
+    for (name, id, raw, mode) in [
+        ("OnePlus Buds 4", [0x14, 0x54, 6], 0x80, 7),
+        ("realme Buds Air7 Pro", [0x12, 0x4c, 6], 0x20, 7),
+        ("OPPO Enco X3", [0x10, 0x74, 6], 0x20, 8),
+    ] {
+        let mut driver = Oplus::new(name);
+        driver.update(Event::Poll, 0);
+        driver.update(Event::Received(&encode(0x8100, 1, &[0, 255, 255])), 10);
+        let mut product = vec![0];
+        product.extend(id);
+        driver.update(Event::Received(&encode(0x8103, 2, &product)), 20);
+        driver.update(Event::Received(&encode(0x204, 255, &[3, 1, 1, raw])), 30);
+        assert_eq!(driver.current().value("anc"), Some(mode), "{name}");
+    }
+}
+
+#[test]
+fn phone_finder_requires_confirmed_model_and_switch() {
+    let mut d = Oplus::new("realme Buds Air7 Pro");
+    d.update(Event::Poll, 0);
+    d.update(Event::Received(&encode(0x8100, 1, &[0, 255, 255])), 1);
+    d.update(Event::Received(&encode(0x8103, 2, &[0, 0x12, 0x4c, 6])), 2);
+    let start = encode(0x502, 255, &[5]);
+    d.update(Event::Received(&start), 3);
+    assert!(!d.current().find_phone);
+    d.update(Event::Received(&encode(0x503, 255, &[1, 0x26, 1])), 4);
+    d.update(Event::Received(&start), 5);
+    assert!(d.current().find_phone);
+    d.update(Event::Silence, 6);
+    assert!(!d.current().find_phone);
+    d.update(Event::Received(&start), 7);
+    d.update(Event::Received(&encode(0x502, 255, &[6])), 8);
+    assert!(!d.current().find_phone);
+    let mut x = preview(false);
+    x.update(Event::Received(&start), 2);
+    assert!(!x.current().find_phone);
+}
+#[test]
+fn long_idle_waits_for_battery_deadline_instead_of_busy_polling() {
+    let mut x = preview(false);
+    let reply = x.update(Event::Poll, 2);
+    assert_eq!(reply.wake_ms, Some(299999));
+    assert!(reply.frames.is_empty());
+    assert!(reply.snapshot.is_none());
+}
+
+fn enable(keys: &[&str]) -> Event<'static> {
+    Event::Configure(Probe {
+        enabled: keys.iter().map(|&key| key.to_owned()).collect(),
+    })
+}
+
+#[test]
+fn gesture_options_revert_even_if_the_headset_stops_replying() {
+    for clip in [false, true] {
+        let mut d = preview(clip);
+        let key = "gesture.1.1.4";
+        let original = d.current().controls[key].clone();
+        d.update(enable(&["gestures"]), 10);
+        assert!(d.current().controls[key].options.contains(&13));
+
+        d.silent = true;
+        let update = d.update(enable(&[]), 20);
+        assert_eq!(update.snapshot.unwrap().controls[key], original);
+
+        // Let the refresh queries time out, then try an old experimental action.
+        for now in (2000..=64000).step_by(2000) {
+            d.update(Event::Poll, now);
+        }
+        d.update(change(key, 13), 65000);
+        assert_eq!(d.current().result, "unsupported");
+    }
+}
+
+#[test]
+fn selected_extensions_can_be_used_and_removed_individually() {
+    // Enco Clip2 (no eq6/spatial in profile) unlocks EQ, spatial, expanded gestures and probed switches.
+    let mut clip = preview(true);
+    assert!(clip.current().capabilities.contains(&34));
+    assert!(clip.current().capabilities.contains(&47));
+    assert!(clip.current().bands.is_empty());
+    assert_eq!(clip.current().value("spatial"), None);
+    assert_eq!(clip.current().value("freeTalk"), None);
+
+    clip.update(
+        enable(&["eq", "spatial", "gestures", "freeTalk", "windPlus"]),
+        10,
+    );
+    assert_eq!(clip.current().bands.len(), 6);
+    assert_eq!(clip.current().value("spatial"), Some(1));
+    assert_eq!(clip.current().value("freeTalk"), Some(0));
+    assert_eq!(clip.current().value("windPlus"), Some(0));
+    assert_eq!(clip.current().value("holdVolume"), None);
+    assert!(clip
+        .current()
+        .controls
+        .get("gesture.1.1.4")
+        .unwrap()
+        .options
+        .contains(&17));
+
+    // Probed switches and spatial write & confirm via readback.
+    clip.update(change("freeTalk", 1), 20);
+    assert_eq!(clip.current().result, "confirmed");
+    assert_eq!(clip.current().value("freeTalk"), Some(1));
+    clip.update(change("spatial", 2), 30);
+    assert_eq!(clip.current().result, "confirmed");
+    assert_eq!(clip.current().value("spatial"), Some(2));
+
+    // A late push cannot restore a switch once the user has hidden it.
+    clip.update(enable(&["windPlus"]), 40);
+    clip.update(Event::Received(&encode(0x503, 255, &[1, 21, 1])), 41);
+    assert!(clip.current().bands.is_empty());
+    assert_eq!(clip.current().value("spatial"), None);
+    assert_eq!(clip.current().value("freeTalk"), None);
+    assert_eq!(clip.current().value("windPlus"), Some(0));
+    assert_eq!(clip.current().value("wear"), Some(1));
+    clip.update(change("freeTalk", 0), 42);
+    assert_eq!(clip.current().result, "unsupported");
+
+    // The X3 can enable priority/forget and the right-ear loop without expanding gestures.
+    let mut x3 = preview(false);
+    assert_eq!(x3.current().value("priority"), None);
+    assert_eq!(x3.current().value("cycleRight"), None);
+    x3.update(enable(&["host", "cycleRight"]), 10);
+    assert_eq!(x3.current().value("priority"), Some(-1));
+    assert!(x3.current().controls.contains_key("forget.1"));
+    assert_eq!(x3.current().value("cycleRight"), Some(7));
+    assert!(!x3.current().controls["gesture.1.1.4"].options.contains(&13));
+
+    x3.update(change("cycleRight", 6), 20);
+    assert_eq!(x3.current().result, "confirmed");
+    assert_eq!(x3.current().value("cycleRight"), Some(6));
+    assert_eq!(x3.current().value("cycle"), Some(7));
+    x3.update(change("priority", 1), 30);
+    assert_eq!(x3.current().result, "confirmed");
+    assert_eq!(x3.current().value("priority"), Some(1));
+
+    // The extra gesture choices are independent of the right ear's noise loop.
+    x3.update(enable(&["gestures"]), 40);
+    assert_eq!(x3.current().value("priority"), None);
+    assert!(!x3.current().controls.contains_key("forget.1"));
+    assert_eq!(x3.current().value("cycleRight"), None);
+    assert!(x3.current().controls["gesture.1.1.4"].options.contains(&13));
+}
+
+#[test]
+fn discovery_reports_only_extensions_without_enabling_them() {
+    for clip in [false, true] {
+        let mut d = preview(clip);
+        let mut before = d.current().clone();
+        let mut after = d.update(Event::Discover(vec![]), 10).snapshot.unwrap();
+        let report = after.discovery.take().unwrap();
+        assert!(!report.running);
+        assert!(report.current.is_empty());
+        let status = |key: &str| {
+            report
+                .items
+                .iter()
+                .find(|item| item.key == key)
+                .map(|item| item.status)
+        };
+        assert_eq!(status("gestures"), Some("experimental"));
+        assert_eq!(status("freeTalk"), Some("ok"));
+        assert_eq!(status("holdVolume"), Some("ok"));
+        assert_eq!(status("sleep"), Some("timeout"));
+        assert_eq!(status("nod"), Some("unknown"));
+        assert_eq!(status("callMic"), Some("condition"));
+        assert_eq!(status("camera"), Some("unsupported"));
+        assert_eq!(status("wear"), None);
+        assert_eq!(status("eq"), clip.then_some("ok"));
+        assert_eq!(status("spatial"), clip.then_some("ok"));
+        assert_eq!(status("host"), (!clip).then_some("ok"));
+        assert_eq!(status("cycleRight"), (!clip).then_some("ok"));
+        before.revision = after.revision;
+        assert_eq!(before, after);
+    }
+}
+
+fn only_frame(batch: &Batch) -> Packet {
+    assert_eq!(batch.frames.len(), 1);
+    Stream::default().feed(&batch.frames[0]).remove(0)
+}
+
+#[test]
+fn discovery_only_sends_reads_and_never_exports_eq_presets() {
+    let clip = resolve("06E010", "OPPO Enco Clip2").unwrap();
+    let mut d = driver_with_capabilities(clip, &[7, 34, 47]);
+    let mut batch = d.update(Event::Discover(vec![]), 100);
+    let pending = d.current().discovery.as_ref().unwrap().items.len();
+    for i in 1..=pending {
+        let q = only_frame(&batch);
+        let body: &[u8] = match (q.cmd, q.data.as_slice()) {
+            (0x122, []) => &[0, 1, 1, 244, 12, 4, 4, b'U', b's', b'e', b'r', 1, 62, 0, 0],
+            (0x12a, []) => &[0, 1],
+            (0x10d, [1, _]) => &[1],
+            _ => panic!("unexpected discovery request: {q:?}"),
+        };
+        let reply = encode(q.cmd | 0x8000, q.seq, body);
+        batch = d.update(Event::Received(&reply), 100 + i as u64);
+    }
+    assert!(batch.frames.is_empty());
+    let report = batch.snapshot.unwrap().discovery.unwrap();
+    assert!(!report.running);
+    let eq = report.items.iter().find(|i| i.key == "eq").unwrap();
+    assert_eq!(eq.status, "ok");
+    assert!(eq.response.is_empty());
+    assert!(d.current().curves.is_empty());
+    assert!(d.current().bands.is_empty());
+}
+
+#[test]
+fn discovery_validates_the_requested_switch_and_reports_return_codes() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = noise_driver(x3);
+    let cases: &[(&[u8], &str)] = &[
+        (&[1], "unsupported"),
+        (&[2], "condition"),
+        (&[14], "condition"),
+        (&[57], "unknown"),
+        (&[0], "unknown"),
+        (&[0, 0], "unknown"),
+        (&[0, 1, 62, 1], "unknown"), // Right command, wrong switch.
+        (&[0, 1, 21, 2], "unknown"),
+        (&[0, 1, 21, 0], "ok"), // A valid OFF value still means a response.
+    ];
+    for (i, &(body, status)) in cases.iter().enumerate() {
+        let now = (i as u64 + 1) * 100;
+        let q = only_frame(&d.update(Event::Discover(vec!["freeTalk".into()]), now));
+        assert_eq!(q.cmd, 0x10d);
+        assert_eq!(q.data, [1, 21]);
+        let reply = encode(0x810d, q.seq, body);
+        let done = d.update(Event::Received(&reply), now + 32);
+        assert!(done.frames.is_empty());
+        let result = done.snapshot.unwrap().discovery.unwrap();
+        assert!(!result.running);
+        assert_eq!(result.items.len(), 1);
+        let item = &result.items[0];
+        assert_eq!(item.key, "freeTalk");
+        assert_eq!((item.bit, item.cmd), (7, 0x10d));
+        assert_eq!(item.status, status, "{body:?}");
+        assert_eq!(item.request, "01 15");
+        assert_eq!(item.response, if status == "ok" { "01 15 00" } else { "" });
+        assert_eq!(item.elapsed_ms, 32);
+        assert_eq!(item.code, Some(body[0]));
+        assert!(d.current().result.is_empty());
+        assert_eq!(d.current().value("freeTalk"), None);
+    }
+}
+
+#[test]
+fn discovery_timeout_advances_and_only_the_missing_item_is_retried() {
+    let mut d = noise_driver(resolve("067410", "OPPO Enco X3").unwrap());
+    let started = d.update(
+        Event::Discover(vec!["freeTalk".into(), "windPlus".into()]),
+        100,
+    );
+    let first = only_frame(&started);
+    assert_eq!(first.cmd, 0x10d);
+    let initial = started.snapshot.unwrap().discovery.unwrap();
+    assert!(initial.running);
+    assert_eq!(initial.items.len(), 2);
+    let missing = initial.current;
+    let deadline = 100 + started.wake_ms.unwrap();
+    let progress = d.update(Event::Poll, deadline);
+    let second = only_frame(&progress);
+    assert_eq!(second.cmd, 0x10d);
+    assert_ne!(first.data, second.data);
+    let partial = progress.snapshot.unwrap().discovery.unwrap();
+    assert!(partial.running);
+    assert_ne!(partial.current, missing);
+    assert!(partial
+        .items
+        .iter()
+        .any(|i| i.key == missing && i.status == "timeout" && i.code.is_none()));
+
+    // Both requests use 0x10d. A late response to the first must not finish the second.
+    let reply = |q: &Packet| encode(0x810d, q.seq, &[0, 1, q.data[1], 1]);
+    let late = d.update(Event::Received(&reply(&first)), deadline + 5);
+    assert!(late.frames.is_empty());
+    assert_eq!(d.current().discovery.as_ref(), Some(&partial));
+    let done = d.update(Event::Received(&reply(&second)), deadline + 10);
+    let report = done.snapshot.unwrap().discovery.unwrap();
+    assert!(!report.running);
+    assert!(report
+        .items
+        .iter()
+        .any(|i| i.key == partial.current && i.status == "ok"));
+
+    let retry = d.update(Event::Discover(vec![missing]), deadline + 20);
+    let q = only_frame(&retry);
+    assert_eq!((q.cmd, &q.data), (first.cmd, &first.data));
+    let done = d.update(Event::Received(&reply(&q)), deadline + 30);
+    assert!(done.frames.is_empty());
+    let report = done.snapshot.unwrap().discovery.unwrap();
+    assert!(!report.running);
+    assert_eq!(report.items.len(), 1);
+    assert_eq!(report.items[0].status, "ok");
+}
+
+#[test]
+fn discovery_checks_cycle_side_and_redacts_priority_addresses() {
+    let p = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(p, &[8, 29, 59]);
+    let mut now = 100;
+    for (side, mask, status) in [(1, 7, "unknown"), (2, 0, "unknown"), (2, 7, "ok")] {
+        let q = only_frame(&d.update(Event::Discover(vec!["cycleRight".into()]), now));
+        assert_eq!(q.cmd, 0x10c);
+        assert_eq!(q.data, [2, 2]);
+        let reply = encode(0x810c, q.seq, &[0, 2, side, mask]);
+        let done = d.update(Event::Received(&reply), now + 5);
+        assert_eq!(
+            done.snapshot.unwrap().discovery.unwrap().items[0].status,
+            status
+        );
+        assert_eq!(d.current().value("cycleRight"), None);
+        now += 10;
+    }
+    let q = only_frame(&d.update(Event::Discover(vec!["host".into()]), now));
+    assert_eq!(q.cmd, 0x132);
+    assert_eq!(q.data, [2]);
+    let reply = encode(0x8132, q.seq, &[0, 2, 1, 17, 34, 51, 68, 85, 102]);
+    let done = d.update(Event::Received(&reply), now + 5);
+    let report = done.snapshot.unwrap().discovery.unwrap();
+    assert_eq!(report.items[0].status, "ok");
+    assert!(report.items[0].response.is_empty());
+    assert_eq!(d.current().value("priority"), None);
+}
+
+#[test]
+fn discovery_yields_to_user_commands_and_keeps_readbacks_separate() {
+    let mut d = noise_driver(resolve("067410", "OPPO Enco X3").unwrap());
+    let scan = only_frame(&d.update(
+        Event::Discover(vec!["cycleRight".into(), "freeTalk".into()]),
+        100,
+    ));
+    assert_eq!(scan.cmd, 0x10c);
+    assert_eq!(scan.data, [2, 2]);
+
+    // The user changes the left-ear loop while waiting on the right-ear query.
+    assert!(d.update(change("cycle", 6), 101).frames.is_empty());
+    let right = encode(0x810c, scan.seq, &[0, 2, 2, 6]);
+    let write = only_frame(&d.update(Event::Received(&right), 102));
+    assert_eq!(write.cmd, 0x404);
+    assert_eq!(write.data, [2, 1, 6]);
+    assert_eq!(d.current().value("cycle"), Some(7));
+    assert_eq!(d.current().value("cycleRight"), None);
+    let ack = encode(0x8404, write.seq, &[0]);
+    let verify = only_frame(&d.update(Event::Received(&ack), 103));
+    assert_eq!(verify.cmd, 0x10c);
+    assert_eq!(verify.data, [2, 1]);
+
+    let left = encode(0x810c, verify.seq, &[0, 2, 1, 6]);
+    let next = only_frame(&d.update(Event::Received(&left), 104));
+    assert_eq!(next.cmd, 0x10d);
+    assert_eq!(next.data, [1, 21]);
+    let rejected = encode(0x810d, next.seq, &[1]);
+    d.update(Event::Received(&rejected), 105);
+    assert_eq!(d.current().value("cycle"), Some(6));
+    assert_eq!(d.current().result, "confirmed");
+    assert!(!d.current().discovery.as_ref().unwrap().running);
+}
+
+#[test]
+fn extension_selection_only_reads_new_items_and_ignores_disabled_replies() {
+    let mut d = noise_driver(resolve("067410", "OPPO Enco X3").unwrap());
+    let q = only_frame(&d.update(enable(&["freeTalk"]), 100));
+    assert_eq!(q.cmd, 0x10d);
+    assert_eq!(q.data, [1, 21]);
+    let first = encode(0x810d, q.seq, &[0, 1, 21, 1]);
+    assert!(d.update(Event::Received(&first), 101).frames.is_empty());
+    assert_eq!(d.current().value("freeTalk"), Some(1));
+
+    let q = only_frame(&d.update(enable(&["freeTalk", "windPlus"]), 102));
+    assert_eq!(q.cmd, 0x10d);
+    assert_eq!(q.data, [1, 62]);
+    assert!(d.update(enable(&[]), 103).frames.is_empty());
+    let late = encode(0x810d, q.seq, &[0, 1, 62, 1]);
+    assert!(d.update(Event::Received(&late), 104).frames.is_empty());
+    assert_eq!(d.current().value("freeTalk"), None);
+    assert_eq!(d.current().value("windPlus"), None);
+}

@@ -1,0 +1,608 @@
+use super::*;
+
+fn pairs(b: &[u8]) -> Option<Vec<(u8, u8)>> {
+    let (&n, d) = b.split_first()?;
+    if n == 0 || d.len() != 2 * n as usize {
+        return None;
+    }
+    let mut seen = [false; 256];
+    let mut v = vec![];
+    for pair in d.as_chunks::<2>().0 {
+        if std::mem::replace(&mut seen[pair[0] as usize], true) {
+            return None;
+        }
+        v.push((pair[0], pair[1]))
+    }
+    Some(v)
+}
+fn parts(b: &[u8]) -> Option<Vec<(u8, u8)>> {
+    pairs(b).filter(|v| v.iter().all(|(id, _)| (1..=3).contains(id)))
+}
+pub(super) const SWITCHES: &[(u8, &str)] = &[
+    (4, "wear"),
+    (6, "game"),
+    (8, "answer"),
+    (9, "voice"),
+    (11, "golden"),
+    (12, "personalized"),
+    (13, "camera"),
+    (17, "dual"),
+    (21, "freeTalk"),
+    (22, "lost"),
+    (23, "eco"),
+    (24, "hires"),
+    (26, "wind"),
+    (27, "surround"),
+    (28, "smartVolume"),
+    (29, "bass"),
+    (33, "gameEq"),
+    (38, "phone"),
+    (39, "gameAudio"),
+    (40, "gaming"),
+    (48, "autoVolume"),
+    (49, "adaptiveEar"),
+    (50, "conversation"),
+    (52, "callMic"),
+    (53, "holdVolume"),
+    (54, "virtualBass"),
+    (55, "swift"),
+    (56, "hearingAid"),
+    (57, "voiceCall"),
+    (58, "sleep"),
+    (59, "nod"),
+    (62, "windPlus"),
+];
+impl Oplus {
+    pub(super) fn push(&mut self, cmd: u16, p: &[u8], now: u64) {
+        if cmd == 0x502 && self.has("finder") {
+            match p {
+                [5] if self.state.value("phone") == Some(1) => self.state.find_phone = true,
+                [6] => self.state.find_phone = false,
+                _ => {}
+            }
+            return;
+        }
+        if cmd != 0x204 {
+            let key = match cmd {
+                0x503 => 0x10d,
+                0x504 => 0x10f,
+                0x506 => 0x122,
+                0x508 => 0x124,
+                0x510 => 0x12a,
+                _ => return,
+            };
+            self.apply(key, p, now);
+            return;
+        }
+        let Some((&event, data)) = p.split_first() else {
+            return;
+        };
+        match event {
+            2 => {
+                self.wear(data, now, true);
+            }
+            1 => {
+                self.battery(data, "push");
+            }
+            3 | 6 => {
+                self.apply(if event == 3 { 0x10c } else { 0x112 }, data, now);
+            }
+            4 if self.stop.is_some_and(|v| v.1 == "fit") && data.len() == 4 => {
+                let mut scores = [-1; 2];
+                for t in data.as_chunks::<2>().0 {
+                    if (1..=2).contains(&t[0]) {
+                        scores[t[0] as usize - 1] = t[1] as i32;
+                    }
+                }
+                for (i, k) in ["fitLeft", "fitRight"].into_iter().enumerate() {
+                    self.state.control(k, scores[i], vec![])
+                }
+                self.state.result = "fitDone".into();
+                self.stop = Some((now, "fit"));
+            }
+            5 if self.profile.is_some() => {
+                if let Some(&v) = data.last().filter(|&&x| x <= 1) {
+                    for key in ["game", "gaming"] {
+                        if let Some(c) = self.state.controls.get_mut(key) {
+                            c.value = i32::from(v)
+                        }
+                    }
+                }
+            }
+            11 if self.stop.is_some_and(|v| v.1 == "personal") && !data.is_empty() => {
+                self.stop = None;
+                self.state.control("personal", 0, vec![0, 1]);
+                self.state.result = if data[0] == 0 {
+                    "calibrated"
+                } else {
+                    "calibrationFailed"
+                }
+                .into();
+                self.enqueue(query(0x11a));
+            }
+            0xf1 if self.bit(3) && self.profile.is_some() => self.enqueue(query(0x108)),
+            _ => {}
+        }
+    }
+    fn battery(&mut self, b: &[u8], source: &'static str) -> bool {
+        let Some(list) = parts(b) else { return false };
+        if list.iter().any(|(_, v)| v & 127 > 100 && v & 127 != 127) {
+            return false;
+        }
+        self.fast_part = [false; 3];
+        let lid_closed = self.state.parts[2].wear.is_some_and(|w| w & 4 == 0);
+        for part in &mut self.state.parts {
+            part.percent = None;
+            part.charging = false;
+        }
+        for (id, value) in list {
+            if id == 3 && lid_closed {
+                continue;
+            }
+            let part = &mut self.state.parts[id as usize - 1];
+            part.percent = (1..=100).contains(&(value & 127)).then_some(value & 127);
+            part.charging = part.percent.is_some() && value & 128 != 0;
+        }
+        self.readings.push(PowerReading {
+            parts: self.state.parts.clone(),
+            fresh: self.state.parts.each_ref().map(|p| p.percent.is_some()),
+            source,
+        });
+        self.state.ready = true;
+        true
+    }
+    pub(super) fn apply(&mut self, cmd: u16, b: &[u8], now: u64) -> bool {
+        if b.is_empty() {
+            return false;
+        }
+        match cmd {
+            0x106 => return self.battery(b, "query"),
+            0x10b => {
+                self.state.color = Some(b[0]);
+            }
+            0x109 => return self.wear(b, now, false),
+            0x105 => {
+                let Ok(text) = std::str::from_utf8(&b[1..]) else {
+                    return false;
+                };
+                let entries = text.split(',').collect::<Vec<_>>();
+                if b[0] == 0 || entries.len() != b[0] as usize * 3 {
+                    return false;
+                }
+                let values = entries
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .filter(|e| e[1] == "2")
+                    .map(|e| e[2])
+                    .collect::<Vec<_>>();
+                self.state.firmware = values.join(".");
+                if let (Some(p), Some(cur)) = (self.profile, self.state.value("eq")) {
+                    let opts = p.eq_options(&self.state.firmware, Some(cur));
+                    self.state.control("eq", cur, opts);
+                }
+            }
+            _ => return self.settings(cmd, b),
+        }
+        true
+    }
+    fn wear(&mut self, data: &[u8], now: u64, pushed: bool) -> bool {
+        let Some(list) = parts(data) else {
+            return false;
+        };
+        let lid = self.state.parts[2].wear;
+        let mut buds = 0;
+        let mut dropped = false;
+        for (id, flags) in list {
+            self.state.parts[id as usize - 1].wear = Some(flags & 7);
+            if id <= 2 {
+                buds += 1;
+                dropped |= flags & 8 != 0;
+            }
+        }
+        // A status read can repeat a previous drop. One report can flag both buds.
+        if pushed && dropped && self.state.value("lost") == Some(1) {
+            self.state.drop_seq += 1;
+            self.state.result = "dropped".into();
+        }
+        if buds == 2 {
+            self.wear_seen = Some(now);
+        }
+        if self.state.parts[2].wear.is_some_and(|v| v & 4 == 0) {
+            self.state.parts[2].percent = None;
+            self.state.parts[2].charging = false;
+        }
+        if lid.is_some() && lid != self.state.parts[2].wear {
+            self.enqueue(query(0x106))
+        }
+        if self.state.parts[..2]
+            .iter()
+            .any(|v| v.wear.is_some_and(|x| x & 2 != 0))
+            && self.stop.is_some_and(|v| v.1 == "ring")
+        {
+            self.stop = Some((now, "ring"));
+        }
+        if self.profile.is_some() {
+            if self.bit(5) && !self.has("noFind") {
+                self.enable_task("ring");
+            }
+            if self.bit(9) && self.events.contains(&4) {
+                self.enable_task("fit");
+            }
+        }
+        true
+    }
+    fn enable_task(&mut self, key: &str) {
+        if !self.state.controls.contains_key(key) {
+            self.state.control(key, 0, vec![0, 1])
+        }
+    }
+    fn settings(&mut self, cmd: u16, b: &[u8]) -> bool {
+        let Some(p) = self.profile else { return false };
+        let v = b[0] as i32;
+        match cmd {
+            0x10c if self.bit(8) && b.len() >= 3 && b.len() <= 6 => {
+                let mask = b[2..]
+                    .iter()
+                    .rev()
+                    .fold(0u32, |n, x| (n << 8) | u32::from(*x));
+                if (b[..2] == [2, 1]
+                    || (self.probe.enabled.contains("cycleRight") && b[..2] == [2, 2]))
+                    && mask > 0
+                {
+                    let opts = self.cycle_options();
+                    if opts.contains(&(mask as i32)) {
+                        let key = if b[1] == 2 { "cycleRight" } else { "cycle" };
+                        self.state.control(key, mask as i32, opts);
+                    }
+                    return true;
+                }
+                if b[..2] != [1, 1] || mask.count_ones() != 1 {
+                    return false;
+                }
+                let slot = mask.trailing_zeros() as u8;
+                let Some((_, value)) = p.modes.iter().find(|(s, _)| *s == slot) else {
+                    return false;
+                };
+                let mut choices = vec![];
+                for &(_, k) in &p.modes {
+                    if !choices.contains(&k) {
+                        choices.push(k)
+                    }
+                }
+                self.state.control("anc", *value, choices);
+            }
+            0x10d => {
+                let Some(items) = pairs(b) else { return false };
+                for (id, value) in items {
+                    let Some(&(_, key)) = SWITCHES.iter().find(|(x, _)| *x == id) else {
+                        continue;
+                    };
+                    if !self.switch_enabled(id, key)
+                        || value > 1
+                        || id == 27
+                            && self.bit(47)
+                            && (p.has("spatial") || self.state.controls.contains_key("spatial"))
+                    {
+                        continue;
+                    }
+                    if id == 38 && value == 0 {
+                        self.state.find_phone = false;
+                    }
+                    let opts = if self.bit(7) { vec![0, 1] } else { vec![] };
+                    self.state.control(key, value.into(), opts);
+                }
+            }
+            0x10f if self.bit(10) && b.len() == 1 && !p.eq.is_empty() => {
+                let opts = p.eq_options(&self.state.firmware, Some(v));
+                self.state.eq_modes = p.eq_modes();
+                self.state.control("eq", v, opts);
+            }
+            0x115 if self.bit(19) && p.switches.contains(&11) => {
+                if b == [0] {
+                    self.state.hearing = None;
+                    return true;
+                }
+                if b.len() < 42 || b[..2] != [3, 12] {
+                    return false;
+                }
+                let mut values = [[0i8; 6]; 2];
+                for (pos, &[side, band, gain]) in b[2..38].as_chunks::<3>().0.iter().enumerate() {
+                    if side as usize != pos / 6 + 1 || band as usize != pos % 6 + 1 {
+                        return false;
+                    }
+                    values[pos / 6][pos % 6] = gain as i8;
+                }
+                self.state.hearing = Some(values)
+            }
+            0x114 if self.bit(17) && b.len() == 1 => self.state.control("codec", v, vec![]),
+            0x123 if self.bit(37) && b.len() >= 2 => {
+                self.state
+                    .control("codecs", u16::from_le_bytes([b[0], b[1]]) as i32, vec![])
+            }
+            0x130 if self.bit(57) && (1..=10).contains(&v) => {
+                self.state.control("prompt", v, (1..=10).collect())
+            }
+            0x12a if self.can_spatial() && v <= 2 => {
+                self.state.controls.remove("surround");
+                self.state.control("spatial", v, vec![0, 1, 2])
+            }
+            0x11a if self.bit(26) && p.has("personal") => {
+                self.state.control("personalSaved", v, vec![]);
+                if self.events.contains(&11) {
+                    self.enable_task("personal")
+                }
+            }
+            0x124 if b.len() >= 3 && (self.bit(38) || self.bit(54)) => return self.band(b),
+            0x12c if self.bit(54) && b.len() == 1 + v as usize * 4 => {
+                for band in b[1..].as_chunks::<4>().0 {
+                    self.band(band);
+                }
+            }
+            0x108 if self.bit(3) => return self.gestures(b),
+            0x112 if self.bit(29) => return self.hosts(b),
+            0x132 if self.can_host() => return self.priority_info(b),
+            0x122 if self.can_custom_eq() => return self.custom(b),
+            _ => return false,
+        }
+        true
+    }
+    fn band(&mut self, b: &[u8]) -> bool {
+        let k = match b.get(3) {
+            None if self.has("bass") => "boost",
+            Some(1) if self.has("bands") => "low",
+            Some(2) if self.has("bands") => "mid",
+            Some(3) if self.has("bands") => "high",
+            _ => return false,
+        };
+        let (lo, hi, n) = (b[0] as i8 as i32, b[1] as i8 as i32, b[2] as i8 as i32);
+        if lo < -12 || hi > 12 || lo >= hi || n < lo || n > hi {
+            return false;
+        }
+        self.state.control(k, n, (lo..=hi).collect());
+        true
+    }
+    fn gestures(&mut self, b: &[u8]) -> bool {
+        if b[0] == 0 || b.len() != 1 + 4 * usize::from(b[0]) || b[0] > 32 {
+            return false;
+        }
+        let rows = b[1..].as_chunks::<4>().0.to_vec();
+        if rows
+            .iter()
+            .enumerate()
+            .any(|(i, r)| rows[..i].iter().any(|v| v[..3] == r[..3]))
+        {
+            return false;
+        }
+        self.keys = rows;
+        self.sync_gestures();
+        true
+    }
+    pub(super) fn sync_gestures(&mut self) {
+        self.state
+            .controls
+            .retain(|k, _| !k.starts_with("gesture."));
+        let old = self.has("old");
+        let expanded = self.probe.enabled.contains("gestures") && !old;
+        let defaults = self.has("gestureDefaults");
+        let anc_ok = self.bit(8) && self.profile.is_some_and(|p| !p.modes.is_empty());
+        for &[side, group, action, function] in &self.keys {
+            if !matches!(side, 1 | 2 | 4) || !matches!(group, 1 | 6) || !(1..=6).contains(&action) {
+                continue;
+            }
+            let mut opts = self
+                .keys
+                .iter()
+                .filter(|r| r[1] == group && r[2] == action)
+                .map(|r| i32::from(r[3]))
+                .collect::<Vec<_>>();
+            if defaults || expanded {
+                match (group, action) {
+                    (6, _) => opts.extend([0, 28, 29]),
+                    (1, 5) => opts.extend([0, 7, 10]),
+                    (1, 1..=3) => opts.extend([0, 1, 3, 5, 6]),
+                    (1, 4 | 6) if expanded => opts.extend([0, 3]),
+                    (1, 4) if anc_ok => opts.extend([0, 3, 8]),
+                    _ => {}
+                }
+                if expanded && group == 1 && action != 5 {
+                    opts.extend([11, 12, 13, 17]);
+                    if anc_ok {
+                        opts.push(8);
+                    }
+                }
+            }
+            opts.retain(|x| matches!(x, 0 | 1 | 3 | 5..=13 | 17 | 18 | 28 | 29));
+            opts.sort();
+            opts.dedup();
+            if old || !opts.contains(&(function as i32)) {
+                opts.clear()
+            }
+            self.state.control(
+                &format!("gesture.{side}.{group}.{action}"),
+                function as i32,
+                opts,
+            );
+        }
+    }
+    fn hosts(&mut self, b: &[u8]) -> bool {
+        let mut peers = vec![];
+        let mut input = &b[1..];
+        for _ in 0..b[0] {
+            if input.len() < 10 || input[6] as usize != 3 + input[9] as usize {
+                return false;
+            }
+            let end = 10 + input[9] as usize;
+            let Some(name) = input.get(10..end) else {
+                return false;
+            };
+            let Ok(name) = std::str::from_utf8(name) else {
+                return false;
+            };
+            peers.push(Peer {
+                name: name.chars().filter(|c| !c.is_control()).take(64).collect(),
+                connected: input[7] == 2,
+                local: input[8] & 1 != 0,
+                playing: input[8] & 4 != 0,
+                device_type: (input[8] >> 3) & 7,
+                priority: false,
+                address: input[..6].try_into().unwrap(),
+            });
+            input = &input[end..];
+        }
+        if !input.is_empty() {
+            return false;
+        }
+        self.state.peers = peers;
+        self.sync_peers();
+        true
+    }
+    pub(super) fn sync_peers(&mut self) {
+        self.state
+            .controls
+            .retain(|k, _| !k.starts_with("peer.") && !k.starts_with("forget."));
+        let can_host = self.can_manage_peers();
+        let can_switch = can_host || self.has("remote");
+        for i in 0..self.state.peers.len() {
+            let peer = &self.state.peers[i];
+            if peer.local {
+                continue;
+            }
+            let connected = peer.connected;
+            if can_switch {
+                self.state
+                    .control(&format!("peer.{i}"), connected as i32, vec![0, 1])
+            }
+            if !connected && can_host {
+                self.state.control(&format!("forget.{i}"), 0, vec![1])
+            }
+        }
+        self.sync_priority();
+    }
+    fn priority_info(&mut self, b: &[u8]) -> bool {
+        if b.len() < 2 || b[0] != 2 {
+            return false;
+        }
+        if b[1] == 0 {
+            self.priority_supported = true;
+            self.priority_mac = None;
+            self.sync_peers();
+            return true;
+        }
+        if b.len() < 8 {
+            return false;
+        }
+        let mac: [u8; 6] = b[2..8].try_into().unwrap();
+        self.priority_supported = true;
+        self.priority_mac = if mac == [0; 6] { None } else { Some(mac) };
+        self.sync_peers();
+        true
+    }
+    pub(super) fn sync_priority(&mut self) {
+        if !self.priority_supported || !self.can_host() {
+            self.state.controls.remove("priority");
+            for peer in &mut self.state.peers {
+                peer.priority = false;
+            }
+            return;
+        }
+        let mut current = -1i32;
+        for (i, peer) in self.state.peers.iter_mut().enumerate() {
+            let is_priority = self.priority_mac.is_some_and(|mac| mac == peer.address);
+            peer.priority = is_priority;
+            if is_priority {
+                current = i as i32;
+            }
+        }
+        let mut opts = vec![-1];
+        opts.extend(0..self.state.peers.len() as i32);
+        self.state.control("priority", current, opts);
+    }
+    fn custom(&mut self, b: &[u8]) -> bool {
+        let Some(curves) = Self::decode_curves(b) else {
+            return false;
+        };
+        self.state.curves = curves;
+        self.state.bands = if let Some(first) = self.state.curves.first() {
+            first.frequencies.clone()
+        } else if self.has("eq10") {
+            vec![31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+        } else {
+            vec![62, 250, 1000, 4000, 8000, 16000]
+        };
+        true
+    }
+    pub(super) fn decode_curves(b: &[u8]) -> Option<Vec<Curve>> {
+        let mut curves = vec![];
+        let (&n_curves, mut bytes) = b.split_first()?;
+        for _ in 0..n_curves {
+            if bytes.len() < 6 {
+                return None;
+            }
+            let n = 5 + bytes[4] as usize;
+            let &count = bytes.get(n)?;
+            if !(1..=16).contains(&count) {
+                return None;
+            }
+            let data = bytes.get(n + 1..n + 1 + count as usize * 3)?;
+            let mut curve = Curve {
+                id: bytes[3],
+                low: bytes[1] as i8,
+                high: bytes[2] as i8,
+                name: String::from_utf8_lossy(&bytes[5..n]).into_owned(),
+                ..Default::default()
+            };
+            if curve.low < -12
+                || curve.high > 12
+                || curve.low >= curve.high
+                || curve.name.len() > 32
+            {
+                return None;
+            }
+            for triple in data.as_chunks::<3>().0 {
+                let gain = triple[2] as i8;
+                if !(curve.low..=curve.high).contains(&gain) {
+                    return None;
+                }
+                curve
+                    .frequencies
+                    .push(u16::from_le_bytes([triple[0], triple[1]]));
+                curve.gains.push(gain);
+            }
+            curves.push(curve);
+            bytes = &bytes[n + 1 + data.len()..];
+        }
+        if !bytes.is_empty() {
+            return None;
+        }
+        Some(curves)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_valid_wear_pushes_signal_a_new_drop() {
+        let mut driver = Oplus::new("OPPO Enco Clip2");
+        let both = [2, 2, 1, 9, 2, 9];
+        driver.push(0x204, &both, 1);
+        assert_eq!(driver.state.drop_seq, 0);
+
+        driver.state.control("lost", 1, vec![0, 1]);
+        driver.push(0x204, &both, 2);
+        assert_eq!(driver.state.drop_seq, 1);
+        assert_eq!(driver.state.parts[0].wear, Some(1));
+        assert_eq!(driver.state.parts[1].wear, Some(1));
+
+        // Polling, a case report and malformed reports cannot replay the alert.
+        assert!(driver.apply(0x109, &both[1..], 3));
+        driver.push(0x204, &[2, 1, 3, 12], 4);
+        driver.push(0x204, &[2, 2, 1, 9, 1, 9], 5);
+        assert_eq!(driver.state.drop_seq, 1);
+
+        driver.push(0x204, &both, 6);
+        assert_eq!(driver.state.drop_seq, 2);
+    }
+}

@@ -1,0 +1,560 @@
+use crate::{
+    catalog::{self, Profile},
+    wire, *,
+};
+use std::collections::VecDeque;
+
+mod controls;
+mod discovery;
+mod parse;
+
+#[derive(Clone)]
+struct Query {
+    cmd: u16,
+    data: Vec<u8>,
+}
+fn query(cmd: u16) -> Query {
+    Query {
+        cmd,
+        data: match cmd {
+            0x10c => vec![1, 1],
+            _ => vec![],
+        },
+    }
+}
+struct Waiting {
+    q: Query,
+    seq: u8,
+    deadline: u64,
+    discovery: Option<discovery::InFlight>,
+}
+struct Pending {
+    change: Change,
+    read: Query,
+    expected: Option<Vec<i8>>,
+    removed_peer: Option<[u8; 6]>,
+    recall_transparency: bool,
+    pushed: bool,
+}
+
+pub struct Oplus {
+    name: String,
+    profile: Option<&'static Profile>,
+    probe: Probe,
+    bitmap: Vec<u8>,
+    stream: wire::Stream,
+    fast: wire::FastPair,
+    pub state: Device,
+    queue: VecDeque<Query>,
+    scans: VecDeque<(usize, Query)>,
+    waiting: Option<Waiting>,
+    pending: Option<Pending>,
+    keys: Vec<[u8; 4]>,
+    events: Vec<u8>,
+    seq: u8,
+    last_refresh: u64,
+    first: bool,
+    fatal: Option<&'static str>,
+    stop: Option<(u64, &'static str)>,
+    wear_seen: Option<u64>,
+    fast_part: [bool; 3],
+    readings: Vec<PowerReading>,
+    wait_for_push: Option<u64>,
+    priority_supported: bool,
+    priority_mac: Option<[u8; 6]>,
+}
+impl Oplus {
+    pub fn new(name: &str) -> Self {
+        Self::with_probe(name, Probe::default())
+    }
+    pub fn with_probe(name: &str, probe: Probe) -> Self {
+        Self {
+            name: name.into(),
+            profile: None,
+            probe,
+            bitmap: vec![],
+            stream: Default::default(),
+            fast: Default::default(),
+            state: Device {
+                model: name.to_owned(),
+                ..Default::default()
+            },
+            queue: VecDeque::from([query(0x100)]),
+            scans: VecDeque::new(),
+            waiting: None,
+            pending: None,
+            keys: vec![],
+            events: vec![],
+            seq: 0,
+            last_refresh: 0,
+            first: true,
+            fatal: None,
+            stop: None,
+            wear_seen: None,
+            fast_part: [false; 3],
+            readings: vec![],
+            wait_for_push: None,
+            priority_supported: false,
+            priority_mac: None,
+        }
+    }
+    pub(super) fn bit(&self, n: usize) -> bool {
+        self.bitmap
+            .get(n / 8)
+            .is_some_and(|v| v & (1 << (n % 8)) != 0)
+    }
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.profile.is_some_and(|p| p.has(name))
+    }
+    pub(super) fn can_custom_eq(&self) -> bool {
+        self.bit(34) && (self.has("eq6") || self.has("eq10") || self.probe.enabled.contains("eq"))
+    }
+    pub(super) fn can_host(&self) -> bool {
+        self.bit(59) && (self.has("host") || self.probe.enabled.contains("host"))
+    }
+    pub(super) fn can_manage_peers(&self) -> bool {
+        self.can_host() && (self.has("host") || self.priority_supported)
+    }
+    pub(super) fn can_spatial(&self) -> bool {
+        self.bit(47) && (self.has("spatial") || self.probe.enabled.contains("spatial"))
+    }
+    fn reads(&self) -> Vec<Query> {
+        let mut v = vec![query(0x106), query(0x10b)];
+        if self.bit(4) {
+            v.push(query(0x109))
+        }
+        if self.bit(0) {
+            v.push(query(0x105))
+        }
+        let Some(p) = self.profile else { return v };
+        if self.bit(8) && !p.modes.is_empty() {
+            v.push(query(0x10c));
+        }
+        if self.bit(8) && !self.cycle_options().is_empty() {
+            v.push(Query {
+                cmd: 0x10c,
+                data: vec![2, 1],
+            });
+        }
+        if !p.switches.is_empty() {
+            let mut data = vec![p.switches.len() as u8];
+            data.extend(&p.switches);
+            v.push(Query { cmd: 0x10d, data })
+        }
+        for (bit, cmd, allow) in [
+            (10, 0x10f, !p.eq.is_empty()),
+            (3, 0x108, !p.has("legacy")),
+            (17, 0x114, true),
+            (19, 0x115, p.switches.contains(&11)),
+            (37, 0x123, true),
+            (47, 0x12a, p.has("spatial")),
+            (57, 0x130, true),
+            (38, 0x124, p.has("bass")),
+            (54, 0x12c, p.has("bands")),
+            (34, 0x122, p.has("eq6") || p.has("eq10")),
+            (29, 0x112, true),
+            (26, 0x11a, p.has("personal")),
+        ] {
+            if allow && self.bit(bit) {
+                v.push(query(cmd))
+            }
+        }
+        if self.bit(59) && p.has("host") {
+            v.push(Query {
+                cmd: 0x132,
+                data: vec![2],
+            });
+        }
+        v.extend(
+            self.extension_reads(|key| self.probe.enabled.contains(key))
+                .into_iter()
+                .map(|(_, _, q)| q),
+        );
+        v
+    }
+    fn enqueue(&mut self, q: Query) {
+        if !self
+            .queue
+            .iter()
+            .any(|r| r.cmd == q.cmd && r.data == q.data)
+        {
+            self.queue.push_back(q);
+        }
+    }
+    fn refresh(&mut self, now: u64) {
+        if self.state.product.is_empty() {
+            return;
+        }
+        self.last_refresh = now;
+        for q in self.reads() {
+            self.enqueue(q)
+        }
+    }
+    fn finish(&mut self, reason: &str) {
+        self.wait_for_push = None;
+        self.state.busy = None;
+        self.pending = None;
+        self.state.result = reason.to_owned();
+    }
+    fn matches_target(&self) -> bool {
+        let Some(p) = self.pending.as_ref() else {
+            return false;
+        };
+        if let Some(addr) = p.removed_peer {
+            return !self.state.peers.iter().any(|peer| peer.address == addr);
+        }
+        if let Some(gains) = &p.expected {
+            return self
+                .state
+                .curves
+                .iter()
+                .any(|r| r.id == p.change.value as u8 && r.gains == *gains);
+        }
+        let key = &p.change.key;
+        let Some(v) = self.state.value(key) else {
+            return false;
+        };
+        // Group commands may restore a variant. Explicit choices must match.
+        v == p.change.value
+            || (p.recall_transparency && v == 6)
+            || (key == "anc" && p.change.value == 5 && matches!(v, 3 | 4 | 7 | 8))
+    }
+    fn stop_command(key: &str) -> Query {
+        Query {
+            cmd: match key {
+                "ring" => 0x400,
+                "fit" => 0x405,
+                _ => 0x412,
+            },
+            data: vec![if key == "personal" { 3 } else { 0 }],
+        }
+    }
+    fn expire(&mut self, now: u64) {
+        if self.waiting.as_ref().is_some_and(|w| w.deadline <= now) {
+            let waiting = self.waiting.take().unwrap();
+            let cmd = waiting.q.cmd;
+            if cmd == 0x105 {
+                self.state.firmware_checked = true;
+            }
+            if matches!(cmd, 0x100 | 0x103) {
+                self.fatal = Some("handshake")
+            }
+            if let Some(scan) = waiting.discovery {
+                self.complete_scan(scan, &waiting.q, None, now);
+            } else if self.pending.is_some() {
+                if matches!(cmd, 0x400 | 0x405 | 0x412) {
+                    self.stop = self.stop.map(|(_, key)| (now, key));
+                }
+                if self.pending.as_ref().is_some_and(|p| p.pushed) && self.matches_target() {
+                    self.finish("confirmed")
+                } else {
+                    self.finish("timeout");
+                    self.refresh(now);
+                }
+            }
+        }
+        if let Some((deadline, key)) = self.stop {
+            if now >= deadline {
+                self.stop = None;
+                self.queue.push_front(Self::stop_command(key));
+                if let Some(c) = self.state.controls.get_mut(key) {
+                    c.value = 0;
+                }
+                if key != "ring" && self.state.result == "testing" {
+                    self.state.result = "timeout".into()
+                }
+            }
+        }
+    }
+    fn pump(&mut self, now: u64, out: &mut Batch) {
+        if let Some(until) = self.wait_for_push {
+            if now < until {
+                return;
+            }
+            self.wait_for_push = None;
+            if let Some(p) = &self.pending {
+                self.queue.push_front(p.read.clone())
+            }
+        }
+        if self.waiting.is_some() || self.fatal.is_some() {
+            return;
+        }
+        // A user command (including its readback) always precedes the next scan.
+        let (q, discovery) = if let Some(q) = self.queue.pop_front() {
+            (q, None)
+        } else if let Some((q, scan)) = self.next_scan(now) {
+            (q, Some(scan))
+        } else {
+            return;
+        };
+        self.seq = self.seq % 0xbf + 1;
+        let seq = match q.cmd {
+            0x106 => 0xf0,
+            0x109 => 0xf2,
+            _ => self.seq,
+        };
+        out.frames.push(wire::encode(q.cmd, seq, &q.data));
+        let wait = match q.cmd {
+            0x100 | 0x103 => 4500,
+            _ if self.pending.is_some() => 3000,
+            _ => 1400,
+        };
+        self.waiting = Some(Waiting {
+            q,
+            seq,
+            deadline: now + wait,
+            discovery,
+        });
+    }
+    fn response(&mut self, p: Packet, now: u64) {
+        let Some(w) = &self.waiting else { return };
+        // A handful of early realme firmwares number their replies independently.
+        // Relax matching only for a known legacy label during bootstrap and a
+        // verified legacy product thereafter. A different command never matches.
+        let relaxed = self.has("legacy")
+            || (matches!(w.q.cmd, 0x100 | 0x103)
+                && catalog::PROFILES
+                    .iter()
+                    .any(|v| v.has("legacy") && v.name.eq_ignore_ascii_case(&self.name)));
+        if p.cmd != (w.q.cmd | 0x8000) || (p.seq != w.seq && !relaxed) {
+            return;
+        }
+        let waiting = self.waiting.take().unwrap();
+        let q = waiting.q;
+        if let Some(scan) = waiting.discovery {
+            self.complete_scan(scan, &q, Some(&p.data), now);
+            return;
+        }
+        if q.cmd == 0x105 {
+            self.state.firmware_checked = true;
+        }
+        let status = p.data.first().copied().unwrap_or(0xff);
+        let body = if status == 0 {
+            &p.data[1..]
+        } else if q.cmd == 0x109 && p.data.len() == 1 + 2 * usize::from(status) {
+            &p.data
+        } else {
+            if matches!(q.cmd, 0x100 | 0x103) {
+                self.fatal = Some("handshake")
+            }
+            if self.pending.is_some() {
+                self.finish(match status {
+                    14 => "wear",
+                    1 => "unsupported",
+                    2 => "condition",
+                    _ => "rejected",
+                });
+                self.refresh(now);
+            }
+            return;
+        };
+        match q.cmd {
+            0x100 if !body.is_empty() => {
+                self.bitmap = body.to_vec();
+                self.state.capabilities = (0..self.bitmap.len() * 8)
+                    .filter(|&n| self.bit(n))
+                    .map(|n| n as u16)
+                    .collect();
+                self.state.firmware_checked = !self.bit(0);
+                self.enqueue(query(0x103))
+            }
+            0x103 if body.len() >= 3 => {
+                let id = catalog::product(u32::from_le_bytes([body[0], body[1], body[2], 0]));
+                self.profile = catalog::resolve(&id, &self.name);
+                self.state.product = id;
+                if let Some(m) = self.profile {
+                    self.state.verified = true;
+                    self.state.model = m.name.into();
+                }
+                self.enqueue(query(0x200));
+                self.refresh(now);
+            }
+            0x100 | 0x103 => self.fatal = Some("handshake"),
+            0x200 => self.subscribe(body),
+            0x400..=0x4ff => self.ack(&q, body, now),
+            _ => {
+                let parsed = self.apply(q.cmd, body, now);
+                if self.pending.as_ref().is_some_and(|v| v.read.cmd == q.cmd) {
+                    let matches = self.matches_target();
+                    self.finish(if !parsed {
+                        "unverified"
+                    } else if matches {
+                        "confirmed"
+                    } else {
+                        "mismatch"
+                    });
+                }
+            }
+        }
+    }
+    fn subscribe(&mut self, b: &[u8]) {
+        if b.is_empty() || b[0] as usize + 1 != b.len() {
+            return;
+        }
+        let allowed = if self.profile.is_some() {
+            &[1, 2, 3, 4, 5, 6, 8, 11, 0xf1, 0xf2][..]
+        } else {
+            &[1, 2][..]
+        };
+        self.events = b[1..]
+            .iter()
+            .copied()
+            .filter(|v| allowed.contains(v))
+            .collect();
+        if self.events.is_empty() {
+            return;
+        }
+        if self.bit(22) {
+            let mut data = vec![self.events.len() as u8];
+            data.extend(&self.events);
+            self.queue.push_front(Query { cmd: 0x205, data })
+        } else {
+            for &ev in self.events.iter().rev() {
+                self.queue.push_front(Query {
+                    cmd: 0x201,
+                    data: vec![ev],
+                })
+            }
+        }
+    }
+    fn receive(&mut self, p: Packet, now: u64, out: &mut Batch) {
+        if p.cmd & 0x8000 != 0 {
+            self.response(p, now);
+            return;
+        }
+        let reply = match p.cmd {
+            0x500 => {
+                let t = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as u32;
+                let mut b = vec![0];
+                b.extend(t.to_le_bytes());
+                Some(b)
+            }
+            0x50c => Some(vec![0, 1, 0]),
+            0x51c => Some(vec![0, 0, 0]),
+            0x51d => Some(vec![1]),
+            0x204 if p.data.first() == Some(&0xf2) => Some(vec![0, 0xf2]),
+            _ => None,
+        };
+        if let Some(data) = reply {
+            out.frames.push(wire::encode(p.cmd | 0x8000, p.seq, &data));
+            return;
+        }
+        if self.state.product.is_empty() {
+            return;
+        }
+        let before = self.state.clone();
+        self.push(p.cmd, &p.data, now);
+        if self.state != before && self.matches_target() {
+            if self.wait_for_push.is_some() {
+                self.finish("confirmed");
+                return;
+            }
+            if let Some(p) = self.pending.as_mut() {
+                p.pushed = true;
+            }
+        }
+    }
+}
+impl Driver for Oplus {
+    fn current(&self) -> &Device {
+        &self.state
+    }
+    fn update(&mut self, event: Event, now: u64) -> Batch {
+        let mut out = Batch::default();
+        let mut old = self.state.clone();
+        self.expire(now);
+        let mut report_requested = false;
+        match event {
+            Event::Poll => {
+                if self.state.ready && now.saturating_sub(self.last_refresh) >= 300_000 {
+                    self.last_refresh = now;
+                    self.enqueue(query(0x106));
+                    if self.bit(4) {
+                        self.enqueue(query(0x109))
+                    }
+                }
+            }
+            Event::Refresh => {
+                self.state.result.clear();
+                self.refresh(now)
+            }
+            Event::Configure(probe) => self.configure(probe),
+            Event::Discover(keys) => report_requested = self.discover(&keys),
+            Event::Received(bytes) => {
+                for packet in self.stream.feed(bytes) {
+                    self.receive(packet, now, &mut out)
+                }
+            }
+            Event::FastPair(bytes) => {
+                if let Some(v) = self.fast.feed(bytes) {
+                    let mut fresh = [false; 3];
+                    for (i, &raw) in v.iter().enumerate() {
+                        let lid_closed = self.state.parts[2].wear.is_some_and(|w| w & 4 == 0);
+                        if i == 2 && lid_closed {
+                            continue;
+                        }
+                        if self.state.parts[i].percent.is_none() || self.fast_part[i] {
+                            self.fast_part[i] = true;
+                            self.state.parts[i].percent =
+                                (1..=100).contains(&(raw & 127)).then_some(raw & 127);
+                            self.state.parts[i].charging =
+                                self.state.parts[i].percent.is_some() && raw & 128 != 0;
+                            fresh[i] = self.state.parts[i].percent.is_some();
+                        }
+                    }
+                    if fresh.contains(&true) {
+                        self.readings.push(PowerReading {
+                            parts: self.state.parts.clone(),
+                            fresh,
+                            source: "fast",
+                        });
+                    }
+                }
+            }
+            Event::Change(change) => {
+                if let Err(reason) = self.set(change, now) {
+                    self.state.result = reason.into()
+                }
+            }
+            Event::Silence => self.state.find_phone = false,
+            Event::DemoCase => {}
+            Event::Halt => {
+                if let Some((_, key)) = self.stop.take() {
+                    let q = Self::stop_command(key);
+                    out.frames
+                        .push(wire::encode(q.cmd, self.seq % 0xbf + 1, &q.data));
+                }
+                return out;
+            }
+        }
+        self.pump(now, &mut out);
+        out.power = std::mem::take(&mut self.readings);
+        out.error = self.fatal;
+        out.wake_ms = [
+            self.waiting.as_ref().map(|w| w.deadline),
+            self.wait_for_push,
+            self.stop.map(|x| x.0),
+            self.state
+                .ready
+                .then_some(self.last_refresh.saturating_add(300_000)),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|t| t.saturating_sub(now).max(1));
+        if self.first || report_requested || old != self.state {
+            if !self.first && (report_requested || old.discovery != self.state.discovery) {
+                // A single receive can contain both a query reply and a push.
+                old.discovery.clone_from(&self.state.discovery);
+                out.discovery_only = old == self.state;
+            }
+            self.first = false;
+            self.state.revision += 1;
+            out.snapshot = Some(self.state.clone());
+        }
+        out
+    }
+}

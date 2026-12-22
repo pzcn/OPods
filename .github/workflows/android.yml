@@ -1,0 +1,99 @@
+name: Android Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ARM64 APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Android
+        uses: ./.github/actions/setup-android
+
+      - name: Choose package identity
+        env:
+          PINNED_CERT: ${{ vars.OBUDS_CERT_SHA256 }}
+          HAS_KEY: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.OBUDS_KEYSTORE != '' }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" != pull_request && -n "$PINNED_CERT" && "$HAS_KEY" != true ]]; then
+            echo "::error::Fixed signer missing. Restore OBUDS_KEYSTORE before building."
+            exit 1
+          fi
+          if [[ "$HAS_KEY" == true ]]; then
+            echo 'OBUDS_PREVIEW=false' >> "$GITHUB_ENV"
+            echo 'APK_NAME=OPods-arm64' >> "$GITHUB_ENV"
+          else
+            echo 'OBUDS_PREVIEW=true' >> "$GITHUB_ENV"
+            echo 'APK_NAME=OPods-preview-arm64' >> "$GITHUB_ENV"
+          fi
+
+      - name: Build release APK
+        run: |
+          flutter build apk --release --target-platform android-arm64 --no-pub
+          mkdir -p dist
+          if [[ "$OBUDS_PREVIEW" == true ]]; then
+            cp build/app/outputs/flutter-apk/app-release.apk "dist/$APK_NAME.apk"
+          fi
+
+      - name: Sign main build
+        if: env.OBUDS_PREVIEW == 'false'
+        env:
+          KEYSTORE: ${{ secrets.OBUDS_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.OBUDS_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.OBUDS_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.OBUDS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          store=$(mktemp)
+          trap 'rm -f "$store"' EXIT
+          printf %s "$KEYSTORE" | base64 -d > "$store"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$store" \
+            --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out "dist/$APK_NAME.apk" build/app/outputs/apk/release/app-release-unsigned.apk
+
+      - name: Verify package and signer
+        env:
+          EXPECTED_CERT: ${{ vars.OBUDS_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          apk="dist/$APK_NAME.apk"
+          package=dev.pedroz.opods
+          [[ "$OBUDS_PREVIEW" != true ]] || package+=.preview
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='$package'" "$RUNNER_TEMP/badging.txt"
+          grep -F "targetSdkVersion:'37'" "$RUNNER_TEMP/badging.txt"
+          "$tools/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
+          if [[ "$OBUDS_PREVIEW" != true ]]; then
+            [[ "$EXPECTED_CERT" =~ ^[a-fA-F0-9]{64}$ ]]
+            expected_line="(Signer #[0-9]+|V[0-9.]+ Signer( #[0-9]+)?:?) certificate SHA-256 digest: ${EXPECTED_CERT,,}"
+            grep -Eix "$expected_line" "$RUNNER_TEMP/cert.txt"
+            if grep -i 'certificate SHA-256 digest:' "$RUNNER_TEMP/cert.txt" | grep -Eivx "$expected_line"; then
+              echo "::error::Unexpected signer certificate digest found."
+              exit 1
+            fi
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          if-no-files-found: error
+          path: dist/*.apk

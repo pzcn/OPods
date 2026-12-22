@@ -1,0 +1,6 @@
+<resources>
+    <string name="preview_name">OPods 预览版</string>
+    <string name="tile_label">耳机降噪</string>
+    <string name="widget_label">OPods 电量</string>
+    <string name="widget_open">打开 OPods</string>
+</resources>

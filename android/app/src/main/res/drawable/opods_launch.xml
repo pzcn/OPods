@@ -1,0 +1,65 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <!-- The system masks splash icons. Keep the full plate inside the safe area. -->
+    <aapt:attr name="android:drawable">
+        <vector android:width="288dp" android:height="288dp"
+            android:viewportWidth="216" android:viewportHeight="216">
+            <group android:translateX="54" android:translateY="54">
+                <path android:fillColor="#106B60"
+                    android:pathData="M54,0 C76,0 88,0 98,10 S108,32 108,54 S108,88 98,98 S76,108 54,108 S20,108 10,98 S0,76 0,54 S0,20 10,10 S32,0 54,0 Z" />
+                <path android:name="ring" android:strokeColor="#E1FFF4"
+                    android:strokeWidth="9" android:strokeLineCap="round"
+                    android:pathData="M74,57 A21,21 0,1 1,53 33" />
+                <group android:name="dot" android:translateX="69" android:translateY="39">
+                    <path android:name="pulse" android:fillAlpha="0" android:fillColor="#A2F1CE"
+                        android:pathData="M0,-16 a16,16 0,1 0,0 32 a16,16 0,1 0,0 -32" />
+                    <path android:fillColor="#A2F1CE"
+                        android:pathData="M0,-7 a7,7 0,1 0,0 14 a7,7 0,1 0,0 -14" />
+                </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="ring">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0"
+                android:valueTo="1" android:valueType="floatType" android:duration="490"
+                android:interpolator="@android:interpolator/accelerate_decelerate" />
+        </aapt:attr>
+    </target>
+    <target android:name="dot">
+        <aapt:attr name="android:animation">
+            <set>
+                <set android:ordering="sequentially">
+                    <objectAnimator android:propertyXName="translateX" android:propertyYName="translateY"
+                        android:pathData="M74,57 A21,21 0,1 1,53 33" android:duration="490"
+                        android:interpolator="@android:interpolator/accelerate_decelerate" />
+                    <objectAnimator android:propertyXName="translateX" android:propertyYName="translateY"
+                        android:pathData="M53,33 Q62,32 69,39" android:duration="165"
+                        android:interpolator="@android:interpolator/decelerate_cubic" />
+                </set>
+                <objectAnimator android:duration="680" android:interpolator="@android:interpolator/linear">
+                    <propertyValuesHolder android:propertyName="scaleX" android:valueType="floatType">
+                        <keyframe android:fraction="0" android:value="0.23" />
+                        <keyframe android:fraction="0.13" android:value="0.66" />
+                        <keyframe android:fraction="0.72" android:value="0.66" />
+                        <keyframe android:fraction="0.82" android:value="1.04" />
+                        <keyframe android:fraction="1" android:value="1" />
+                    </propertyValuesHolder>
+                    <propertyValuesHolder android:propertyName="scaleY" android:valueType="floatType">
+                        <keyframe android:fraction="0" android:value="0.23" />
+                        <keyframe android:fraction="0.13" android:value="0.66" />
+                        <keyframe android:fraction="0.72" android:value="0.66" />
+                        <keyframe android:fraction="0.82" android:value="1.04" />
+                        <keyframe android:fraction="1" android:value="1" />
+                    </propertyValuesHolder>
+                </objectAnimator>
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="pulse">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="fillAlpha" android:valueFrom="0.26" android:valueTo="0"
+                android:valueType="floatType" android:startOffset="515" android:duration="165" />
+        </aapt:attr>
+    </target>
+</animated-vector>

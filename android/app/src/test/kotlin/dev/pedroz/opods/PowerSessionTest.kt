@@ -1,0 +1,70 @@
+package dev.pedroz.opods
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class PowerSessionTest {
+    private val session = PowerSession("A", 42)
+    private val snap = JSONObject("""{
+      "parts":[{"percent":80,"wear":3},{"percent":79,"charging":true,"wear":0},{}],
+      "controls":{"anc":{"value":5},"codec":{"value":3}},
+      "capabilities":[4,8]
+    }""")
+    private fun frame(source: String = "query") = JSONObject()
+        .put("parts", snap.getJSONArray("parts"))
+        .put("fresh", JSONArray("[true,true,false]")).put("source", source)
+
+    @Test fun repeatedReadingsCountButContextChangesDoNotInventReadings() {
+        val first = session.sample(snap, "playing", 1000, 101000, frame())!!
+        assertEquals("anc", first.getString("mode"))
+        assertEquals("[true,false]", first.getJSONArray("active").toString())
+        assertEquals("[80,79,null]", first.getJSONArray("levels").toString())
+        assertEquals(3, first.getInt("codec"))
+        assertNull(session.sample(snap, "playing", 1100, 101100))
+        val paused = session.sample(snap, "idle", 1200, 101200)!!
+        assertEquals("idle", paused.getString("mode"))
+        assertEquals("anc", paused.getString("target"))
+        assertEquals("[false,false]", modelInput(paused).getJSONArray("fresh").toString())
+        val report = session.sample(snap, "idle", 301000, 401000, frame("push"))!!
+        val input = modelInput(report)
+        assertEquals("[true,true]", input.getJSONArray("fresh").toString())
+        assertEquals("[80,79]", input.getJSONArray("levels").toString())
+        assertEquals(301000L, input.getLong("t"))
+        assertEquals(300000L, session.diagnostics().getJSONArray("intervals").getLong(0))
+        assertEquals(1, session.diagnostics().getJSONArray("pushes").getInt(0))
+        assertEquals(1, session.diagnostics().getJSONArray("queries").getInt(0))
+    }
+
+    @Test fun identifiesOtherPlayerAndCallWithoutCountingBoxedBuds() {
+        snap.put("peers", JSONArray("""[{"connected":true,"playing":true,"local":false}]"""))
+        snap.getJSONObject("controls").getJSONObject("anc").put("value", 1)
+        assertEquals("normal", session.sample(snap, "idle", 1, 1)!!.getString("mode"))
+        assertEquals("call", session.sample(snap, "call", 2, 2)!!.getString("mode"))
+        snap.getJSONArray("parts").getJSONObject(0).put("wear", 0)
+        assertEquals("unknown", session.sample(snap, "playing", 3, 3)!!.getString("mode"))
+        assertEquals("end", session.sample(snap, "end", 4, 4)!!.getString("mode"))
+    }
+
+    @Test fun stalePredictionsExpireWithoutInventingNewSamples() {
+        val estimate = JSONObject("""{"minutes":[180,95],"diagnostics":{"lastRead":[1,600001]}}""")
+        assertFalse(expireMinutes(estimate, 900001))
+        assertTrue(expireMinutes(estimate, 900002))
+        assertEquals("[null,95]", estimate.getJSONArray("minutes").toString())
+        assertFalse(expireMinutes(estimate, 900003))
+    }
+
+    @Test fun noAncDeviceAndMissingEarPreserveIndependentSources() {
+        snap.put("capabilities", JSONArray("[4]")).remove("controls")
+        snap.getJSONArray("parts").put(1, JSONObject())
+        val sample = session.sample(snap, "playing", 1000, 1000, frame("fast"))!!
+        assertEquals("normal", sample.getString("mode"))
+        val input = modelInput(sample)
+        assertTrue(input.getJSONArray("levels").isNull(1))
+        assertEquals("[true,false]", input.getJSONArray("supplemental").toString())
+        val resumed = session.sample(snap, "unknown", 2000, 2000)!!
+        assertEquals("unknown", resumed.getString("mode"))
+        assertEquals("[true,false]", modelInput(resumed).getJSONArray("supplemental").toString())
+    }
+}

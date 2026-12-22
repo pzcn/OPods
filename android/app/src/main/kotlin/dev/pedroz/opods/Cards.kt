@@ -1,0 +1,207 @@
+package dev.pedroz.opods
+
+import android.app.*
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+import android.widget.RemoteViews
+import org.json.JSONArray
+
+object Cards {
+    const val SESSION = 81
+    private const val LOW = 82
+    private const val FALL = 83
+    internal const val MAIN = "earphones"
+    private const val WARN = "low"
+    private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java)!!
+    private val connected get() = Live.status == "connected"
+    private val model get() = NativeLanguage.model(Live.snapshot.optString("model")).ifBlank { "OPods" }
+    internal val noiseMode get() = if (connected) QuickActions.noiseAction(Live.snapshot)?.source else null
+    private fun partObj(index: Int) = if (connected) {
+        Live.snapshot.optJSONArray("parts")?.optJSONObject(index)
+    } else null
+
+    private fun percent(index: Int): Int? =
+        partObj(index)?.optInt("percent", -1)?.takeIf { it in 1..100 }
+
+    private fun label(index: Int): String = percent(index)?.let { "$it%" } ?: "—"
+
+    private fun lastCase(c: Context): Int? =
+        Live.address?.let { DeviceStore.lastCaseBattery(c, it) }
+
+    private fun caseLabel(c: Context): String =
+        percent(2)?.let { "$it%" } ?: lastCase(c)?.let { tr("上次$it%", "last $it%") } ?: "—"
+
+    private fun status(c: Context): String = when (Live.status) {
+        "connected" -> tr("左 ", "L ") + label(0) + tr("   盒 ", "   Case ") + caseLabel(c) + tr("   右 ", "   R ") + label(1)
+        "connecting", "reconnecting" -> tr("正在连接耳机…", "Connecting to earbuds…")
+        "identifying" -> tr("正在读取型号与电量…", "Reading model and battery levels…")
+        else -> tr("点击连接耳机", "Tap to connect earbuds")
+    }
+
+    fun config(c: Context): NotifConfig {
+        val p = c.prefs()
+        val rawActions = p.getString("notifActions", null)
+        val actions = rawActions?.let { runCatching { QuickActions.clean(JSONArray(it)) }.getOrNull() }
+            ?: QuickActions.defaults
+        return NotifConfig(
+            titleAnc = p.getBoolean("notifTitleAnc", true),
+            showBuds = p.getBoolean("notifBuds", true),
+            showCase = p.getBoolean("notifCase", true),
+            showWear = p.getBoolean("notifWear", false),
+            showAnc = p.getBoolean("notifAnc", false),
+            showCodec = p.getBoolean("notifCodec", false),
+            showProgress = p.getBoolean("notifProgress", false),
+            actions = actions,
+            lowThreshold = p.getInt("lowThreshold", 15).coerceIn(10, 30),
+            lowAlert = p.getBoolean("low", true),
+            fallAlert = p.getBoolean("fallAlert", true),
+        )
+    }
+
+    fun channels(c: Context) {
+        manager(c).createNotificationChannel(NotificationChannel(MAIN, tr("耳机实时状态", "Live earbud status"),
+            NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(false) })
+        manager(c).createNotificationChannel(NotificationChannel(WARN, tr("低电量与掉落提醒", "Low battery and drop alerts"),
+            NotificationManager.IMPORTANCE_DEFAULT))
+    }
+
+    fun open(c: Context): PendingIntent = PendingIntent.getActivity(c, 0,
+        Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), FLAGS)
+
+    private fun pending(c: Context, key: String): PendingIntent {
+        val intent = Intent(c, MonitorService::class.java).setAction(key)
+            .putExtra("id", Live.session)
+        return PendingIntent.getService(c, Live.session.hashCode() * 31 + key.hashCode(), intent, FLAGS)
+    }
+
+    private fun icon(value: LiveIcon) = when (value) {
+        LiveIcon.BUDS -> R.drawable.ic_live_buds
+        LiveIcon.LEFT -> R.drawable.ic_live_left
+        LiveIcon.RIGHT -> R.drawable.ic_live_right
+        LiveIcon.CASE -> R.drawable.ic_live_case
+        LiveIcon.CHARGING -> R.drawable.ic_live_charging
+        LiveIcon.ALERT -> R.drawable.ic_live_alert
+        LiveIcon.RING -> R.drawable.ic_live_ring
+    }
+
+    internal fun monitor(c: Context, chip: LiveChip? = null, cfg: NotifConfig = config(c)): Notification {
+        val content = if (connected) {
+            CardLogic.content(model, LiveReadings.read(Live.snapshot), cfg, lastCase(c), chip)
+        } else CardContent(model, status(c), null, LiveIcon.BUDS, null)
+        val promote = Build.VERSION.SDK_INT >= 36 && chip != null && manager(c).canPostPromotedNotifications()
+        val smallIcon = if (promote) chip.icon else content.icon
+        val seed = c.prefs().getInt("seedColor", 0xff006d61.toInt())
+        val n = Notification.Builder(c, MAIN)
+            .setSmallIcon(icon(smallIcon))
+            .setContentTitle(content.title)
+            .setContentText(content.summary)
+            .setContentIntent(open(c))
+            .setColor(smallIcon.accent(seed))
+            .setOnlyAlertOnce(true).setOngoing(true).setShowWhen(false)
+
+        content.subText?.let { n.setSubText(it) }
+        content.progress?.let { n.setProgress(100, it, false) }
+        if (connected) {
+            NotificationArtwork.current(c)?.let { n.setLargeIcon(it) }
+            if (content.body != content.summary || content.body.length > 22) {
+                n.setStyle(Notification.BigTextStyle().bigText(content.body))
+            }
+            for (action in QuickActions.resolve(Live.snapshot, cfg.actions)) {
+                n.addAction(Notification.Action.Builder(null, action.label, pending(c, action.token)).build())
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= 36 && promote) {
+            n.setShortCriticalText(chip.text)
+            if (Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+                n.setRequestPromotedOngoing(true)
+            } else {
+                n.addExtras(Bundle().apply { putBoolean(LivePromotion.REQUEST, true) })
+            }
+        }
+        return n.build()
+    }
+
+    // Expiring a chip keeps foreground monitoring and its normal notification.
+    internal fun updateCapsule(c: Context, chip: LiveChip?) {
+        if (manager(c).areNotificationsEnabled()) {
+            try { LivePromotion.post(c, monitor(c, chip)) } catch (_: SecurityException) {}
+        }
+    }
+
+    internal fun notifyDrop(c: Context) {
+        val nm = manager(c)
+        if (!nm.areNotificationsEnabled() || !config(c).fallAlert) return
+        try {
+            nm.notify(FALL, Notification.Builder(c, WARN).setSmallIcon(R.drawable.ic_live_alert)
+                .setContentTitle(tr("请检查耳机", "Check your earbuds")).setContentText(tr("$model · 可能有耳机掉落", "$model · An earbud may have fallen out"))
+                .setAutoCancel(true).setContentIntent(open(c)).build())
+        } catch (_: SecurityException) {}
+    }
+
+    internal fun notify(c: Context, warned: Boolean, chip: LiveChip?): Boolean {
+        if (!manager(c).areNotificationsEnabled()) return warned
+        val cfg = config(c)
+        val alert = connected && cfg.lowAlert &&
+            LiveReadings.read(Live.snapshot).power.lowChip(cfg.lowThreshold) != null
+        try {
+            LivePromotion.post(c, monitor(c, chip, cfg))
+            if (alert && !warned) {
+                manager(c).notify(LOW, Notification.Builder(c, WARN).setSmallIcon(R.drawable.ic_live_alert)
+                    .setContentTitle(tr("耳机电量偏低", "Low earbud battery")).setContentText(model + " · " + status(c))
+                    .setAutoCancel(true).setContentIntent(open(c)).build())
+            }
+            if (!alert && warned) cancelAlert(c)
+        } catch (_: SecurityException) { return warned }
+        return alert
+    }
+
+    fun cancelAlert(c: Context) = manager(c).cancel(LOW)
+
+    fun surfaces(c: Context) {
+        val widget = RemoteViews(c.packageName, R.layout.battery_widget)
+        widget.setTextViewText(R.id.model, if (connected) model else "OPods")
+        widget.setTextViewText(R.id.power, status(c))
+        widget.setOnClickPendingIntent(R.id.open, open(c))
+        val mode = noiseMode
+        widget.setTextViewText(R.id.adjust, if (mode == null) "" else CardLogic.noise(mode) + tr("  ·  点按切换", "  ·  Tap to switch"))
+        widget.setOnClickPendingIntent(R.id.adjust, if (mode != null) pending(c, "cycle") else open(c))
+        AppWidgetManager.getInstance(c).updateAppWidget(ComponentName(c, BatteryWidget::class.java), widget)
+        NoiseTile.instance?.refresh()
+    }
+}
+
+class BatteryWidget : AppWidgetProvider() {
+    override fun onUpdate(c: Context, manager: AppWidgetManager, ids: IntArray) = Cards.surfaces(c)
+}
+
+class NoiseTile : TileService() {
+    companion object { var instance: NoiseTile? = null }
+    private var session = 0L
+    override fun onStartListening() { instance = this; refresh() }
+    override fun onStopListening() { if (instance === this) instance = null }
+    fun refresh() {
+        val mode = Cards.noiseMode
+        session = Live.session
+        qsTile?.apply {
+            label = if (mode != null) CardLogic.noise(mode) else tr("耳机降噪", "Noise control")
+            state = if (mode == null) Tile.STATE_UNAVAILABLE else if (mode == 1) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
+            updateTile()
+        }
+    }
+    override fun onClick() {
+        if (session != Live.session) return refresh()
+        if (isLocked) {
+            val original = session
+            unlockAndRun { if (Live.session == original) Live.service?.cycle() }
+        } else Live.service?.cycle()
+    }
+}

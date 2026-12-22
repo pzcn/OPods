@@ -1,0 +1,75 @@
+package dev.pedroz.opods
+
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.w3c.dom.Element
+
+class LauncherIconsTest {
+    private val choices = LauncherIcons.choices
+
+    @Test fun everySwitchKeepsAnEntryPointAndEndsWithExactlyOneIcon() {
+        for (current in choices) for (target in choices) {
+            val active = mutableSetOf(current)
+            val changes = LauncherIcons.changes(active.toList(), target)
+            assertEquals(current == target, changes.isEmpty())
+            for ((choice, enable) in changes) {
+                if (enable) active.add(choice) else active.remove(choice)
+                assertTrue(active.isNotEmpty())
+            }
+            assertEquals(setOf(target), active)
+        }
+    }
+
+    @Test fun selectingOneOfTwoExistingIconsRemovesOnlyTheExtraEntry() {
+        val (default, other) = choices
+        assertEquals(listOf(default to false), LauncherIcons.changes(listOf(default, other), other))
+        assertEquals(listOf(default to true), LauncherIcons.changes(emptyList(), default))
+    }
+
+    @Test fun aFailedLegacySwitchLeavesThePreviousIconEnabled() {
+        val (current, target) = choices
+        for (failure in listOf(current, target)) {
+            val active = mutableSetOf(current)
+            assertThrows(SecurityException::class.java) {
+                LauncherIcons.applyLegacy(LauncherIcons.changes(active.toList(), target)) { item, enabled ->
+                    if (item == failure) throw SecurityException()
+                    if (enabled) active.add(item) else active.remove(item)
+                }
+            }
+            assertEquals(setOf(current), active)
+        }
+    }
+
+    @Test fun aliasesMatchTheCatalogWithOneDefaultAndAnAlwaysEnabledMainActivity() {
+        val main = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "android/app/src/main") }.first { it.isDirectory }
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File(main, "AndroidManifest.xml"))
+        val activity = doc.getElementsByTagName("activity").item(0) as Element
+        assertEquals(".MainActivity", activity.getAttribute("android:name"))
+        assertTrue(activity.getAttribute("android:enabled") != "false")
+        assertEquals(0, activity.getElementsByTagName("intent-filter").length)
+        val aliases = doc.getElementsByTagName("activity-alias")
+        assertEquals(choices.size, aliases.length)
+        assertEquals(choices.size, choices.distinctBy { it.id }.size)
+        val byName = List(aliases.length) { aliases.item(it) as Element }
+            .associateBy { it.getAttribute("android:name") }
+        for (item in choices) {
+            val alias = byName.getValue(item.alias)
+            assertEquals(".MainActivity", alias.getAttribute("android:targetActivity"))
+            assertEquals("true", alias.getAttribute("android:exported"))
+            assertEquals(item.id == "default", alias.getAttribute("android:enabled").toBoolean())
+            assertEquals("@mipmap/launcher_${item.id}", alias.getAttribute("android:icon"))
+            assertTrue(File(main, "res/mipmap-anydpi/launcher_${item.id}.xml").isFile)
+            val category = alias.getElementsByTagName("category").item(0) as Element
+            val action = alias.getElementsByTagName("action").item(0) as Element
+            assertEquals("android.intent.category.LAUNCHER", category.getAttribute("android:name"))
+            assertEquals("android.intent.action.MAIN", action.getAttribute("android:name"))
+        }
+        assertEquals("default", choices.first().id)
+    }
+}

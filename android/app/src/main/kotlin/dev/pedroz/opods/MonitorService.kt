@@ -1,0 +1,537 @@
+package dev.pedroz.opods
+
+import android.app.Service
+import android.bluetooth.*
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.*
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.app.NotificationManager
+import org.json.JSONObject
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+
+/**
+ * Owns one monitoring session. Socket operations run off the main thread.
+ * Every new attempt invalidates queued events belonging to the previous socket.
+ */
+class MonitorService : Service() {
+    private val loop = Handler(Looper.getMainLooper())
+    private val writes = Executors.newSingleThreadExecutor()
+    private var tone: Ringtone? = null
+    private val silence = Runnable { command(JSONObject().put("op","silence")) }
+
+    private fun syncFinder() {
+        if (Live.snapshot.optBoolean("findPhone") && Live.status == "connected") {
+            if (tone != null || getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != true) return
+            // Respect Android's current volume, audio routing and Do Not Disturb.
+            tone = runCatching {
+                RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
+                    if (Build.VERSION.SDK_INT >= 28) isLooping = true
+                    play()
+                }
+            }.getOrNull()
+            loop.postDelayed(silence, 15000)
+        } else {
+            loop.removeCallbacks(silence)
+            runCatching { tone?.stop() }
+            tone = null
+        }
+    }
+    private var endpoint: BluetoothDevice? = null
+    private var radio: BluetoothSocket? = null
+    private var extra: BluetoothSocket? = null
+    private var attempt = 0L
+    private var failures = 0
+    private var active = false
+    private var hasConnected = false
+    private var lowAlert = false
+    private var pairedName = ""
+    private var services = listOf<UUID>()
+    private var slot = 0
+    private var lastPublished = 0L
+    private var liveDisplay: SmartLive? = null
+    private var capsule: LiveChip? = null
+    internal val hasLiveChip get() = capsule != null
+    internal var liveHidden: String? = null
+        private set
+    private val capsuleDeadline = Runnable { refreshCapsule() }
+    private var opened = false
+    private var silent = false
+    private var presenceTarget: String? = null
+    private var syncedMetaKey: String? = null
+    private var lastSavedCasePercent: Int? = null
+    private var listening: ListeningObserver? = null
+    private var power: PowerSession? = null
+
+    private fun beginListening() {
+        val address = Live.address ?: return
+        val session = PowerSession(address, Live.session)
+        listening = ListeningObserver(this, address) { state ->
+            if (session === power) {
+                Live.outputs = if (state == "playing") setOf(address) else emptySet()
+                recordPower(audio = state)
+                Live.publish()
+            }
+        }
+        listening?.start()
+        // start() can synchronously resolve the route. Record that state
+        // with the initial battery packet, not as an earlier cached sample.
+        power = session
+        Live.outputs = if (listening?.state == "playing") setOf(address) else emptySet()
+    }
+
+    private fun recordPower(
+        elapsed: Long = SystemClock.elapsedRealtime(), reading: JSONObject? = null,
+        audio: String = listening?.state ?: "unknown",
+    ) {
+        val session = power ?: return
+        val time = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - elapsed)
+        val sample = session.sample(Live.snapshot, audio, elapsed, time, reading) ?: return
+        PowerLog.append(this, session, sample)
+    }
+
+    private fun finishPresence(state: String, error: Boolean = false) {
+        presenceTarget?.let { Diagnostics.record(this, it, state, error = error) }
+        presenceTarget = null
+    }
+    private var receiverRegistered = false
+
+    private val btReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!active) return
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> refreshCapsule()
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val dev = if (Build.VERSION.SDK_INT >= 33) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    if (dev?.address.equals(endpoint?.address, ignoreCase = true)) {
+                        end("idle")
+                    }
+                }
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
+                        end("idle")
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onBind(i: Intent?) = null
+    override fun onCreate() {
+        super.onCreate()
+        Cards.channels(this)
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(btReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(btReceiver, filter)
+            }
+            receiverRegistered = true
+        }
+    }
+
+    @Suppress("MissingPermission")
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action
+        if (action != null) {
+            if (Live.service === this && active && intent.getLongExtra("id", -1) == Live.session) {
+                when (action) {
+                    "cycle" -> cycle()
+                    else -> if (Live.status == "connected") {
+                        QuickActions.command(Live.snapshot, Cards.config(this).actions, action)?.let { command(it) }
+                    }
+                }
+            } else if (!active) stopSelf()
+            return START_NOT_STICKY
+        }
+        val address = intent?.getStringExtra("address")
+        val incomingSilent = intent?.getBooleanExtra("silent", false) == true
+        // The user may have switched devices while Android queued the request.
+        val fromPresence = incomingSilent && intent.getBooleanExtra("presence", false)
+        val onLaunch = !fromPresence && intent?.getBooleanExtra("onLaunch", false) == true
+        if (incomingSilent && (address == null || active || !canAutoConnect(address, onLaunch))) {
+            if (fromPresence && address != null) Diagnostics.record(this, address, "skipped")
+            if (!active) stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
+        if (active && Live.service === this && address != null && endpoint?.address.equals(address, ignoreCase = true)) {
+            if (!incomingSilent) silent = false
+            render()
+            return START_NOT_STICKY
+        }
+        try {
+            finishPresence("switched")
+            if (fromPresence && address != null) {
+                presenceTarget = address
+                Diagnostics.record(this, address, "connecting")
+            }
+            if (!btGranted() || address == null) { end(if (incomingSilent) "idle" else "permission"); return START_NOT_STICKY }
+            if (active) {
+                haltSignals()
+                Cards.cancelAlert(this)
+            }
+            releaseLink()
+            silent = incomingSilent
+            Live.address = address
+            Live.clear("connecting", keepAddress = true)
+            Live.service = this
+            active = true
+            failures = 0
+            hasConnected = false
+            lowAlert = false
+            syncedMetaKey = null
+            lastSavedCasePercent = null
+            liveDisplay = null
+            capsule = null
+            startForeground(Cards.SESSION, Cards.monitor(this))
+            val adapter = getSystemService(BluetoothManager::class.java)?.adapter
+            val device = adapter?.bondedDevices?.firstOrNull { it.address.equals(address, ignoreCase = true) }
+            if (device == null || !adapter.isEnabled) {
+                finishPresence("bluetooth", true)
+                end(if (silent) "idle" else "bluetooth")
+                return START_NOT_STICKY
+            }
+            endpoint = device
+            pairedName = device.name.orEmpty()
+            val offered = device.uuids.orEmpty().map { it.uuid }
+            val vendor = listOf(UUID.fromString("0000079a-d102-11e1-9b23-00025b00a5a5"),
+                UUID.fromString("00001107-d102-11e1-9b23-00025b00a5a5"))
+            val spp = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")
+            services = if (offered.isNotEmpty() && offered.none { it in vendor } && spp in offered)
+                vendor + spp else vendor.sortedByDescending { it in offered }
+            slot = 0
+            dial()
+        } catch (_: SecurityException) { end("permission") }
+          catch (_: RuntimeException) { end("failed") }
+        return START_NOT_STICKY
+    }
+
+    private fun releaseLink() {
+        listening?.stop()
+        recordPower(audio = "end")
+        listening = null
+        power = null
+        runCatching { tone?.stop() }
+        tone = null
+        attempt++
+        loop.removeCallbacksAndMessages(null)
+        opened = false
+        radio?.let { runCatching { it.close() } }
+        extra?.let { runCatching { it.close() } }
+        radio = null
+        extra = null
+    }
+
+    @Suppress("MissingPermission")
+    private fun dial() {
+        if (!active || !btGranted()) { end("permission"); return }
+        val device = endpoint ?: return end("failed")
+        releaseLink()
+        Live.clear("connecting", keepAddress = true)
+        Live.session = SystemClock.elapsedRealtimeNanos()
+        Live.snapshot.put("model", pairedName)
+        render()
+        val ticket = attempt
+        try {
+            val sock = device.createRfcommSocketToServiceRecord(services[slot])
+            radio = sock
+            runSocket(sock, ticket, false)
+            loop.postDelayed({
+                if (ticket == attempt && !opened) failed()
+            }, 8500)
+        } catch (_: Exception) { failed() }
+    }
+
+    @Suppress("MissingPermission")
+    private fun runSocket(sock: BluetoothSocket, ticket: Long, fast: Boolean) {
+        thread(name = if (fast) "opods-fast" else "opods-rfcomm", isDaemon = true) {
+            try {
+                sock.connect()
+                loop.post {
+                    if (ticket == attempt && !fast) {
+                        opened = true
+                        Live.status = "identifying"
+                        command(
+                            JSONObject()
+                                .put("op", "open")
+                                .put("name", pairedName),
+                        )
+                        if (ticket == attempt) {
+                            loop.postDelayed({
+                                if (ticket == attempt && !Live.snapshot.optBoolean("ready")) failed()
+                            }, 15000)
+                        }
+                    }
+                }
+                val input = sock.inputStream
+                val buffer = ByteArray(2048)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count <= 0) throw IOException()
+                    val receivedAt = SystemClock.elapsedRealtime()
+                    val received = buffer.copyOf(count)
+                    loop.post {
+                        if (ticket == attempt && (!fast || sock === extra)) {
+                            command(JSONObject().put("op", if (fast) "fast" else "bytes"), received, receivedAt)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                loop.post {
+                    if (ticket == attempt && !fast) failed()
+                }
+            } finally { runCatching { sock.close() } }
+        }
+    }
+
+    private val wake = Runnable {
+        if (active && opened) {
+            Live.expireEndurance()
+            command(JSONObject().put("op", "tick"))
+        }
+    }
+
+    @Suppress("MissingPermission")
+    private fun failed() {
+        if (!active) return
+        if (!btGranted()) return end("permission")
+        val enabled = runCatching { getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled }.getOrNull()
+        if (enabled != true) return end("bluetooth")
+        val identifiedSocket = opened
+        val wasReady = Live.status == "connected"
+        releaseLink()
+        if (!wasReady && slot + 1 < services.size) {
+            Live.clear("connecting", keepAddress = true)
+            Live.session = SystemClock.elapsedRealtimeNanos()
+            render()
+            slot++
+            loop.postDelayed({ dial() }, 350)
+            return
+        }
+        if (!hasConnected) finishPresence(if (identifiedSocket) "handshake" else "socket", true)
+        if (!hasConnected || failures >= 3) return end(if (silent || hasConnected) "idle" else "failed")
+        Live.clear("reconnecting", keepAddress = true)
+        Live.session = SystemClock.elapsedRealtimeNanos()
+        render()
+        slot = 0
+        val delay = longArrayOf(2000, 5000, 12000)[failures++]
+        loop.postDelayed({ dial() }, delay)
+    }
+
+    @Suppress("MissingPermission")
+    fun syncFastPair() {
+        if (!prefs().getBoolean("fast", false)) {
+            extra?.let { runCatching { it.close() } }
+            extra = null
+            return
+        }
+        if (extra != null || Live.status != "connected") return
+        val device = endpoint ?: return
+        val uuid = UUID.fromString("df21fe2c-2515-4fdb-8886-f12c4d67927c")
+        runCatching {
+            if (device.uuids.orEmpty().none { it.uuid == uuid }) return
+            val socket = device.createRfcommSocketToServiceRecord(uuid)
+            extra = socket
+            runSocket(socket, attempt, true)
+            loop.postDelayed({ if (socket === extra && !socket.isConnected) runCatching { socket.close() } }, 8000)
+        }
+    }
+
+    fun command(input: JSONObject, data: ByteArray = byteArrayOf(), receivedAt: Long = SystemClock.elapsedRealtime()) {
+        if (!active || !opened) return
+        if (!btGranted()) return end("permission")
+        val ticket = attempt
+        val sock = radio ?: return
+        val previousDrop = Live.snapshot.dropSeq
+        val batch = Live.send(input, data)
+        if (batch.has("error")) return failed()
+        loop.removeCallbacks(wake)
+        if (!batch.isNull("wake_ms")) loop.postDelayed(wake, batch.getLong("wake_ms"))
+        val packets = batch.optJSONArray("frames")
+        for (i in 0 until (packets?.length() ?: 0)) {
+            val a = packets!!.getJSONArray(i)
+            val bytes = ByteArray(a.length()) { a.getInt(it).toByte() }
+            writes.execute {
+                try { sock.outputStream.write(bytes) }
+                catch (_: Exception) { loop.post { if (ticket == attempt) failed() } }
+            }
+        }
+        val discoveryOnly = batch.optBoolean("discovery_only")
+        if (batch.has("snapshot")) {
+            if (Live.snapshot.optBoolean("ready") && Live.status != "connected") {
+                Live.status = "connected"
+                finishPresence("ready")
+                hasConnected = true
+                silent = false
+                beginListening()
+                syncFastPair()
+                loop.postDelayed({ if (ticket == attempt) failures = 0 }, 60000)
+            }
+            if (Live.status == "connected") {
+                if (Live.syncDiscovery()) {
+                    // Finish dispatching this batch before applying restored controls.
+                    loop.post { if (ticket == attempt) Live.applySelection() }
+                }
+                // A drop belongs to the incoming packet, not to a later notification redraw.
+                if (Live.snapshot.dropSeq > previousDrop) Cards.notifyDrop(this)
+                val product = Live.snapshot.optString("product")
+                val color = if (!Live.snapshot.isNull("color")) Live.snapshot.optInt("color", -1).takeIf { it in 0..255 } else null
+                val verified = Live.snapshot.optBoolean("verified")
+                val metaKey = "$product:$color:$verified"
+                if (product.isNotBlank() && metaKey != syncedMetaKey) {
+                    syncedMetaKey = metaKey
+                    endpoint?.address?.let { addr ->
+                        DeviceStore.updateDeviceMeta(
+                            this,
+                            addr,
+                            Live.snapshot.optString("model"),
+                            product,
+                            color,
+                        )
+                    }
+                    ArtworkStore.ensure(
+                        this,
+                        product,
+                        color,
+                        allowMissingColor = verified,
+                        onUpdated = Live::publish,
+                    )
+                }
+                val casePercent = Live.snapshot.optJSONArray("parts")?.optJSONObject(2)
+                    ?.optInt("percent", -1)?.takeIf { it in 1..100 }
+                if (casePercent != null && casePercent != lastSavedCasePercent) {
+                    lastSavedCasePercent = casePercent
+                    endpoint?.address?.let { addr ->
+                        DeviceStore.updateCaseBattery(this, addr, casePercent)
+                    }
+                }
+            }
+            // Progress belongs to the diagnostic page. A read-only scan
+            // should not redraw the earbud notification for every reply.
+            if (discoveryOnly) Live.publish() else render()
+        }
+        if (power != null) {
+            batch.optJSONArray("power")?.let { reports ->
+                for (i in 0 until reports.length()) recordPower(receivedAt, reports.getJSONObject(i))
+            }
+            if (batch.has("snapshot") && !discoveryOnly) recordPower(receivedAt)
+        }
+    }
+
+    // Re-evaluate even if the earbuds send no further packets after a gesture.
+    fun refreshCapsule() {
+        if (!active) return
+        val before = capsule
+        val hidden = liveHidden
+        updateCapsule(SystemClock.elapsedRealtime())
+        if (before != capsule) Cards.updateCapsule(this, capsule)
+        if (Live.appVisible && (before != capsule || hidden != liveHidden)) Live.publish()
+    }
+
+    private fun updateCapsule(now: Long) {
+        loop.removeCallbacks(capsuleDeadline)
+        if (Build.VERSION.SDK_INT < 36 || !prefs().getBoolean("live", false)) {
+            liveDisplay = null
+            capsule = null
+            liveHidden = null
+            return
+        }
+        val display = liveDisplay ?: SmartLive().also { liveDisplay = it }
+        val options = LiveOptions.read(this)
+        liveHidden = when {
+            options.enabled("hideInApp") && Live.appVisible -> "inApp"
+            options.enabled("screenOnly") && getSystemService(PowerManager::class.java)?.isInteractive != true -> "screenOff"
+            else -> null
+        }
+        capsule = display.update(
+            now, Live.status, Live.snapshot, options,
+            prefs().getInt("lowThreshold", 15).coerceIn(10, 30), liveHidden == null,
+        )
+        display.nextUpdateAt?.let { loop.postDelayed(capsuleDeadline, (it - now).coerceAtLeast(1L)) }
+    }
+
+    fun render() {
+        if (!active) return
+        syncFinder()
+        val now = SystemClock.elapsedRealtime()
+        updateCapsule(now)
+        Live.publish()
+        Cards.surfaces(this)
+        loop.removeCallbacks(redraw)
+        if (now - lastPublished < 450) {
+            loop.postDelayed(redraw, 500)
+        } else redraw.run()
+    }
+    private val redraw = Runnable {
+        if (active) {
+            lastPublished = SystemClock.elapsedRealtime()
+            lowAlert = Cards.notify(this, lowAlert, capsule)
+        }
+    }
+
+    fun cycle() {
+        if (!active || Live.status != "connected") return
+        val next = QuickActions.noiseAction(Live.snapshot)?.target ?: return
+        command(JSONObject().put("op", "change").put("key", "anc").put("value", next))
+    }
+
+    private fun haltSignals() {
+        // A short test or finder signal can still be active when the user stops.
+        if (active && opened && btGranted()) {
+            val socket = radio
+            val frames = Live.send(JSONObject().put("op","halt")).optJSONArray("frames")
+            if (socket != null && frames != null && frames.length() > 0) {
+                radio = null
+                val bytes = frames.getJSONArray(0)
+                val stop = ByteArray(bytes.length()) { bytes.getInt(it).toByte() }
+                writes.execute {
+                    runCatching { socket.outputStream.write(stop) }
+                    runCatching { socket.close() }
+                }
+            }
+        }
+    }
+
+    fun end(reason: String) {
+        finishPresence(if (reason == "idle") "interrupted" else reason, reason != "idle")
+        haltSignals()
+        releaseLink()
+        active = false
+        if (Live.service === this) {
+            Live.service = null
+            Live.address = null
+            Live.clear(reason)
+            Cards.surfaces(this)
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        Cards.cancelAlert(this)
+        stopSelf()
+    }
+    override fun onDestroy() {
+        if (receiverRegistered) {
+            runCatching { unregisterReceiver(btReceiver) }
+            receiverRegistered = false
+        }
+        if (active) end("idle")
+        writes.shutdown()
+        super.onDestroy()
+    }
+}

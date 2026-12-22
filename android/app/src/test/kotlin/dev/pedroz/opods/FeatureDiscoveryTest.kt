@@ -1,0 +1,129 @@
+package dev.pedroz.opods
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FeatureDiscoveryTest {
+    private var cache: String? = null
+
+    private fun open(product: String = "067410", firmware: String = "101.101") =
+        FeatureDiscovery(product, firmware, cache) { cache = it }
+
+    private fun scan(vararg result: Pair<String, String>, running: Boolean = false): JSONObject {
+        val rows = JSONArray()
+        for ((key, status) in result) rows.put(JSONObject().put("key", key).put("status", status))
+        return JSONObject().put("running", running).put("items", rows)
+            .put("current", if (running) result.last().first else "")
+    }
+
+    private fun FeatureDiscovery.enabled() =
+        configuration().getJSONObject("probe").getJSONArray("enabled").toString()
+
+    @Test fun cacheIsIsolatedByAddressProductAndFirmware() {
+        assertEquals(FeatureDiscovery.storageKey("AA:BB"), FeatureDiscovery.storageKey("aa:bb"))
+        assertNotEquals(FeatureDiscovery.storageKey("AA:BB"), FeatureDiscovery.storageKey("AA:CC"))
+        val state = open()
+        state.begin(JSONObject())
+        state.update(scan("freeTalk" to "ok"))
+        state.select("freeTalk", true)
+        val auto = JSONObject().put("auto", true)
+        assertNull(open().begin(auto))
+        assertEquals("""["freeTalk"]""", open().enabled())
+        for (other in listOf(open("06E010"), open(firmware = "102.102"), open(firmware = ""))) {
+            assertFalse(other.hasSelection)
+            assertNotNull(other.begin(auto))
+        }
+    }
+
+    @Test fun anInterruptedScanDoesNotOverwriteCompletedResults() {
+        val state = open()
+        state.begin(JSONObject())
+        state.update(scan("host" to "ok"))
+        val saved = cache
+        state.begin(JSONObject())
+        state.update(scan("host" to "reading", running = true))
+        assertTrue(state.view().getBoolean("running"))
+        assertEquals("host", state.view().getString("current"))
+        assertNull(state.begin(JSONObject()))
+        assertThrows(IllegalStateException::class.java) { state.select("host", true) }
+        assertEquals(saved, cache)
+        val restored = open().view()
+        assertFalse(restored.getBoolean("running"))
+        assertEquals("ok", restored.getJSONArray("items").getJSONObject(0).getString("status"))
+    }
+
+    @Test fun retriesOnlyUpdateRequestedRowsAndKeepPreviousChoices() {
+        val state = open()
+        state.begin(JSONObject())
+        state.update(scan("host" to "timeout", "cycleRight" to "ok"))
+        state.select("cycleRight", true)
+        val input = JSONObject().put("keys", JSONArray().put("host"))
+        assertEquals("""["host"]""", state.begin(input)!!.getJSONArray("keys").toString())
+        state.update(scan("host" to "reading", running = true))
+        val progress = state.view().getJSONArray("items")
+        assertEquals(1, progress.length())
+        assertEquals("host", progress.getJSONObject(0).getString("key"))
+        assertEquals("reading", progress.getJSONObject(0).getString("status"))
+        state.update(scan("host" to "ok"))
+        val rows = open().view().getJSONArray("items")
+        assertEquals(2, rows.length())
+        assertEquals("ok", rows.getJSONObject(0).getString("status"))
+        assertEquals("cycleRight", rows.getJSONObject(1).getString("key"))
+        assertEquals("""["cycleRight"]""", open().enabled())
+        assertThrows(IllegalArgumentException::class.java) {
+            state.begin(JSONObject().put("keys", JSONArray().put("bogus")))
+        }
+    }
+
+    @Test fun onlyReadableAndExplicitlyExperimentalItemsCanBeAdded() {
+        val state = open()
+        state.begin(JSONObject())
+        state.update(scan("cycleRight" to "ok", "gestures" to "experimental",
+            "host" to "unsupported", "windPlus" to "timeout", "game" to "condition", "swift" to "unknown"))
+        for (key in listOf("host", "windPlus", "game", "swift", "bogus", "*")) {
+            assertThrows(IllegalArgumentException::class.java) { state.select(key, true) }
+        }
+        state.select("cycleRight", true)
+        state.select("gestures", true)
+        state.select("cycleRight", false)
+        assertEquals("""["gestures"]""", open().enabled())
+        state.select("*", false)
+        assertFalse(open().hasSelection)
+    }
+
+    @Test fun transientFailuresPreserveEnabledChoicesButExplicitRejectionWithdrawsThem() {
+        val state = open()
+        state.begin(JSONObject())
+        state.update(scan("host" to "ok"))
+        state.select("host", true)
+        for (status in listOf("condition", "unknown", "timeout")) {
+            state.begin(JSONObject())
+            assertFalse(state.update(scan("host" to status)))
+            assertTrue(open().hasSelection)
+        }
+        state.begin(JSONObject())
+        assertTrue(state.update(scan("host" to "unsupported")))
+        assertFalse(open().hasSelection)
+        assertFalse(state.update(scan("host" to "ok")))
+        assertEquals("unsupported", open().view().getJSONArray("items").getJSONObject(0).getString("status"))
+    }
+
+    @Test fun emptyReportIsCompleteAndMalformedCacheIsIgnored() {
+        cache = "{"
+        val state = open()
+        assertEquals(0L, state.view().getLong("scannedAt"))
+        state.begin(JSONObject())
+        state.update(scan())
+        assertTrue(open().view().getLong("scannedAt") > 0L)
+        assertNull(open().begin(JSONObject().put("auto", true)))
+        assertNotNull(open().begin(JSONObject()))
+    }
+}
