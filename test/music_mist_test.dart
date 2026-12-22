@@ -9,6 +9,37 @@ import 'package:opods/ui/playback_effects.dart';
 import 'widget_test.dart' show Harness;
 
 void main() {
+  test('small transients stay quiet and rapid hits blend together', () {
+    final m = MistMotion();
+    const dt = 1 / 30;
+    m.advance(dt);
+    expect(m.time, closeTo(.7 * dt, .00001));
+    for (var i = 0; i < 30; i++) {
+      m.sample(.2, .3, .2, .1, onset: .12);
+      m.advance(dt);
+    }
+    expect(m.pulse, 0);
+    for (var i = 0; i < 90; i++) {
+      final lastPulse = m.pulse;
+      final lastMelody = m.melody;
+      m.sample(
+        .5,
+        .6,
+        .5,
+        .3,
+        onset: i.isEven ? 1 : 0,
+        position: i.isEven ? .9 : .1,
+      );
+      m.advance(dt);
+      expect((m.melody - lastMelody).abs(), lessThan(.13));
+      if (i > 30) {
+        expect(m.pulse, greaterThan(.4));
+        expect((m.pulse - lastPulse).abs(), lessThan(.1));
+      }
+    }
+    m.dispose();
+  });
+
   test('attacks survive between frames and motion follows spectral shifts', () {
     final m = MistMotion();
     void note(double frequency, {double attack = 0}) {
@@ -23,13 +54,20 @@ void main() {
     note(.46, attack: 1);
     note(.46);
     m.advance(1 / 30);
-    expect(m.pulse, greaterThan(.8));
+    expect(m.pulse, inExclusiveRange(.25, .4));
+    expect(m.melody, inExclusiveRange(.08, .13));
+    final first = m.pulse;
+    for (var i = 0; i < 3; i++) {
+      note(.46);
+      m.advance(1 / 30);
+    }
+    expect(m.pulse, greaterThan(first));
     expect(m.melody, greaterThan(.3));
     for (var i = 0; i < 15; i++) {
       note(.12);
       m.advance(1 / 30);
     }
-    expect(m.pulse, lessThan(.05));
+    expect(m.pulse, lessThan(.07));
     expect(m.melody, lessThan(-.25));
     m.dispose();
   });
@@ -120,7 +158,7 @@ void main() {
     final m = MistMotion()
       ..sample(1, .5, .3, .2)
       ..advance(1 / 30);
-    expect(m.bass, inExclusiveRange(.4, .7));
+    expect(m.bass, inExclusiveRange(.3, .4));
     expect(m.trail, inExclusiveRange(0, m.bass));
     m.sample(double.nan, double.infinity, 1, 1);
     for (var i = 0; i < 120; i++) {

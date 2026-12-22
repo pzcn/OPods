@@ -18,7 +18,7 @@ class MistMotion extends ChangeNotifier {
   double pulse = 0;
   double tone = .5;
   double _center = .5;
-  double get melody => ((tone - _center) * 3.8).clamp(-1.0, 1.0);
+  double get melody => ((tone - _center) * 2.9).clamp(-1.0, 1.0);
   double windX = 0;
   double windY = 0;
   double _low = 0;
@@ -49,8 +49,9 @@ class MistMotion extends ChangeNotifier {
     _full = full.clamp(0.0, 1.0);
     _body = body.clamp(0.0, 1.0);
     _air = air.clamp(0.0, 1.0);
-    // Retain an attack that arrives between successive paint frames.
-    _attack = math.max(_attack, onset.clamp(0.0, 1.0));
+    // Keep the strongest hit between frames. Small spectral changes should
+    // move the texture, not trigger a new expansion.
+    _attack = math.max(_attack, ((onset - .16) / .84).clamp(0.0, 1.0));
     _tone = position.clamp(0.0, 1.0);
     _age = 0;
   }
@@ -63,22 +64,24 @@ class MistMotion extends ChangeNotifier {
     }
     double follow(double from, double to, double attack, double release) =>
         to + (from - to) * math.exp(-dt / (to > from ? attack : release));
-    pulse = follow(pulse, _attack, .018, .16);
-    _attack = 0;
-    tone = follow(tone, _tone, .055, .055);
+    // Spread a transient over several frames, letting nearby hits blend.
+    pulse = follow(pulse, _attack, .08, .19);
+    _attack *= math.exp(-dt / .095);
+    final change = follow(tone, _tone, .14, .14) - tone;
+    tone += change.clamp(-1.2 * dt, 1.2 * dt);
     // Follow a phrase relative to the song's register, including bass-heavy tracks.
     _center = follow(_center, tone, 1.5, 1.5);
-    bass = follow(bass, _low, .029, .18);
-    level = follow(level, _full, .065, .31);
+    bass = follow(bass, _low, .076, .24);
+    level = follow(level, _full, .10, .35);
     mid = follow(mid, _body, .13, .42);
-    high = follow(high, _air, .06, .25);
+    high = follow(high, _air, .095, .29);
     trail = follow(trail, bass, .24, .48);
     // Advect the noise field instead of choosing a new random seed on each
     // beat. The route through the field depends on the order of the notes.
     windX +=
         dt * (.26 * mid * math.cos(.57 * time + windY) + .13 * (bass - trail));
     windY += dt * (.19 * high + .24 * bass * math.sin(.43 * time - windX));
-    time += dt * (.70 + level * .84 + bass * .35 + pulse * 1.2);
+    time += dt * (.70 + level * .56 + bass * .24 + pulse * .46);
     notifyListeners();
   }
 
