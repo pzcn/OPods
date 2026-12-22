@@ -3,9 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../i18n.dart';
-import '../artwork.dart';
 import '../device.dart';
 import 'shared.dart';
+import 'theme_preview.dart';
 
 // Both UI libraries otherwise request Roboto by name on Android. Use the
 // platform's default family alias for both rendering and the font picker.
@@ -81,11 +81,16 @@ class ThemePage extends StatelessWidget {
           ),
         ],
         children: [
-          _ThemePreviewCard(d: d),
+          ThemePreview(
+            font: _fontChoice.isEmpty ? tr('默认', 'Default') : _fontChoice,
+            style: colorStyleMeta.firstWhere((s) => s.id == d.colorStyle).name,
+            floating: d.floatingBar,
+            glass: d.liquidGlass != 'off',
+          ),
           SectionHeader(tr('主题模式', 'Appearance')),
           DraggableSegments<String>(
             segments: [
-              ('system', tr('跟随系统', 'Follow system')),
+              ('system', tr('跟随系统', 'System')),
               ('light', tr('浅色', 'Light')),
               ('dark', tr('深色', 'Dark')),
             ],
@@ -544,214 +549,6 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
         ], inset: 16),
       ],
     );
-  }
-}
-
-class _ThemePreviewCard extends StatefulWidget {
-  const _ThemePreviewCard({required this.d});
-
-  final Devices d;
-
-  @override
-  State<_ThemePreviewCard> createState() => _ThemePreviewCardState();
-}
-
-class _ThemePreviewCardState extends State<_ThemePreviewCard> {
-  int _mode = 1;
-  bool _enabled = true;
-
-  @override
-  Widget build(BuildContext context) {
-    final d = widget.d;
-    final c = context.colors;
-    final glass = p.LiquidGlassScope.of(context);
-    final prismScheme = p.ColorScheme.of(context);
-    final filled = AppearanceScope.filledOf(context);
-    final model = d.hasCurrentDevice ? d.displayModel : 'OPPO Enco X3';
-    final glassText = glass
-        ? (d.liquidGlass == 'standard'
-              ? tr('标准玻璃', 'Standard glass')
-              : tr('极致玻璃', 'Ultra glass'))
-        : tr('实色表面', 'Solid surfaces');
-
-    Widget batteryChip(String label, String percent) => p.TonalChip(
-      label: '$label $percent',
-      color: c.surfaceContainerHighest,
-      foregroundColor: c.onSurfaceVariant,
-    );
-
-    final glassChipBody = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            glass ? Icons.blur_on_rounded : Icons.layers_outlined,
-            size: 13,
-            color: c.onSurface,
-          ),
-          const SizedBox(width: 4),
-          Text(glassText, style: context.txt(11, weight: FontWeight.w700)),
-        ],
-      ),
-    );
-
-    return Panel([
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              tr('外观效果预览', 'Preview'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.txt(14, weight: FontWeight.w700),
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (glass)
-            p.LiquidGlass(
-              style: p.LiquidGlassStyle.regular(prismScheme),
-              shadows: p.dockShadows(prismScheme),
-              child: glassChipBody,
-            )
-          else
-            p.Surface(
-              color: c.surfaceContainerHighest.withValues(
-                alpha: context.dark ? 0.5 : 0.75,
-              ),
-              shape: p.AppShape.full.copyWith(
-                side: BorderSide(color: context.hair, width: 0.6),
-              ),
-              child: glassChipBody,
-            ),
-        ],
-      ),
-      const SizedBox(height: 10),
-      p.Surface(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        shape: p.AppShape.all(18)
-            .copyWith(side: BorderSide(color: context.hair, width: 0.7)),
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              p.Surface(
-                color: context.card,
-                shape: p.AppShape.all(
-                  16,
-                ).copyWith(side: BorderSide(color: context.hair, width: 0.7)),
-                clipBehavior: Clip.antiAlias,
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: AmbientGlow(
-                        online: true,
-                        hasDevice: true,
-                        playing: false,
-                        ancMode: switch (_mode) {
-                          0 => 2,
-                          2 => 7,
-                          _ => 4,
-                        },
-                        primary: c.primary,
-                        tertiary: c.tertiary,
-                        dark: context.dark,
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              if (filled)
-                                SizedBox.square(
-                                  dimension: 32,
-                                  child: p.Surface(
-                                    color: c.primary.withValues(alpha: 0.13),
-                                    shape: p.AppShape.all(10),
-                                    child: Icon(
-                                      Icons.earbuds_outlined,
-                                      size: 18,
-                                      color: c.primary,
-                                    ),
-                                  ),
-                                )
-                              else
-                                SizedBox.square(
-                                  dimension: 32,
-                                  child: Icon(
-                                    Icons.earbuds_outlined,
-                                    size: 20,
-                                    color: c.primary,
-                                  ),
-                                ),
-                              const SizedBox(width: 9),
-                              Expanded(
-                                child: Text(
-                                  model,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: context.txt(
-                                    14.5,
-                                    weight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              p.TonalChip(
-                                label: tr('已连接', 'Connected'),
-                                color: c.primary.withValues(
-                                  alpha: context.dark ? .22 : .12,
-                                ),
-                                foregroundColor: c.primary,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Wrap(
-                                  spacing: 5,
-                                  runSpacing: 4,
-                                  children: [
-                                    batteryChip(tr('左', 'L'), '92%'),
-                                    batteryChip(tr('盒', 'Case'), '75%'),
-                                    batteryChip(tr('右', 'R'), '92%'),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              p.Switch(
-                                value: _enabled,
-                                onChanged: (v) => setState(() => _enabled = v),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              DraggableSegments<int>(
-                segments: [
-                  (0, tr('通透', 'Transparency')),
-                  (1, tr('降噪', 'ANC')),
-                  (2, tr('智能', 'Smart')),
-                ],
-                value: _mode,
-                onChanged: (v) => setState(() => _mode = v),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ], inset: 14);
   }
 }
 

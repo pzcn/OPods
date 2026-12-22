@@ -15,6 +15,7 @@ import 'package:opods/ui/device_controls.dart';
 import 'package:opods/ui/settings.dart';
 import 'package:opods/ui/shared.dart';
 import 'package:opods/ui/theme.dart';
+import 'package:opods/ui/theme_preview.dart';
 
 class Harness extends Devices {
   final sent = <String>[];
@@ -259,6 +260,37 @@ void main() {
     await plain.cancel();
     await t.pumpAndSettle();
     expect(d.liquidGlass, 'off');
+  });
+
+  testWidgets('theme sketch tracks appearance changes on a narrow screen', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(320, 690);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final d = Harness()..show();
+    await t.pumpWidget(OPods(source: d));
+    await t.pumpAndSettle();
+    await t.tap(find.text('设置'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('主题'));
+    await t.pumpAndSettle();
+    final preview = find.byType(ThemePreview);
+    expect(find.widgetWithText(ThemePreview, '悬浮'), findsOneWidget);
+    d.setAppearance(
+      floatingBar: false,
+      filledIcons: false,
+      fontFamily: 'serif',
+    );
+    d.setTextScale(enabled: true, scale: 1.35);
+    d.setColorStyle('soft');
+    d.setLiquidGlass('off');
+    await t.pumpAndSettle();
+    for (final text in ['serif', '135%', '轻柔', '固定']) {
+      expect(find.widgetWithText(ThemePreview, text), findsOneWidget);
+    }
+    expect(t.widget<ThemePreview>(preview).glass, isFalse);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets(
@@ -1425,10 +1457,19 @@ void main() {
     expect(find.widgetWithText(SettingsPage, '主题'), findsOneWidget);
     await t.tap(find.text('主题'));
     await t.pumpAndSettle();
-    expect(find.text('外观效果预览'), findsOneWidget);
-    expect(find.byType(p.SegmentedControl<int>), findsOneWidget);
-    await t.tap(find.text('智能'));
-    await t.pumpAndSettle();
+    expect(find.byType(p.SegmentedControl<int>), findsNothing);
+    final beforePreview = d.calls.length;
+    for (final page in [1, 2, 0]) {
+      final tab = find.byKey(ValueKey('themePreview.tab.$page'));
+      await t.tap(tab);
+      await t.pumpAndSettle();
+      final semantics = t.widget<Semantics>(
+        find.ancestor(of: tab, matching: find.byType(Semantics)).first,
+      );
+      expect(semantics.properties.selected, isTrue);
+      expect(find.byType(ThemePage), findsOneWidget);
+    }
+    expect(d.calls, hasLength(beforePreview));
 
     final swatches = find.descendant(
       of: find.byType(ThemePage),
