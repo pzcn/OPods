@@ -149,11 +149,8 @@ class _DeviceLobbyState extends State<DeviceLobby> {
     padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
     child: Row(
       children: [
-        if (_startup) ...[
-          const OPodsMark(size: 28),
-          const SizedBox(width: 8),
-        ] else
-          const BackButton(),
+        const OPodsMark(size: 28),
+        const SizedBox(width: 8),
         Expanded(
           child: Text(
             appName,

@@ -52,6 +52,14 @@ Future<void> _openSwitcher(WidgetTester tester) async {
   await tester.tap(find.byTooltip('切换耳机'));
   await tester.pumpAndSettle();
   expect(_lobby, findsOneWidget);
+  expect(
+    find.descendant(of: _lobby, matching: find.byType(OPodsMark)),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: _lobby, matching: find.byType(BackButton)),
+    findsNothing,
+  );
   expect(find.byType(BottomSheet), findsNothing);
 }
 
