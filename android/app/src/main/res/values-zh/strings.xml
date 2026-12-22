@@ -1,6 +1,9 @@
 <resources>
     <string name="preview_name">OPods 预览版</string>
-    <string name="tile_label">耳机降噪</string>
+    <string name="tile_label">降噪控制</string>
+    <string name="tile_latency">低延迟</string>
+    <string name="tile_spatial">空间音频</string>
+    <string name="tile_wind">抗风噪</string>
     <string name="widget_label">OPods 电量</string>
     <string name="widget_open">打开 OPods</string>
 </resources>

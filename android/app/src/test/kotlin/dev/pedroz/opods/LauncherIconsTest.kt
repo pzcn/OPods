@@ -11,6 +11,20 @@ import org.w3c.dom.Element
 class LauncherIconsTest {
     private val choices = LauncherIcons.choices
 
+    @Test fun launchActionsOnlyOpenKnownPages() {
+        val tiles = "android.service.quicksettings.action.QS_TILE_PREFERENCES"
+        for (id in listOf("devices", "anc", "find")) {
+            assertEquals(id, SystemShortcuts.destination(SystemShortcuts.OPEN, id, null))
+        }
+        assertEquals(null, SystemShortcuts.destination(SystemShortcuts.OPEN, "ring", null))
+        assertEquals(null, SystemShortcuts.destination("android.intent.action.MAIN", "find", null))
+        assertEquals("devices", SystemShortcuts.destination(tiles, "find", null))
+        for ((component, id) in mapOf("NoiseTile" to "anc", "LatencyTile" to "game",
+            "SpatialTile" to "spatial", "WindTile" to "wind")) {
+            assertEquals(id, SystemShortcuts.destination(tiles, null, "dev.pedroz.opods.$component"))
+        }
+    }
+
     @Test fun everySwitchKeepsAnEntryPointAndEndsWithExactlyOneIcon() {
         for (current in choices) for (target in choices) {
             val active = mutableSetOf(current)
@@ -52,7 +66,9 @@ class LauncherIconsTest {
         val activity = doc.getElementsByTagName("activity").item(0) as Element
         assertEquals(".MainActivity", activity.getAttribute("android:name"))
         assertTrue(activity.getAttribute("android:enabled") != "false")
-        assertEquals(0, activity.getElementsByTagName("intent-filter").length)
+        val entry = activity.getElementsByTagName("action")
+        assertEquals(setOf("android.service.quicksettings.action.QS_TILE_PREFERENCES", SystemShortcuts.OPEN),
+            (0 until entry.length).map { (entry.item(it) as Element).getAttribute("android:name") }.toSet())
         val aliases = doc.getElementsByTagName("activity-alias")
         assertEquals(choices.size, aliases.length)
         assertEquals(choices.size, choices.distinctBy { it.id }.size)
@@ -71,5 +87,15 @@ class LauncherIconsTest {
             assertEquals("android.intent.action.MAIN", action.getAttribute("android:name"))
         }
         assertEquals("default", choices.first().id)
+        val services = doc.getElementsByTagName("service")
+        val tiles = (0 until services.length).map { services.item(it) as Element }
+            .filter { it.getAttribute("android:permission") == "android.permission.BIND_QUICK_SETTINGS_TILE" }
+        assertEquals(setOf(".NoiseTile", ".LatencyTile", ".SpatialTile", ".WindTile"),
+            tiles.map { it.getAttribute("android:name") }.toSet())
+        assertEquals(4, tiles.map { it.getAttribute("android:icon") }.toSet().size)
+        for (tile in tiles) {
+            val action = tile.getElementsByTagName("action").item(0) as Element
+            assertEquals("android.service.quicksettings.action.QS_TILE", action.getAttribute("android:name"))
+        }
     }
 }

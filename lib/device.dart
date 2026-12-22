@@ -156,6 +156,21 @@ class Devices extends ChangeNotifier {
   bool? _lobbyAutomatic; // null when the list is closed
   String? _lobbyChoice;
   String? get lobbyChoice => _lobbyChoice;
+  bool get lobbyVisible => _lobbyAutomatic != null;
+  bool get lobbyAutomatic => _lobbyAutomatic == true;
+
+  // Only the most recent explicit Android launch is relevant during startup.
+  String? _shortcut;
+  String? takeShortcut() {
+    final target = _shortcut;
+    _shortcut = null;
+    return target;
+  }
+
+  void openShortcut(String target) {
+    _shortcut = target;
+    if (_alive) notifyListeners();
+  }
 
   void setLobbyVisible(bool visible, {bool automatic = false}) {
     _lobbyAutomatic = visible ? automatic : null;
@@ -559,6 +574,10 @@ class Devices extends ChangeNotifier {
     _events = events.receiveBroadcastStream().listen(
       (dynamic e) {
         final event = jsonDecode(e as String) as Data;
+        if (event['shortcut'] case final String target) {
+          openShortcut(target);
+          return;
+        }
         // A Bluetooth route change is independent of the control session.
         if (!event.containsKey('phase') &&
             event.containsKey('connectedAddresses')) {
@@ -688,6 +707,9 @@ class Devices extends ChangeNotifier {
         // Only status includes a display snapshot. Earbud commands must not
         // reset the system weight between launch and the next foreground entry.
         if (op == 'status') {
+          if (env.remove('shortcut') case final String target) {
+            _shortcut = target;
+          }
           displaySettings = env['display'] as Data? ?? const {};
           if (env['appIcon'] case final String icon) _appIcon = icon;
         }

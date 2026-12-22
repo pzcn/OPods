@@ -73,6 +73,118 @@ Future<void> _tap(WidgetTester tester, Finder target) async {
 
 void main() {
   testWidgets(
+    'a device shortcut stays on the picker even with an active pair',
+    (t) async {
+      final d = _savedDevices()
+        ..phase = 'connected'
+        ..activeAddress = _clip
+        ..openShortcut('devices');
+      await _mount(t, d);
+      expect(_lobby, findsOneWidget);
+      expect(d.calls.last.$2['automatic'], false);
+      d.emit();
+      await t.pumpAndSettle();
+      expect(_lobby, findsOneWidget);
+      await _tap(t, _card(_clip));
+      expect(find.byType(AppShell), findsOneWidget);
+      d.openShortcut('devices');
+      await t.pumpAndSettle();
+      expect(_lobby, findsOneWidget);
+      await t.tap(find.byTooltip('设置'));
+      await t.pumpAndSettle();
+      d.openShortcut('devices');
+      await t.pumpAndSettle();
+      expect(_lobby, findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.byType(AppShell), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'cold and warm controls share one route and never start ringing',
+    (t) async {
+      final d = _savedDevices()
+        ..phase = 'connected'
+        ..activeAddress = _clip
+        ..openShortcut('anc');
+      d.controls['ring'] = {
+        'value': 0,
+        'options': [0, 1],
+      };
+      d.calls.clear();
+      await _mount(t, d);
+      expect(find.text('通透'), findsOneWidget);
+      expect(find.byType(AppShell), findsNothing);
+      d.openShortcut('find');
+      await t.pumpAndSettle();
+      expect(find.text('查找耳机'), findsOneWidget);
+      expect(find.text('开始'), findsOneWidget);
+      expect(d.calls, isEmpty);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.byType(AppShell), findsOneWidget);
+      d.openShortcut('wind');
+      await t.pumpAndSettle();
+      expect(_lobby, findsOneWidget);
+      expect(d.calls.last.$2['automatic'], false);
+    },
+  );
+
+  testWidgets(
+    'native shortcuts are consumed once and offline controls open the picker',
+    (t) async {
+      final send = _eventSender(t);
+      final watch = <bool>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        Devices.endpoint,
+        (call) async {
+          if (call.method == 'lobby') {
+            final args = jsonDecode(call.arguments as String) as Data;
+            if (args['visible'] == true) watch.add(args['automatic'] as bool);
+          }
+          if (call.method != 'status') return null;
+          return jsonEncode({
+            'shortcut': 'anc',
+            'selectedDevice': _x3,
+            'savedDevices': [
+              {'address': _x3, 'name': 'Enco X3'},
+            ],
+          });
+        },
+      );
+      await t.pumpWidget(const OPods());
+      await t.pumpAndSettle();
+      expect(watch, [false]);
+      expect(_lobby, findsOneWidget);
+      send({
+        'phase': 'connected',
+        'id': 9,
+        'address': _x3,
+        'device': {
+          'verified': true,
+          'ready': true,
+          'controls': {
+            'game': {
+              'value': 0,
+              'options': [0, 1],
+            },
+          },
+        },
+      });
+      await t.pumpAndSettle();
+      expect(_lobby, findsOneWidget);
+      send({'shortcut': 'game'});
+      await t.pumpAndSettle();
+      expect(find.text('低延迟模式'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(_lobby, findsOneWidget);
+      expect(watch, [false]);
+    },
+  );
+
+  testWidgets(
     'a launch route change selects the active headset but waits for its handshake',
     (tester) async {
       final push = _eventSender(tester);

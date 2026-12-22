@@ -260,15 +260,7 @@ class ControlPage extends StatelessWidget {
           tap: () => openSoundSettings(context, d),
         ),
       if (has('spatial'))
-        deviceChoiceRow(
-          context,
-          d,
-          'spatial',
-          Icons.spatial_audio_rounded,
-          tr('空间音频', 'Spatial audio'),
-          spatialNames.localized,
-          inlineValue: true,
-        )
+        spatialControlRow(context, d)
       else if (has('surround'))
         feature(context, d, 'surround'),
       if (has('hires'))

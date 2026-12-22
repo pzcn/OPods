@@ -1186,31 +1186,38 @@ Future<void> devicePage(
   List<Widget> Function(BuildContext) content,
 ) async {
   if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return;
+  final page = devicePageBody(d, title, content);
+  await Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => page));
+}
+
+/// Bind a page to the connection that opened it, including external shortcuts.
+Widget devicePageBody(
+  Devices d,
+  String title,
+  List<Widget> Function(BuildContext) content,
+) {
   final initial = d.session;
   final deviceId = d.currentDeviceId;
-  await Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => ListenableBuilder(
-        listenable: d,
-        builder: (ctx, _) => SettingsScaffold(
-          title: title,
-          children: [
-            if (initial != d.session ||
-                d.currentDeviceId != deviceId ||
-                !d.isCurrentDeviceOnline)
-              noticeBanner(
-                ctx,
-                tr(
-                  '连接已变化，请返回后重新打开',
-                  'Connection changed. Go back and reopen this page.',
-                ),
-              )
-            else
-              ...content(ctx),
-            if (d.issue != null) hint(ctx, d.issue!),
-          ],
-        ),
-      ),
+  return ListenableBuilder(
+    listenable: d,
+    builder: (ctx, _) => SettingsScaffold(
+      title: title,
+      children: [
+        if (initial != d.session ||
+            d.currentDeviceId != deviceId ||
+            !d.isCurrentDeviceOnline)
+          noticeBanner(
+            ctx,
+            tr(
+              '连接已变化，请返回后重新打开',
+              'Connection changed. Go back and reopen this page.',
+            ),
+          )
+        else
+          ...content(ctx),
+        if (d.issue != null) hint(ctx, d.issue!),
+      ],
     ),
   );
 }
@@ -1364,6 +1371,7 @@ Future<void> triggerTask(BuildContext context, Devices d, String key) async {
   final active = d.value(key) == 1;
   final token = d.session;
   if (key == 'ring' && !active) {
+    final deviceId = d.currentDeviceId;
     final ok = await confirmAction(
       context,
       title: tr('确认已摘下双耳？', 'Have you taken out both earbuds?'),
@@ -1373,12 +1381,13 @@ Future<void> triggerTask(BuildContext context, Devices d, String key) async {
       ),
       action: tr('已摘下，播放', 'Earbuds out, play sound'),
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted || d.currentDeviceId != deviceId) return;
   }
   d.change(key, active ? 0 : 1, expected: token);
 }
 
 Widget feature(BuildContext c, Devices d, String key, {String? detail}) {
+  final session = d.session;
   final value = d.value(key) == 1;
   final label = switches.labelFor(key) ?? key;
   final readOnly = d.options(key).isEmpty;
@@ -1394,11 +1403,13 @@ Widget feature(BuildContext c, Devices d, String key, {String? detail}) {
     switchIcon(key),
     label,
     detail: resolvedDetail,
-    tap: enabled ? () => d.change(key, value ? 0 : 1) : null,
+    tap: enabled ? () => d.change(key, value ? 0 : 1, expected: session) : null,
     end: p.Switch(
       semanticLabel: label,
       value: value,
-      onChanged: enabled ? (v) => d.change(key, v ? 1 : 0) : null,
+      onChanged: enabled
+          ? (v) => d.change(key, v ? 1 : 0, expected: session)
+          : null,
     ),
   );
 }

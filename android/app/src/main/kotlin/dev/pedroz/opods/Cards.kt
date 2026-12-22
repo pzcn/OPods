@@ -8,8 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.service.quicksettings.Tile
-import android.service.quicksettings.TileService
 import android.widget.RemoteViews
 import org.json.JSONArray
 
@@ -23,7 +21,7 @@ object Cards {
     private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java)!!
     private val connected get() = Live.status == "connected"
     private val model get() = NativeLanguage.model(Live.snapshot.optString("model")).ifBlank { "OPods" }
-    internal val noiseMode get() = if (connected) QuickActions.noiseAction(Live.snapshot)?.source else null
+    private val noiseMode get() = if (connected) QuickActions.noiseAction(Live.snapshot)?.source else null
     private fun partObj(index: Int) = if (connected) {
         Live.snapshot.optJSONArray("parts")?.optJSONObject(index)
     } else null
@@ -175,33 +173,10 @@ object Cards {
         widget.setTextViewText(R.id.adjust, if (mode == null) "" else CardLogic.noise(mode) + tr("  ·  点按切换", "  ·  Tap to switch"))
         widget.setOnClickPendingIntent(R.id.adjust, if (mode != null) pending(c, "cycle") else open(c))
         AppWidgetManager.getInstance(c).updateAppWidget(ComponentName(c, BatteryWidget::class.java), widget)
-        NoiseTile.instance?.refresh()
+        EarbudTile.refreshAll()
     }
 }
 
 class BatteryWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, manager: AppWidgetManager, ids: IntArray) = Cards.surfaces(c)
-}
-
-class NoiseTile : TileService() {
-    companion object { var instance: NoiseTile? = null }
-    private var session = 0L
-    override fun onStartListening() { instance = this; refresh() }
-    override fun onStopListening() { if (instance === this) instance = null }
-    fun refresh() {
-        val mode = Cards.noiseMode
-        session = Live.session
-        qsTile?.apply {
-            label = if (mode != null) CardLogic.noise(mode) else tr("耳机降噪", "Noise control")
-            state = if (mode == null) Tile.STATE_UNAVAILABLE else if (mode == 1) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
-            updateTile()
-        }
-    }
-    override fun onClick() {
-        if (session != Live.session) return refresh()
-        if (isLocked) {
-            val original = session
-            unlockAndRun { if (Live.session == original) Live.service?.cycle() }
-        } else Live.service?.cycle()
-    }
 }

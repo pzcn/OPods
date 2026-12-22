@@ -18,22 +18,27 @@ Future<void> openDeviceLobby(
   if (ModalRoute.isCurrentOf(context) == false) return;
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
+      settings: const RouteSettings(name: DeviceLobby.routeName),
       builder: (_) => DeviceLobby(d: d, onEnter: onEnter),
     ),
   );
 }
 
 class DeviceLobby extends StatefulWidget {
+  static const routeName = '/earbuds';
+
   const DeviceLobby({
     super.key,
     required this.d,
     this.dashboardBuilder,
     this.onEnter,
+    this.automatic = true,
   });
 
   final Devices d;
   final WidgetBuilder? dashboardBuilder;
   final VoidCallback? onEnter;
+  final bool automatic;
 
   @override
   State<DeviceLobby> createState() => _DeviceLobbyState();
@@ -50,7 +55,7 @@ class _DeviceLobbyState extends State<DeviceLobby> {
   void initState() {
     super.initState();
     _wasPreview = d.mock;
-    d.setLobbyVisible(true, automatic: _startup);
+    d.setLobbyVisible(true, automatic: _startup && widget.automatic);
   }
 
   @override
@@ -65,7 +70,7 @@ class _DeviceLobbyState extends State<DeviceLobby> {
     if (_editing || _leaving) return false;
     if (d.lobbyChoice != null) return true;
     if (d.mock) return !_wasPreview;
-    return _startup && d.isCurrentDeviceOnline;
+    return _startup && d.lobbyAutomatic && d.isCurrentDeviceOnline;
   }
 
   void _enter() {

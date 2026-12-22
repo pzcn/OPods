@@ -13,6 +13,7 @@ import 'ui/device_lobby.dart';
 import 'ui/glyphs.dart';
 import 'ui/onboarding.dart';
 import 'ui/prism_strings.dart';
+import 'ui/quick_control.dart';
 import 'ui/settings.dart';
 import 'ui/shared.dart';
 import 'ui/theme.dart';
@@ -35,11 +36,13 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
   late final Devices d = widget.source ?? Devices();
   final _motion = _GlassMotion();
   late final Widget _home;
+  bool _ready = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    d.addListener(_openShortcut);
     // Choose the initial page once. A reconnect or a return from Settings
     // should never replace the page the user is working on.
     _home = widget.source != null
@@ -54,14 +57,26 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
 
   Widget _entry() {
     if (d.env['onboardingComplete'] == false) {
+      d.takeShortcut();
       return Onboarding(d: d, nextPage: (_) => _deviceEntry());
     }
     return _deviceEntry();
   }
 
   Widget _deviceEntry() {
+    _ready = true;
     Widget dashboard(BuildContext context) =>
         ListenableBuilder(listenable: d, builder: (_, _) => AppShell(d));
+    final target = d.takeShortcut();
+    if (target != null) {
+      final page = quickControlPage(d, target);
+      if (page == null) {
+        return DeviceLobby(d: d, dashboardBuilder: dashboard, automatic: false);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _presentShortcut(page);
+      });
+    }
     if (!d.isCurrentDeviceOnline) {
       return DeviceLobby(d: d, dashboardBuilder: dashboard);
     }
@@ -69,6 +84,34 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
       d.setLobbyVisible(false);
     }
     return Builder(builder: dashboard);
+  }
+
+  void _openShortcut() {
+    if (!_ready) return;
+    final target = d.takeShortcut();
+    if (target != null) _presentShortcut(quickControlPage(d, target));
+  }
+
+  void _presentShortcut(Widget? page) {
+    final nav = _motion.navigator;
+    if (nav == null) return;
+    if (page == null) {
+      if (d.lobbyVisible) {
+        // Explicitly opening the list must not bounce back to the dashboard.
+        d.setLobbyVisible(true);
+        nav.popUntil(
+          (r) => r.isFirst || r.settings.name == DeviceLobby.routeName,
+        );
+      } else {
+        openDeviceLobby(nav.context, d);
+      }
+      return;
+    }
+    const shortcut = RouteSettings(name: '/shortcut');
+    nav.pushAndRemoveUntil(
+      MaterialPageRoute<void>(settings: shortcut, builder: (_) => page),
+      (route) => route.settings.name != shortcut.name,
+    );
   }
 
   @override
@@ -86,6 +129,7 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    d.removeListener(_openShortcut);
     _motion.dispose();
     if (widget.source == null) d.dispose();
     super.dispose();

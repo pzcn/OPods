@@ -1,6 +1,9 @@
 <resources>
     <string name="preview_name">OPods Preview</string>
     <string name="tile_label">Noise control</string>
+    <string name="tile_latency">Low latency</string>
+    <string name="tile_spatial">Spatial audio</string>
+    <string name="tile_wind">Wind reduction</string>
     <string name="widget_label">OPods battery</string>
     <string name="widget_open">Open OPods</string>
 </resources>

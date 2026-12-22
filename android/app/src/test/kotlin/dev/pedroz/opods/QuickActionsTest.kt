@@ -1,5 +1,6 @@
 package dev.pedroz.opods
 
+import android.service.quicksettings.Tile
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -19,6 +20,8 @@ class QuickActionsTest {
 
     private fun actions() = QuickActions.resolve(snapshot, order)
     private fun command(action: QuickAction) = QuickActions.command(snapshot, order, action.token)
+    private fun tile(id: String, connected: Boolean = true) =
+        TileReading.read(id, 12L, connected, QuickActions.available(snapshot))
 
     private fun assertChange(action: QuickAction, key: String, target: Int, label: String) {
         assertEquals(key, action.key)
@@ -98,6 +101,55 @@ class QuickActionsTest {
         blocked()
         controls.remove("anc")
         blocked()
+    }
+
+    @Test fun tilesReflectConfirmedValuesAndIgnoreNotificationOrderAndLimit() {
+        control("anc", 7, 1, 5, 7, 2)
+        control("gaming", 0, 0, 1)
+        control("spatial", 2, 0, 1, 2)
+        control("wind", 1, 0, 1)
+        assertEquals(3, actions().size)
+        val expected = listOf(
+            Triple("智能降噪", "anc", 2),
+            Triple("已关闭", "gaming", 1),
+            Triple("头部追踪", "spatial", 0),
+            Triple("已开启", "wind", 0),
+        )
+        for ((id, value) in order.zip(expected)) {
+            val reading = tile(id)
+            assertEquals(value.first, reading.detail)
+            assertEquals(if (id == "game") Tile.STATE_INACTIVE else Tile.STATE_ACTIVE, reading.state)
+            val cmd = requireNotNull(reading.command(12, true, snapshot))
+            assertEquals(value.second, cmd.getString("key"))
+            assertEquals(value.third, cmd.getInt("value"))
+        }
+        control("anc", 1, 1, 5)
+        assertEquals(Tile.STATE_INACTIVE, tile("anc").state)
+        controls.remove("spatial")
+        control("surround", 1, 0, 1)
+        assertEquals("空间音频", tile("spatial").compactTitle)
+        assertEquals("surround", tile("spatial").command(12, true, snapshot)?.getString("key"))
+    }
+
+    @Test fun tileDoesNotFlashOrRetargetWhenBusyOrWaitingForUnlock() {
+        control("game", 0, 0, 1)
+        val beforeUnlock = tile("game")
+        assertNull(beforeUnlock.command(13, true, snapshot))
+        assertNull(beforeUnlock.command(12, false, snapshot))
+        assertEquals(Tile.STATE_UNAVAILABLE, tile("game", connected = false).state)
+        assertEquals(Tile.STATE_UNAVAILABLE, tile("wind").state)
+        snapshot.put("busy", "game")
+        assertEquals(Tile.STATE_INACTIVE, tile("game").state)
+        assertEquals(beforeUnlock.detail, tile("game").detail)
+        assertNull(beforeUnlock.command(12, true, snapshot))
+        snapshot.remove("busy")
+        control("game", 1, 0, 1)
+        assertEquals(Tile.STATE_ACTIVE, tile("game").state)
+        assertNull(beforeUnlock.command(12, true, snapshot))
+        val enabled = tile("game")
+        control("ring", 1, 0, 1)
+        assertEquals(Tile.STATE_UNAVAILABLE, tile("game").state)
+        assertNull(enabled.command(12, true, snapshot))
     }
 
     @Test fun closingNoiseNamesTheCurrentModeWhenNoOtherGroupIsAvailable() {

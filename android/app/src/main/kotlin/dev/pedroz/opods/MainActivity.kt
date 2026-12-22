@@ -187,6 +187,7 @@ class MainActivity : FlutterActivity() {
     private var companionResult: MethodChannel.Result? = null
     private var backLayoutRefreshed = false
     private var resumed = false
+    private var pendingShortcut: String? = null
     private val lobby by lazy {
         DeviceLobby(this) { target ->
             DeviceStore.setSelectedAddress(this, target)
@@ -254,13 +255,28 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) pendingShortcut = SystemShortcuts.read(intent)
         super.onCreate(savedInstanceState)
+        if (pendingShortcut != null) lobby.show(visible = true, automatic = false, resumed = false)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val target = SystemShortcuts.read(intent) ?: return
+        if (lobby.visible) lobby.show(visible = true, automatic = false, resumed = resumed)
+        val sink = Live.sink
+        if (sink == null) {
+            pendingShortcut = target
+        } else {
+            Live.publish()
+            sink.success(JSONObject().put("shortcut", target).toString())
         }
     }
 
@@ -355,7 +371,10 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         "setAppIcon" -> {
-                            result.success(LauncherIcons.select(this, j.getString("icon")))
+                            val id = j.getString("icon")
+                            val selected = LauncherIcons.select(this, id)
+                            if (selected) SystemShortcuts.sync(this, id)
+                            result.success(selected)
                             return@setMethodCallHandler
                         }
                         "backupExport", "backupInspect", "backupRestore", "backupCancel" -> {
@@ -632,7 +651,11 @@ class MainActivity : FlutterActivity() {
                     val env = environment()
                     if (call.method == "status") {
                         env.put("display", displaySettings())
-                        env.put("appIcon", LauncherIcons.current(this))
+                        val icon = LauncherIcons.current(this)
+                        env.put("appIcon", icon)
+                        SystemShortcuts.sync(this, icon)
+                        env.put("shortcut", pendingShortcut)
+                        pendingShortcut = null
                         Live.publish()
                     }
                     result.success(env.toString())

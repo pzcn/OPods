@@ -51,6 +51,7 @@ internal object NativeLanguage {
 
     fun refresh(context: Context, force: Boolean = false) {
         if (!load(context) && !force) return
+        SystemShortcuts.sync(context, LauncherIcons.current(context))
         Cards.channels(context)
         Live.service?.render() ?: Cards.surfaces(context)
         if (Live.sink != null) Live.publish(ArtworkStore.snapshot(context))

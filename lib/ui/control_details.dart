@@ -18,6 +18,16 @@ bool hasSoundSettings(Devices d) {
           levelKeys.keys.any(has));
 }
 
+Widget spatialControlRow(BuildContext ctx, Devices d) => deviceChoiceRow(
+  ctx,
+  d,
+  'spatial',
+  Icons.spatial_audio_rounded,
+  tr('空间音频', 'Spatial audio'),
+  spatialNames.localized,
+  inlineValue: true,
+);
+
 Widget? noiseControlCard(BuildContext ctx, Devices d) {
   final hasAnc = d.value('anc') != null;
   final has = d.controls.containsKey;
