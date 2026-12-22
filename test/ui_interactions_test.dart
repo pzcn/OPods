@@ -493,28 +493,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('device switcher finishes closing before paired picker opens', (
+  testWidgets('device lobby opens exactly one paired picker above the list', (
     tester,
   ) async {
     final devices = Harness()..show();
-    final context = await _mount(tester, devices);
-    openDeviceSwitcherSheet(context, devices);
+    await _mount(tester, devices);
+    await tester.tap(find.byTooltip('切换设备'));
     await tester.pumpAndSettle();
-    expect(find.byType(p.SheetDragHandle, skipOffstage: false), findsOneWidget);
+    expect(find.byKey(const ValueKey('deviceLobby')), findsOneWidget);
+    expect(find.byType(p.SheetDragHandle, skipOffstage: false), findsNothing);
 
-    await tester.tap(find.text('添加已配对耳机'));
+    await tester.tap(find.text('添加设备'));
     for (var frame = 0; frame < 50; frame++) {
       await tester.pump(const Duration(milliseconds: 20));
       expect(
         find.byType(p.SheetDragHandle, skipOffstage: false).evaluate().length,
         lessThanOrEqualTo(1),
-        reason: 'outgoing and incoming sheets must not overlap',
+        reason: 'adding an earbud must not stack device pickers',
       );
     }
     await tester.pumpAndSettle();
     expect(find.text('请先在系统蓝牙中配对耳机'), findsOneWidget);
-    expect(find.text('切换设备'), findsNothing);
     expect(find.byType(p.SheetDragHandle), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('deviceLobby')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -65,11 +65,13 @@ void main() {
     await t.pumpWidget(OPods(source: d));
     await t.pumpAndSettle();
     expect(isEnglish, isTrue);
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsOneWidget);
+    expect(find.text('Add device'), findsOneWidget);
     preference = 'system';
     await d.request('status');
     await t.pumpAndSettle();
     expect(isEnglish, isFalse);
-    expect(find.text('设置'), findsOneWidget);
+    expect(find.byTooltip('设置'), findsOneWidget);
+    expect(find.text('添加设备'), findsOneWidget);
   });
 }

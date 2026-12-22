@@ -25,7 +25,8 @@ import kotlin.concurrent.thread
 
 internal fun Context.canAutoConnect(target: String, onLaunch: Boolean = false) =
     SessionPolicy.allowAuto(target, DeviceStore.selectedAddress(this),
-        prefs().getBoolean("autoConnect", true), Live.preview || Live.service != null, onLaunch) &&
+        prefs().getBoolean("autoConnect", true),
+        Live.preview || Live.service != null || (!onLaunch && Live.lobbyVisible), onLaunch) &&
         btGranted() && DeviceStore.hasDevice(this, target)
 
 object Native {
@@ -42,6 +43,7 @@ fun Context.prefs() = getSharedPreferences("obuds", Context.MODE_PRIVATE)
 // All session and channel callbacks run on Android's main looper. No Activity is kept.
 object Live {
     var appVisible = false
+    var lobbyVisible = false
     var sink: EventChannel.EventSink? = null
     var service: MonitorService? = null
     var session = 0L
@@ -181,7 +183,13 @@ class MainActivity : FlutterActivity() {
     private var permission: MethodChannel.Result? = null
     private var companionResult: MethodChannel.Result? = null
     private var backLayoutRefreshed = false
-    private var launchPending = true
+    private var resumed = false
+    private val lobby by lazy {
+        DeviceLobby(this) { target ->
+            DeviceStore.setSelectedAddress(this, target)
+            startMonitor(target, silent = true, onLaunch = true)
+        }
+    }
     private var routeCheck: BluetoothProfile.ServiceListener? = null
 
     // A foreground return needs one connection check. The service owns playback.
@@ -207,14 +215,6 @@ class MainActivity : FlutterActivity() {
             routeCheck = null
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        // The launcher can reuse this singleTop activity after Back or Home.
-        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
-            launchPending = true
-        }
-    }
-
     override fun onStart() {
         super.onStart()
         Live.appVisible = true
@@ -230,21 +230,19 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        val onLaunch = launchPending
-        launchPending = false
-        val target = DeviceStore.selectedAddress(this) ?: return
-        if (!canAutoConnect(target, onLaunch)) return
-        if (onLaunch) {
-            // A2DP can be unavailable or still empty at launch. Try the control
-            // socket once, using the same paired-device checks as a manual tap.
-            startMonitor(target, silent = true, onLaunch = true)
-        } else {
-            // Returning from another activity should not wake an offline headset.
-            connectIfRouted(target)
+        resumed = true
+        if (lobby.visible) {
+            lobby.resume()
+            return
         }
+        val target = DeviceStore.selectedAddress(this) ?: return
+        // Returning to the dashboard must not switch devices.
+        if (canAutoConnect(target)) connectIfRouted(target)
     }
 
     override fun onPause() {
+        resumed = false
+        lobby.pause()
         routeCheck = null
         super.onPause()
     }
@@ -331,6 +329,12 @@ class MainActivity : FlutterActivity() {
                     val j = JSONObject(call.arguments as? String ?: "{}")
                     when (call.method) {
                         "status" -> LivePromotion.recheck(this)
+                        "lobby" -> {
+                            routeCheck = null
+                            lobby.show(j.getBoolean("visible"), j.optBoolean("automatic", true), resumed)
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
                         "appIcons" -> {
                             val app = applicationContext
                             thread(name = "opods-icon-previews") {
@@ -404,12 +408,14 @@ class MainActivity : FlutterActivity() {
                             val name = j.optString("name")
                             DeviceStore.upsertDevice(this, address, name)
                             DeviceStore.setSelectedAddress(this, address)
+                            lobby.select(address)
                             CompanionBridge.syncPresence(this)
                             check(startMonitor(address, silent = false))
                         }
                         "selectDevice" -> {
                             val address = j.getString("address")
                             DeviceStore.setSelectedAddress(this, address)
+                            lobby.select(address)
                             if (Live.preview) Live.clear()
                             if (Live.service == null || !Live.address.equals(address, ignoreCase = true)) {
                                 check(startMonitor(address))
@@ -422,6 +428,7 @@ class MainActivity : FlutterActivity() {
                                 Live.service?.end("idle")
                             }
                             DeviceStore.removeDevice(this, address)
+                            lobby.remove(address)
                         }
                         "companionAssociate" -> {
                             val address = j.getString("address")
@@ -646,6 +653,7 @@ class MainActivity : FlutterActivity() {
         out.put("companionSupported", CompanionBridge.supported)
         out.put("autoConnect", prefs().getBoolean("autoConnect", true))
         out.put("activeAddress", Live.address ?: JSONObject.NULL)
+        out.put("connectedAddresses", JSONArray(lobby.connected))
         out.put("selectedDevice", DeviceStore.selectedAddress(this) ?: JSONObject.NULL)
         val associated = CompanionBridge.associatedAddresses(this)
         val saved = DeviceStore.savedDevices(this)
@@ -683,6 +691,7 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code == 41) {
+            lobby.permissionChanged()
             val result = permission
             permission = null
             runCatching { environment().toString() }.onSuccess { result?.success(it) }
@@ -692,6 +701,7 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         backup.dispose()
+        lobby.pause()
         modelTextures?.close()
         modelTextures = null
         routeCheck = null

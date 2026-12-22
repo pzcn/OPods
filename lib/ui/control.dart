@@ -5,11 +5,13 @@ import '../device.dart';
 import '../i18n.dart';
 import 'control_details.dart';
 import 'device_controls.dart';
+import 'device_lobby.dart';
 import 'endurance.dart';
 import 'shared.dart';
 
 class ControlPage extends StatelessWidget {
-  const ControlPage({super.key, required this.d});
+  const ControlPage({super.key, required this.d, this.onDeviceChanged});
+  final VoidCallback? onDeviceChanged;
 
   final Devices d;
 
@@ -130,7 +132,11 @@ class ControlPage extends StatelessWidget {
                       child: GlassHeaderButton(
                         icon: Icons.devices_rounded,
                         tooltip: tr('切换设备', 'Switch device'),
-                        onTap: () => openDeviceSwitcherSheet(context, d),
+                        onTap: () => openDeviceLobby(
+                          context,
+                          d,
+                          onConnected: onDeviceChanged,
+                        ),
                       ),
                     ),
                   ],
@@ -196,8 +202,11 @@ class ControlPage extends StatelessWidget {
                               label: Text(tr('尝试连接', 'Connect')),
                             ),
                           p.TextButton.icon(
-                            onPressed: () =>
-                                openDeviceSwitcherSheet(context, d),
+                            onPressed: () => openDeviceLobby(
+                              context,
+                              d,
+                              onConnected: onDeviceChanged,
+                            ),
                             icon: const Icon(Icons.devices_rounded),
                             label: Text(tr('切换设备', 'Switch device')),
                           ),

@@ -24,9 +24,13 @@ Future<void> _open(WidgetTester t, Harness d, {bool compact = false}) async {
   }
   await t.pumpWidget(OPods(source: d));
   await t.pumpAndSettle();
-  Navigator.of(t.element(find.byType(AppShell))).push(
-    MaterialPageRoute<void>(builder: (_) => LiveNotificationSettingsPage(d: d)),
-  );
+  t
+      .state<NavigatorState>(find.byType(Navigator))
+      .push(
+        MaterialPageRoute<void>(
+          builder: (_) => LiveNotificationSettingsPage(d: d),
+        ),
+      );
   await t.pumpAndSettle();
 }
 
@@ -162,7 +166,7 @@ void main() {
     await _open(t, d, compact: true);
     expect(find.text('快捷操作'), findsNothing);
     await _tap(t, find.byTooltip('返回'));
-    await _tap(t, find.text('设置'));
+    await _tap(t, find.byTooltip('设置'));
     await scrollAndTap(t, find.text('快捷操作'));
     expect(find.text('通透'), findsOneWidget);
     expect(find.text('开启低延迟'), findsOneWidget);

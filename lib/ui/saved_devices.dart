@@ -22,6 +22,8 @@ savedHeadsetInfo(Devices d, Data item) {
         ? tr('已连接', 'Connected')
         : active && d.working
         ? tr('正在连接…', 'Connecting…')
+        : d.bluetoothConnected(address)
+        ? tr('蓝牙已连接', 'Bluetooth connected')
         : tr('未连接', 'Disconnected'),
   );
 }

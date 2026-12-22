@@ -1,10 +1,71 @@
 package dev.pedroz.opods
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionPolicyTest {
+    private val pairs = setOf("AA", "BB")
+
+    @Test fun firstLaunchProbesOnlyAnUnambiguousSavedPairOnce() {
+        val lobby = LobbySelection(automatic = true)
+        assertEquals("AA", lobby.target(setOf("AA"), emptySet(), emptySet(), false, false))
+        assertNull(lobby.target(setOf("AA"), emptySet(), emptySet(), true, false))
+        assertNull(lobby.target(pairs, emptySet(), emptySet(), true, false))
+        assertNull(lobby.target(pairs, setOf("other"), setOf("other"), true, false))
+    }
+
+    @Test fun waitForBothProfilesUnlessAnActualOutputIsKnown() {
+        val lobby = LobbySelection(automatic = true)
+        assertNull(lobby.target(pairs, setOf("BB"), emptySet(), false, false))
+        assertNull(lobby.target(pairs, pairs, emptySet(), true, false))
+        assertNull(lobby.target(pairs, pairs, pairs, true, false))
+        assertEquals("BB", lobby.target(pairs, pairs, setOf("BB"), true, false))
+        assertNull(lobby.target(pairs, pairs, setOf("BB"), true, false))
+        val routed = LobbySelection(automatic = true)
+        assertEquals("AA", routed.target(pairs, setOf("AA"), setOf("AA"), false, false))
+    }
+
+    @Test fun connectOncePerArrivalWithoutTakingOverAnExistingService() {
+        val lobby = LobbySelection(automatic = true)
+        assertNull(lobby.target(pairs, setOf("BB"), emptySet(), true, true))
+        assertEquals("BB", lobby.target(pairs, setOf("BB"), emptySet(), true, false))
+        assertNull(lobby.target(pairs, setOf("BB"), emptySet(), true, false))
+        assertNull(lobby.target(pairs, emptySet(), emptySet(), true, false))
+        assertEquals("BB", lobby.target(pairs, setOf("BB"), emptySet(), true, false))
+    }
+
+    @Test fun manualTapWinsOverLateBluetoothResultsAndRetriesOnlyTheChosenPair() {
+        val lobby = LobbySelection(automatic = true)
+        lobby.select("aa")
+        assertNull(lobby.target(pairs, pairs, setOf("BB"), true, false))
+        assertNull(lobby.target(pairs, setOf("BB"), setOf("BB"), true, false))
+        assertEquals("AA", lobby.target(pairs, pairs, setOf("BB"), true, false))
+        assertNull(lobby.target(pairs, pairs, setOf("BB"), true, false))
+    }
+
+    @Test fun explicitSwitcherWaitsForATapEvenWhenOnlyOneHeadsetIsOnline() {
+        val lobby = LobbySelection(automatic = false)
+        assertNull(lobby.target(setOf("BB"), setOf("BB"), setOf("BB"), true, false))
+        lobby.select("AA")
+        assertNull(lobby.target(pairs, setOf("BB"), setOf("BB"), true, false))
+        assertEquals("AA", lobby.target(pairs, pairs, setOf("BB"), true, false))
+    }
+
+    @Test fun waitForBluetoothPermissionAndReleaseRemovedManualChoice() {
+        val lobby = LobbySelection(automatic = true)
+        assertNull(lobby.target(emptySet(), emptySet(), emptySet(), true, false))
+        assertEquals("AA", lobby.target(setOf("AA"), emptySet(), emptySet(), false, false))
+        lobby.select("AA")
+        assertNull(lobby.target(pairs, pairs, setOf("AA"), true, false))
+        assertNull(lobby.target(pairs, emptySet(), emptySet(), false, false))
+        assertNull(lobby.target(pairs, pairs, setOf("AA"), true, false))
+        lobby.remove("aa")
+        assertEquals("BB", lobby.target(setOf("BB"), setOf("BB"), emptySet(), true, false))
+    }
+
     @Test fun launchCanTryTheSelectedHeadsetWithBackgroundDetectionOff() {
         assertTrue(SessionPolicy.allowAuto("AA", "aa", false, false, onLaunch = true))
         assertTrue(SessionPolicy.allowAuto("AA", "aa", true, false, onLaunch = true))

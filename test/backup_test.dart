@@ -56,7 +56,8 @@ void main() {
     );
     await t.pumpWidget(OPods(source: d));
     await t.pumpAndSettle();
-    Navigator.of(t.element(find.byType(AppShell)))
+    t
+        .state<NavigatorState>(find.byType(Navigator))
         .push(MaterialPageRoute<void>(builder: (_) => BackupPage(d)));
     await t.pumpAndSettle();
     await _tap(t, '恢复设置');

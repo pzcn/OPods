@@ -146,6 +146,28 @@ class Devices extends ChangeNotifier {
   String? activeAddress;
   String? problem;
   String? _selectedAddress;
+  bool? _lobbyAutomatic; // null when the list is closed
+  String? _lobbyChoice;
+  String? get lobbyChoice => _lobbyChoice;
+
+  void setLobbyVisible(bool visible, {bool automatic = false}) {
+    _lobbyAutomatic = visible ? automatic : null;
+    _lobbyChoice = null;
+    _syncLobby();
+  }
+
+  void _syncLobby() => unawaited(
+    request('lobby', {
+      'visible': _lobbyAutomatic != null,
+      'automatic': ?_lobbyAutomatic,
+    }),
+  );
+
+  bool bluetoothConnected(String address) =>
+      _lobbyAutomatic != null &&
+      (env['connectedAddresses'] as List? ?? const []).whereType<String>().any(
+        (item) => item.toLowerCase() == address.toLowerCase(),
+      );
   List<Data> _savedDevices = [];
   Map<String, List<String>> _dashboards = {};
   final _knownCards = <String, Set<String>>{};
@@ -505,10 +527,20 @@ class Devices extends ChangeNotifier {
     };
   }
 
-  void attach() {
+  Future<void> attach() {
     _events = events.receiveBroadcastStream().listen(
       (dynamic e) {
         final event = jsonDecode(e as String) as Data;
+        // A Bluetooth route change is independent of the control session.
+        if (!event.containsKey('phase') &&
+            event.containsKey('connectedAddresses')) {
+          env = {...env, ...event};
+          if (_lobbyChoice == null && event.containsKey('selectedDevice')) {
+            _selectedAddress = event['selectedDevice'] as String?;
+          }
+          if (_alive) notifyListeners();
+          return;
+        }
         final powerOnly =
             !event.containsKey('phase') && event.containsKey('powerRevision');
         if (powerOnly && event['id'] != session) return;
@@ -536,6 +568,7 @@ class Devices extends ChangeNotifier {
             }
           }
         }
+        final wasConnecting = working;
         session = event['id'] as int;
         phase = event['phase'] as String;
         activeAddress = event['address'] as String?;
@@ -578,6 +611,8 @@ class Devices extends ChangeNotifier {
         }
         problem = null;
         if (_alive) {
+          // Another pair may have come online during a failed handshake.
+          if (_lobbyAutomatic != null && wasConnecting && !active) _syncLobby();
           notifyListeners();
           _maybeEnsureArtwork();
         }
@@ -588,7 +623,7 @@ class Devices extends ChangeNotifier {
       },
     );
     // Android owns the single connection attempt on the first foreground entry.
-    request('status');
+    return request('status');
   }
 
   String? get appVersion => env['appVersion'] as String?;
@@ -647,10 +682,11 @@ class Devices extends ChangeNotifier {
         if (savedList is List) {
           _savedDevices = savedList.whereType<Data>().toList();
         }
-        if (env.containsKey('selectedDevice')) {
+        if (_lobbyChoice == null && env.containsKey('selectedDevice')) {
           _selectedAddress = env['selectedDevice'] as String?;
         }
-        if (env.containsKey('activeAddress')) {
+        // The active address and connected phase must belong to the same event.
+        if (!active && env.containsKey('activeAddress')) {
           activeAddress = env['activeAddress'] as String?;
         }
         if (env['autoConnect'] is bool) {
@@ -914,6 +950,7 @@ class Devices extends ChangeNotifier {
   }
 
   void _select(String address) {
+    if (_lobbyAutomatic != null) _lobbyChoice = address;
     _selectedAddress = address;
     if (mock) {
       phase = 'idle';
@@ -941,6 +978,9 @@ class Devices extends ChangeNotifier {
             address.toLowerCase())
           item,
     ];
+    if (_lobbyChoice?.toLowerCase() == address.toLowerCase()) {
+      _lobbyChoice = null;
+    }
     _dashboards.remove(address);
     _knownCards.remove(address.toLowerCase());
     _lastCasePercent.remove(address.toLowerCase());

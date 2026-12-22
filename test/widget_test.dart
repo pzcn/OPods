@@ -458,30 +458,28 @@ void main() {
     expect(d.fontFamily, isEmpty);
   });
   testWidgets(
-    'first launch, header switcher and no home FAB or stop monitoring',
+    'first launch offers pairing and opens the dashboard for a preview',
     (t) async {
       final d = Harness();
       await t.pumpWidget(OPods(source: d));
       await t.pumpAndSettle();
-      expect(find.text('仪表盘'), findsOneWidget);
-      expect(find.text('控制'), findsOneWidget);
-      expect(find.text('设置'), findsOneWidget);
-      expect(find.text('添加已配对耳机'), findsOneWidget);
+      expect(find.byKey(const ValueKey('deviceLobby')), findsOneWidget);
+      expect(find.text('仪表盘'), findsNothing);
+      expect(find.text('控制'), findsNothing);
+      expect(find.byTooltip('设置'), findsOneWidget);
+      expect(find.text('添加设备').hitTestable(), findsOneWidget);
       expect(find.text('体验设备预览'), findsNothing);
       expect(find.text('系统蓝牙设置'), findsNothing);
       expect(find.text('82%'), findsNothing);
       expect(find.byTooltip('刷新耳机状态'), findsNothing);
       expect(find.text('结束监控'), findsNothing);
 
-      await t.tap(find.byTooltip('切换设备'));
-      await t.pumpAndSettle();
-      expect(find.text('切换设备'), findsOneWidget);
-      expect(find.text('体验设备预览'), findsNothing);
-      Navigator.of(t.element(find.text('切换设备'))).pop();
-      await t.pumpAndSettle();
-
       d.show();
       await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('deviceLobby')), findsNothing);
+      expect(find.text('仪表盘'), findsOneWidget);
+      expect(find.text('控制'), findsOneWidget);
+      expect(find.text('设置'), findsOneWidget);
       expect(find.text('模拟预览'), findsOneWidget);
       expect(find.byType(AmbientGlow), findsOneWidget);
       expect(find.text('智能降噪'), findsNothing);
@@ -1230,6 +1228,8 @@ void main() {
       ..env = {'api': 36, 'companionSupported': true}
       ..addDevice('AA:BB:CC:DD:EE:01', 'Enco X3')
       ..addDevice('AA:BB:CC:DD:EE:02', 'OnePlus Buds Pro 3')
+      ..phase = 'connected'
+      ..activeAddress = 'AA:BB:CC:DD:EE:02'
       ..saveDashboard(['device', 'battery', 'anc', 'dual']);
     t.view.physicalSize = const Size(440, 950);
     t.view.devicePixelRatio = 1;
@@ -1239,6 +1239,12 @@ void main() {
     await t.pumpWidget(OPods(source: d));
     await t.pumpAndSettle();
 
+    // A disconnect during use keeps the current dashboard available offline.
+    d
+      ..phase = 'idle'
+      ..activeAddress = null
+      ..emit();
+    await t.pumpAndSettle();
     expect(find.text('OnePlus Buds Pro 3'), findsOneWidget);
     expect(find.text('尝试连接'), findsOneWidget);
     expect(find.text('电量与佩戴'), findsNothing);
@@ -1258,7 +1264,7 @@ void main() {
     await t.tap(find.byTooltip('切换设备'));
     await t.pumpAndSettle();
     expect(find.text('开启后台自动连接'), findsNothing);
-    await t.tap(find.text('管理耳机'));
+    await t.tap(find.text('耳机管理'));
     await t.pumpAndSettle();
     expect(find.text('开启后台自动连接'), findsWidgets);
     await t.tap(find.text('开启后台自动连接').first);
@@ -1267,12 +1273,16 @@ void main() {
 
     await t.tap(find.byTooltip('返回'));
     await t.pumpAndSettle();
-    await t.tap(find.byTooltip('切换设备'));
-    await t.pumpAndSettle();
-
+    expect(find.byKey(const ValueKey('deviceLobby')), findsOneWidget);
     await t.tap(find.text('Enco X3'));
     await t.pumpAndSettle();
     expect(d.selectedAddress, 'AA:BB:CC:DD:EE:01');
+    d.show();
+    d
+      ..phase = 'connected'
+      ..activeAddress = d.selectedAddress
+      ..emit();
+    await t.pumpAndSettle();
     expect(d.dashboard.contains('dual'), isTrue);
     expect(find.text('多设备连接'), findsOneWidget);
     expect(find.text('电量与佩戴'), findsNothing);
@@ -1714,7 +1724,7 @@ void main() {
     await t.tap(find.byTooltip('切换设备'));
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
-    Navigator.of(t.element(find.text('切换设备'))).pop();
+    await t.binding.handlePopRoute();
     await t.pumpAndSettle();
 
     await scrollAndTap(t, find.text('设备管理'));
@@ -1861,7 +1871,7 @@ void main() {
     };
     await t.pumpWidget(OPods(source: d));
     await t.pumpAndSettle();
-    await t.tap(find.text('设置'));
+    await t.tap(find.byTooltip('设置'));
     await t.pumpAndSettle();
     await scrollAndTap(t, find.text('权限与后台'));
     expect(find.byTooltip('刷新诊断'), findsOneWidget);
@@ -1965,7 +1975,7 @@ void main() {
     await openDebugSettingsFromSettings(t);
     final page = find.byType(DebugSettingsPage);
     final pageBounds = t.getRect(page);
-    openDeviceSwitcherSheet(t.element(page), d);
+    chooseDevice(t.element(page), d);
     await t.pumpAndSettle();
     final sheet = find.byType(BottomSheet);
     Future<void> peek() async {

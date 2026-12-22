@@ -9,6 +9,7 @@ import '../artwork.dart';
 import '../device.dart';
 import '../i18n.dart';
 import 'device_controls.dart';
+import 'device_lobby.dart';
 import 'model_preview.dart';
 import 'shared.dart';
 
@@ -651,31 +652,37 @@ class _HeroTopSection extends StatelessWidget {
                                     children: [
                                       SizedBox.square(
                                         dimension: modelSize,
-                                        child: HeroModelStage(
-                                          controller: modelController,
-                                          image: image,
-                                          online: online,
-                                          autoSpin: online,
-                                          hitboxKey: const ValueKey(
-                                            'deviceModelHitbox',
-                                          ),
-                                          semanticLabel:
-                                              modelController.hasModel
-                                              ? tr(
-                                                  '${d.displayModel} 360° 视图，左右拖动旋转，点按自由检视',
-                                                  '${d.displayModel} 360° view. Swipe to rotate or tap to explore.',
-                                                )
-                                              : d.displayModel,
-                                          onTap: onModelTap,
-                                          fallback: Center(
-                                            child: Icon(
-                                              Icons.earbuds_battery_rounded,
-                                              size: 46,
-                                              color: casePercent == null
-                                                  ? context.faint.withValues(
-                                                      alpha: .66,
-                                                    )
-                                                  : caseAccent,
+                                        child: DeviceArtworkHero(
+                                          address: d.mock
+                                              ? null
+                                              : d.selectedAddress ??
+                                                    d.activeAddress,
+                                          child: HeroModelStage(
+                                            controller: modelController,
+                                            image: image,
+                                            online: online,
+                                            autoSpin: online,
+                                            hitboxKey: const ValueKey(
+                                              'deviceModelHitbox',
+                                            ),
+                                            semanticLabel:
+                                                modelController.hasModel
+                                                ? tr(
+                                                    '${d.displayModel} 360° 视图，左右拖动旋转，点按自由检视',
+                                                    '${d.displayModel} 360° view. Swipe to rotate or tap to explore.',
+                                                  )
+                                                : d.displayModel,
+                                            onTap: onModelTap,
+                                            fallback: Center(
+                                              child: Icon(
+                                                Icons.earbuds_battery_rounded,
+                                                size: 46,
+                                                color: casePercent == null
+                                                    ? context.faint.withValues(
+                                                        alpha: .66,
+                                                      )
+                                                    : caseAccent,
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -942,7 +949,7 @@ class _DashboardHeader extends StatelessWidget {
                 GlassHeaderButton(
                   icon: Icons.devices_rounded,
                   tooltip: tr('切换设备', 'Switch device'),
-                  onTap: () => openDeviceSwitcherSheet(context, d),
+                  onTap: () => openDeviceLobby(context, d),
                 ),
                 const SizedBox(width: 8),
                 GlassHeaderButton(

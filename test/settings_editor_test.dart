@@ -28,12 +28,17 @@ void main() {
     var calls = 0;
     t.binding.defaultBinaryMessenger.setMockStreamHandler(
       Devices.events,
-      MockStreamHandler.inline(onListen: (_, sink) {}),
+      MockStreamHandler.inline(
+        onListen: (_, sink) => sink.success(
+          jsonEncode({'id': 1, 'phase': 'connected', 'device': {}}),
+        ),
+      ),
     );
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       Devices.endpoint,
       (call) async {
         if (call.method == 'theme') return '{}';
+        if (call.method == 'lobby') return null;
         expect(call.method, 'status');
         calls++;
         return jsonEncode({'display': readings});

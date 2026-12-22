@@ -55,9 +55,15 @@ PowerSample _reading(
   });
 }
 
-Future<void> _open(WidgetTester t, _Source d) async {
+Future<void> _open(WidgetTester t, _Source d, {bool disconnect = false}) async {
   await t.pumpWidget(OPods(source: d));
   await t.pumpAndSettle();
+  if (disconnect) {
+    d
+      ..phase = 'idle'
+      ..update();
+    await t.pumpAndSettle();
+  }
   final link = find.textContaining('电量与续航');
   expect(link, findsNothing);
   await t.tap(find.text('控制'));
@@ -147,8 +153,10 @@ void main() {
     addTearDown(t.view.resetPhysicalSize);
     addTearDown(t.view.resetDevicePixelRatio);
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
-    final d = _Source()..activeAddress = 'a';
-    await _open(t, d);
+    final d = _Source()
+      ..activeAddress = 'a'
+      ..phase = 'connected';
+    await _open(t, d, disconnect: true);
     expect(find.text('连接耳机后开始记录电量'), findsOneWidget);
     d.samples.addAll([
       _reading(20, 50, session: 1),

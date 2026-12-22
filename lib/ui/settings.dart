@@ -16,7 +16,9 @@ import 'shared.dart';
 import 'theme.dart';
 
 class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key, required this.d});
+  const SettingsPage({super.key, required this.d, this.standalone = false});
+
+  final bool standalone;
 
   final Devices d;
 
@@ -42,12 +44,20 @@ class SettingsPage extends StatelessWidget {
               16,
               topInset + 10,
               16,
-              (d.floatingBar ? p.NavigationDock.insetOf(context) : 0) + 24,
+              (standalone
+                      ? MediaQuery.paddingOf(context).bottom
+                      : d.floatingBar
+                      ? p.NavigationDock.insetOf(context)
+                      : 0) +
+                  24,
             ),
             children: [
               Row(
                 children: [
-                  const SizedBox(width: 2),
+                  if (standalone)
+                    const BackButton()
+                  else
+                    const SizedBox(width: 2),
                   Expanded(
                     child: FittedBox(
                       fit: BoxFit.scaleDown,

@@ -52,7 +52,7 @@ void main() {
       d.env.addAll({'allowed': false, 'notices': true});
       await t.pumpWidget(OPods(source: d));
       await t.pumpAndSettle();
-      await t.tap(find.text('设置'));
+      await t.tap(find.byTooltip('设置'));
       await t.pumpAndSettle();
       expect(find.text('后台自动感知'), findsNothing);
       expect(find.text('补充电量读数'), findsNothing);

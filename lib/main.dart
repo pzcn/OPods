@@ -9,6 +9,7 @@ import 'app_info.dart';
 import 'device.dart';
 import 'ui/control.dart';
 import 'ui/dashboard.dart';
+import 'ui/device_lobby.dart';
 import 'ui/glyphs.dart';
 import 'ui/prism_strings.dart';
 import 'ui/settings.dart';
@@ -32,12 +33,34 @@ class OPods extends StatefulWidget {
 class _OPodsState extends State<OPods> with WidgetsBindingObserver {
   late final Devices d = widget.source ?? Devices();
   final _motion = _GlassMotion();
+  late final Widget _home;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.source == null) d.attach();
+    // Choose the initial page once. A reconnect or a return from Settings
+    // should never replace the page the user is working on.
+    _home = widget.source != null
+        ? _entry()
+        : FutureBuilder<Widget>(
+            future: d.attach().then((_) => _entry()),
+            builder: (_, snapshot) =>
+                snapshot.data ??
+                const Scaffold(body: Center(child: OPodsMark(size: 64))),
+          );
+  }
+
+  Widget _entry() {
+    Widget dashboard(BuildContext context) =>
+        ListenableBuilder(listenable: d, builder: (_, _) => AppShell(d));
+    if (!d.isCurrentDeviceOnline) {
+      return DeviceLobby(d: d, dashboardBuilder: dashboard);
+    }
+    if (widget.source == null && mounted) {
+      d.setLobbyVisible(false);
+    }
+    return Builder(builder: dashboard);
   }
 
   @override
@@ -248,7 +271,7 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
             child: scoped,
           );
         },
-        home: ListenableBuilder(listenable: d, builder: (_, _) => AppShell(d)),
+        home: _home,
       );
     },
   );
@@ -424,7 +447,10 @@ class _AppShellState extends State<AppShell>
                     },
                     onOpenControl: () => _selectTab(1),
                   ),
-                  ControlPage(d: d),
+                  ControlPage(
+                    d: d,
+                    onDeviceChanged: () => setState(() => _tabs.index = 0),
+                  ),
                   SettingsPage(d: d),
                 ].indexed)
                   p.KeepScope(
