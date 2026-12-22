@@ -524,7 +524,7 @@ class _HeroTopSection extends StatelessWidget {
     final hasDevice = d.hasCurrentDevice;
     final online = d.isCurrentDeviceOnline;
     final working = d.isCurrentDeviceWorking;
-    final playing = d.localPlaying;
+    final playing = d.localPlaying && d.playbackEffect != PlaybackEffect.off;
     final product = d.displayProduct;
     final colorId = d.displayColor;
     final art = d.artworkFor(product, colorId);
@@ -559,9 +559,7 @@ class _HeroTopSection extends StatelessWidget {
                       hasDevice: hasDevice,
                       playing: playing,
                       style: d.mistStyle,
-                      reactiveAddress: d.musicReactive && !d.mock
-                          ? d.activeAddress
-                          : null,
+                      reactiveAddress: d.effectAudioAddress,
                       ancMode: anc,
                       primary: c.primary,
                       tertiary: c.tertiary,

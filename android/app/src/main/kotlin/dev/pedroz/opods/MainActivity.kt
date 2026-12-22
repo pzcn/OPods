@@ -523,6 +523,17 @@ class MainActivity : FlutterActivity() {
                             }
                             DeviceStore.saveDashboard(this, deviceId, clean)
                         }
+                        "playbackEffect" -> {
+                            val editor = prefs().edit()
+                            if (j.has("mistStyle")) editor.putInt("mistStyle", j.getInt("mistStyle").coerceIn(0, 2))
+                            if (j.has("playbackEffects")) {
+                                val enabled = j.getBoolean("playbackEffects")
+                                editor.putBoolean("playbackEffects", enabled)
+                                editor.putBoolean("musicReactive", enabled && j.optBoolean("musicReactive"))
+                            }
+                            editor.apply()
+                            Live.music?.sync()
+                        }
                         "theme" -> {
                             val editor = prefs().edit()
                             if (j.has("value")) {
@@ -551,9 +562,8 @@ class MainActivity : FlutterActivity() {
                                 val scale = j.getDouble("textScale").toFloat().coerceIn(0.85f, 1.35f)
                                 editor.putFloat("textScale", scale)
                             }
-                            for (key in listOf("floatingBar", "filledIcons", "musicReactive"))
+                            for (key in listOf("floatingBar", "filledIcons"))
                                 if (j.has(key)) editor.putBoolean(key, j.getBoolean(key))
-                            if (j.has("mistStyle")) editor.putInt("mistStyle", j.getInt("mistStyle").coerceIn(0, 2))
                             if (j.has("fontFamily")) editor.putString("fontFamily", j.getString("fontFamily"))
                             if (j.has("customColors")) editor.putString("customColors", j.getJSONArray("customColors").toString())
                             if (j.has("liquidGlass")) {
@@ -562,7 +572,6 @@ class MainActivity : FlutterActivity() {
                                 editor.putString("liquidGlass", glass)
                             }
                             editor.apply()
-                            if (j.has("musicReactive")) Live.music?.sync()
                         }
                         "modelAvailable", "modelFetch" -> {
                             val download = call.method == "modelFetch"
@@ -653,6 +662,7 @@ class MainActivity : FlutterActivity() {
         out.put("seedColor", prefs().getInt("seedColor", 0xFF006D61.toInt()).toLong() and 0xFFFFFFFFL)
         out.put("pureBlack", prefs().getBoolean("pureBlack", false))
         out.put("mistStyle", prefs().getInt("mistStyle", 0))
+        out.put("playbackEffects", prefs().getBoolean("playbackEffects", true))
         out.put("musicReactive", prefs().getBoolean("musicReactive", false) &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
         out.put("textScaleEnabled", prefs().getBoolean("textScaleEnabled", false))

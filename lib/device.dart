@@ -12,6 +12,8 @@ import 'live_options.dart';
 
 typedef Data = Map<String, dynamic>;
 
+enum PlaybackEffect { off, ambient, music }
+
 String savedEarbudName(Data item) {
   final name = (item['name'] as String? ?? '').trim().replaceFirst('OPPO ', '');
   return name.isEmpty ? tr('我的耳机', 'My earbuds') : name;
@@ -393,7 +395,17 @@ class Devices extends ChangeNotifier {
   String get colorStyle => _colorStyle;
   int get seedColor => _seedColor;
   bool get pureBlack => _pureBlack;
-  bool get musicReactive => env['musicReactive'] == true;
+  PlaybackEffect get playbackEffect {
+    if (env['playbackEffects'] == false) return PlaybackEffect.off;
+    return env['musicReactive'] == true
+        ? PlaybackEffect.music
+        : PlaybackEffect.ambient;
+  }
+
+  String? get effectAudioAddress =>
+      playbackEffect == PlaybackEffect.music && localPlaying && !mock
+      ? activeAddress
+      : null;
   int get mistStyle => env['mistStyle'] as int? ?? 0;
   bool get textScaleEnabled => _textScaleEnabled;
   double get textScale => _textScale;
@@ -1169,11 +1181,12 @@ class Devices extends ChangeNotifier {
     if (style < 0 || style > 2 || style == mistStyle) return;
     env = {...env, 'mistStyle': style};
     if (_alive) notifyListeners();
-    request('theme', {'mistStyle': style});
+    request('playbackEffect', {'mistStyle': style});
   }
 
-  Future<bool> setMusicReactive(bool enabled) async {
-    if (enabled) {
+  Future<bool> setPlaybackEffect(PlaybackEffect mode) async {
+    if (mode == playbackEffect) return true;
+    if (mode == PlaybackEffect.music) {
       try {
         final granted = await endpoint.invokeMethod<bool>('requestMusicAccess');
         if (!_alive || granted != true) return false;
@@ -1183,9 +1196,13 @@ class Devices extends ChangeNotifier {
         return false;
       }
     }
-    env = {...env, 'musicReactive': enabled};
+    final options = {
+      'playbackEffects': mode != PlaybackEffect.off,
+      'musicReactive': mode == PlaybackEffect.music,
+    };
+    env = {...env, ...options};
     if (_alive) notifyListeners();
-    await request('theme', {'musicReactive': enabled});
+    await request('playbackEffect', options);
     return true;
   }
 
@@ -1341,7 +1358,7 @@ class Devices extends ChangeNotifier {
     _textScaleEnabled = false;
     _textScale = 1.0;
     _liquidGlass = 'ultra';
-    env = {...env, 'dynamic': false, 'musicReactive': false, 'mistStyle': 0};
+    env = {...env, 'dynamic': false};
     if (_alive) notifyListeners();
     request('theme', {
       'floatingBar': true,
@@ -1352,8 +1369,6 @@ class Devices extends ChangeNotifier {
       'style': 'vivid',
       'seed': defaultSeedColor,
       'pureBlack': false,
-      'musicReactive': false,
-      'mistStyle': 0,
       'dynamic': false,
       'textScaleEnabled': false,
       'textScale': 1.0,

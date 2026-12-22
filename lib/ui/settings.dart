@@ -11,6 +11,7 @@ import 'debug_settings.dart';
 import 'diagnostics.dart';
 import 'notification_actions.dart';
 import 'notifications.dart';
+import 'playback_effects.dart';
 import 'shared.dart';
 import 'theme.dart';
 
@@ -72,6 +73,13 @@ class SettingsPage extends StatelessWidget {
               ),
               SectionHeader(tr('外观', 'Appearance')),
               Panel([
+                row(
+                  context,
+                  Icons.graphic_eq_rounded,
+                  tr('播放动效', 'Playback effects'),
+                  value: d.playbackEffect.label,
+                  tap: () => open(PlaybackEffectsPage(d: d)),
+                ),
                 row(
                   context,
                   Icons.palette_outlined,

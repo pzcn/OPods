@@ -12,6 +12,8 @@ uniform float uStyle;
 uniform vec2 uWind;
 uniform float uMid;
 uniform float uHigh;
+uniform float uPulse;
+uniform float uMelody;
 
 out vec4 fragColor;
 
@@ -55,10 +57,13 @@ void main() {
     vec2 p = uv - vec2(.5, .505);
     p.x *= clamp(uSize.x / uSize.y, .82, 1.35);
     float t = uTime;
-    float hit = max(0., uBass - uTrail);
+    float hit = max(uPulse, max(0., uBass - uTrail));
+    float melody = uMelody * (.53 + .65 * uMid);
     // The low end pushes the cloud front. The slower envelope displaces
     // the air behind it, so the entire surface never flashes with the kick.
-    vec2 q = p / (1. + .095 * uBass + .10 * uTrail);
+    vec2 q = p / (1. + .135 * uBass + .065 * uTrail + .115 * uPulse);
+    q.y += .103 * melody;
+    q.x += .041 * melody;
     vec2 wind = vec2(.12 * t, .19 * t) + uWind;
     vec2 flow = vec2(field(3.1 * q + wind + 5.23),
                      field(3.5 * q - wind.yx + 8.72)) - .5;
@@ -71,7 +76,7 @@ void main() {
     float hue;
     if (uStyle < .5) {
         // Long rolling banks, lit from opposite sides.
-        vec2 air = q + flow * (.31 + .06 * uLevel);
+        vec2 air = q + flow * (.31 + .06 * uLevel + .09 * hit);
         float farCloud = vapor(octave(air) * 2.25 - wind + 19.8, -t);
         vec2 eddies = (farCloud - .5) * vec2(-.27, .23);
         float nearCloud = vapor((air + eddies) * vec2(7.6, 9.4) + wind + 7.75, t);
@@ -84,7 +89,7 @@ void main() {
         vec2 air = q + flow * .18;
         float fog = vapor(air * 8.6 + wind + 4.6, t);
         float front = length(q * vec2(.91, 1.13)) + .105 * (fog - .5) + .04 * flow.x;
-        float edge = .211 + .090 * uBass + .046 * uTrail;
+        float edge = .211 + .102 * uBass + .046 * uTrail + .051 * hit;
         float crest = (front - edge) / (.037 + .02 * uLevel);
         float drift = (front - .308 - .144 * uTrail) / .057;
         density = (.19 + .91 * exp2(-crest * crest) + .53 * exp2(-drift * drift)) *
@@ -97,7 +102,7 @@ void main() {
                            -.015 + side * .047 * sin(t * 1.21));
         vec2 v = q - center;
         float dist = dot(v, v);
-        float curl = exp2(-dist * 24.) * (2.7 + .62 * sin(t * 1.4 + side * .9) + .54 * uTrail);
+        float curl = exp2(-dist * 24.) * (2.7 + .62 * sin(t * 1.4 + side * .9) + .54 * uTrail + .54 * hit + .48 * melody * side);
         vec2 eddy = turn(v, side * curl) + center + flow * .095;
         float billow = vapor(eddy * 8.9 + vec2(.055 * t, .26 * t) + 2.18, t);
         float veil = vapor(eddy * 3.8 - wind * .69 + 5.13, t);
@@ -106,9 +111,10 @@ void main() {
         hue = smoothstep(-.34, .34, eddy.x + .19 * flow.x);
     }
 
+    hue = clamp(hue + .19 * melody, 0., 1.);
     vec3 pigment = mix(uKey, uFill, hue);
     float light = density * (.115 + .06 * uLevel + .095 * hit + .12 * detail);
     vec3 color = mix(pigment, vec3(1.), light * mix(1.2, .84, uDark));
-    float alpha = min(.52, density * energy * mix(.53, .59, uDark));
+    float alpha = min(.52, density * (energy + .12 * hit) * mix(.53, .59, uDark));
     fragColor = vec4(color, 1.) * (alpha * mask);
 }

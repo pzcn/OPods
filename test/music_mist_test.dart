@@ -3,10 +3,97 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opods/artwork.dart';
 import 'package:opods/device.dart';
+import 'package:opods/main.dart';
+import 'package:opods/ui/playback_effects.dart';
 
 import 'widget_test.dart' show Harness;
 
 void main() {
+  test('attacks survive between frames and motion follows spectral shifts', () {
+    final m = MistMotion();
+    void note(double frequency, {double attack = 0}) {
+      m.sample(.2, .7, .7, .15, onset: attack, position: frequency);
+    }
+
+    for (var i = 0; i < 180; i++) {
+      note(.24);
+      m.advance(1 / 30);
+    }
+    expect(m.melody, closeTo(0, .025));
+    note(.46, attack: 1);
+    note(.46);
+    m.advance(1 / 30);
+    expect(m.pulse, greaterThan(.8));
+    expect(m.melody, greaterThan(.3));
+    for (var i = 0; i < 15; i++) {
+      note(.12);
+      m.advance(1 / 30);
+    }
+    expect(m.pulse, lessThan(.05));
+    expect(m.melody, lessThan(-.25));
+    m.dispose();
+  });
+
+  testWidgets(
+    'playback preview lives above Theme and shares the selected style',
+    (t) async {
+      t.view.physicalSize = const Size(360, 800);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final d = Harness()..show();
+      var requests = 0;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        Devices.endpoint,
+        (call) async {
+          if (call.method != 'requestMusicAccess') return null;
+          requests++;
+          return true;
+        },
+      );
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+      await t.tap(find.text('设置'));
+      await t.pumpAndSettle();
+      expect(
+        t.getTopLeft(find.text('播放动效')).dy,
+        lessThan(t.getTopLeft(find.text('主题')).dy),
+      );
+      Future<void> select(String name) async {
+        await t.tap(find.text(name));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 600));
+      }
+
+      AmbientGlow preview() => t.widget(
+        find.descendant(
+          of: find.byType(PlaybackEffectsPage),
+          matching: find.byType(AmbientGlow),
+        ),
+      );
+      await select('播放动效');
+      expect(preview().playing, isTrue);
+      expect(preview().example, isFalse);
+      await select('潮汐');
+      expect(preview().style, 1);
+      await select('旋流');
+      expect(preview().style, 2);
+      expect(requests, 0);
+      await select('随音乐');
+      expect(requests, 1);
+      expect(preview().example, isTrue);
+      expect(find.text('示例节奏'), findsOneWidget);
+      await select('关闭');
+      await t.pumpAndSettle();
+      expect(preview().playing, isFalse);
+      expect(find.text('漫雾'), findsNothing);
+      await select('自由流动');
+      expect(preview().example, isFalse);
+      expect(preview().style, 2);
+      expect(requests, 1);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test('matching beats follow different paths after different passages', () {
     final a = MistMotion();
     final b = MistMotion();
@@ -62,18 +149,19 @@ void main() {
     d.setMistStyle(2);
     expect(d.mistStyle, 2);
     expect(requests, 0);
-    expect(await d.setMusicReactive(true), isFalse);
-    expect(d.musicReactive, isFalse);
+    expect(await d.setPlaybackEffect(PlaybackEffect.music), isFalse);
+    expect(d.playbackEffect, PlaybackEffect.ambient);
     grant = true;
-    expect(await d.setMusicReactive(true), isTrue);
-    expect(d.musicReactive, isTrue);
-    expect(d.calls.last.$1, 'theme');
-    expect(d.calls.last.$2, {'musicReactive': true});
-    await d.setMusicReactive(false);
+    expect(await d.setPlaybackEffect(PlaybackEffect.music), isTrue);
+    expect(d.playbackEffect, PlaybackEffect.music);
+    expect(d.calls.last.$1, 'playbackEffect');
+    expect(d.calls.last.$2, {'playbackEffects': true, 'musicReactive': true});
+    await d.setPlaybackEffect(PlaybackEffect.off);
     expect(requests, 2);
-    expect(d.musicReactive, isFalse);
+    expect(d.playbackEffect, PlaybackEffect.off);
     d.resetTheme();
-    expect(d.mistStyle, 0);
+    expect(d.mistStyle, 2);
+    expect(d.playbackEffect, PlaybackEffect.off);
   });
 
   testWidgets(
@@ -127,7 +215,7 @@ void main() {
       expect(events, isEmpty);
       await show();
       expect(events, ['A']);
-      stream!.success([.8, .5, .4, .2]);
+      stream!.success([.8, .5, .4, .2, .7, .4]);
       await t.pump(const Duration(milliseconds: 50));
       final paint = t.widget<CustomPaint>(
         find.descendant(

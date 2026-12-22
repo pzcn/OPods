@@ -22,7 +22,8 @@ class ConfigBackupTest {
             "fontFamily" to "Noto Sans", "textScale" to 1.35f, "liquidGlass" to "off",
             "seedColor" to 0xff006d61.toInt(), "customColors" to "[4294967295,4278190080]",
             "live" to true, "lowThreshold" to 30, "notifActions" to "[]",
-            "autoConnect" to false, "fast" to true, "notifCase" to false, "musicReactive" to true, "mistStyle" to 2,
+            "autoConnect" to false, "fast" to true, "notifCase" to false,
+            "playbackEffects" to true, "musicReactive" to true, "mistStyle" to 2,
         )
         val options = JSONObject().put("pin", "worn").put("duration", 10).put("wear", true)
         val bytes = BackupCodec.encode(prefs + ("liveOptions" to options.toString()))

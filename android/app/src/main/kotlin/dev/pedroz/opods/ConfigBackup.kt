@@ -21,7 +21,7 @@ internal object BackupCodec {
     private val switches = setOf(
         "autoConnect", "fast", "dynamic", "pureBlack", "textScaleEnabled", "floatingBar", "filledIcons",
         "low", "fallAlert", "live", "notifTitleAnc", "notifBuds", "notifCase", "notifWear", "notifAnc",
-        "notifCodec", "notifProgress", "musicReactive",
+        "notifCodec", "notifProgress", "playbackEffects", "musicReactive",
     )
     private val choices = mapOf(
         "language" to setOf("system", "zh", "en"),

@@ -15,32 +15,61 @@ class MistMotion extends ChangeNotifier {
   double trail = 0;
   double mid = 0;
   double high = 0;
+  double pulse = 0;
+  double tone = .5;
+  double _center = .5;
+  double get melody => ((tone - _center) * 3.8).clamp(-1.0, 1.0);
   double windX = 0;
   double windY = 0;
   double _low = 0;
   double _full = 0;
   double _body = 0;
   double _air = 0;
+  double _attack = 0;
+  double _tone = .5;
   double _age = 0;
 
-  void sample(double low, double full, double body, double air) {
-    if (!low.isFinite || !full.isFinite || !body.isFinite || !air.isFinite) {
+  void sample(
+    double low,
+    double full,
+    double body,
+    double air, {
+    double onset = 0,
+    double position = .5,
+  }) {
+    if (!low.isFinite ||
+        !full.isFinite ||
+        !body.isFinite ||
+        !air.isFinite ||
+        !onset.isFinite ||
+        !position.isFinite) {
       return;
     }
     _low = low.clamp(0.0, 1.0);
     _full = full.clamp(0.0, 1.0);
     _body = body.clamp(0.0, 1.0);
     _air = air.clamp(0.0, 1.0);
+    // Retain an attack that arrives between successive paint frames.
+    _attack = math.max(_attack, onset.clamp(0.0, 1.0));
+    _tone = position.clamp(0.0, 1.0);
     _age = 0;
   }
 
   void advance(double dt) {
     _age += dt;
-    if (_age > .18) _low = _full = _body = _air = 0;
+    if (_age > .18) {
+      _low = _full = _body = _air = _attack = 0;
+      _tone = .5;
+    }
     double follow(double from, double to, double attack, double release) =>
         to + (from - to) * math.exp(-dt / (to > from ? attack : release));
-    bass = follow(bass, _low, .045, .22);
-    level = follow(level, _full, .10, .38);
+    pulse = follow(pulse, _attack, .018, .16);
+    _attack = 0;
+    tone = follow(tone, _tone, .055, .055);
+    // Follow a phrase relative to the song's register, including bass-heavy tracks.
+    _center = follow(_center, tone, 1.5, 1.5);
+    bass = follow(bass, _low, .029, .18);
+    level = follow(level, _full, .065, .31);
     mid = follow(mid, _body, .13, .42);
     high = follow(high, _air, .06, .25);
     trail = follow(trail, bass, .24, .48);
@@ -49,12 +78,13 @@ class MistMotion extends ChangeNotifier {
     windX +=
         dt * (.26 * mid * math.cos(.57 * time + windY) + .13 * (bass - trail));
     windY += dt * (.19 * high + .24 * bass * math.sin(.43 * time - windX));
-    time += dt * (.70 + level * .84 + bass * .35);
+    time += dt * (.70 + level * .84 + bass * .35 + pulse * 1.2);
     notifyListeners();
   }
 
   void reset() {
-    _low = _full = _body = _air = 0;
+    _low = _full = _body = _air = _attack = pulse = 0;
+    _tone = tone = _center = .5;
     bass = level = mid = high = trail = 0;
   }
 }
@@ -67,6 +97,7 @@ class AmbientGlow extends StatefulWidget {
     required this.hasDevice,
     required this.playing,
     this.reactiveAddress,
+    this.example = false,
     this.style = 0,
     required this.ancMode,
     required this.primary,
@@ -78,6 +109,7 @@ class AmbientGlow extends StatefulWidget {
   final bool hasDevice;
   final bool playing;
   final String? reactiveAddress;
+  final bool example;
   final int style;
   final int? ancMode;
   final Color primary;
@@ -95,7 +127,8 @@ class _AmbientGlowState extends State<AmbientGlow>
   static const _music = EventChannel('opods/music');
   StreamSubscription<dynamic>? _samples;
   String? _address;
-  final _motion = MistMotion();
+  // Start at a different point in the continuous field on each visit.
+  final _motion = MistMotion()..time = math.Random().nextDouble() * 60;
   late final Ticker _ticker = createTicker(_tick);
   Duration _previous = Duration.zero;
   ScrollPosition? _scroll;
@@ -167,8 +200,25 @@ class _AmbientGlowState extends State<AmbientGlow>
   void _tick(Duration elapsed) {
     final delta = elapsed - _previous;
     // Keep the model at its own refresh rate. Drift can update more slowly.
-    if (delta.inMicroseconds < (_address == null ? 49500 : 33000)) return;
+    final interval = _address == null && !widget.example ? 49500 : 33000;
+    if (delta.inMicroseconds < interval) return;
     _previous = elapsed;
+    if (widget.example && _address == null) {
+      // A silent phrase for the settings preview only. Never simulate a
+      // device's spectrum when actual playback is in progress.
+      const notes = [.24, .39, .67, .55, .78, .65, .43, .34];
+      final beat = elapsed.inMicroseconds / 550000;
+      final phase = beat % 1.0;
+      final kick = math.exp(-7 * phase);
+      _motion.sample(
+        .78 * kick,
+        .34 + .52 * kick,
+        .56,
+        .29 * kick,
+        onset: phase < .075 ? .9 : 0,
+        position: notes[beat.floor() % notes.length],
+      );
+    }
     _motion.advance((delta.inMicroseconds / 1e6).clamp(0.0, .10));
   }
 
@@ -184,12 +234,21 @@ class _AmbientGlowState extends State<AmbientGlow>
     _motion.reset();
     _samples = _music.receiveBroadcastStream(address).listen((event) {
       if (_address != address) return;
-      if (event case [num low, num full, num mid, num high]) {
+      if (event case [
+        num low,
+        num full,
+        num mid,
+        num high,
+        num attack,
+        num tone,
+      ]) {
         _motion.sample(
           low.toDouble(),
           full.toDouble(),
           mid.toDouble(),
           high.toDouble(),
+          onset: attack.toDouble(),
+          position: tone.toDouble(),
         );
       }
     }, onError: (Object _) => _motion.reset());
@@ -334,7 +393,9 @@ class _MistPainter extends CustomPainter {
       ..setFloat(14, motion.windX)
       ..setFloat(15, motion.windY)
       ..setFloat(16, motion.mid)
-      ..setFloat(17, motion.high);
+      ..setFloat(17, motion.high)
+      ..setFloat(18, motion.pulse)
+      ..setFloat(19, motion.melody);
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
 
