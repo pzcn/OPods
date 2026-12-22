@@ -2,7 +2,7 @@
 
 OPods 是面向 **OPPO 和一加（OnePlus）** 耳机的独立 Android 管理应用。首批真机验证对象为 OPPO Enco X3 和 Enco Clip2。realme 暂缓，不纳入本阶段适配与验收。
 
-**当前版本为 0.9.0-dev.4，适用于 Android 8 及以上的 ARM64 手机。** 已有可构建的 Android 客户端、Rust 协议驱动和两款模拟设备。当前范围包含 92 个候选产品 ID，真机兼容性仍待验证。首个正式里程碑为 1.0。
+**当前版本为 0.10.0，适用于 Android 8 及以上的 ARM64 手机。** 型号库收录了 92 个候选产品 ID，具体功能取决于耳机型号和固件。真机兼容性仍在验证中。
 
 先在系统蓝牙设置中配对并连接耳机，再回到首页点「添加已配对耳机」。下次启动时，OPods 会尝试连接上次选中的耳机。
 
@@ -50,7 +50,7 @@ OPods 的正式包名为 `dev.pedroz.opods`，预览版为 `dev.pedroz.opods.pre
 
 | 文档 | 内容 |
 | --- | --- |
-| [0.9 开发版进度与构建说明](docs/STATUS.md) | 安装、权限、分版本进度、测试证据和已知限制 |
+| [安装与构建说明](docs/STATUS.md) | 安装、权限、分版本进度、测试证据和已知限制 |
 | [候选型号与能力表](docs/DEVICES.md) | 按产品 ID 查阅各型号可能提供的控制项及证据等级 |
 | [技术架构](docs/ARCHITECTURE.md) | Rust 协议核心、Kotlin 服务、可替换的 Flutter 界面、设备能力模型和驱动扩展方式 |
 | [版本计划与验收清单](docs/ROADMAP.md) | 从 0.0.1 到 1.0 的交付内容、验证方法、候选机型和发布条件 |
@@ -59,6 +59,19 @@ OPods 的正式包名为 `dev.pedroz.opods`，预览版为 `dev.pedroz.opods.pre
 
 - 协议由 OPods 使用 Rust 独立实现。公开协议研究可以作为资料来源，项目不依赖 QuickBuds 的代码或运行库。
 - Android 服务管理蓝牙链路，界面关闭后仍可在系统允许的会话内更新状态。1.0 只使用公开 API，无需 Shizuku 或 Root。
-- 首套界面使用 Flutter 和 [prism_ui](https://github.com/chen08209/prism_ui)。各入口共享设备状态，根据实际型号和固件显示可用功能。
+- 界面使用 Flutter 和 Prism UI。各入口共享设备状态，根据实际型号和固件显示可用功能。
 
 OPods 是独立项目，与相关设备厂商、欢律及 QuickBuds 无隶属关系。
+
+## 致谢
+
+- [HeyMelody for Windows](https://github.com/swift-lee/heymelody-windows)
+- [Prism UI](https://github.com/chen08209/prism_ui)
+
+## 开源许可
+
+© PedroZ。OPods 采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-only`），可按该许可证修改和再分发，不提供担保。分发 APK 时，请同时提供与该版本对应的完整源代码和构建脚本，或在下载处提供获取对应源码的链接。
+
+第三方组件保留各自的版权和许可。可查阅 [Prism UI 的 NOTICE](licenses/prism_ui.txt)、[Filament](licenses/filament.txt)、[Rust 依赖](licenses/rust.txt)和 [Android 依赖](licenses/android.txt)的声明。这些声明和 Flutter、Dart 依赖的许可随 APK 收录在 `assets/flutter_assets/NOTICES.Z` 中。
+
+厂商商标、产品图片和模型的权利归各自权利人所有。

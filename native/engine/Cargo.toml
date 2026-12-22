@@ -1,6 +1,7 @@
 [package]
 name = "opods-core"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 
 [dependencies]

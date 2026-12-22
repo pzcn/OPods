@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,26 @@ import 'package:opods/ui/settings.dart';
 import 'widget_test.dart' show Harness, scrollAndTap;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('app and third-party notices ship in the Flutter bundle', () async {
+    final bytes = await rootBundle.load('NOTICES.Z');
+    final notices = utf8.decode(gzip.decode(Uint8List.sublistView(bytes)));
+    for (final file in [
+      File('LICENSE'),
+      ...Directory('licenses')
+          .listSync()
+          .whereType<File>()
+          .where((file) => file.path.endsWith('.txt')),
+    ]) {
+      expect(
+        notices.contains(file.readAsStringSync().trim()),
+        isTrue,
+        reason: 'Missing license text from ${file.path}',
+      );
+    }
+  });
+
   Future<Harness> openAbout(WidgetTester t, String version) async {
     final d = Harness()..show();
     d.env['appVersion'] = version;
@@ -32,26 +53,28 @@ void main() {
         urls.add(jsonDecode(call.arguments as String)['url'] as String);
         return true;
       });
-      await openAbout(t, '2.1.3-dev.8-preview');
+      await openAbout(t, '0.10.0');
       expect(find.text(appName), findsOneWidget);
-      expect(find.text('2.1.3-dev.8'), findsOneWidget);
-      expect(find.text('预览版'), findsOneWidget);
+      expect(find.text('0.10.0'), findsOneWidget);
+      expect(find.text('GPL-3.0-only'), findsOneWidget);
+      expect(find.text('测试版'), findsNothing);
+      expect(find.text('预览版'), findsNothing);
       expect(find.text('开发版'), findsNothing);
+      expect(find.text('开源许可'), findsNothing);
       for (final (title, path) in [
+        ('GPL-3.0-only', '$appRepository/blob/main/LICENSE'),
         ('项目主页', appRepository),
         ('问题反馈', '$appRepository/issues'),
         ('HeyMelody for Windows', 'swift-lee/heymelody-windows'),
-        ('QuickBuds', 'spizganed/QuickBuds'),
-        ('FlClash', 'concord-net/FlClash'),
-        ('prism_ui', 'chen08209/prism_ui'),
+        ('Prism UI', 'chen08209/prism_ui'),
       ]) {
         await scrollAndTap(t, find.text(title));
         expect(urls.single, 'https://github.com/$path');
         urls.clear();
       }
-      await scrollAndTap(t, find.text('开源许可'));
-      expect(find.byType(LicensePage), findsOneWidget);
-      expect(find.text('2.1.3-dev.8-preview'), findsOneWidget);
+      expect(find.text('QuickBuds'), findsNothing);
+      expect(find.text('FlClash'), findsNothing);
+      expect(find.byType(LicensePage), findsNothing);
     },
   );
 

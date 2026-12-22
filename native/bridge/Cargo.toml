@@ -1,6 +1,7 @@
 [package]
 name = "opods-bridge"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 
 [lib]

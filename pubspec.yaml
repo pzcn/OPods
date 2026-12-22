@@ -1,7 +1,7 @@
 name: opods
 description: Android companion for OPPO and OnePlus earphones.
 publish_to: none
-version: 0.9.0-dev.4+93
+version: 0.10.0+94
 environment:
   sdk: ">=3.14.0 <4.0.0"
   flutter: ">=3.50.0"
@@ -18,5 +18,10 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 flutter:
   uses-material-design: true
+  licenses:
+    - licenses/prism_ui.txt
+    - licenses/filament.txt
+    - licenses/rust.txt
+    - licenses/android.txt
   shaders:
     - shaders/aurora.frag

@@ -1,0 +1,3 @@
+# Flutter parses the license headers and section boundaries using LF.
+/LICENSE text eol=lf
+/licenses/*.txt text eol=lf

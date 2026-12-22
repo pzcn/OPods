@@ -286,9 +286,7 @@ class _AboutPageState extends State<AboutPage> {
       'HeyMelody for Windows',
       'swift-lee/heymelody-windows',
     ),
-    (Icons.earbuds_outlined, 'QuickBuds', 'spizganed/QuickBuds'),
-    (Icons.layers_outlined, 'FlClash', 'concord-net/FlClash'),
-    (Icons.palette_outlined, 'prism_ui', 'chen08209/prism_ui'),
+    (Icons.palette_outlined, 'Prism UI', 'chen08209/prism_ui'),
   ];
 
   Future<void> _open(String path) async {
@@ -325,7 +323,11 @@ class _AboutPageState extends State<AboutPage> {
       title: tr('关于', 'About'),
       extendBodyBehindAppBar: false,
       children: [
-        _AboutHeader(version: version, onVersionTap: _onVersionTap),
+        _AboutHeader(
+          version: version,
+          onVersionTap: _onVersionTap,
+          onLicenseTap: () => _open('$appRepository/blob/main/LICENSE'),
+        ),
         Panel([
           _link(
             Icons.code_rounded,
@@ -338,16 +340,6 @@ class _AboutPageState extends State<AboutPage> {
             tr('问题反馈', 'Report an issue'),
             '$appRepository/issues',
           ),
-          row(
-            context,
-            Icons.description_outlined,
-            tr('开源许可', 'Open source licenses'),
-            tap: () => showLicensePage(
-              context: context,
-              applicationName: appName,
-              applicationVersion: version,
-            ),
-          ),
         ]),
         SectionHeader(tr('致谢', 'Credits'), top: 16),
         Panel([
@@ -359,20 +351,19 @@ class _AboutPageState extends State<AboutPage> {
 }
 
 class _AboutHeader extends StatelessWidget {
-  const _AboutHeader({required this.version, required this.onVersionTap});
+  const _AboutHeader({
+    required this.version,
+    required this.onVersionTap,
+    required this.onLicenseTap,
+  });
 
   final String? version;
   final VoidCallback onVersionTap;
+  final VoidCallback onLicenseTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final number = version?.replaceFirst(RegExp(r'-preview$'), '');
-    final channel = switch (number) {
-      _ when number != version => tr('预览版', 'Preview'),
-      final String v when v.contains('-dev') => tr('开发版', 'Development'),
-      _ => null,
-    };
     final badgeStyle = context.txt(13, weight: FontWeight.w600);
     const padding = EdgeInsets.symmetric(horizontal: 12, vertical: 5);
     return Padding(
@@ -419,23 +410,39 @@ class _AboutHeader extends StatelessWidget {
                     spacing: 6,
                     children: [
                       Text(tr('版本号', 'Version')),
-                      if (number != null) Text(number),
+                      if (version != null) Text(version!),
                     ],
                   ),
                 ),
               ),
-              if (channel != null)
-                p.Surface(
-                  color: context.card,
+              Tooltip(
+                message: tr(
+                  '© PedroZ。可按 GPLv3 再分发，不提供担保。点击查看许可。',
+                  '© PedroZ. Redistributable under GPLv3, without warranty. Tap to view the license.',
+                ),
+                child: p.PressSurface(
+                  onPressed: onLicenseTap,
+                  fill: context.card,
                   shape: p.AppShape.full,
-                  child: Padding(
-                    padding: padding,
-                    child: Text(
-                      channel,
-                      style: badgeStyle.copyWith(color: context.faint),
-                    ),
+                  padding: padding,
+                  tapTarget: const Size(44, 44),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 4,
+                    children: [
+                      Text(
+                        appLicense,
+                        style: badgeStyle.copyWith(color: context.faint),
+                      ),
+                      Icon(
+                        Icons.north_east_rounded,
+                        size: 14,
+                        color: context.faint,
+                      ),
+                    ],
                   ),
                 ),
+              ),
             ],
           ),
           const SizedBox(height: 4),

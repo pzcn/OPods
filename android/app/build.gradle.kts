@@ -81,7 +81,6 @@ android {
         if (System.getenv("OBUDS_PREVIEW") == "true") {
             applicationIdSuffix = ".preview"
             manifestPlaceholders["opodsLabel"] = "@string/preview_name"
-            versionNameSuffix = "-preview"
             signingConfig = signingConfigs.getByName("debug")
         }
         proguardFiles("proguard-rules.pro")
