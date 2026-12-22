@@ -201,4 +201,100 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'read-only protocol probes, phone-link gestures and observer page work',
+    (t) async {
+      final d = Harness()..show();
+      d.device['capabilities'] = [0, 3, 21, 35, 40, 55, 58, 67];
+      d.device['supportedEvents'] = [1, 2, 0x0a, 0xf1, 0xf9];
+      d.device['rawGestures'] = [
+        [1, 1, 3, 18],
+        [4, 6, 3, 25],
+      ];
+      d.device['protocolLog'] = [
+        {'atMs': 120, 'cmd': 0x0204, 'event': 0x0a, 'data': '01 03'},
+        {
+          'atMs': 240,
+          'cmd': 0x8102,
+          'event': 0,
+          'request': '9A 07',
+          'data': '9A 07',
+        },
+      ];
+      d.device['discovery'] = {
+        'scannedAt': 1723000000000,
+        'items': [
+          {
+            'key': 'focusAudio',
+            'status': 'ok',
+            'bit': 21,
+            'cmd': 0x119,
+            'code': 0,
+            'response': '05 01 02',
+            'elapsedMs': 24,
+            'readOnly': true,
+          },
+          {
+            'key': 'phoneLinkGestures',
+            'status': 'experimental',
+            'bit': 3,
+            'cmd': 0,
+            'elapsedMs': 0,
+          },
+        ],
+      };
+
+      String? exported;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(Devices.endpoint, (call) async {
+        if (call.method == 'exportDiscovery') {
+          exported = jsonDecode(call.arguments as String)['content'] as String;
+          return true;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(Devices.endpoint, null),
+      );
+
+      await open(t, d);
+      expect(find.text('功能入口'), findsNothing);
+      expect(find.text('协议取证读数'), findsOneWidget);
+      expect(find.text('专注音频文件'), findsOneWidget);
+      expect(find.text('05 01 02'), findsOneWidget);
+
+      await scrollAndTap(t, find.text('专注与 AI 手势'));
+      expect(d.calls.last.$1, 'featureSelection');
+      expect(d.calls.last.$2, {'key': 'phoneLinkGestures', 'enabled': true});
+
+      await scrollAndTap(t, find.text('导出检测报告'));
+      final parsed = jsonDecode(exported!) as Data;
+      expect(parsed['supportedEvents'], [1, 2, 10, 241, 249]);
+      expect(parsed['gestures'], [
+        [1, 1, 3, 18],
+        [4, 6, 3, 25],
+      ]);
+      expect((parsed['protocolLog'] as List).length, 2);
+      expect(parsed['items'][0]['response'], '05 01 02');
+      expect(parsed['items'][0]['readOnly'], isTrue);
+
+      await scrollAndTap(t, find.text('协议联动观测'));
+      expect(find.text('0x0102 · 9A 07 (OPPO)'), findsOneWidget);
+      expect(find.textContaining('厂商 ID 回复 (0x8102)'), findsOneWidget);
+      expect(find.textContaining('专注模式 (0x0204 · 0x0A)'), findsOneWidget);
+      expect(find.text('翻译音频焦点'), findsOneWidget);
+
+      await t.tap(find.text('0x0102 · 9A 07 (OPPO)'));
+      await t.pumpAndSettle();
+      expect(d.calls.last.$1, 'vendorProbe');
+      expect(d.calls.last.$2, {'oppo': true});
+
+      await t.tap(find.byTooltip('清空事件流'));
+      await t.pumpAndSettle();
+      expect(d.calls.last.$1, 'clearLog');
+      expect(t.takeException(), isNull);
+    },
+  );
 }

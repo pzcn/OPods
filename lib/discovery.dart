@@ -16,29 +16,45 @@ enum ProbeStatus {
 }
 
 class ProbeItem {
+  static const _shortResponseCmds = {0x10d, 0x10c, 0x12a};
+  static const _researchResponseCmds = {
+    0x102,
+    0x119,
+    0x126,
+    0x129,
+    0x12e,
+    0x131,
+    0x135,
+  };
+
   ProbeItem.fromJson(Map<String, dynamic> data)
     : key = data['key'] as String,
       bit = data['bit'] as int,
       cmd = data['cmd'] as int,
       code = data['code'] as int?,
       elapsedMs = data['elapsedMs'] as int? ?? 0,
+      readOnly = data['readOnly'] == true,
       status =
           ProbeStatus.values
               .where((s) => s.name == data['status'])
               .firstOrNull ??
           ProbeStatus.unknown,
-      request = _bytes(data['request'], 2),
-      response =
-          data['status'] == 'ok' &&
-              const {0x10d, 0x10c, 0x12a}.contains(data['cmd'])
-          ? _bytes(data['response'], 3)
+      request = _bytes(data['request'], 4),
+      response = data['status'] == 'ok'
+          ? _shortResponseCmds.contains(data['cmd'])
+                ? _bytes(data['response'], 3)
+                : _researchResponseCmds.contains(data['cmd'])
+                ? _bytes(data['response'], 64)
+                : ''
           : '';
 
   final String key;
   final int bit, cmd, elapsedMs;
   final int? code;
+  final bool readOnly;
   final ProbeStatus status;
   final String request, response;
+  bool get selectable => !readOnly && status.selectable;
 
   // Only short, validated command parameters are eligible for export.
   static String _bytes(Object? raw, int max) =>
@@ -53,10 +69,41 @@ class ProbeItem {
     'bit': bit,
     'status': status.name,
     if (cmd != 0) 'cmd': cmd,
+    if (readOnly) 'readOnly': true,
     if (status.measured) 'elapsedMs': elapsedMs,
     'code': ?code,
     if (request.isNotEmpty) 'request': request,
     if (response.isNotEmpty) 'response': response,
+  };
+}
+
+class ProtocolLogEntry {
+  ProtocolLogEntry.fromJson(Map<String, dynamic> data)
+    : atMs = data['atMs'] as int? ?? 0,
+      cmd = data['cmd'] as int? ?? 0,
+      event = data['event'] as int?,
+      request = ProbeItem._bytes(data['request'], 8),
+      data = ProbeItem._bytes(data['data'], 32);
+
+  final int atMs;
+  final int cmd;
+  final int? event;
+  final String request;
+  final String data;
+
+  String get cmdHex =>
+      '0x${cmd.toRadixString(16).toUpperCase().padLeft(4, '0')}';
+
+  String? get eventHex => event == null
+      ? null
+      : '0x${event!.toRadixString(16).toUpperCase().padLeft(2, '0')}';
+
+  Map<String, dynamic> toJson() => {
+    'atMs': atMs,
+    'cmd': cmdHex,
+    if (eventHex != null) 'event': eventHex,
+    if (request.isNotEmpty) 'request': request,
+    if (data.isNotEmpty) 'data': data,
   };
 }
 
@@ -98,6 +145,9 @@ class Discovery {
     required bool demo,
     required Set<int> capabilities,
     required String Function(String) label,
+    List<int> supportedEvents = const [],
+    List<List<int>> rawGestures = const [],
+    List<ProtocolLogEntry> protocolLog = const [],
   }) => const JsonEncoder.withIndent('  ').convert({
     'version': 1,
     'demo': demo,
@@ -106,6 +156,10 @@ class Discovery {
     'firmware': firmware,
     'scannedAt': scannedAt,
     'capabilities': capabilities.toList()..sort(),
+    if (supportedEvents.isNotEmpty) 'supportedEvents': supportedEvents,
+    if (rawGestures.isNotEmpty) 'gestures': rawGestures,
+    if (protocolLog.isNotEmpty)
+      'protocolLog': [for (final entry in protocolLog) entry.toJson()],
     'items': [
       for (final item in items) {...item.toJson(), 'name': label(item.key)},
     ],

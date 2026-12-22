@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/prism_ui.dart' as p;
@@ -18,24 +20,30 @@ Map<int, String> get _knownCapabilityNames => {
   10: tr('EQ 预设', 'EQ presets'),
   17: tr('当前编码', 'Current codec'),
   19: tr('黄金听感', 'Golden Sound'),
+  21: tr('专注音频', 'Focus audio'),
   22: tr('批量订阅', 'Batch subscriptions'),
   26: tr('个性化降噪', 'Personalized ANC'),
   29: tr('多设备列表', 'Connected devices'),
   33: tr('提示音风格', 'Prompt style'),
   34: tr('自定义 EQ', 'Custom EQ'),
+  35: tr('主机能力声明', 'Host capabilities'),
   36: tr('自由对话时长', 'Conversation duration'),
   37: tr('编码列表', 'Audio codecs'),
   38: tr('低音强度', 'Bass level'),
+  39: tr('设备信息组', 'Device info group'),
   40: tr('颈椎姿态', 'Posture'),
   47: tr('空间音频', 'Spatial audio'),
   49: tr('游戏音效模式', 'Game sound'),
   51: 'LE Audio',
   54: tr('三段调音', 'Three-band tuning'),
+  55: tr('AI 摘要', 'AI summary'),
   57: tr('提示音量', 'Prompt volume'),
+  58: tr('AI 翻译', 'AI translation'),
   59: tr('多设备主机', 'Multipoint host'),
   61: tr('敲击灵敏度', 'Tap sensitivity'),
   64: tr('LE Audio 通道', 'LE Audio channel'),
   66: tr('头部体感', 'Head gestures'),
+  67: tr('语音助手配置', 'Voice assistant config'),
 };
 
 String? discoverySummary(Discovery report) {
@@ -54,6 +62,14 @@ String _name(String key) => switch (key) {
   'cycleRight' => tr('右耳长按切换模式', 'Hold right to switch modes'),
   'hiddenGestures' => tr('显示隐藏手势', 'Show hidden gestures'),
   'gestures' => tr('扩展可选动作', 'Show more actions'),
+  'phoneLinkGestures' => tr('专注与 AI 手势', 'Focus & AI gestures'),
+  'vendorId' => tr('厂商 ID 查询', 'Vendor ID query'),
+  'focusAudio' => tr('专注音频文件', 'Focus audio files'),
+  'postureCalibration' => tr('颈椎校准状态', 'Posture calibration'),
+  'postureHistory' => tr('颈椎姿态记录', 'Posture history'),
+  'aiSummary' => tr('AI 摘要模式', 'AI summary mode'),
+  'aiTranslate' => tr('AI 翻译状态', 'AI translation status'),
+  'voiceAssistant' => tr('语音助手配置', 'Voice assistant config'),
   'surround' => tr('环绕音效', 'Surround sound'),
   _ => switches.labelFor(key) ?? key,
 };
@@ -65,6 +81,14 @@ IconData _icon(String key) => switch (key) {
   'cycleRight' => Icons.sync_rounded,
   'hiddenGestures' => Icons.touch_app_outlined,
   'gestures' => Icons.playlist_add_rounded,
+  'phoneLinkGestures' => Icons.auto_awesome_outlined,
+  'vendorId' => Icons.badge_outlined,
+  'focusAudio' => Icons.self_improvement_rounded,
+  'postureCalibration' => Icons.accessibility_new_rounded,
+  'postureHistory' => Icons.timeline_rounded,
+  'aiSummary' => Icons.summarize_outlined,
+  'aiTranslate' => Icons.translate_rounded,
+  'voiceAssistant' => Icons.record_voice_over_outlined,
   _ => switchIcon(key),
 };
 
@@ -156,6 +180,18 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  String _buildExport(Discovery report) => report.export(
+    model: d.device['model'] as String,
+    product: d.device['product'] as String,
+    firmware: d.device['firmware'] as String? ?? '',
+    demo: d.mock,
+    capabilities: d.capabilities,
+    label: _name,
+    supportedEvents: d.supportedEvents,
+    rawGestures: d.rawGestures,
+    protocolLog: d.protocolLog,
+  );
+
   Future<void> _export(Discovery report) async {
     if (_exporting ||
         !report.complete ||
@@ -165,16 +201,7 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
     }
     _exporting = true;
     try {
-      final saved = await d.exportDiscovery(
-        report.export(
-          model: d.device['model'] as String,
-          product: d.device['product'] as String,
-          firmware: d.device['firmware'] as String? ?? '',
-          demo: d.mock,
-          capabilities: d.capabilities,
-          label: _name,
-        ),
-      );
+      final saved = await d.exportDiscovery(_buildExport(report));
       if (saved) _feedback(tr('已保存检测报告', 'Report saved'));
     } on PlatformException {
       _feedback(
@@ -185,6 +212,16 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
     } finally {
       _exporting = false;
     }
+  }
+
+  Future<void> _copyReport(Discovery report) async {
+    if (!report.complete ||
+        !d.isCurrentDeviceOnline ||
+        d.device['verified'] != true) {
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: _buildExport(report)));
+    _feedback(tr('已复制检测报告', 'Report copied'));
   }
 
   Future<void> _clear() async {
@@ -211,15 +248,16 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
       final session = d.session;
       _startIfNeeded(report);
       final available = report.items
-          .where((i) => i.status == ProbeStatus.ok)
+          .where((i) => i.status == ProbeStatus.ok && !i.readOnly)
+          .toList();
+      final research = report.items
+          .where((i) => i.readOnly && i.status.measured)
           .toList();
       final experimental = report.items
           .where((i) => i.status == ProbeStatus.experimental)
           .toList();
       final unconfirmed = report.enabled
-          .where(
-            (k) => !report.items.any((i) => i.key == k && i.status.selectable),
-          )
+          .where((k) => !report.items.any((i) => i.key == k && i.selectable))
           .toList();
       final online = d.isCurrentDeviceOnline;
       final verified = online && d.device['verified'] == true;
@@ -280,15 +318,20 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
                       context,
                       report,
                       i.key,
-                      detail: i.key == 'hiddenGestures'
-                          ? tr(
-                              '显示耳机已上报、机型配置中未列出的手势',
-                              'Show gestures reported by the earbuds but missing from the model profile.',
-                            )
-                          : tr(
-                              '为已有手势增加选项，部分动作可能无效',
-                              'Add choices for existing gestures. Some actions may not work.',
-                            ),
+                      detail: switch (i.key) {
+                        'hiddenGestures' => tr(
+                          '显示耳机已上报、机型配置中未列出的手势',
+                          'Show gestures reported by the earbuds but missing from the model profile.',
+                        ),
+                        'phoneLinkGestures' => tr(
+                          '开放机型声明的专注模式、通话 AI 摘要与 AI 翻译手势写入',
+                          'Allow writing model-declared Focus, call AI summary and AI translation gestures.',
+                        ),
+                        _ => tr(
+                          '为已有手势增加选项，部分动作可能无效',
+                          'Add choices for existing gestures. Some actions may not work.',
+                        ),
+                      },
                     ),
                   for (final key in unconfirmed)
                     _feature(
@@ -301,6 +344,20 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
                       ),
                     ),
                 ]),
+              ],
+              if (research.isNotEmpty) ...[
+                SectionHeader(tr('协议取证读数', 'Protocol readings')),
+                Panel([
+                  for (final i in research)
+                    _Reading(key: ValueKey('research.${i.key}'), item: i),
+                ]),
+                hint(
+                  context,
+                  tr(
+                    '只读协议回包，不会添加到「控制」或修改耳机设置。',
+                    'Read-only protocol replies. Never added to Controls or written to earbuds.',
+                  ),
+                ),
               ],
               SectionHeader(tr('检测报告', 'Test report')),
               Panel([
@@ -330,6 +387,12 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
                   tr('导出检测报告', 'Export report'),
                   tap: () => _export(report),
                 ),
+                row(
+                  context,
+                  Icons.copy_rounded,
+                  tr('复制检测报告', 'Copy report'),
+                  tap: () => _copyReport(report),
+                ),
               ]),
               hint(
                 context,
@@ -348,6 +411,25 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
                 Icons.memory_rounded,
                 tr('固件能力详情', 'Firmware capabilities'),
                 tap: () => _openCapabilities(context, d),
+              ),
+              row(
+                context,
+                Icons.sensors_rounded,
+                tr('协议联动观测', 'Protocol observer'),
+                detail: d.protocolLog.isEmpty
+                    ? tr(
+                        '0x200 支持事件、0x0102 对照与按键上报',
+                        '0x200 events, 0x0102 probe and live pushes',
+                      )
+                    : tr(
+                        '已记录 ${d.protocolLog.length} 条协议事件',
+                        '${d.protocolLog.length} protocol events captured',
+                      ),
+                tap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => _ProtocolObserverPage(d: d),
+                  ),
+                ),
               ),
               if (report.enabled.isNotEmpty)
                 row(
@@ -650,7 +732,11 @@ class _ReadingState extends State<_Reading> {
       context,
       _icon(item.key),
       _name(item.key),
-      value: '${item.elapsedMs} ms',
+      value: item.readOnly
+          ? (item.status == ProbeStatus.ok && item.response.isNotEmpty
+                ? item.response
+                : item.status.label)
+          : '${item.elapsedMs} ms',
       detail: _open ? details.join('\n') : null,
       tap: () => setState(() => _open = !_open),
       end: Icon(
@@ -659,4 +745,236 @@ class _ReadingState extends State<_Reading> {
       ),
     );
   }
+}
+
+String _eventLabel(int id) => switch (id) {
+  0x01 => tr('电量', 'Battery'),
+  0x02 => tr('佩戴', 'Wear'),
+  0x03 => tr('降噪', 'Noise control'),
+  0x04 => tr('贴合度', 'Fit test'),
+  0x05 => tr('游戏模式', 'Game mode'),
+  0x06 => tr('多设备', 'Multipoint'),
+  0x08 => tr('通话/状态', 'Status'),
+  0x0A => tr('专注模式', 'Focus mode'),
+  0x0B => tr('个性化降噪', 'Personalized ANC'),
+  0xF1 => tr('手势触发', 'Gesture event'),
+  0xF2 => tr('心跳/保活', 'Keep-alive'),
+  0xF9 => tr('翻译音频焦点', 'Translate audio focus'),
+  _ => tr('未知事件', 'Unknown event'),
+};
+
+String _logTitle(ProtocolLogEntry entry) => switch (entry.cmd) {
+  0x8102 => tr('厂商 ID 回复 (0x8102)', 'Vendor ID reply (0x8102)'),
+  0x0102 => tr('厂商 ID 超时 (0x0102)', 'Vendor ID timeout (0x0102)'),
+  0x0502 => tr('按键联动 (0x0502)', 'Action trigger (0x0502)'),
+  0x050C => tr('设备查询 (0x050C)', 'Device inquiry (0x050C)'),
+  0x050F => tr('离线语音词 (0x050F)', 'Offline voice word (0x050F)'),
+  0x051C => tr('应用能力询问 (0x051C)', 'App capability query (0x051C)'),
+  0x051D => tr('状态询问 (0x051D)', 'Status inquiry (0x051D)'),
+  0x0204 when entry.event != null =>
+    '${_eventLabel(entry.event!)} (0x0204 · ${entry.eventHex})',
+  _ => tr('协议事件 (${entry.cmdHex})', 'Protocol event (${entry.cmdHex})'),
+};
+
+String _gestureTupleTitle(List<int> row) {
+  final side = switch (row[0]) {
+    1 => tr('左耳', 'Left'),
+    2 => tr('右耳', 'Right'),
+    4 => tr('双耳', 'Both'),
+    _ => '${row[0]}',
+  };
+  final group = switch (row[1]) {
+    1 => tr('日常', 'Main'),
+    6 => tr('通话', 'Call'),
+    _ => 'G${row[1]}',
+  };
+  final action = switch (row[2]) {
+    1 => tr('单击', 'Single'),
+    2 => tr('双击', 'Double'),
+    3 => tr('三击', 'Triple'),
+    4 => tr('长按', 'Hold'),
+    5 => tr('滑动', 'Swipe'),
+    6 => tr('超长按', 'Long hold'),
+    _ => 'A${row[2]}',
+  };
+  return '$side · $group · $action';
+}
+
+String _hexByte(int value) =>
+    value.toRadixString(16).toUpperCase().padLeft(2, '0');
+
+class _ProtocolObserverPage extends StatelessWidget {
+  const _ProtocolObserverPage({required this.d});
+
+  final Devices d;
+
+  Future<void> _copy(BuildContext context) async {
+    final text = const JsonEncoder.withIndent('  ').convert({
+      'version': 1,
+      'demo': d.mock,
+      'model': d.device['model'] as String? ?? '',
+      'product': d.device['product'] as String? ?? '',
+      'firmware': d.device['firmware'] as String? ?? '',
+      'capabilities': d.capabilities.toList()..sort(),
+      'supportedEvents': [
+        for (final id in d.supportedEvents) '0x${_hexByte(id)}',
+      ],
+      'gestures': d.rawGestures,
+      'protocolLog': [for (final entry in d.protocolLog) entry.toJson()],
+    });
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(tr('已复制协议观测记录', 'Protocol observation copied'))),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: d,
+    builder: (context, _) {
+      final online = d.isCurrentDeviceOnline;
+      final events = d.supportedEvents;
+      final log = d.protocolLog.reversed.toList();
+      final gestures = d.rawGestures;
+      final names = functionNames.localized;
+      return SettingsScaffold(
+        extendBodyBehindAppBar: false,
+        title: tr('协议联动观测', 'Protocol observer'),
+        children: [
+          if (!online)
+            noticeBanner(
+              context,
+              tr(
+                '连接耳机后可观测实时协议事件',
+                'Connect your earbuds to observe protocol events.',
+              ),
+            )
+          else ...[
+            SectionHeader(
+              tr('厂商 ID 对照实验（0x0102）', 'Vendor ID probe (0x0102)'),
+              top: 0,
+            ),
+            Panel([
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      tr(
+                        '先测默认 FF FF，再对照发送 OPPO 厂商号 9A 07，观察下方 0x8102 回复与后续三击上报是否变化。',
+                        'Compare neutral FF FF against OPPO ID 9A 07 and watch the 0x8102 reply and subsequent gesture pushes below.',
+                      ),
+                      style: context.txt(13, color: context.faint),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        p.OutlinedButton(
+                          onPressed: d.editable
+                              ? () => d.queryVendor(oppo: false)
+                              : null,
+                          child: const Text('0x0102 · FF FF'),
+                        ),
+                        p.FilledButton(
+                          onPressed: d.editable
+                              ? () => d.queryVendor(oppo: true)
+                              : null,
+                          child: const Text('0x0102 · 9A 07 (OPPO)'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ]),
+            SectionHeader(
+              tr('实时事件流', 'Live event log'),
+              trailing: Wrap(
+                spacing: 4,
+                children: [
+                  p.IconButton(
+                    tooltip: tr('复制观测记录', 'Copy observation JSON'),
+                    icon: const Icon(Icons.copy_rounded),
+                    onPressed: () => _copy(context),
+                  ),
+                  if (log.isNotEmpty)
+                    p.IconButton(
+                      tooltip: tr('清空事件流', 'Clear log'),
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      onPressed: d.clearProtocolLog,
+                    ),
+                ],
+              ),
+            ),
+            if (log.isEmpty)
+              hint(
+                context,
+                tr(
+                  '暂无联动事件。请操作耳机三击/通话手势或点击上方 0x0102 对照按钮。',
+                  'No linkage events yet. Trigger an earbud gesture or tap a 0x0102 probe above.',
+                ),
+              )
+            else
+              Panel([
+                for (final entry in log)
+                  row(
+                    context,
+                    Icons.bolt_rounded,
+                    _logTitle(entry),
+                    value: '${entry.atMs} ms',
+                    detail: [
+                      if (entry.request.isNotEmpty)
+                        tr('请求  ${entry.request}', 'Req  ${entry.request}'),
+                      if (entry.cmd == 0x8102 && entry.event != null)
+                        tr('状态码  ${entry.event}', 'Status  ${entry.event}'),
+                      if (entry.data.isNotEmpty)
+                        tr('数据  ${entry.data}', 'Data  ${entry.data}')
+                      else if (entry.cmd != 0x0102)
+                        tr('空载荷', 'Empty payload'),
+                    ].join('  ·  '),
+                  ),
+              ]),
+            SectionHeader(tr('0x200 支持事件', '0x200 supported events')),
+            if (events.isEmpty)
+              hint(context, tr('耳机尚未上报事件列表', 'No event list reported yet.'))
+            else
+              Panel([
+                for (final id in events)
+                  row(
+                    context,
+                    id == 0x0A || id == 0xF1 || id == 0xF9
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.radio_button_checked_rounded,
+                    _eventLabel(id),
+                    value: '0x${_hexByte(id)}',
+                    color: id == 0x0A || id == 0xF1 || id == 0xF9
+                        ? context.colors.primary
+                        : context.faint,
+                  ),
+              ]),
+            if (gestures.isNotEmpty) ...[
+              SectionHeader(tr('0x0108 原始手势表', '0x0108 raw gesture table')),
+              Panel([
+                for (final tuple in gestures)
+                  row(
+                    context,
+                    Icons.touch_app_outlined,
+                    _gestureTupleTitle(tuple),
+                    value:
+                        '${tuple[3]} · ${names[tuple[3]] ?? tr("未知", "Unknown")}',
+                    detail: tuple.map(_hexByte).join(' '),
+                  ),
+              ]),
+            ],
+          ],
+        ],
+      );
+    },
+  );
 }

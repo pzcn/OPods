@@ -58,11 +58,14 @@ pub(super) const SWITCHES: &[(u8, &str)] = &[
 ];
 impl Oplus {
     pub(super) fn push(&mut self, cmd: u16, p: &[u8], now: u64) {
-        if cmd == 0x502 && self.has("finder") {
-            match p {
-                [5] if self.state.value("phone") == Some(1) => self.state.find_phone = true,
-                [6] => self.state.find_phone = false,
-                _ => {}
+        if cmd == 0x502 {
+            self.log_protocol(now, cmd, None, &[], p);
+            if self.has("finder") {
+                match p {
+                    [5] if self.state.value("phone") == Some(1) => self.state.find_phone = true,
+                    [6] => self.state.find_phone = false,
+                    _ => {}
+                }
             }
             return;
         }
@@ -73,6 +76,10 @@ impl Oplus {
                 0x506 => 0x122,
                 0x508 => 0x124,
                 0x510 => 0x12a,
+                0x500..=0x5ff => {
+                    self.log_protocol(now, cmd, None, &[], p);
+                    return;
+                }
                 _ => return,
             };
             self.apply(key, p, now);
@@ -124,8 +131,18 @@ impl Oplus {
                 .into();
                 self.enqueue(query(0x11a));
             }
-            0xf1 if self.bit(3) && self.profile.is_some() => self.enqueue(query(0x108)),
-            _ => {}
+            0x0a | 0xf9 => {
+                self.log_protocol(now, 0x204, Some(event), &[], data);
+            }
+            0xf1 => {
+                self.log_protocol(now, 0x204, Some(event), &[], data);
+                if self.bit(3) && self.profile.is_some() {
+                    self.enqueue(query(0x108));
+                }
+            }
+            _ => {
+                self.log_protocol(now, 0x204, Some(event), &[], data);
+            }
         }
     }
     fn battery(&mut self, b: &[u8], source: &'static str) -> bool {

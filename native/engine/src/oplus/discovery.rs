@@ -7,7 +7,7 @@ pub(super) struct InFlight {
     started: u64,
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes
         .iter()
         .map(|n| format!("{n:02X}"))
@@ -31,16 +31,17 @@ impl Oplus {
     pub(super) fn extension_reads(
         &self,
         include: impl Fn(&str) -> bool,
-    ) -> Vec<(&'static str, u8, Query)> {
+    ) -> Vec<(&'static str, u8, bool, Query)> {
         let Some(p) = self.profile else {
             return Vec::new();
         };
         let mut reads = Vec::new();
-        let mut add = |key, bit: u8, cmd, data: &[u8]| {
+        let mut add = |key, bit: u8, read_only: bool, cmd, data: &[u8]| {
             if self.bit(bit.into()) && include(key) {
                 reads.push((
                     key,
                     bit,
+                    read_only,
                     Query {
                         cmd,
                         data: data.to_vec(),
@@ -49,23 +50,31 @@ impl Oplus {
             }
         };
         if !p.has("eq6") && !p.has("eq10") {
-            add("eq", 34, 0x122, &[]);
+            add("eq", 34, false, 0x122, &[]);
         }
         if !p.has("spatial") {
-            add("spatial", 47, 0x12a, &[]);
+            add("spatial", 47, false, 0x12a, &[]);
         }
         if !p.has("host") {
-            add("host", 59, 0x132, &[2]);
+            add("host", 59, false, 0x132, &[2]);
         }
         if self.has_cycle() && !self.per_ear_cycle() {
-            add("cycleRight", 8, 0x10c, &[2, 2]);
+            add("cycleRight", 8, false, 0x10c, &[2, 2]);
         }
         for &(id, key) in parse::SWITCHES {
             if self.native_switch(id) || (id == 27 && p.has("spatial") && self.bit(47)) {
                 continue;
             }
-            add(key, 7, 0x10d, &[1, id]);
+            add(key, 7, false, 0x10d, &[1, id]);
         }
+        // Read-only research queries for ColorOS-linked earbud capabilities.
+        add("vendorId", 0, true, 0x102, &[0xff, 0xff]);
+        add("focusAudio", 21, true, 0x119, &[]);
+        add("postureCalibration", 40, true, 0x129, &[]);
+        add("postureHistory", 40, true, 0x126, &[]);
+        add("aiSummary", 55, true, 0x12e, &[]);
+        add("aiTranslate", 58, true, 0x131, &[]);
+        add("voiceAssistant", 67, true, 0x135, &[]);
         reads
     }
 
@@ -93,9 +102,14 @@ impl Oplus {
             self.priority_mac = None;
             self.sync_peers();
         }
-        if ["gestures", "hiddenGestures", "cycleRight"]
-            .iter()
-            .any(|&k| previous.enabled.contains(k) != self.probe.enabled.contains(k))
+        if [
+            "gestures",
+            "hiddenGestures",
+            "phoneLinkGestures",
+            "cycleRight",
+        ]
+        .iter()
+        .any(|&k| previous.enabled.contains(k) != self.probe.enabled.contains(k))
         {
             self.sync_gestures();
         }
@@ -110,8 +124,10 @@ impl Oplus {
                 data: vec![1, 27],
             });
         }
-        for (_, _, q) in reads {
-            self.enqueue(q);
+        for (_, _, read_only, q) in reads {
+            if !read_only {
+                self.enqueue(q);
+            }
         }
     }
 
@@ -121,7 +137,7 @@ impl Oplus {
         }
         let include = |key: &str| keys.is_empty() || keys.iter().any(|k| k == key);
         let mut report = Discovery::default();
-        for (key, bit, q) in self.extension_reads(include) {
+        for (key, bit, read_only, q) in self.extension_reads(include) {
             let index = report.items.len();
             report.items.push(DiscoveryItem {
                 key: key.into(),
@@ -132,13 +148,14 @@ impl Oplus {
                 code: None,
                 request: hex(&q.data),
                 response: String::new(),
+                read_only,
             });
             self.scans.push_back((index, q));
         }
         // The action palette is local. Reading a mapping cannot verify that a
         // different action would be accepted; it has no corresponding query.
         if self.can_edit_gestures() {
-            for key in ["hiddenGestures", "gestures"]
+            for key in ["hiddenGestures", "gestures", "phoneLinkGestures"]
                 .into_iter()
                 .filter(|k| include(k))
             {
@@ -151,6 +168,7 @@ impl Oplus {
                     code: None,
                     request: String::new(),
                     response: String::new(),
+                    read_only: false,
                 });
             }
         }
@@ -206,6 +224,8 @@ impl Oplus {
                 // user-defined names. Expose only validated short numeric data.
                 if matches!(q.cmd, 0x10d | 0x10c | 0x12a) {
                     item.response = hex(body);
+                } else if matches!(q.cmd, 0x102 | 0x119 | 0x126 | 0x129 | 0x12e | 0x131 | 0x135) {
+                    item.response = hex(&body[..body.len().min(64)]);
                 }
                 "ok"
             }
@@ -227,6 +247,7 @@ fn valid_reply(device: &Oplus, q: &Query, b: &[u8]) -> bool {
         0x12a => matches!(b, [0..=2]),
         0x132 => matches!(b, [2, 0] | [2, 0..=1, _, _, _, _, _, _]),
         0x122 => Oplus::decode_curves(b).is_some(),
+        0x102 | 0x119 | 0x126 | 0x129 | 0x12e | 0x131 | 0x135 => !b.is_empty(),
         _ => false,
     }
 }

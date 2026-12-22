@@ -49,14 +49,21 @@ internal class FeatureDiscovery(
                 stored.optJSONArray("enabled")?.let { list ->
                     for (i in 0 until list.length()) {
                         val key = list.optString(i)
-                        if (key in items && items[key]?.optString("status") != "unsupported") enabled.add(key)
+                        val row = items[key]
+                        if (row != null && row.optString("status") != "unsupported" &&
+                            !row.optBoolean("readOnly")
+                        ) enabled.add(key)
                     }
                 }
-                // Older completed reports skip the automatic scan. Both local gesture
-                // options share eligibility, but showing hidden rows needs its own opt-in.
-                if ("hiddenGestures" !in items && items["gestures"]?.optString("status") == "experimental") {
-                    items["hiddenGestures"] = JSONObject().put("key", "hiddenGestures")
-                        .put("bit", 3).put("cmd", 0).put("status", "experimental")
+                // Older completed reports skip the automatic scan. Local gesture
+                // options share eligibility, but each requires its own opt-in.
+                if (items["gestures"]?.optString("status") == "experimental") {
+                    for (key in listOf("hiddenGestures", "phoneLinkGestures")) {
+                        if (key !in items) {
+                            items[key] = JSONObject().put("key", key)
+                                .put("bit", 3).put("cmd", 0).put("status", "experimental")
+                        }
+                    }
                 }
             }
         }
@@ -111,7 +118,10 @@ internal class FeatureDiscovery(
         scannedAt = System.currentTimeMillis()
         // A transient timeout or a missing wear condition should not erase
         // previous choices. An explicit rejection is different.
-        val changed = enabled.removeAll { it !in items || items[it]?.optString("status") == "unsupported" }
+        val changed = enabled.removeAll {
+            val row = items[it]
+            row == null || row.optString("status") == "unsupported" || row.optBoolean("readOnly")
+        }
         persist()
         return changed
     }
@@ -122,7 +132,8 @@ internal class FeatureDiscovery(
             key == "*" && !value -> enabled.clear()
             !value -> enabled.remove(key)
             else -> {
-                require(items[key]?.optString("status") in selectable)
+                val row = items[key]
+                require(row?.optString("status") in selectable && !row!!.optBoolean("readOnly"))
                 enabled.add(key)
             }
         }

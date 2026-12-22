@@ -273,7 +273,7 @@ fn declared_hold_volume_switch_is_queried_once_and_requires_a_reply() {
         assert!(!d
             .extension_reads(|_| true)
             .iter()
-            .any(|(k, _, _)| *k == "holdVolume"));
+            .any(|(k, _, _, _)| *k == "holdVolume"));
         assert!(d.apply(0x10d, &[1, 53, 1], 10));
         assert_eq!(d.state.value("holdVolume"), Some(1));
     }
@@ -294,4 +294,63 @@ fn cycle_options_follow_slot_order_and_minimum_for_each_family() {
     assert!(pro.apply_cycle(1, 9));
     assert_eq!(pro.state.value("cycle"), Some(3));
     assert_eq!(pro.cycle_wire_mask(false, 6), Some(10));
+}
+
+#[test]
+fn phone_link_gestures_unlock_focus_summary_and_translation_opt_in() {
+    // Enco X3: triple tap supports Focus (18) and AI Translate (26, 27);
+    // call triple tap supports AI Summary (25). All hidden unless opted in.
+    let mut x3 = headset("067410");
+    let table = [3, 1, 1, 3, 5, 2, 1, 3, 6, 4, 6, 3, 0];
+    assert!(x3.gestures(&table));
+    assert_eq!(
+        x3.state.raw_gestures,
+        vec![[1, 1, 3, 5], [2, 1, 3, 6], [4, 6, 3, 0]]
+    );
+    assert!(!x3.state.controls["gesture.1.1.3"].options.contains(&18));
+    assert!(!x3.state.controls["gesture.1.1.3"].options.contains(&26));
+    assert!(!x3.state.controls["gesture.1.1.3"].options.contains(&27));
+    assert!(x3.state.controls["gesture.4.6.3"].options.is_empty());
+
+    configure(&mut x3, &["phoneLinkGestures"]);
+    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&18));
+    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&26));
+    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&27));
+    assert_eq!(x3.state.controls["gesture.4.6.3"].options, [0, 25]);
+
+    // Write Focus (18) and confirm via 0x108 readback.
+    let write = frame(x3.update(change("gesture.1.1.3", 18), 10));
+    assert_eq!(write.cmd, 0x401);
+    let mut updated = table;
+    updated[4] = 18;
+    assert_eq!(write.data, updated);
+    let read = frame(reply(&mut x3, &write, &[0], 11));
+    assert_eq!(read.cmd, 0x108);
+    reply(&mut x3, &read, &[&[0][..], &updated].concat(), 12);
+    assert_eq!(x3.state.result, "confirmed");
+    assert_eq!(x3.state.value("gesture.1.1.3"), Some(18));
+    assert_eq!(x3.state.raw_gestures[0], [1, 1, 3, 18]);
+
+    // Write Call AI Summary (25) and confirm via 0x108 readback.
+    let write = frame(x3.update(change("gesture.4.6.3", 25), 20));
+    updated[12] = 25;
+    assert_eq!(write.data, updated);
+    let read = frame(reply(&mut x3, &write, &[0], 21));
+    reply(&mut x3, &read, &[&[0][..], &updated].concat(), 22);
+    assert_eq!(x3.state.result, "confirmed");
+    assert_eq!(x3.state.value("gesture.4.6.3"), Some(25));
+
+    // Disabling revokes experimental writes immediately.
+    configure(&mut x3, &[]);
+    assert!(x3.update(change("gesture.1.1.3", 18), 30).frames.is_empty());
+    assert_eq!(x3.state.result, "unsupported");
+    assert!(x3.state.controls["gesture.4.6.3"].options.is_empty());
+
+    // Enco Clip2: triple tap declares AI Translate (26) and call triple tap AI Summary (25), not Focus (18).
+    let mut clip = headset("06E010");
+    assert!(clip.gestures(&[2, 1, 1, 3, 5, 4, 6, 3, 0]));
+    configure(&mut clip, &["phoneLinkGestures"]);
+    assert!(!clip.state.controls["gesture.1.1.3"].options.contains(&18));
+    assert!(clip.state.controls["gesture.1.1.3"].options.contains(&26));
+    assert_eq!(clip.state.controls["gesture.4.6.3"].options, [0, 25]);
 }

@@ -147,7 +147,8 @@ fn driver_with_capabilities(p: &Profile, bits: &[usize]) -> Oplus {
         let packet = Stream::default().feed(frame).remove(0);
         let body = match packet.cmd {
             0x100 => {
-                let mut reply = vec![0; 9];
+                let len = bits.iter().map(|&b| 2 + b / 8).max().unwrap_or(9);
+                let mut reply = vec![0; len];
                 for &bit in bits {
                     reply[1 + bit / 8] |= 1 << (bit % 8);
                 }
@@ -993,4 +994,147 @@ fn extension_selection_only_reads_new_items_and_ignores_disabled_replies() {
     assert!(d.update(Event::Received(&late), 104).frames.is_empty());
     assert_eq!(d.current().value("freeTalk"), None);
     assert_eq!(d.current().value("windPlus"), None);
+}
+
+#[test]
+fn read_only_protocol_probes_capture_validated_hex_and_never_enable_controls() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[0, 21, 40, 55, 58, 67]);
+    let keys = vec![
+        "vendorId".into(),
+        "focusAudio".into(),
+        "postureCalibration".into(),
+        "postureHistory".into(),
+        "aiSummary".into(),
+        "aiTranslate".into(),
+        "voiceAssistant".into(),
+    ];
+    let mut batch = d.update(Event::Discover(keys), 100);
+    for i in 1..=7 {
+        let q = only_frame(&batch);
+        let body: Vec<u8> = match (q.cmd, q.data.as_slice()) {
+            (0x102, [0xff, 0xff]) => vec![0, 0x9a, 0x07],
+            (0x119, []) => vec![0, 0x05, 0x01, 0x02],
+            (0x129, []) => vec![0, 0x01],
+            (0x126, []) => vec![0], // Empty ACK -> unknown, never ok.
+            (0x12e, []) => vec![0, 0x02],
+            (0x131, []) => vec![1], // Explicitly unsupported.
+            (0x135, []) => vec![0, 0x03, 0x00],
+            _ => panic!("unexpected research probe: {q:?}"),
+        };
+        let reply = encode(q.cmd | 0x8000, q.seq, &body);
+        batch = d.update(Event::Received(&reply), 100 + i as u64);
+    }
+    assert!(batch.frames.is_empty());
+    let report = batch.snapshot.unwrap().discovery.unwrap();
+    assert!(!report.running);
+    let item = |key: &str| report.items.iter().find(|i| i.key == key).unwrap();
+    assert!(item("vendorId").read_only);
+    assert_eq!(item("vendorId").status, "ok");
+    assert_eq!(item("vendorId").request, "FF FF");
+    assert_eq!(item("vendorId").response, "9A 07");
+    assert_eq!(item("focusAudio").status, "ok");
+    assert_eq!(item("focusAudio").response, "05 01 02");
+    assert_eq!(item("postureCalibration").status, "ok");
+    assert_eq!(item("postureCalibration").response, "01");
+    assert_eq!(item("postureHistory").status, "unknown");
+    assert!(item("postureHistory").response.is_empty());
+    assert_eq!(item("aiSummary").status, "ok");
+    assert_eq!(item("aiSummary").response, "02");
+    assert_eq!(item("aiTranslate").status, "unsupported");
+    assert_eq!(item("voiceAssistant").status, "ok");
+    assert_eq!(item("voiceAssistant").response, "03 00");
+
+    // Enabling a read-only key via Probe never issues queries.
+    let cfg = d.update(enable(&["focusAudio", "vendorId"]), 200);
+    assert!(cfg.frames.is_empty());
+}
+
+#[test]
+fn protocol_observer_tracks_supported_events_pushes_and_vendor_probes() {
+    let mut d = Oplus::new("OPPO Enco X3");
+    d.update(Event::Poll, 0);
+    d.update(
+        Event::Received(&encode(0x8100, 1, &[0, 0xff, 0xff, 0xff])),
+        1,
+    );
+    let mut batch = d.update(
+        Event::Received(&encode(0x8103, 2, &[0, 0x10, 0x74, 0x06])),
+        2,
+    );
+    // Find and reply to 0x200 with Focus (0x0a), Gesture (0xf1), Translate Focus (0xf9), and an unknown event (0x77).
+    let mut now = 3u64;
+    let mut subscribed = vec![];
+    for _ in 0..20 {
+        let Some(frame) = batch.frames.first() else {
+            break;
+        };
+        let q = Stream::default().feed(frame).remove(0);
+        if q.cmd == 0x205 {
+            subscribed = q.data[1..].to_vec();
+        }
+        let body: Vec<u8> = match q.cmd {
+            0x200 => vec![0, 6, 1, 2, 0x0a, 0xf1, 0xf9, 0x77],
+            0x106 => vec![0, 1, 1, 80],
+            _ => vec![0],
+        };
+        batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)), now);
+        now += 1;
+    }
+    assert_eq!(
+        d.current().supported_events,
+        vec![1, 2, 0x0a, 0xf1, 0xf9, 0x77]
+    );
+    assert!(subscribed.contains(&0x0a));
+    assert!(subscribed.contains(&0xf1));
+    assert!(subscribed.contains(&0xf9));
+    assert!(!subscribed.contains(&0x77));
+
+    // Routine battery/peers/EQ pushes must never pollute protocol_log.
+    d.update(Event::Received(&encode(0x204, 255, &[1, 1, 1, 79])), 50);
+    d.update(Event::Received(&encode(0x506, 255, &[0])), 51);
+    assert!(d.current().protocol_log.is_empty());
+
+    // Interesting linkage pushes are logged with their exact payload hex.
+    d.update(Event::Received(&encode(0x51c, 255, &[0x01, 0x02])), 60);
+    d.update(Event::Received(&encode(0x502, 255, &[0x19])), 61);
+    d.update(Event::Received(&encode(0x50f, 255, &[0x04, 0x01])), 62);
+    d.update(
+        Event::Received(&encode(0x204, 255, &[0x0a, 0x01, 0x03])),
+        63,
+    );
+    d.update(
+        Event::Received(&encode(0x204, 255, &[0xf1, 0x01, 0x01, 0x03, 0x12])),
+        64,
+    );
+    d.update(Event::Received(&encode(0x204, 255, &[0xf9, 0x01])), 65);
+    assert_eq!(d.current().protocol_log.len(), 6);
+    assert_eq!(d.current().protocol_log[0].cmd, 0x51c);
+    assert_eq!(d.current().protocol_log[0].data, "01 02");
+    assert_eq!(d.current().protocol_log[1].cmd, 0x502);
+    assert_eq!(d.current().protocol_log[1].data, "19");
+    assert_eq!(d.current().protocol_log[2].cmd, 0x50f);
+    assert_eq!(d.current().protocol_log[3].event, Some(0x0a));
+    assert_eq!(d.current().protocol_log[3].data, "01 03");
+    assert_eq!(d.current().protocol_log[4].event, Some(0xf1));
+    assert_eq!(d.current().protocol_log[4].data, "01 01 03 12");
+    assert_eq!(d.current().protocol_log[5].event, Some(0xf9));
+
+    // Drain any queued 0x108 triggered by 0xf1 before testing manual 0x0102 vendor probe.
+    d.update(Event::Poll, 2000);
+    let q = only_frame(&d.update(Event::QueryVendor { oppo: true }, 2010));
+    assert_eq!(q.cmd, 0x102);
+    assert_eq!(q.data, [0x9a, 0x07]);
+    d.update(
+        Event::Received(&encode(0x8102, q.seq, &[0, 0x9a, 0x07])),
+        2015,
+    );
+    let last = d.current().protocol_log.last().unwrap();
+    assert_eq!(last.cmd, 0x8102);
+    assert_eq!(last.event, Some(0));
+    assert_eq!(last.request, "9A 07");
+    assert_eq!(last.data, "9A 07");
+
+    d.update(Event::ClearProtocolLog, 2020);
+    assert!(d.current().protocol_log.is_empty());
 }

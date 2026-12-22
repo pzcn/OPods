@@ -73,13 +73,29 @@ class FeatureDiscoveryTest {
         assertEquals("experimental", hidden.getString("status"))
         assertEquals(3, hidden.getInt("bit"))
         assertEquals(0, hidden.getInt("cmd"))
+        val phoneLink = restored.view().getJSONArray("items").getJSONObject(3)
+        assertEquals("phoneLinkGestures", phoneLink.getString("key"))
+        assertEquals("experimental", phoneLink.getString("status"))
         restored.select("hiddenGestures", true)
+        restored.select("phoneLinkGestures", true)
         restored.select("gestures", false)
         restored.begin(JSONObject().put("keys", JSONArray().put("host")))
         restored.update(scan("host" to "ok"))
-        assertEquals("""["hiddenGestures"]""", open().enabled())
-        assertEquals(3, open().view().getJSONArray("items").length())
+        assertEquals("""["hiddenGestures","phoneLinkGestures"]""", open().enabled())
+        assertEquals(4, open().view().getJSONArray("items").length())
         assertEquals(0, open(firmware = "102.102").view().getJSONArray("items").length())
+    }
+
+    @Test fun readOnlyItemsCannotBeSelected() {
+        val state = open()
+        state.begin(JSONObject())
+        val rows = JSONArray()
+            .put(JSONObject().put("key", "focusAudio").put("status", "ok").put("readOnly", true))
+            .put(JSONObject().put("key", "freeTalk").put("status", "ok"))
+        state.update(JSONObject().put("running", false).put("current", "").put("items", rows))
+        assertThrows(IllegalArgumentException::class.java) { state.select("focusAudio", true) }
+        state.select("freeTalk", true)
+        assertEquals("""["freeTalk"]""", open().enabled())
     }
 
     @Test fun migrationRequiresEligibilityAndPreservesExistingResults() {

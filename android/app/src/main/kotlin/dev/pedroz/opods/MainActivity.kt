@@ -498,7 +498,7 @@ class MainActivity : FlutterActivity() {
                             }
                             CompanionBridge.syncPresence(this)
                         }
-                        "change", "refresh", "case", "silence" -> {
+                        "change", "refresh", "case", "silence", "vendorProbe", "clearLog" -> {
                             // Device state arrives on opods/events. No settings or cache scan here.
                             Live.action(j.put("op", call.method))
                             result.success(null)

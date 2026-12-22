@@ -175,7 +175,8 @@ impl Oplus {
         v.extend(
             self.extension_reads(|key| self.probe.enabled.contains(key))
                 .into_iter()
-                .map(|(_, _, q)| q),
+                .filter(|(_, _, read_only, _)| !read_only)
+                .map(|(_, _, _, q)| q),
         );
         v
     }
@@ -262,6 +263,8 @@ impl Oplus {
             }
             if let Some(scan) = waiting.discovery {
                 self.complete_scan(scan, &waiting.q, None, now);
+            } else if cmd == 0x102 {
+                self.log_protocol(now, cmd, None, &waiting.q.data, &[]);
             } else if self.pending.is_some() {
                 if matches!(cmd, 0x400 | 0x405 | 0x412) {
                     self.stop = self.stop.map(|(_, key)| (now, key));
@@ -346,6 +349,12 @@ impl Oplus {
             self.complete_scan(scan, &q, Some(&p.data), now);
             return;
         }
+        if q.cmd == 0x102 {
+            let status = p.data.first().copied();
+            let payload = if p.data.len() > 1 { &p.data[1..] } else { &[] };
+            self.log_protocol(now, p.cmd, status, &q.data, payload);
+            return;
+        }
         if q.cmd == 0x105 {
             self.state.firmware_checked = true;
         }
@@ -422,8 +431,9 @@ impl Oplus {
         if b.is_empty() || b[0] as usize + 1 != b.len() {
             return;
         }
+        self.state.supported_events = b[1..].to_vec();
         let allowed = if self.profile.is_some() {
-            &[1, 2, 3, 4, 5, 6, 8, 11, 0xf1, 0xf2][..]
+            &[1, 2, 3, 4, 5, 6, 8, 0x0a, 11, 0xf1, 0xf2, 0xf9][..]
         } else {
             &[1, 2][..]
         };
@@ -448,6 +458,26 @@ impl Oplus {
             }
         }
     }
+    pub(super) fn log_protocol(
+        &mut self,
+        now: u64,
+        cmd: u16,
+        event: Option<u8>,
+        request: &[u8],
+        data: &[u8],
+    ) {
+        const MAX_LOG: usize = 40;
+        if self.state.protocol_log.len() >= MAX_LOG {
+            self.state.protocol_log.remove(0);
+        }
+        self.state.protocol_log.push(ProtocolEvent {
+            at_ms: now,
+            cmd,
+            event,
+            request: discovery::hex(&request[..request.len().min(8)]),
+            data: discovery::hex(&data[..data.len().min(32)]),
+        });
+    }
     fn receive(&mut self, p: Packet, now: u64, out: &mut Batch) {
         if p.cmd & 0x8000 != 0 {
             self.response(p, now);
@@ -463,10 +493,22 @@ impl Oplus {
                 b.extend(t.to_le_bytes());
                 Some(b)
             }
-            0x50c => Some(vec![0, 1, 0]),
-            0x51c => Some(vec![0, 0, 0]),
-            0x51d => Some(vec![1]),
-            0x204 if p.data.first() == Some(&0xf2) => Some(vec![0, 0xf2]),
+            0x50c => {
+                self.log_protocol(now, p.cmd, None, &[], &p.data);
+                Some(vec![0, 1, 0])
+            }
+            0x51c => {
+                self.log_protocol(now, p.cmd, None, &[], &p.data);
+                Some(vec![0, 0, 0])
+            }
+            0x51d => {
+                self.log_protocol(now, p.cmd, None, &[], &p.data);
+                Some(vec![1])
+            }
+            0x204 if p.data.first() == Some(&0xf2) => {
+                self.log_protocol(now, p.cmd, Some(0xf2), &[], &p.data[1..]);
+                Some(vec![0, 0xf2])
+            }
             _ => None,
         };
         if let Some(data) = reply {
@@ -521,6 +563,19 @@ impl Driver for Oplus {
             }
             Event::Configure(probe) => self.configure(probe),
             Event::Discover(keys) => report_requested = self.discover(&keys),
+            Event::QueryVendor { oppo } => {
+                if self.state.ready && self.profile.is_some() {
+                    self.enqueue(Query {
+                        cmd: 0x102,
+                        data: if oppo {
+                            vec![0x9a, 0x07]
+                        } else {
+                            vec![0xff, 0xff]
+                        },
+                    });
+                }
+            }
+            Event::ClearProtocolLog => self.state.protocol_log.clear(),
             Event::Received(bytes) => {
                 for packet in self.stream.feed(bytes) {
                     self.receive(packet, now, &mut out)

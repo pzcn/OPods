@@ -80,6 +80,20 @@ pub struct DiscoveryItem {
     pub code: Option<u8>,
     pub request: String,
     pub response: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolEvent {
+    pub at_ms: u64,
+    pub cmd: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<u8>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub request: String,
+    pub data: String,
 }
 
 #[derive(Default, Clone, PartialEq, Debug, Serialize)]
@@ -102,6 +116,12 @@ pub struct Device {
     pub eq_modes: BTreeMap<i32, i32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<u16>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub supported_events: Vec<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub protocol_log: Vec<ProtocolEvent>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub raw_gestures: Vec<[u8; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub discovery: Option<Discovery>,
     pub peers: Vec<Peer>,
@@ -143,6 +163,8 @@ pub enum Event<'a> {
     Refresh,
     Configure(Probe),
     Discover(Vec<String>),
+    QueryVendor { oppo: bool },
+    ClearProtocolLog,
     Received(&'a [u8]),
     FastPair(&'a [u8]),
     Change(Change),

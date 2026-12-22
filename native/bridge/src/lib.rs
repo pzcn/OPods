@@ -56,6 +56,10 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
             None => vec![],
             Some(keys) => serde_json::from_value(keys.clone()).ok()?,
         }),
+        "vendorProbe" => Event::QueryVendor {
+            oppo: req["oppo"].as_bool().unwrap_or(false),
+        },
+        "clearLog" => Event::ClearProtocolLog,
         "close" => {
             if guard.as_ref().is_some_and(|v| v.0 == id) {
                 *guard = None
@@ -166,5 +170,12 @@ fn changes_session_and_discards_late_events() {
     let configured: Value = serde_json::from_str(&configured).unwrap();
     assert_eq!(configured["snapshot"]["controls"]["spatial"]["value"], 1);
     assert_eq!(configured["snapshot"]["controls"]["freeTalk"]["value"], 0);
+    let probed = exchange(102, r#"{"v":1,"op":"vendorProbe","oppo":true}"#, &[], 7).unwrap();
+    let probed: Value = serde_json::from_str(&probed).unwrap();
+    assert_eq!(probed["snapshot"]["protocolLog"][0]["cmd"], 0x8102);
+    assert_eq!(probed["snapshot"]["protocolLog"][0]["request"], "9A 07");
+    let cleared = exchange(102, r#"{"v":1,"op":"clearLog"}"#, &[], 8).unwrap();
+    let cleared: Value = serde_json::from_str(&cleared).unwrap();
+    assert!(cleared["snapshot"]["protocolLog"].is_null());
     assert!(exchange(102, r#"{"v":2,"op":"open"}"#, &[], 6).is_none());
 }

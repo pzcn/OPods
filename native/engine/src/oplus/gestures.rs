@@ -31,6 +31,8 @@ const ACTIONS: &[(u32, i32)] = &[
     (32768, 22),
 ];
 const CALL_ACTIONS: &[(u32, i32)] = &[(NONE, 0), (262144, 28), (524288, 29)];
+const PHONE_LINK_ACTIONS: &[(u32, i32)] = &[(65536, 18), (1048576, 26), (2097152, 27)];
+const PHONE_LINK_CALL_ACTIONS: &[(u32, i32)] = &[(131072, 25)];
 
 #[derive(Default)]
 struct Rules {
@@ -272,6 +274,7 @@ impl Oplus {
             return false;
         }
         self.keys = rows.to_vec();
+        self.state.raw_gestures = self.keys.clone();
         self.sync_gestures();
         true
     }
@@ -295,6 +298,7 @@ impl Oplus {
         let editable = self.can_edit_gestures();
         let hidden = editable && self.probe.enabled.contains("hiddenGestures");
         let expanded = editable && self.probe.enabled.contains("gestures");
+        let phone_link = editable && self.probe.enabled.contains("phoneLinkGestures");
         let anc = self.bit(8) && self.profile.is_some_and(|p| !p.modes.is_empty());
         for row @ &[side, group, action, function] in &self.keys {
             if !matches!(side, 1 | 2 | 4)
@@ -320,15 +324,24 @@ impl Oplus {
             let fixed_call = group == CALL && declared.is_some() && mask & NONE == 0;
             if expanded && !fixed_call {
                 mask |= match (group, action) {
-                    (CALL, _) => NONE | 262144 | 524288,
-                    (MAIN, SLIDE) => NONE | 1024 | 2048,
-                    (MAIN, _) => {
-                        let extra = NONE | 1 | 8 | 16 | 4096 | 8192 | ANC;
-                        if action <= 3 {
-                            extra | 4 | 32 | 64
+                    (CALL, _) => {
+                        let extra = NONE | 262144 | 524288;
+                        if phone_link && action == 3 {
+                            extra | 131072
                         } else {
                             extra
                         }
+                    }
+                    (MAIN, SLIDE) => NONE | 1024 | 2048,
+                    (MAIN, _) => {
+                        let mut extra = NONE | 1 | 8 | 16 | 4096 | 8192 | ANC;
+                        if action <= 3 {
+                            extra |= 4 | 32 | 64;
+                        }
+                        if phone_link && action == 3 {
+                            extra |= 65536 | 1048576 | 2097152;
+                        }
+                        extra
                     }
                     _ => 0,
                 };
@@ -336,11 +349,19 @@ impl Oplus {
             if !anc {
                 mask &= !ANC;
             }
+            let extra_actions: &[(u32, i32)] = if !phone_link {
+                &[]
+            } else if group == CALL {
+                PHONE_LINK_CALL_ACTIONS
+            } else {
+                PHONE_LINK_ACTIONS
+            };
             let mut options = if !editable || fixed_call {
                 Vec::new()
             } else {
                 actions
                     .iter()
+                    .chain(extra_actions.iter())
                     .filter_map(|&(bit, id)| (mask & bit != 0).then_some(id))
                     .collect()
             };

@@ -467,6 +467,24 @@ class Devices extends ChangeNotifier {
   Set<int> get capabilities => isCurrentDeviceOnline
       ? ((device['capabilities'] as List?) ?? const []).whereType<int>().toSet()
       : const <int>{};
+  List<int> get supportedEvents => isCurrentDeviceOnline
+      ? ((device['supportedEvents'] as List?) ?? const [])
+            .whereType<int>()
+            .toList()
+      : const [];
+  List<List<int>> get rawGestures => isCurrentDeviceOnline
+      ? [
+          for (final row in (device['rawGestures'] as List?) ?? const [])
+            if (row is List && row.length == 4)
+              if (row.every((v) => v is int)) row.cast<int>(),
+        ]
+      : const [];
+  List<ProtocolLogEntry> get protocolLog => isCurrentDeviceOnline
+      ? ((device['protocolLog'] as List?) ?? const [])
+            .whereType<Data>()
+            .map(ProtocolLogEntry.fromJson)
+            .toList()
+      : const [];
   // The headset can also be playing media from a computer over multipoint.
   // Only the local audio route can drive the dashboard's music visualization.
   bool get localPlaying => isCurrentDeviceOnline && _playing;
@@ -974,6 +992,16 @@ class Devices extends ChangeNotifier {
   Future<void> selectFeature(String key, bool enabled) async {
     if (!canDiscover || discovery.running) return;
     await request('featureSelection', {'key': key, 'enabled': enabled});
+  }
+
+  Future<void> queryVendor({required bool oppo}) async {
+    if (!editable) return;
+    await request('vendorProbe', {'oppo': oppo});
+  }
+
+  Future<void> clearProtocolLog() async {
+    if (!isCurrentDeviceOnline) return;
+    await request('clearLog');
   }
 
   Future<bool> exportDiscovery(String content) async =>
