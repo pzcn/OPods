@@ -203,7 +203,7 @@ Future<void> openSoundSettings(BuildContext context, Devices d) => devicePage(
 );
 
 Future<void> openDeviceInfo(BuildContext context, Devices d) =>
-    devicePage(context, d, tr('设备信息', 'Device info'), (ctx) {
+    devicePage(context, d, tr('耳机信息', 'Earbud info'), (ctx) {
       final firmware = d.device['firmware'] as String?;
       return [
         Panel([
@@ -218,7 +218,7 @@ Future<void> openDeviceInfo(BuildContext context, Devices d) =>
             row(
               ctx,
               Icons.color_lens_outlined,
-              tr('设备配色', 'Earbud color'),
+              tr('耳机配色', 'Earbud color'),
               value:
                   (d.currentArtwork?['colorName'] as String?) ??
                   tr('配色编号 ${d.displayColor}', 'Color ID ${d.displayColor}'),

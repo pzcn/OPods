@@ -73,15 +73,15 @@ String? permissionAlert(Devices d) {
   return null;
 }
 
-class DiagnosticsPage extends StatefulWidget {
-  const DiagnosticsPage({super.key, required this.d});
+class ConnectionSettingsPage extends StatefulWidget {
+  const ConnectionSettingsPage({super.key, required this.d});
   final Devices d;
 
   @override
-  State<DiagnosticsPage> createState() => _DiagnosticsPageState();
+  State<ConnectionSettingsPage> createState() => _ConnectionSettingsPageState();
 }
 
-class _DiagnosticsPageState extends State<DiagnosticsPage> {
+class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
   Devices get d => widget.d;
 
   @override
@@ -95,6 +95,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     listenable: d,
     builder: (context, _) {
       final env = d.env;
+      final fast = env['fast'] == true;
+      final autoTitle = tr('后台自动感知', 'Auto-connect');
+      final fastTitle = tr('补充电量读数', 'Extra battery readings');
       final api = env['api'] as int? ?? 0;
       final allowed = env['allowed'] == true;
       final enabled = env['enabled'] == true;
@@ -109,7 +112,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       final restricted = env['restricted'] == true;
       final record = env['presence'] as Data? ?? const {};
       final warning = context.colors.error;
-      final name = saved?['name'] ?? tr('未选择耳机', 'No earbuds selected');
+      final name = saved == null
+          ? tr('未选择耳机', 'No earbuds selected')
+          : savedEarbudName(saved);
       final summary = switch (true) {
         _ when d.mock => tr(
           '模拟预览不会触发真实耳机连接',
@@ -122,10 +127,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           '系统不支持伴随感知，可打开应用连接',
           'Companion detection unavailable. Open the app to connect.',
         ),
-        _ when !d.autoConnect => tr(
-          '后台自动感知已关闭，可在「连接设置」中开启',
-          'Background auto-connect is off. Enable it in Connection settings.',
-        ),
+        _ when !d.autoConnect => tr('后台自动感知已关闭', 'Auto-connect is off'),
         _ when !bound => tr(
           '请为当前耳机授权伴随设备绑定',
           'Allow companion device association for these earbuds',
@@ -145,7 +147,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         _ => tr('可测试锁屏重连', 'Ready to test reconnecting with the screen locked'),
       };
       return SettingsScaffold(
-        title: tr('权限与后台', 'Permissions & background'),
+        title: tr('连接与后台', 'Connections & background'),
         actions: [
           p.IconButton(
             tooltip: tr('刷新诊断', 'Refresh diagnostics'),
@@ -157,15 +159,47 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           Panel([
             row(
               context,
-              Icons.earbuds_outlined,
-              '$name',
-              detail: summary,
-              tap: saved == null ? () => chooseDevice(context, d) : null,
+              Icons.sensors_rounded,
+              autoTitle,
+              detail: d.autoConnect
+                  ? tr(
+                      '在后台连接已授权的耳机',
+                      'Connect to linked earbuds in the background',
+                    )
+                  : tr('打开应用时仍会尝试连接', 'OPods still tries to connect on launch'),
+              tap: () => d.setAutoConnect(!d.autoConnect),
+              end: p.Switch(
+                semanticLabel: autoTitle,
+                value: d.autoConnect,
+                onChanged: d.setAutoConnect,
+              ),
+            ),
+            row(
+              context,
+              Icons.battery_charging_full_rounded,
+              fastTitle,
+              detail: tr(
+                '通过快速配对获取，限部分机型',
+                'Use Fast Pair on supported earbuds and cases',
+              ),
+              tap: () => d.setFastPair(!fast),
+              end: p.Switch(
+                semanticLabel: fastTitle,
+                value: fast,
+                onChanged: d.setFastPair,
+              ),
             ),
           ]),
           if (d.problem != null) hint(context, d.problem!),
-          SectionHeader(tr('耳机连接', 'Earbud connection')),
+          SectionHeader(tr('连接诊断', 'Connection diagnostics')),
           Panel([
+            row(
+              context,
+              Icons.earbuds_outlined,
+              name,
+              detail: summary,
+              tap: saved == null ? () => chooseDevice(context, d) : null,
+            ),
             if (api >= 31)
               row(
                 context,

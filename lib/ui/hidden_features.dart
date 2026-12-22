@@ -49,7 +49,7 @@ String? discoverySummary(Discovery report) {
 
 String _name(String key) => switch (key) {
   'eq' => tr('自定义均衡器', 'Custom EQ'),
-  'host' => tr('多设备管理', 'Multipoint management'),
+  'host' => multipointTitle,
   'spatial' => tr('空间音频', 'Spatial audio'),
   'cycleRight' => tr('右耳长按切换模式', 'Hold right to switch modes'),
   'hiddenGestures' => tr('显示隐藏手势', 'Show hidden gestures'),

@@ -74,7 +74,7 @@ const switches = <String, (String, String)>{
   'lost': ('掉落检测', 'Drop detection'),
   'hires': ('高清音频', 'HD audio'),
   'wind': ('抗风噪', 'Wind reduction'),
-  'dual': ('多设备连接', 'Multipoint'),
+  'dual': ('允许同时连接', 'Connect to two devices'),
   'smartVolume': ('智能音量', 'Smart volume'),
   'golden': ('黄金听感', 'Golden Sound'),
   'bass': ('低音增强', 'Bass boost'),
@@ -1046,6 +1046,7 @@ Future<T?> showAppSheet<T>(
   BuildContext context,
   String title,
   WidgetBuilder content, {
+  Future<void> Function()? beforeOpen,
   double maxHeightFactor = .9,
   WidgetBuilder? footer,
 }) async {
@@ -1058,6 +1059,10 @@ Future<T?> showAppSheet<T>(
   _activeSheets[navigator] = true;
   ModalRoute<dynamic>? presentedRoute;
   try {
+    if (beforeOpen != null) {
+      await beforeOpen();
+      if (!context.mounted || origin?.isCurrent == false) return null;
+    }
     final result = await showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
@@ -1215,6 +1220,7 @@ Future<T?> sheet<T>(
   Devices d,
   String title,
   List<Widget> Function(BuildContext) content, {
+  Future<void> Function()? beforeOpen,
   bool bound = true,
   double maxHeightFactor = .9,
   List<Widget> Function(BuildContext)? footer,
@@ -1242,6 +1248,7 @@ Future<T?> sheet<T>(
         ],
       ),
     ),
+    beforeOpen: beforeOpen,
     maxHeightFactor: maxHeightFactor,
     footer: footer == null
         ? null
@@ -1257,13 +1264,10 @@ Future<T?> sheet<T>(
 }
 
 Future<void> chooseDevice(BuildContext context, Devices d) async {
-  if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return;
-  await d.request('authorize');
-  if (!context.mounted) return;
   await sheet(
     context,
     d,
-    tr('添加已配对耳机', 'Add paired earbuds'),
+    tr('添加耳机', 'Add earbuds'),
     (c) => [
       if (d.env['allowed'] != true)
         row(
@@ -1323,6 +1327,7 @@ Future<void> chooseDevice(BuildContext context, Devices d) async {
           ),
       ],
     ],
+    beforeOpen: () => d.request('authorize'),
     bound: false,
   );
 }
@@ -2224,13 +2229,30 @@ Future<void> _confirmForgetPeer(
   }
 }
 
+String get multipointTitle => tr('多设备连接', 'Multipoint');
+
+String? multipointStatus(Devices d) {
+  final peers = d.peers;
+  final count = peers.where((peer) => peer['connected'] == true).length;
+  if (d.value('dual') == 0) {
+    return count == 0
+        ? tr('已关闭', 'Off')
+        : tr('已关闭 · 已连 $count 台', 'Off · $count connected');
+  }
+  if (peers.isEmpty) return d.value('dual') == 1 ? tr('已开启', 'On') : null;
+  return count == 0
+      ? tr('未连接', 'No devices connected')
+      : tr('已连接 $count 台', '$count connected');
+}
+
 void openMultipointSettings(BuildContext context, Devices d) {
-  devicePage(context, d, tr('多设备管理', 'Manage devices'), (ctx) {
+  devicePage(context, d, multipointTitle, (ctx) {
     final peers = d.peers;
+    final hasDual = d.controls.containsKey('dual');
     final hasPriority = d.controls.containsKey('priority') && peers.isNotEmpty;
     final priorityValue = d.value('priority') ?? -1;
     return [
-      if (d.controls.containsKey('dual')) Panel([feature(ctx, d, 'dual')]),
+      if (hasDual) Panel([feature(ctx, d, 'dual')]),
       if (hasPriority) ...[
         SectionHeader(tr('优先连接', 'Preferred device')),
         Padding(
@@ -2256,10 +2278,8 @@ void openMultipointSettings(BuildContext context, Devices d) {
           ),
         ),
       ],
-      SectionHeader(tr('已配对设备', 'Paired devices')),
-      if (peers.isEmpty)
-        hint(ctx, tr('暂无配对设备', 'No paired devices'))
-      else
+      if (peers.isNotEmpty) ...[
+        SectionHeader(tr('已配对设备', 'Paired devices')),
         Panel([
           for (final (i, peer) in peers.indexed)
             Padding(
@@ -2267,6 +2287,8 @@ void openMultipointSettings(BuildContext context, Devices d) {
               child: _PeerManageRow(d: d, index: i, peer: peer),
             ),
         ]),
+      ] else if (!hasDual)
+        hint(ctx, tr('暂无配对设备', 'No paired devices')),
     ];
   });
 }
@@ -2285,7 +2307,6 @@ class MultipointCard extends StatelessWidget {
     final priorityValue = !offline && d.controls.containsKey('priority')
         ? d.value('priority')
         : null;
-    final connectedCount = peers.where((e) => e['connected'] == true).length;
 
     final ordered =
         <(int, Data)>[for (final (i, peer) in peers.indexed) (i, peer)]
@@ -2306,23 +2327,12 @@ class MultipointCard extends StatelessWidget {
           });
     final visible = ordered.take(3).toList();
 
-    final subtitle = peers.isNotEmpty
-        ? (!dualOn
-              ? tr(
-                  '双设备已关 · 已连 $connectedCount 台',
-                  'Multipoint off · $connectedCount connected',
-                )
-              : connectedCount > 0
-              ? tr('已连 $connectedCount 台', '$connectedCount connected')
-              : tr('暂无已连接设备', 'No devices connected'))
-        : (!dualOn ? tr('已关闭', 'Off') : tr('已开启', 'On'));
-
     return Panel([
       DashboardCardHeading(
         icon: Icons.devices_rounded,
-        title: tr('多设备连接', 'Multipoint'),
-        subtitle: offline ? null : subtitle,
-        action: tr('设备管理', 'Manage'),
+        title: multipointTitle,
+        subtitle: offline ? null : multipointStatus(d),
+        action: tr('详情', 'Details'),
         onPressed: offline ? null : () => openMultipointSettings(context, d),
       ),
       const SizedBox(height: 14),
@@ -2484,7 +2494,7 @@ class _PeerCircleNode extends StatelessWidget {
             }
           : null;
     } else if (local) {
-      tooltip = tr('本机 · 设备管理', 'This device · Manage');
+      tooltip = tr('本机 · 多设备连接', 'This device · Multipoint');
       onTap = () => openMultipointSettings(context, d);
     } else {
       tooltip = name;

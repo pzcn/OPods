@@ -948,7 +948,7 @@ class _DashboardHeader extends StatelessWidget {
               children: [
                 GlassHeaderButton(
                   icon: Icons.devices_rounded,
-                  tooltip: tr('切换设备', 'Switch device'),
+                  tooltip: tr('切换耳机', 'Switch earbuds'),
                   onTap: () => openDeviceLobby(context, d),
                 ),
                 const SizedBox(width: 8),
@@ -1017,7 +1017,7 @@ class _EmptyDeviceStage extends StatelessWidget {
                 style: p.ButtonStyle.from(minimumSize: const Size(0, 48)),
                 onPressed: () => chooseDevice(context, d),
                 icon: const Icon(Icons.bluetooth_rounded),
-                label: Text(tr('添加已配对耳机', 'Add paired earbuds')),
+                label: Text(tr('添加耳机', 'Add earbuds')),
               ),
             ],
           ),
@@ -1292,7 +1292,7 @@ class _EarPod extends StatelessWidget {
         : c.primary;
 
     final stateText = !online
-        ? tr('待机', 'Standby')
+        ? '—'
         : charging
         ? tr('充电中', 'Charging')
         : wear == null

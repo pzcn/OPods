@@ -11,7 +11,6 @@ import 'debug_settings.dart';
 import 'diagnostics.dart';
 import 'notification_actions.dart';
 import 'notifications.dart';
-import 'saved_devices.dart';
 import 'shared.dart';
 import 'theme.dart';
 
@@ -26,7 +25,6 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final api = d.env['api'] as int? ?? 0;
     final topInset = MediaQuery.paddingOf(context).top;
-    final count = d.savedDevices.length;
     final alert = permissionAlert(d);
 
     void open(Widget page) {
@@ -133,32 +131,16 @@ class SettingsPage extends StatelessWidget {
                   tap: () => open(NotificationActionsPage(d: d)),
                 ),
               ]),
-              SectionHeader(tr('设备与连接', 'Devices & connections')),
+              SectionHeader(tr('通用', 'General')),
               Panel([
-                row(
-                  context,
-                  Icons.headphones_rounded,
-                  tr('耳机管理', 'Manage earbuds'),
-                  value: count == 0 ? null : tr('$count 副', '$count'),
-                  tap: () => openSavedDevicesPage(context, d),
-                ),
                 row(
                   context,
                   Icons.bluetooth_connected_rounded,
-                  tr('连接设置', 'Connection settings'),
-                  tap: () => open(_ConnectionSettingsPage(d)),
-                ),
-                row(
-                  context,
-                  Icons.health_and_safety_outlined,
-                  tr('权限与后台', 'Permissions & background'),
+                  tr('连接与后台', 'Connections & background'),
                   value: alert,
                   color: alert == null ? null : context.colors.error,
-                  tap: () => open(DiagnosticsPage(d: d)),
+                  tap: () => open(ConnectionSettingsPage(d: d)),
                 ),
-              ]),
-              SectionHeader(tr('其他', 'Other')),
-              Panel([
                 row(
                   context,
                   Icons.settings_backup_restore_rounded,
@@ -179,67 +161,6 @@ class SettingsPage extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ConnectionSettingsPage extends StatelessWidget {
-  const _ConnectionSettingsPage(this.d);
-  final Devices d;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: d,
-    builder: (context, _) {
-      final fast = d.env['fast'] == true;
-      final autoTitle = tr('后台自动感知', 'Auto-connect');
-      final fastTitle = tr('补充电量读数', 'Extra battery readings');
-      return SettingsScaffold(
-        title: tr('连接设置', 'Connection settings'),
-        children: [
-          Panel([
-            row(
-              context,
-              Icons.sensors_rounded,
-              autoTitle,
-              tap: () => d.setAutoConnect(!d.autoConnect),
-              end: p.Switch(
-                semanticLabel: autoTitle,
-                value: d.autoConnect,
-                onChanged: d.setAutoConnect,
-              ),
-            ),
-          ]),
-          hint(
-            context,
-            tr(
-              '在后台自动连接已授权的耳机。关闭后，打开应用仍会尝试连接。',
-              'Connect to authorized earbuds in the background. OPods still tries to connect on launch when this is off.',
-            ),
-          ),
-          const SizedBox(height: 8),
-          Panel([
-            row(
-              context,
-              Icons.battery_charging_full_rounded,
-              fastTitle,
-              tap: () => d.setFastPair(!fast),
-              end: p.Switch(
-                semanticLabel: fastTitle,
-                value: fast,
-                onChanged: d.setFastPair,
-              ),
-            ),
-          ]),
-          hint(
-            context,
-            tr(
-              '通过快速配对服务补充耳机和充电盒电量，仅部分机型支持。',
-              'Use Fast Pair for extra battery readings on supported earbuds and cases.',
-            ),
-          ),
-        ],
-      );
-    },
-  );
 }
 
 class AboutPage extends StatefulWidget {

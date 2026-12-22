@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -48,7 +49,7 @@ Future<void> _mount(
 }
 
 Future<void> _openSwitcher(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('切换设备'));
+  await tester.tap(find.byTooltip('切换耳机'));
   await tester.pumpAndSettle();
   expect(_lobby, findsOneWidget);
   expect(find.byType(BottomSheet), findsNothing);
@@ -183,13 +184,19 @@ void main() {
       await _openSwitcher(tester);
       await _tap(tester, _card(_x3));
       expect(devices.selectedAddress, _x3);
+      expect(_lobby, findsNothing);
+      expect(find.byTooltip('编辑仪表盘'), findsOneWidget);
+      expect(find.text('Enco X3'), findsOneWidget);
+      expect(devices.isCurrentDeviceOnline, isFalse);
+      expect(devices.controls, isEmpty);
+      expect(devices.part(0), isEmpty);
       push({
         'connectedAddresses': [_clip, _x3],
         'selectedDevice': _clip,
       });
       await tester.pumpAndSettle();
       expect(devices.selectedAddress, _x3);
-      expect(_lobby, findsOneWidget);
+      expect(_lobby, findsNothing);
       push({
         'id': 2,
         'phase': 'connected',
@@ -206,6 +213,78 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'tapping offline earbuds opens immediately and ignores a stale status reply',
+    (tester) async {
+      final previousStatus = Completer<String?>();
+      final selection = Completer<String?>();
+      final d = Devices();
+      addTearDown(d.dispose);
+      final snapshot = jsonEncode({
+        'allowed': true,
+        'enabled': true,
+        'selectedDevice': _clip,
+        'savedDevices': [
+          {'address': _x3, 'name': 'Enco X3'},
+          {'address': _clip, 'name': 'Enco Clip2'},
+        ],
+      });
+      var first = true;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        Devices.endpoint,
+        (call) async {
+          if (call.method == 'status') {
+            if (!first) return previousStatus.future;
+            first = false;
+            return snapshot;
+          }
+          if (call.method == 'selectDevice') return selection.future;
+          return null;
+        },
+      );
+      await d.request('status');
+      await tester.pumpWidget(OPods(source: d));
+      await tester.pumpAndSettle();
+      final lateSnapshot = d.request('status');
+      await _tap(tester, _card(_x3));
+      expect(_lobby, findsNothing);
+      expect(find.text('Enco X3'), findsOneWidget);
+      expect(find.text('尝试连接'), findsOneWidget);
+      expect(d.editable, isFalse);
+      expect(selection.isCompleted, isFalse);
+      previousStatus.complete(snapshot);
+      await lateSnapshot;
+      selection.complete(null);
+      await tester.pumpAndSettle();
+      expect(d.selectedAddress, _x3);
+      expect(find.text('Enco Clip2'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('opening a connecting pair does not restart its connection', (
+    tester,
+  ) async {
+    final d = _savedDevices()
+      ..activeAddress = _clip
+      ..phase = 'connecting';
+    await _mount(tester, d);
+    d.calls.clear();
+    await tester.tap(_card(_clip));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byType(AppShell), findsOneWidget);
+    expect(find.text('Enco Clip2'), findsOneWidget);
+    expect(d.calls.where((call) => call.$1 == 'selectDevice'), isEmpty);
+    d
+      ..phase = 'failed'
+      ..emit();
+    await tester.pumpAndSettle();
+    expect(_lobby, findsNothing);
+    expect(find.text('尝试连接'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('hint leaves space for all of its text before the next panel', (
     tester,
@@ -264,14 +343,14 @@ void main() {
     await _mount(tester, devices);
     await _openSwitcher(tester);
 
-    final heading = tester.getRect(find.text('我的设备'));
+    final heading = tester.getRect(find.text('我的耳机'));
     final firstRow = tester.getRect(_card(_x3));
     expect(heading.bottom, lessThanOrEqualTo(firstRow.top));
-    expect(find.text('开启后台自动连接'), findsNothing);
+    expect(find.text('授权后台连接'), findsNothing);
     expect(find.text('移除耳机'), findsNothing);
     expect(find.byTooltip('移除 Enco X3'), findsNothing);
     expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
-    expect(find.text('耳机管理'), findsOneWidget);
+    expect(find.text('编辑'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -291,13 +370,13 @@ void main() {
     expect(_lobby, findsOneWidget);
     expect(find.text('Speaker'), findsNothing);
     expect(find.text('Enco X3'), findsNothing);
-    await _tap(tester, find.text('添加设备'));
+    await _tap(tester, find.text('添加耳机'));
     expect(find.text('Speaker'), findsOneWidget);
     await _tap(tester, find.text('Enco X3'));
     expect(devices.savedDevices.single['address'], _x3);
-    expect(_card(_x3), findsOneWidget);
-    expect(_card(_clip), findsNothing);
-    expect(find.byType(AppShell), findsNothing);
+    expect(_lobby, findsNothing);
+    expect(find.byType(AppShell), findsOneWidget);
+    expect(find.text('Enco X3'), findsOneWidget);
     devices
       ..activeAddress = _x3
       ..phase = 'connected'
@@ -317,10 +396,10 @@ void main() {
       await _mount(tester, devices, size: const Size(320, 690), textScale: 1.4);
       await _openSwitcher(tester);
 
-      final heading = tester.getRect(find.text('我的设备'));
+      final heading = tester.getRect(find.text('我的耳机'));
       final firstRow = tester.getRect(_card(_x3));
       expect(heading.bottom, lessThanOrEqualTo(firstRow.top));
-      for (final action in ['添加设备', '耳机管理']) {
+      for (final action in ['添加耳机', '编辑']) {
         await tester.ensureVisible(find.text(action));
         await tester.pumpAndSettle();
         expect(find.text(action).hitTestable(), findsOneWidget);
@@ -333,7 +412,8 @@ void main() {
         (call) => call.$1 == 'selectDevice',
       );
       expect(selection.$2, {'address': _clip});
-      expect(_lobby, findsOneWidget);
+      expect(_lobby, findsNothing);
+      expect(find.text('Enco Clip2'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -354,11 +434,11 @@ void main() {
       await tester.ensureVisible(_card(_x3));
       await tester.pumpAndSettle();
       expect(_card(_x3).hitTestable(), findsOneWidget);
-      await tester.ensureVisible(find.text('耳机管理'));
+      await tester.ensureVisible(find.text('编辑'));
       await tester.pumpAndSettle();
-      expect(find.text('耳机管理').hitTestable(), findsOneWidget);
+      expect(find.text('编辑').hitTestable(), findsOneWidget);
       expect(
-        tester.getRect(find.text('耳机管理')).bottom,
+        tester.getRect(find.text('编辑')).bottom,
         lessThanOrEqualTo(320 - 24),
       );
       await tester.binding.handlePopRoute();
@@ -369,32 +449,37 @@ void main() {
   );
 
   testWidgets(
-    'switcher and management agree on unnamed and connecting devices',
+    'editing keeps the same earbuds and defers automatic entry until done',
     (tester) async {
       final devices = _savedDevices()
         ..phase = 'connecting'
-        ..activeAddress = _x3.toLowerCase();
+        ..activeAddress = _clip.toLowerCase();
       devices.savedDevices.first['name'] = '   ';
+      devices.savedDevices.last['companion'] = true;
       await _mount(tester, devices);
       expect(_lobby, findsOneWidget);
-
-      Finder inRow(String key, Finder child) =>
-          find.descendant(of: find.byKey(ValueKey(key)), matching: child);
-      for (final prefix in ['saved', 'managed']) {
-        if (prefix == 'managed') {
-          await _tap(tester, find.text('耳机管理'));
-        }
-        final first = '$prefix-device-$_x3';
-        final second = '$prefix-device-$_clip';
-        expect(inRow(first, find.text('我的耳机')), findsOneWidget);
-        expect(inRow(first, find.text('正在连接…')), findsOneWidget);
-        expect(inRow(second, find.text('Enco Clip2')), findsOneWidget);
-        if (prefix == 'saved') {
-          expect(inRow(second, find.text('未连接')), findsOneWidget);
-        } else {
-          expect(inRow(second, find.text('当前设备 · 未连接')), findsOneWidget);
-        }
-      }
+      expect(
+        find.descendant(of: _card(_x3), matching: find.text('我的耳机')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: _card(_clip), matching: find.text('正在连接…')),
+        findsOneWidget,
+      );
+      await _tap(tester, find.text('编辑'));
+      expect(find.text('已授权后台连接'), findsOneWidget);
+      devices.calls.clear();
+      await _tap(tester, find.text('Enco Clip2'));
+      expect(devices.calls, isEmpty);
+      devices
+        ..phase = 'connected'
+        ..emit();
+      await tester.pumpAndSettle();
+      expect(_lobby, findsOneWidget);
+      await _tap(tester, find.text('完成'));
+      expect(_lobby, findsNothing);
+      expect(find.byType(AppShell), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -419,50 +504,51 @@ void main() {
     expect(devices.calls.where((call) => call.$1 == 'selectDevice'), isEmpty);
   });
 
-  testWidgets(
-    'management owns destructive actions and returns to the updated lobby',
-    (tester) async {
-      final devices = _savedDevices();
-      await _mount(tester, devices);
-      await _openSwitcher(tester);
-      await _tap(tester, find.text('耳机管理'));
-      expect(find.text('耳机管理'), findsOneWidget);
-      expect(find.byType(BottomSheet), findsNothing);
+  testWidgets('editing stays in place and removal requires confirmation', (
+    tester,
+  ) async {
+    final devices = _savedDevices();
+    await _mount(tester, devices);
+    await _openSwitcher(tester);
+    await _tap(tester, find.text('编辑'));
+    expect(_lobby, findsOneWidget);
+    expect(find.text('完成'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('添加耳机'), findsNothing);
 
-      final managed = find.byKey(const ValueKey('managed-device-$_x3'));
-      devices.calls.clear();
-      await _tap(
-        tester,
-        find.descendant(of: managed, matching: find.text('开启后台自动连接')),
-      );
-      expect(devices.calls.single.$1, 'companionAssociate');
-      expect(devices.calls.single.$2['address'], _x3);
+    final managed = _card(_x3);
+    devices.calls.clear();
+    await _tap(
+      tester,
+      find.descendant(of: managed, matching: find.text('授权后台连接')),
+    );
+    expect(devices.calls.single.$1, 'companionAssociate');
+    expect(devices.calls.single.$2['address'], _x3);
 
-      final remove = find.descendant(of: managed, matching: find.text('移除耳机'));
-      await _tap(tester, remove);
-      expect(find.text('移除「Enco X3」？'), findsOneWidget);
-      expect(devices.savedDevices, hasLength(2));
-      expect(devices.calls.where((call) => call.$1 == 'removeDevice'), isEmpty);
-      await tester.tap(find.text('取消'));
-      await tester.pumpAndSettle();
-      expect(devices.savedDevices, hasLength(2));
+    final remove = find.byTooltip('移除 Enco X3');
+    await _tap(tester, remove);
+    expect(find.text('移除「Enco X3」？'), findsOneWidget);
+    expect(devices.savedDevices, hasLength(2));
+    expect(devices.calls.where((call) => call.$1 == 'removeDevice'), isEmpty);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(devices.savedDevices, hasLength(2));
 
-      await _tap(tester, remove);
-      await tester.tap(find.text('移除'));
-      await tester.pumpAndSettle();
-      expect(devices.savedDevices, hasLength(1));
-      expect(devices.savedDevices.single['address'], _clip);
-      expect(
-        devices.calls.singleWhere((call) => call.$1 == 'removeDevice').$2,
-        {'address': _x3},
-      );
-      expect(find.text('耳机管理'), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(_lobby, findsOneWidget);
-      expect(_card(_x3), findsNothing);
-      expect(_card(_clip), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
+    await _tap(tester, remove);
+    await tester.tap(find.text('移除'));
+    await tester.pumpAndSettle();
+    expect(devices.savedDevices, hasLength(1));
+    expect(devices.savedDevices.single['address'], _clip);
+    expect(devices.calls.singleWhere((call) => call.$1 == 'removeDevice').$2, {
+      'address': _x3,
+    });
+    expect(find.text('完成'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('编辑'), findsOneWidget);
+    expect(_lobby, findsOneWidget);
+    expect(_card(_x3), findsNothing);
+    expect(_card(_clip), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

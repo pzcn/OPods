@@ -12,6 +12,11 @@ import 'live_options.dart';
 
 typedef Data = Map<String, dynamic>;
 
+String savedEarbudName(Data item) {
+  final name = (item['name'] as String? ?? '').trim().replaceFirst('OPPO ', '');
+  return name.isEmpty ? tr('我的耳机', 'My earbuds') : name;
+}
+
 List<PowerSample> _decodeHistory(String text) =>
     (jsonDecode(text) as List).cast<Data>().map(PowerSample.fromJson).toList();
 
@@ -275,11 +280,7 @@ class Devices extends ChangeNotifier {
   String get displayModel {
     if (mock || isCurrentDeviceOnline) return model;
     final saved = selectedSavedDevice;
-    if (saved != null) {
-      return ((saved['name'] as String?) ?? tr('我的耳机', 'My earbuds'))
-          .replaceFirst('OPPO ', '');
-    }
-    return model;
+    return saved == null ? model : savedEarbudName(saved);
   }
 
   String? get displayProduct {
@@ -495,7 +496,8 @@ class Devices extends ChangeNotifier {
   (int, int, String?)? _reportedGesture;
   String? get issue =>
       problem ??
-      (_reportedGesture == (session, _gestureResultId, device['result'])
+      (!isCurrentDeviceOnline ||
+              _reportedGesture == (session, _gestureResultId, device['result'])
           ? null
           : resultMessages[device['result']]);
 
@@ -528,12 +530,15 @@ class Devices extends ChangeNotifier {
   }
 
   Future<void> attach() {
+    // The Android launcher watches routes until the initial page is decided.
+    _lobbyAutomatic = true;
     _events = events.receiveBroadcastStream().listen(
       (dynamic e) {
         final event = jsonDecode(e as String) as Data;
         // A Bluetooth route change is independent of the control session.
         if (!event.containsKey('phase') &&
             event.containsKey('connectedAddresses')) {
+          if (_lobbyAutomatic == null) return;
           env = {...env, ...event};
           if (_lobbyChoice == null && event.containsKey('selectedDevice')) {
             _selectedAddress = event['selectedDevice'] as String?;
@@ -643,6 +648,7 @@ class Devices extends ChangeNotifier {
   }
 
   Future<void> request(String op, [Data args = const {}]) async {
+    final selectedAtDispatch = _selectedAddress;
     try {
       final reply = await endpoint.invokeMethod<String>(
         op,
@@ -682,7 +688,10 @@ class Devices extends ChangeNotifier {
         if (savedList is List) {
           _savedDevices = savedList.whereType<Data>().toList();
         }
-        if (_lobbyChoice == null && env.containsKey('selectedDevice')) {
+        // A status reply sent before a tap must not undo that selection.
+        if (selectedAtDispatch == _selectedAddress &&
+            _lobbyChoice == null &&
+            env.containsKey('selectedDevice')) {
           _selectedAddress = env['selectedDevice'] as String?;
         }
         // The active address and connected phase must belong to the same event.
@@ -952,6 +961,8 @@ class Devices extends ChangeNotifier {
   void _select(String address) {
     if (_lobbyAutomatic != null) _lobbyChoice = address;
     _selectedAddress = address;
+    problem = null;
+    if (!active) phase = 'idle';
     if (mock) {
       phase = 'idle';
       session = 0;

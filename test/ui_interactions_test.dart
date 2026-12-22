@@ -498,12 +498,12 @@ void main() {
   ) async {
     final devices = Harness()..show();
     await _mount(tester, devices);
-    await tester.tap(find.byTooltip('切换设备'));
+    await tester.tap(find.byTooltip('切换耳机'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('deviceLobby')), findsOneWidget);
     expect(find.byType(p.SheetDragHandle, skipOffstage: false), findsNothing);
 
-    await tester.tap(find.text('添加设备'));
+    await tester.tap(find.text('添加耳机'));
     for (var frame = 0; frame < 50; frame++) {
       await tester.pump(const Duration(milliseconds: 20));
       expect(

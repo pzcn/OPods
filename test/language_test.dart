@@ -66,12 +66,12 @@ void main() {
     await t.pumpAndSettle();
     expect(isEnglish, isTrue);
     expect(find.byTooltip('Settings'), findsOneWidget);
-    expect(find.text('Add device'), findsOneWidget);
+    expect(find.text('Add earbuds'), findsOneWidget);
     preference = 'system';
     await d.request('status');
     await t.pumpAndSettle();
     expect(isEnglish, isFalse);
     expect(find.byTooltip('设置'), findsOneWidget);
-    expect(find.text('添加设备'), findsOneWidget);
+    expect(find.text('添加耳机'), findsOneWidget);
   });
 }

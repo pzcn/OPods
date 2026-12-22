@@ -52,7 +52,7 @@ class ControlPage extends StatelessWidget {
 
   Widget _deviceHeader(BuildContext context) => Panel([
     Semantics(
-      label: tr('设备信息', 'Device info'),
+      label: tr('耳机信息', 'Earbud info'),
       child: p.PressSurface(
         fill: Colors.transparent,
         shape: p.AppShape.all(0),
@@ -131,11 +131,11 @@ class ControlPage extends StatelessWidget {
                     p.LiquidGlassGroup(
                       child: GlassHeaderButton(
                         icon: Icons.devices_rounded,
-                        tooltip: tr('切换设备', 'Switch device'),
+                        tooltip: tr('切换耳机', 'Switch earbuds'),
                         onTap: () => openDeviceLobby(
                           context,
                           d,
-                          onConnected: onDeviceChanged,
+                          onEnter: onDeviceChanged,
                         ),
                       ),
                     ),
@@ -187,31 +187,14 @@ class ControlPage extends StatelessWidget {
                         ),
                         style: context.txt(19, weight: FontWeight.w700),
                       ),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        children: [
-                          if (d.selectedAddress != null)
-                            p.OutlinedButton.icon(
-                              onPressed: () =>
-                                  d.selectDevice(d.selectedAddress!),
-                              icon: const Icon(
-                                Icons.bluetooth_connected_rounded,
-                              ),
-                              label: Text(tr('尝试连接', 'Connect')),
-                            ),
-                          p.TextButton.icon(
-                            onPressed: () => openDeviceLobby(
-                              context,
-                              d,
-                              onConnected: onDeviceChanged,
-                            ),
-                            icon: const Icon(Icons.devices_rounded),
-                            label: Text(tr('切换设备', 'Switch device')),
-                          ),
-                        ],
-                      ),
+                      if (d.selectedAddress != null) ...[
+                        const SizedBox(height: 16),
+                        p.OutlinedButton.icon(
+                          onPressed: d.refreshCurrentDevice,
+                          icon: const Icon(Icons.bluetooth_connected_rounded),
+                          label: Text(tr('尝试连接', 'Connect')),
+                        ),
+                      ],
                     ], inset: 20)
                   else
                     Panel([
@@ -229,7 +212,7 @@ class ControlPage extends StatelessWidget {
                       p.FilledButton.icon(
                         onPressed: () => chooseDevice(context, d),
                         icon: const Icon(Icons.bluetooth_rounded),
-                        label: Text(tr('添加已配对耳机', 'Add paired earbuds')),
+                        label: Text(tr('添加耳机', 'Add earbuds')),
                       ),
                     ], inset: 20),
                   if (d.enduranceAddress != null) ...[
@@ -340,13 +323,12 @@ class ControlPage extends StatelessWidget {
           ),
       ]),
       ...group(tr('连接与查找', 'Connect & find'), [
-        if (has('dual')) feature(context, d, 'dual'),
-        if (d.peers.isNotEmpty)
+        if (has('dual') || d.peers.isNotEmpty)
           row(
             context,
             Icons.devices_rounded,
-            tr('多设备管理', 'Manage devices'),
-            value: _multipointStatus(),
+            multipointTitle,
+            value: multipointStatus(d),
             tap: () => openMultipointSettings(context, d),
           ),
         if (has('ring'))
@@ -361,14 +343,5 @@ class ControlPage extends StatelessWidget {
           if (has(key)) feature(context, d, key),
       ]),
     ];
-  }
-
-  String? _multipointStatus() {
-    final enabled = d.value('dual');
-    if (enabled == 0) return tr('已关闭', 'Off');
-    final peers = d.peers;
-    if (peers.isEmpty) return enabled == 1 ? tr('已开启', 'On') : null;
-    final count = peers.where((peer) => peer['connected'] == true).length;
-    return tr('已连接 $count 台', '$count connected');
   }
 }

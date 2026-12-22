@@ -56,22 +56,55 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('后台自动感知'), findsNothing);
       expect(find.text('补充电量读数'), findsNothing);
-      expect(find.text('2 副'), findsOneWidget);
-      await scrollAndTap(t, find.text('连接设置'));
+      expect(find.text('耳机管理'), findsNothing);
+      expect(find.text('连接设置'), findsNothing);
+      expect(find.text('权限与后台'), findsNothing);
+      expect(find.text('2 副'), findsNothing);
+      await scrollAndTap(t, find.text('连接与后台'));
+      expect(find.byTooltip('刷新诊断'), findsOneWidget);
+      expect(
+        t.getTopLeft(find.text('补充电量读数')).dy,
+        lessThan(t.getTopLeft(find.text('连接诊断')).dy),
+      );
       await scrollAndTap(t, find.text('补充电量读数'));
       expect(d.calls.last.$1, 'fastPair');
       expect(d.calls.last.$2, {'value': true});
       await scrollAndTap(t, find.text('后台自动感知'));
       expect(d.autoConnect, isFalse);
       expect(d.calls.last.$1, 'companionSync');
+      expect(find.text('打开应用时仍会尝试连接'), findsOneWidget);
       await t.tap(find.byTooltip('返回'));
       await t.pumpAndSettle();
       await scrollAndTap(t, find.text('需要授权'));
-      expect(find.text('权限与后台'), findsOneWidget);
-      expect(find.text('后台自动感知'), findsNothing);
+      expect(find.text('连接与后台'), findsOneWidget);
+      expect(find.text('后台自动感知'), findsOneWidget);
       await scrollAndTap(t, find.text('附近设备'));
       expect(d.calls.last.$2['target'], 'app');
       expect(t.takeException(), isNull);
     },
   );
+
+  testWidgets('connection checks work before adding earbuds in English', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(320, 690);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    final d = Harness()
+      ..setLanguage('en')
+      ..env = {'api': 36, 'enabled': true, 'allowed': true, 'notices': true};
+    await t.pumpWidget(OPods(source: d));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Settings'));
+    await t.pumpAndSettle();
+    await scrollAndTap(t, find.text('Connections & background'));
+    expect(find.byTooltip('Refresh diagnostics'), findsOneWidget);
+    expect(find.text('Auto-connect'), findsOneWidget);
+    await scrollAndTap(t, find.text('No earbuds selected'));
+    expect(d.sent.last, 'authorize');
+    expect(t.takeException(), isNull);
+  });
 }

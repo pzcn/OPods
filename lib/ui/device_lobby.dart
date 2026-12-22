@@ -7,7 +7,6 @@ import 'package:prism_ui/prism_ui.dart' as p;
 import '../app_info.dart';
 import '../device.dart';
 import '../i18n.dart';
-import 'saved_devices.dart';
 import 'settings.dart';
 import 'shared.dart';
 
@@ -15,12 +14,12 @@ import 'shared.dart';
 Future<void> openDeviceLobby(
   BuildContext context,
   Devices d, {
-  VoidCallback? onConnected,
+  VoidCallback? onEnter,
 }) async {
   if (ModalRoute.isCurrentOf(context) == false) return;
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => DeviceLobby(d: d, onConnected: onConnected),
+      builder: (_) => DeviceLobby(d: d, onEnter: onEnter),
     ),
   );
 }
@@ -30,12 +29,12 @@ class DeviceLobby extends StatefulWidget {
     super.key,
     required this.d,
     this.dashboardBuilder,
-    this.onConnected,
+    this.onEnter,
   });
 
   final Devices d;
   final WidgetBuilder? dashboardBuilder;
-  final VoidCallback? onConnected;
+  final VoidCallback? onEnter;
 
   @override
   State<DeviceLobby> createState() => _DeviceLobbyState();
@@ -46,6 +45,7 @@ class _DeviceLobbyState extends State<DeviceLobby> {
   bool get _startup => widget.dashboardBuilder != null;
   late final bool _wasPreview;
   bool _leaving = false;
+  bool _editing = false;
 
   @override
   void initState() {
@@ -60,13 +60,13 @@ class _DeviceLobbyState extends State<DeviceLobby> {
     super.dispose();
   }
 
-  bool get _ready {
-    if (!d.isCurrentDeviceOnline) return false;
+  // A deliberate selection can open a saved dashboard offline. Only
+  // automatic entry waits for a matching control session.
+  bool get _shouldEnter {
+    if (_editing || _leaving) return false;
+    if (d.lobbyChoice != null) return true;
     if (d.mock) return !_wasPreview;
-    final choice = d.lobbyChoice;
-    return choice == null
-        ? _startup
-        : choice.toLowerCase() == d.activeAddress?.toLowerCase();
+    return _startup && d.isCurrentDeviceOnline;
   }
 
   void _enter() {
@@ -76,7 +76,7 @@ class _DeviceLobbyState extends State<DeviceLobby> {
     final navigator = Navigator.of(context);
     final dashboard = widget.dashboardBuilder;
     if (dashboard == null) {
-      widget.onConnected?.call();
+      widget.onEnter?.call();
       navigator.pop();
       return;
     }
@@ -95,14 +95,41 @@ class _DeviceLobbyState extends State<DeviceLobby> {
   }
 
   void _select(String address) {
+    if (_leaving || _editing || address.isEmpty) return;
     HapticFeedback.selectionClick();
-    if (d.isCurrentDeviceOnline &&
+    final alreadyActive =
         !d.mock &&
-        d.activeAddress?.toLowerCase() == address.toLowerCase()) {
-      _enter();
-    } else {
-      d.selectDevice(address);
+        (d.isCurrentDeviceOnline || d.isCurrentDeviceWorking) &&
+        d.activeAddress?.toLowerCase() == address.toLowerCase();
+    if (!alreadyActive) d.selectDevice(address);
+    _enter();
+  }
+
+  void _toggleEdit() {
+    HapticFeedback.selectionClick();
+    setState(() => _editing = !_editing);
+  }
+
+  Future<void> _remove(String address, String name) async {
+    if (!_editing ||
+        address.isEmpty ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
     }
+    final confirmed = await confirmAction(
+      context,
+      title: tr('移除「$name」？', 'Remove “$name”?'),
+      message: tr(
+        '将删除这副耳机在 $appName 中的仪表盘设置、电量和诊断记录，并解除后台连接授权。系统蓝牙配对会保留。',
+        'This removes the dashboard, battery history, diagnostics and background access for these earbuds in $appName. Bluetooth pairing is kept.',
+      ),
+      action: tr('移除', 'Remove'),
+      destructive: true,
+    );
+    if (!mounted || confirmed != true || !_editing) return;
+    if (!d.savedDevices.any((item) => item['address'] == address)) return;
+    d.removeDevice(address);
+    if (d.savedDevices.isEmpty) setState(() => _editing = false);
   }
 
   void _settings() {
@@ -156,7 +183,7 @@ class _DeviceLobbyState extends State<DeviceLobby> {
           children: [
             Expanded(
               child: Text(
-                tr('我的设备', 'My devices'),
+                tr('我的耳机', 'My earbuds'),
                 style: context.txt(19, weight: FontWeight.w700),
               ),
             ),
@@ -164,8 +191,8 @@ class _DeviceLobbyState extends State<DeviceLobby> {
               style: p.ButtonStyle.from(
                 foregroundColor: context.colors.primary,
               ),
-              onPressed: () => openSavedDevicesPage(context, d),
-              child: Text(tr('耳机管理', 'Manage')),
+              onPressed: _toggleEdit,
+              child: Text(_editing ? tr('完成', 'Done') : tr('编辑', 'Edit')),
             ),
           ],
         ),
@@ -185,6 +212,7 @@ class _DeviceLobbyState extends State<DeviceLobby> {
             d: d,
             item: item,
             onSelect: _select,
+            onRemove: _editing ? _remove : null,
           ),
         ],
       ]),
@@ -210,22 +238,23 @@ class _DeviceLobbyState extends State<DeviceLobby> {
             label: tr('请先打开蓝牙', 'Turn on Bluetooth first'),
             onPressed: () => d.settings('bluetooth'),
           )
-        else if (d.problem != null || d.phase == 'failed')
+        else if (d.problem != null || (!_editing && d.phase == 'failed'))
           hint(
             context,
             d.problem ??
                 tr(
-                  '连接失败，点按耳机重试',
-                  'Connection failed. Tap the earbuds to retry.',
+                  '连接失败，请检查耳机是否已开机',
+                  'Connection failed. Check that your earbuds are on.',
                 ),
           ),
-        Center(
-          child: p.FilledButton.icon(
-            onPressed: () => chooseDevice(context, d),
-            icon: const Icon(Icons.add_rounded),
-            label: Text(tr('添加设备', 'Add device')),
+        if (!_editing)
+          Center(
+            child: p.FilledButton.icon(
+              onPressed: () => chooseDevice(context, d),
+              icon: const Icon(Icons.add_rounded),
+              label: Text(tr('添加耳机', 'Add earbuds')),
+            ),
           ),
-        ),
         if (empty) const SizedBox(height: 44),
       ],
     );
@@ -246,40 +275,46 @@ class _DeviceLobbyState extends State<DeviceLobby> {
     listenable: d,
     builder: (context, _) {
       // Don't interrupt settings, pairing or a back gesture.
-      if (ModalRoute.isCurrentOf(context) == true && _ready && !_leaving) {
+      if (ModalRoute.isCurrentOf(context) == true && _shouldEnter) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _ready) _enter();
+          if (mounted && _shouldEnter) _enter();
         });
       }
-      return Scaffold(
-        key: const ValueKey('deviceLobby'),
-        body: SafeArea(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 600),
-              child: Column(
-                children: [
-                  _header(context),
-                  Expanded(
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween(begin: 0, end: 1),
-                      duration:
-                          _startup && !MediaQuery.disableAnimationsOf(context)
-                          ? const Duration(milliseconds: 260)
-                          : Duration.zero,
-                      curve: Curves.easeOutCubic,
-                      builder: (_, t, child) => Opacity(
-                        opacity: t,
-                        child: Transform.translate(
-                          offset: Offset(0, 10 * (1 - t)),
-                          child: child,
+      return PopScope(
+        canPop: !_editing,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _editing) _toggleEdit();
+        },
+        child: Scaffold(
+          key: const ValueKey('deviceLobby'),
+          body: SafeArea(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 600),
+                child: Column(
+                  children: [
+                    _header(context),
+                    Expanded(
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: 1),
+                        duration:
+                            _startup && !MediaQuery.disableAnimationsOf(context)
+                            ? const Duration(milliseconds: 260)
+                            : Duration.zero,
+                        curve: Curves.easeOutCubic,
+                        builder: (_, t, child) => Opacity(
+                          opacity: t,
+                          child: Transform.translate(
+                            offset: Offset(0, 10 * (1 - t)),
+                            child: child,
+                          ),
                         ),
+                        child: _content(context),
                       ),
-                      child: _content(context),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -332,72 +367,138 @@ class _DeviceRow extends StatelessWidget {
     required this.d,
     required this.item,
     required this.onSelect,
+    required this.onRemove,
   });
 
   final Devices d;
   final Data item;
   final ValueChanged<String> onSelect;
+  final void Function(String address, String name)? onRemove;
+
+  Widget _access(BuildContext context, String address) {
+    if (item['companion'] == true) {
+      return Text(
+        d.autoConnect
+            ? tr('已授权后台连接', 'Background access allowed')
+            : tr('已授权 · 自动连接已关闭', 'Access allowed · Auto-connect off'),
+        style: context.txt(14, color: context.faint),
+      );
+    }
+    return p.TextButton(
+      onPressed: () => d.associateCompanion(address),
+      style: p.ButtonStyle.from(
+        minimumSize: const Size(0, 40),
+        textStyle: p.AppTextStyle.subheadline
+            .of(context)
+            .copyWith(
+              fontSize: 14,
+              fontWeight: context.adjustedWeight(FontWeight.w600),
+            ),
+        padding: EdgeInsets.zero,
+        tapTargetSize: p.TapTargetSize.shrinkWrap,
+        foregroundColor: context.colors.primary,
+      ),
+      child: Text(tr('授权后台连接', 'Allow background access')),
+    );
+  }
+
+  Widget _status(BuildContext context, String address) {
+    final active =
+        !d.mock && d.activeAddress?.toLowerCase() == address.toLowerCase();
+    final status = active && d.online
+        ? tr('已连接', 'Connected')
+        : active && d.working
+        ? tr('正在连接…', 'Connecting…')
+        : d.bluetoothConnected(address)
+        ? tr('蓝牙已连接', 'Bluetooth connected')
+        : null;
+    final highlight = status != null;
+    return Row(
+      children: [
+        Badge(
+          smallSize: 7,
+          backgroundColor: highlight
+              ? context.colors.primary
+              : context.colors.outline,
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            status ?? tr('未连接', 'Disconnected'),
+            style: context.txt(
+              14,
+              color: highlight ? context.colors.primary : context.faint,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final info = savedHeadsetInfo(d, item);
-    final connecting =
-        d.working &&
-        d.activeAddress?.toLowerCase() == info.address.toLowerCase();
-    final highlight =
-        info.connected || connecting || d.bluetoothConnected(info.address);
-    final color = highlight ? context.colors.primary : context.faint;
+    final address = item['address'] as String? ?? '';
+    final name = savedEarbudName(item);
     final art = d.artworkFor(item['product'] as String?, item['color'] as int?);
+    final editing = onRemove != null;
+    final access =
+        editing && (d.companionSupported || item['companion'] == true);
+    final content = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      child: Row(
+        children: [
+          DeviceArtworkHero(
+            address: address,
+            preview: true,
+            child: _ProductImage(path: art?['path'] as String?, size: 76),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: context.txt(17, weight: FontWeight.w700),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (access)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 40),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: _access(context, address),
+                    ),
+                  )
+                else ...[
+                  const SizedBox(height: 5),
+                  _status(context, address),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 4),
+          if (editing)
+            p.IconButton(
+              tooltip: tr('移除 $name', 'Remove $name'),
+              onPressed: () => onRemove!(address, name),
+              icon: Icon(
+                Icons.remove_circle_outline_rounded,
+                color: context.colors.error,
+              ),
+            )
+          else
+            Icon(Icons.chevron_right_rounded, color: context.faint, size: 22),
+        ],
+      ),
+    );
+    if (editing) return content;
     return p.PressSurface(
       fill: Colors.transparent,
       shape: p.AppShape.all(0),
-      onPressed: () => onSelect(info.address),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-        child: Row(
-          children: [
-            DeviceArtworkHero(
-              address: info.address,
-              preview: true,
-              child: _ProductImage(path: art?['path'] as String?, size: 76),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    info.name,
-                    style: context.txt(17, weight: FontWeight.w700),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 5),
-                  Row(
-                    children: [
-                      Badge(
-                        smallSize: 7,
-                        backgroundColor: highlight
-                            ? color
-                            : context.colors.outline,
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          info.status,
-                          style: context.txt(14, color: color),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right_rounded, color: context.faint, size: 22),
-          ],
-        ),
-      ),
+      onPressed: () => onSelect(address),
+      child: content,
     );
   }
 }

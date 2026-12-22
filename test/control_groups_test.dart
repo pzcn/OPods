@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart' show ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opods/device.dart';
 import 'package:opods/main.dart';
-import 'package:opods/ui/shared.dart' show CheckOptionTile;
+import 'package:opods/ui/shared.dart' show CheckOptionTile, chooseDevice;
 import 'package:prism_ui/prism_ui.dart' as p;
 
 import 'widget_test.dart' show Harness, scrollAndTap;
@@ -95,7 +95,7 @@ void main() {
       }
       await t.tap(find.text('Enco X3'));
       await t.pumpAndSettle();
-      for (final label in ['设备信息', '产品 ID', '101.101', 'LHDC V5']) {
+      for (final label in ['耳机信息', '产品 ID', '101.101', 'LHDC V5']) {
         expect(find.text(label), findsOneWidget);
       }
       d.phase = 'idle';
@@ -162,7 +162,7 @@ void main() {
   });
 
   testWidgets(
-    'multipoint summarizes connected peers and keeps the management switch',
+    'one multipoint row opens the switch and paired devices without writing',
     (t) async {
       final d = await openControls(
         t,
@@ -177,13 +177,62 @@ void main() {
           {'name': 'Notebook', 'connected': false},
         ],
       );
+      d.calls.clear();
+      expect(find.text('多设备连接'), findsOneWidget);
+      expect(find.byType(p.Switch), findsNothing);
       expect(find.text('已连接 1 台'), findsOneWidget);
       await scrollAndTap(t, find.text('多设备连接'));
-      expect(d.calls.last.$2, {'key': 'dual', 'value': 0});
-      await scrollAndTap(t, find.text('多设备管理'));
+      expect(d.calls, isEmpty);
       expect(find.text('Notebook'), findsOneWidget);
+      await scrollAndTap(t, find.text('允许同时连接'));
+      expect(d.calls.single.$2, {'key': 'dual', 'value': 0});
     },
   );
+
+  testWidgets('multipoint remains usable when only the switch is reported', (
+    t,
+  ) async {
+    final d = await openControls(t, {
+      'dual': {
+        'value': 0,
+        'options': [0, 1],
+      },
+    });
+    expect(find.text('已关闭'), findsOneWidget);
+    await scrollAndTap(t, find.text('多设备连接'));
+    expect(find.text('已配对设备'), findsNothing);
+    await scrollAndTap(t, find.text('允许同时连接'));
+    expect(d.calls.last.$2, {'key': 'dual', 'value': 1});
+  });
+
+  testWidgets('peer-only firmware has no multipoint switch', (t) async {
+    await openControls(
+      t,
+      {},
+      peers: [
+        {'name': 'Phone', 'local': true, 'connected': true},
+      ],
+    );
+    await scrollAndTap(t, find.text('多设备连接'));
+    expect(find.text('Phone'), findsOneWidget);
+    expect(find.byType(p.Switch), findsNothing);
+  });
+
+  testWidgets('opening the pairing sheet twice authorizes just once', (
+    t,
+  ) async {
+    final d = await openControls(t, {});
+    final context = t.element(find.byType(AppShell));
+    d.sent.clear();
+    final first = chooseDevice(context, d);
+    final second = chooseDevice(context, d);
+    await t.pumpAndSettle();
+    expect(d.sent, ['authorize']);
+    expect(find.byType(p.SheetDragHandle), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await Future.wait([first, second]);
+  });
 
   testWidgets(
     'ringing still requires confirmation and cannot target another session',

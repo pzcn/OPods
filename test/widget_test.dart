@@ -467,7 +467,7 @@ void main() {
       expect(find.text('仪表盘'), findsNothing);
       expect(find.text('控制'), findsNothing);
       expect(find.byTooltip('设置'), findsOneWidget);
-      expect(find.text('添加设备').hitTestable(), findsOneWidget);
+      expect(find.text('添加耳机').hitTestable(), findsOneWidget);
       expect(find.text('体验设备预览'), findsNothing);
       expect(find.text('系统蓝牙设置'), findsNothing);
       expect(find.text('82%'), findsNothing);
@@ -1261,17 +1261,17 @@ void main() {
     await t.tap(find.text('完成'));
     await t.pumpAndSettle();
 
-    await t.tap(find.byTooltip('切换设备'));
+    await t.tap(find.byTooltip('切换耳机'));
     await t.pumpAndSettle();
-    expect(find.text('开启后台自动连接'), findsNothing);
-    await t.tap(find.text('耳机管理'));
+    expect(find.text('授权后台连接'), findsNothing);
+    await t.tap(find.text('编辑'));
     await t.pumpAndSettle();
-    expect(find.text('开启后台自动连接'), findsWidgets);
-    await t.tap(find.text('开启后台自动连接').first);
+    expect(find.text('授权后台连接'), findsWidgets);
+    await t.tap(find.text('授权后台连接').first);
     await t.pumpAndSettle();
     expect(d.sent.contains('companionAssociate'), isTrue);
 
-    await t.tap(find.byTooltip('返回'));
+    await t.tap(find.text('完成'));
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('deviceLobby')), findsOneWidget);
     await t.tap(find.text('Enco X3'));
@@ -1361,8 +1361,8 @@ void main() {
     expect(d.calls.last.$2['key'], 'peer.2');
     expect(d.calls.last.$2['value'], 1);
 
-    await scrollAndTap(t, find.text('设备管理'));
-    expect(find.text('多设备管理'), findsOneWidget);
+    await scrollAndTap(t, find.text('详情'));
+    expect(find.text('多设备连接'), findsOneWidget);
     expect(find.byTooltip('删除 MacBook Pro'), findsNothing);
     expect(find.byTooltip('删除 Find X8'), findsNothing);
     expect(find.byTooltip('删除 iPad Air'), findsOneWidget);
@@ -1521,9 +1521,7 @@ void main() {
       '灵动岛',
       '通知栏',
       '快捷操作',
-      '耳机管理',
-      '连接设置',
-      '权限与后台',
+      '连接与后台',
       '备份与恢复',
       '关于',
     ];
@@ -1645,7 +1643,7 @@ void main() {
     await t.tap(find.byTooltip('返回'));
     await t.pumpAndSettle();
     expect(find.text('后台自动感知'), findsNothing);
-    await scrollAndTap(t, find.text('连接设置'));
+    await scrollAndTap(t, find.text('连接与后台'));
     await scrollAndTap(t, find.text('后台自动感知'));
     expect(d.autoConnect, isFalse);
     expect(d.sent.last, 'companionSync');
@@ -1721,15 +1719,15 @@ void main() {
     d.setSystemPlaying(false);
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
-    await t.tap(find.byTooltip('切换设备'));
+    await t.tap(find.byTooltip('切换耳机'));
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
 
-    await scrollAndTap(t, find.text('设备管理'));
+    await scrollAndTap(t, find.text('详情'));
     expect(t.takeException(), isNull);
-    Navigator.of(t.element(find.text('多设备管理'))).pop();
+    Navigator.of(t.element(find.text('多设备连接'))).pop();
     await t.pumpAndSettle();
     await t.drag(find.byType(ListView), const Offset(0, -650));
     await t.pumpAndSettle();
@@ -1873,7 +1871,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('设置'));
     await t.pumpAndSettle();
-    await scrollAndTap(t, find.text('权限与后台'));
+    await scrollAndTap(t, find.text('连接与后台'));
     expect(find.byTooltip('刷新诊断'), findsOneWidget);
     await t.tap(find.byTooltip('刷新诊断'));
     await t.pumpAndSettle();
@@ -2765,10 +2763,10 @@ void main() {
       };
       d.emit();
       await t.pumpAndSettle();
-      expect(find.text('多设备管理'), findsOneWidget);
+      expect(find.text('多设备连接'), findsOneWidget);
       expect(find.text('扩展可选动作'), findsOneWidget);
       expect(find.text('自定义均衡器解禁'), findsNothing);
-      await t.tap(find.text('多设备管理'));
+      await t.tap(find.text('多设备连接'));
       await t.pumpAndSettle();
       expect(d.calls.last.$1, 'featureSelection');
       expect(d.calls.last.$2, {'key': 'host', 'enabled': true});
