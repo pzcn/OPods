@@ -39,6 +39,7 @@ fun Context.btGranted() = Build.VERSION.SDK_INT < 31 ||
 
 // Keep the original preferences file readable by the one-time migration build.
 fun Context.prefs() = getSharedPreferences("obuds", Context.MODE_PRIVATE)
+internal const val ONBOARDING_COMPLETE = "onboardingComplete"
 
 // All session and channel callbacks run on Android's main looper. No Activity is kept.
 object Live {
@@ -234,6 +235,7 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         resumed = true
         Live.music?.resumed = true
+        if (!prefs().getBoolean(ONBOARDING_COMPLETE, false)) return
         if (lobby.visible) {
             lobby.resume()
             return
@@ -334,6 +336,7 @@ class MainActivity : FlutterActivity() {
                     val j = JSONObject(call.arguments as? String ?: "{}")
                     when (call.method) {
                         "status" -> LivePromotion.recheck(this)
+                        "completeOnboarding" -> prefs().edit().putBoolean(ONBOARDING_COMPLETE, true).apply()
                         "lobby" -> {
                             routeCheck = null
                             lobby.show(j.getBoolean("visible"), j.optBoolean("automatic", true), resumed)
@@ -400,15 +403,23 @@ class MainActivity : FlutterActivity() {
                             }
                             return@setMethodCallHandler
                         }
-                        "authorize" -> {
+                        "authorize", "authorizeNotifications" -> {
                             if (permission != null) { result.error("busy", tr("已有权限请求", "A permission request is already in progress"), null); return@setMethodCallHandler }
-                            val needed = mutableListOf<String>()
-                            if (!btGranted()) needed += Manifest.permission.BLUETOOTH_CONNECT
-                            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                                != PackageManager.PERMISSION_GRANTED) needed += Manifest.permission.POST_NOTIFICATIONS
-                            if (needed.isNotEmpty()) {
+                            val needed = when {
+                                call.method == "authorize" && !btGranted() -> Manifest.permission.BLUETOOTH_CONNECT
+                                call.method == "authorizeNotifications" && Build.VERSION.SDK_INT >= 33 &&
+                                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ->
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                else -> null
+                            }
+                            if (needed != null) {
                                 permission = result
-                                requestPermissions(needed.toTypedArray(), 41)
+                                try {
+                                    requestPermissions(arrayOf(needed), 41)
+                                } catch (e: Exception) {
+                                    permission = null
+                                    throw e
+                                }
                                 return@setMethodCallHandler
                             }
                         }
@@ -651,6 +662,7 @@ class MainActivity : FlutterActivity() {
         val nm = getSystemService(NotificationManager::class.java)!!
         val accent = if (Build.VERSION.SDK_INT >= 31) getColor(android.R.color.system_accent1_600) else 0
         val out = JSONObject().put("allowed", btGranted()).put("enabled", enabled).put("devices", list)
+            .put(ONBOARDING_COMPLETE, prefs().getBoolean(ONBOARDING_COMPLETE, false))
             .put("appVersion", BuildConfig.VERSION_NAME)
             .put("api", Build.VERSION.SDK_INT).put("accent", accent)
             .put("notices", nm.areNotificationsEnabled())
@@ -732,7 +744,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         if (code == 41) {
-            lobby.permissionChanged()
+            if (Manifest.permission.BLUETOOTH_CONNECT in permissions) lobby.permissionChanged()
             val result = permission
             permission = null
             runCatching { environment().toString() }.onSuccess { result?.success(it) }

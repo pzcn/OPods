@@ -7,6 +7,7 @@ import '../i18n.dart';
 import '../device.dart';
 import '../turntable.dart';
 import 'hidden_features.dart';
+import 'onboarding.dart';
 import 'shared.dart';
 import 'turntable_view.dart';
 
@@ -223,6 +224,14 @@ class DebugSettingsPage extends StatelessWidget {
                   builder: (_) => HiddenFeaturesPage(d: d),
                 ),
               ),
+            ),
+            row(
+              context,
+              Icons.auto_awesome_rounded,
+              tr('首次使用引导', 'First-run setup'),
+              tap: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute<void>(builder: (_) => Onboarding(d: d))),
             ),
           ]),
           SectionHeader(tr('当前耳机', 'Current earbuds')),

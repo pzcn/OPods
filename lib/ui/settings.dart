@@ -6,12 +6,14 @@ import '../i18n.dart';
 import '../app_info.dart';
 import '../device.dart';
 import 'app_icons.dart';
+import 'app_mark.dart';
 import 'backup.dart';
 import 'debug_settings.dart';
 import 'diagnostics.dart';
 import 'notification_actions.dart';
 import 'notifications.dart';
 import 'playback_effects.dart';
+import 'quick_guide.dart';
 import 'shared.dart';
 import 'theme.dart';
 
@@ -154,6 +156,17 @@ class SettingsPage extends StatelessWidget {
                   Icons.settings_backup_restore_rounded,
                   tr('备份与恢复', 'Backup and restore'),
                   tap: () => open(BackupPage(d)),
+                ),
+                row(
+                  context,
+                  Icons.menu_book_rounded,
+                  tr('使用指南', 'User guide'),
+                  tap: () => open(
+                    QuickGuide(
+                      standalone: true,
+                      onDone: () => Navigator.of(context).pop(),
+                    ),
+                  ),
                 ),
                 row(
                   context,
@@ -314,20 +327,7 @@ class _AboutHeader extends StatelessWidget {
       padding: const EdgeInsets.only(top: 8, bottom: 20),
       child: Column(
         children: [
-          const ExcludeSemantics(
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                color: Color(0xff106b60),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: BorderRadius.all(Radius.circular(26)),
-                ),
-              ),
-              child: CustomPaint(
-                size: Size.square(88),
-                painter: _AppMarkPainter(),
-              ),
-            ),
-          ),
+          const AppMark(),
           const SizedBox(height: 14),
           Text(
             appName,
@@ -399,39 +399,4 @@ class _AboutHeader extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Launcher artwork from res/drawable/ic_opods.xml without the adaptive inset.
-class _AppMarkPainter extends CustomPainter {
-  const _AppMarkPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.translate(size.width / 2, size.height / 2);
-    canvas.scale(size.width / 84);
-    canvas.translate(-54, -54);
-    final ring = Path()
-      ..moveTo(74, 57)
-      ..arcToPoint(
-        const Offset(53, 33),
-        radius: const Radius.circular(21),
-        largeArc: true,
-      );
-    canvas.drawPath(
-      ring,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..color = const Color(0xffe1fff4)
-        ..strokeWidth = 9
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawCircle(
-      const Offset(69, 39),
-      7,
-      Paint()..color = const Color(0xffa2f1ce),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_AppMarkPainter oldDelegate) => false;
 }

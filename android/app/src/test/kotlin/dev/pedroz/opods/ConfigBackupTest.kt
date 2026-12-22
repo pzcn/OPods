@@ -43,6 +43,7 @@ class ConfigBackupTest {
     @Test fun privateAndDeviceStateNeverLeaveTheApp() {
         val localOnly = mapOf(
             "address" to "AA:BB:CC:DD:EE:FF", "savedDevices" to "sensitive",
+            ONBOARDING_COMPLETE to true,
             "secret" to "key", "expEq" to true, "dashboard" to "device", "allowed" to true,
             FeatureDiscovery.storageKey("AA:BB:CC:DD:EE:FF") to "device-only report",
         )
@@ -63,6 +64,7 @@ class ConfigBackupTest {
             "liveOptions" to JSONObject().put("wear", "false"),
             "liveOptions" to JSONObject().put("unknown", true),
             "selectedDevice" to "AA:BB:CC:DD:EE:FF",
+            ONBOARDING_COMPLETE to true,
         )) {
             val settings = JSONObject().put("dynamic", true).put(key, value)
             reject(document().put("settings", settings).toString())

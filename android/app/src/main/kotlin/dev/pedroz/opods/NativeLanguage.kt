@@ -8,6 +8,12 @@ import android.content.res.Configuration
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Snapshot upgrades before setup can change language, theme or restore a backup.
+        // An interrupted first run must stay incomplete, even with preferences saved.
+        val prefs = prefs()
+        if (!prefs.contains(ONBOARDING_COMPLETE)) {
+            prefs.edit().putBoolean(ONBOARDING_COMPLETE, prefs.all.isNotEmpty()).apply()
+        }
         NativeLanguage.load(this)
     }
 

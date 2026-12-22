@@ -11,6 +11,7 @@ import 'ui/control.dart';
 import 'ui/dashboard.dart';
 import 'ui/device_lobby.dart';
 import 'ui/glyphs.dart';
+import 'ui/onboarding.dart';
 import 'ui/prism_strings.dart';
 import 'ui/settings.dart';
 import 'ui/shared.dart';
@@ -52,6 +53,13 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
   }
 
   Widget _entry() {
+    if (d.env['onboardingComplete'] == false) {
+      return Onboarding(d: d, nextPage: (_) => _deviceEntry());
+    }
+    return _deviceEntry();
+  }
+
+  Widget _deviceEntry() {
     Widget dashboard(BuildContext context) =>
         ListenableBuilder(listenable: d, builder: (_, _) => AppShell(d));
     if (!d.isCurrentDeviceOnline) {

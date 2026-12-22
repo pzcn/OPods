@@ -1,20 +1,43 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
 import 'shared.dart';
 
-class BackupPage extends StatefulWidget {
+class BackupPage extends StatelessWidget {
   const BackupPage(this.d, {super.key});
 
   final Devices d;
 
   @override
-  State<BackupPage> createState() => _BackupPageState();
+  Widget build(BuildContext context) => SettingsScaffold(
+    title: tr('备份与恢复', 'Backup and restore'),
+    children: [
+      BackupActions(d: d),
+      hint(
+        context,
+        tr(
+          '包含主题、语言、通知、灵动岛、后台自动感知和补充电量读数设置。不含设备信息、续航记录、密钥和调试设置。',
+          'Includes appearance, language, notifications, Live Updates, auto-connect and extra battery readings. Device data, battery history, keys and debug settings stay on this phone.',
+        ),
+      ),
+    ],
+  );
 }
 
-class _BackupPageState extends State<BackupPage> {
+class BackupActions extends StatefulWidget {
+  const BackupActions({super.key, required this.d, this.onRestored});
+
+  final Devices d;
+  final VoidCallback? onRestored;
+
+  @override
+  State<BackupActions> createState() => _BackupActionsState();
+}
+
+class _BackupActionsState extends State<BackupActions> {
   bool _busy = false;
 
   void _feedback(String message) {
@@ -59,6 +82,7 @@ class _BackupPageState extends State<BackupPage> {
     _feedback(
       devices.problem == null ? tr('已恢复设置', 'Settings restored') : _reopen,
     );
+    if (mounted && devices.problem == null) widget.onRestored?.call();
   }
 
   Future<void> _run({required bool restore}) async {
@@ -97,33 +121,28 @@ class _BackupPageState extends State<BackupPage> {
   Widget build(BuildContext context) {
     // A restore may change the language while this route remains open.
     Localizations.localeOf(context);
-    return SettingsScaffold(
-      title: tr('备份与恢复', 'Backup and restore'),
-      children: [
-        Panel([
-          row(
-            context,
-            Icons.save_alt_rounded,
-            tr('备份设置', 'Back up settings'),
-            detail: tr('保存为 JSON 文件', 'Save as JSON'),
-            tap: () => _run(restore: false),
-          ),
-          row(
-            context,
-            Icons.restore_rounded,
-            tr('恢复设置', 'Restore settings'),
-            detail: tr('选择备份文件', 'Choose a file'),
-            tap: () => _run(restore: true),
-          ),
-        ]),
-        hint(
-          context,
-          tr(
-            '包含主题、语言、通知、灵动岛、后台自动感知和补充电量读数设置。不含设备信息、续航记录、密钥和调试设置。',
-            'Includes appearance, language, notifications, Live Updates, auto-connect and extra battery readings. Device data, battery history, keys and debug settings stay on this phone.',
-          ),
-        ),
-      ],
-    );
+    if (widget.onRestored != null) {
+      return p.TextButton(
+        style: p.ButtonStyle.from(foregroundColor: context.faint),
+        onPressed: () => _run(restore: true),
+        child: Text(tr('恢复备份', 'Restore backup')),
+      );
+    }
+    return Panel([
+      row(
+        context,
+        Icons.save_alt_rounded,
+        tr('备份设置', 'Back up settings'),
+        detail: tr('保存为 JSON 文件', 'Save as JSON'),
+        tap: () => _run(restore: false),
+      ),
+      row(
+        context,
+        Icons.restore_rounded,
+        tr('恢复设置', 'Restore settings'),
+        detail: tr('选择备份文件', 'Choose a file'),
+        tap: () => _run(restore: true),
+      ),
+    ]);
   }
 }

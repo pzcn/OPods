@@ -128,6 +128,7 @@ class AmbientGlow extends StatefulWidget {
     required this.playing,
     this.reactiveAddress,
     this.example = false,
+    this.foreground,
     this.style = 0,
     required this.ancMode,
     required this.primary,
@@ -140,6 +141,7 @@ class AmbientGlow extends StatefulWidget {
   final bool playing;
   final String? reactiveAddress;
   final bool example;
+  final Widget Function(MistMotion motion)? foreground;
   final int style;
   final int? ancMode;
   final Color primary;
@@ -208,7 +210,9 @@ class _AmbientGlowState extends State<AmbientGlow>
   @override
   void didUpdateWidget(AmbientGlow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.example != widget.example) _motion.reset();
+    // Let the last sample fronts dissipate as the demo returns to ambient.
+    // Switching to a real audio source resets the spectrum in _listen.
+    if (!oldWidget.example && widget.example) _motion.reset();
     if (oldWidget.playing != widget.playing ||
         oldWidget.reactiveAddress != widget.reactiveAddress ||
         oldWidget.online != widget.online ||
@@ -239,7 +243,7 @@ class _AmbientGlowState extends State<AmbientGlow>
     if (delta.inMicroseconds < interval) return;
     _previous = elapsed;
     if (widget.example && _address == null) {
-      // A silent phrase for the settings preview only. Never simulate a
+      // A silent phrase for previews only. Never simulate a
       // device's spectrum when actual playback is in progress.
       const notes = [5, 7, 8, 10, 9, 7, 6, 4];
       final beat = elapsed.inMicroseconds / 550000;
@@ -361,6 +365,7 @@ class _AmbientGlowState extends State<AmbientGlow>
             ),
           ),
         ),
+        if (widget.foreground case final build?) build(_motion),
       ],
     );
   }
