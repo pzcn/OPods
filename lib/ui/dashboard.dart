@@ -528,7 +528,7 @@ class _HeroTopSection extends StatelessWidget {
     final product = d.displayProduct;
     final colorId = d.displayColor;
     final art = d.artworkFor(product, colorId);
-    final image = art?['path'] as String?;
+    final image = d.productImage(product, colorId);
     final choices = d.artworkChoicesFor(product, colorId);
     final needsColorPick = art?['status'] == 'choose' && choices.isNotEmpty;
     final canPickColor = hasDevice && (needsColorPick || choices.length > 1);

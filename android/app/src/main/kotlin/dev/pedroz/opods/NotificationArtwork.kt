@@ -28,6 +28,7 @@ internal object NotificationArtwork {
     }
 
     internal fun file(root: File, index: JSONObject, key: String): File? {
+        ModelStill.find(root, key)?.let { return it }
         val entry = index.optJSONObject(key) ?: return null
         if (ArtworkResolver.isFallbackForColor(key, entry)) return null
         val path = entry.optString("path").takeIf { it.isNotBlank() } ?: return null

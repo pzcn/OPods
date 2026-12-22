@@ -1,11 +1,14 @@
 package dev.pedroz.opods
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
 import java.io.File
+import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
 object ArtworkStore {
@@ -152,6 +155,7 @@ object ArtworkStore {
             val entry = meta.optJSONObject(key) ?: JSONObject()
             meta.put(key, entry.put("status", "loading"))
         }
+        ModelStill.appendTo(dir(c), meta)
         if (NativeLanguage.english) {
             for (key in meta.keys()) meta.optJSONObject(key)?.let(ArtworkText::translate)
         }
@@ -164,6 +168,50 @@ object ArtworkStore {
             dir(c).listFiles()?.forEach { it.delete() }
         }
         main.post { NotificationArtwork.invalidate(null) }
+    }
+
+    internal fun homeFrameWriter(c: Context, source: File, size: Int): ((ByteBuffer) -> Unit)? {
+        val still = ModelStill(source)
+        if (still.file.length() > 0) return null
+        return { pixels ->
+            saveStill(c, still) { out ->
+                // Filament delivers top-down, premultiplied RGBA. Keep the full
+                // transparent canvas so the thumbnail has the same framing.
+                pixels.rewind()
+                check(ModelStill.hasSubject(pixels))
+                val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.copyPixelsFromBuffer(pixels)
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        }
+    }
+
+    internal fun saveStill(c: Context, still: ModelStill, encode: (OutputStream) -> Unit) {
+        val token = synchronized(lock) { generation }
+        modelWorker.execute {
+            // A failed preview must never interrupt the live model.
+            runCatching {
+                if (!still.current() || still.file.length() > 0) return@execute
+                val tmp = File.createTempFile("home", ".png", c.cacheDir)
+                try {
+                    tmp.outputStream().use(encode)
+                    synchronized(lock) {
+                        if (token != generation || !still.current()) return@execute
+                        check(tmp.length() > 0 && tmp.renameTo(still.file))
+                    }
+                } finally {
+                    tmp.delete()
+                }
+                main.post {
+                    NotificationArtwork.invalidate(still.key)
+                    Live.publish(snapshot(c))
+                }
+            }
+        }
     }
 
     /** A metadata check is cheap. Only opening the viewer downloads the package. */
@@ -222,8 +270,14 @@ object ArtworkStore {
                     }
                     synchronized(lock) {
                         if (token != generation) return@execute complete()
+                        val previous = files.values.map { ModelStill(it).file }
                         for ((file, temp) in temps) check(temp.renameTo(file))
                         files.values.filterNot { it in temps }.forEach { it.delete() }
+                        previous.forEach { it.delete() }
+                    }
+                    main.post {
+                        NotificationArtwork.invalidate(key)
+                        Live.publish(snapshot(app))
                     }
                 } finally {
                     temps.values.forEach { it.delete() }

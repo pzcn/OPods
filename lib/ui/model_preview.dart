@@ -17,6 +17,8 @@ import 'shared.dart';
 
 part 'model_inspector.dart';
 
+typedef _ModelFrame = ({int? texture, ui.Image? image});
+
 /// The dashboard and the inspector share a pose, a single decoder and the
 /// current GPU texture or decoded WebP frame for the entire device session.
 class HeroModelController extends ChangeNotifier {
@@ -31,6 +33,7 @@ class HeroModelController extends ChangeNotifier {
 
   int? _textureId;
   Turntable? _turntable;
+  String? _turntablePath;
   List<String> _files = [];
   bool _loading = false;
   bool _failed = false;
@@ -40,7 +43,7 @@ class HeroModelController extends ChangeNotifier {
 
   final _origin = GlobalKey();
   final _visual = GlobalKey();
-  final _frame = ValueNotifier<({int? texture, ui.Image? image})?>(null);
+  final _frame = ValueNotifier<_ModelFrame?>(null);
   bool _decoding = false;
 
   ui.Image? _prefetchFrame;
@@ -186,6 +189,7 @@ class HeroModelController extends ChangeNotifier {
           final data = await File(file).readAsBytes();
           if (_disposed || token != _generation) return;
           _turntable = Turntable.parse(data);
+          _turntablePath = file;
         } else {
           continue;
         }
@@ -199,6 +203,27 @@ class HeroModelController extends ChangeNotifier {
     _failed = (attempted || generation == null) && !hasModel;
     _notify();
     unawaited(_requestFrame());
+  }
+
+  Future<void> _saveWebpStill(String path, ui.Image image) async {
+    final first = image.clone();
+    try {
+      final version = await _channel.invokeMethod<String>('webpStillVersion', {
+        'path': path,
+      });
+      if (version == null || _disposed) return;
+      final png = await first.toByteData(format: ui.ImageByteFormat.png);
+      if (png == null || _disposed) return;
+      await _channel.invokeMethod<void>('saveWebpStill', {
+        'path': path,
+        'version': version,
+        'png': png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
+      });
+    } on Exception {
+      // A missing thumbnail must never disable rotation.
+    } finally {
+      first.dispose();
+    }
   }
 
   Future<void> _prefetchWebp(Turntable model, int nextStep) async {
@@ -279,6 +304,10 @@ class HeroModelController extends ChangeNotifier {
             final old = _frame.value?.image;
             _visibleStep = step;
             _frame.value = (texture: null, image: decoded);
+            if (step == 0 && _turntablePath != null) {
+              unawaited(_saveWebpStill(_turntablePath!, decoded));
+              _turntablePath = null;
+            }
             old?.dispose();
             unawaited(_prefetchWebp(model, (step + 1) % model.length));
           }
@@ -308,6 +337,7 @@ class HeroModelController extends ChangeNotifier {
     final id = _textureId;
     _textureId = null;
     _turntable = null;
+    _turntablePath = null;
     if (id != null) unawaited(_close(id));
   }
 
@@ -360,6 +390,9 @@ class HeroModelStage extends StatefulWidget {
   final VoidCallback? onTap;
   final String? semanticLabel;
   final Key? hitboxKey;
+
+  Widget returnFlight(Animation<double> animation) =>
+      _ModelReturnFlight(stage: this, animation: animation);
 
   @override
   State<HeroModelStage> createState() => _HeroModelStageState();
@@ -416,6 +449,7 @@ class _HeroModelStageState extends State<HeroModelStage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) == false) _stopMotion();
     final nextPos = Scrollable.maybeOf(context)?.position;
     if (nextPos != _scrollPosition) {
       _scrollPosition?.removeListener(_scheduleVisibilityCheck);
@@ -622,7 +656,7 @@ class _HeroModelStageState extends State<HeroModelStage>
   }
 
   Widget _inlineModel(HeroModelController c) {
-    final visual = _ModelVisual(
+    final visual = ProductVisual(
       key: c._visual,
       controller: c,
       image: widget.image,
@@ -657,83 +691,140 @@ class _HeroModelStageState extends State<HeroModelStage>
   }
 }
 
-/// The keyed subtree changes parents on the same frame as the route opens or
-/// closes. Resizing a live visual never passes through the artwork fallback.
-class _ModelVisual extends StatelessWidget {
-  const _ModelVisual({
+/// Use the dashboard's live frame while shrinking, then hand off at the nearest
+/// full turn. The dashboard retains ownership of the texture and gestures.
+class _ModelReturnFlight extends StatefulWidget {
+  const _ModelReturnFlight({required this.stage, required this.animation});
+  final HeroModelStage stage;
+  final Animation<double> animation;
+
+  @override
+  State<_ModelReturnFlight> createState() => _ModelReturnFlightState();
+}
+
+class _ModelReturnFlightState extends State<_ModelReturnFlight> {
+  late final _model = widget.stage.controller;
+  late final _generation = _model._generation;
+  late final _start = _model.turns;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.animation.addListener(_align);
+    _align();
+  }
+
+  void _align() {
+    if (_model._disposed || _generation != _model._generation) return;
+    final t = Curves.easeInOut.transform(
+      (widget.animation.value / .85).clamp(0.0, 1.0),
+    );
+    _model.turns = ui.lerpDouble(_start, _start.roundToDouble(), t)!;
+    unawaited(_model._requestFrame());
+  }
+
+  @override
+  void dispose() {
+    widget.animation.removeListener(_align);
+    _align();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ProductVisual(
+    controller: _model,
+    image: widget.stage.image,
+    fallback: widget.stage.fallback,
+    online: widget.stage.online,
+  );
+}
+
+/// The list, the flight and the live view share framing, shadow and opacity.
+class ProductVisual extends StatelessWidget {
+  const ProductVisual({
     super.key,
-    required this.controller,
+    this.controller,
     required this.image,
     required this.fallback,
     required this.online,
     this.scale = 1,
   });
   final double scale;
-  final HeroModelController controller;
+  final HeroModelController? controller;
   final String? image;
   final Widget fallback;
   final bool online;
 
   @override
   Widget build(BuildContext context) {
+    final model = controller;
+    if (model == null) return _render(context, null);
+    return ValueListenableBuilder(
+      valueListenable: model._frame,
+      builder: (context, frame, _) => _render(context, frame),
+    );
+  }
+
+  Widget _render(BuildContext context, _ModelFrame? frame) {
     final asset = image;
     final hasArtwork = asset != null && asset.isNotEmpty;
     final dark = context.dark;
-    return ValueListenableBuilder(
-      valueListenable: controller._frame,
-      builder: (context, frame, _) => Stack(
-        fit: StackFit.expand,
-        alignment: Alignment.center,
-        children: [
-          if (frame != null || hasArtwork)
-            Positioned.fill(
-              bottom: 2,
-              child: FractionallySizedBox(
-                widthFactor: .72,
-                heightFactor: .72,
+    return Stack(
+      fit: StackFit.expand,
+      alignment: Alignment.center,
+      children: [
+        if (frame != null || hasArtwork)
+          Positioned.fill(
+            bottom: 2,
+            child: FractionallySizedBox(
+              widthFactor: .72,
+              heightFactor: .72,
+              alignment: Alignment.bottomCenter,
+              child: Transform.scale(
+                scaleY: .14,
                 alignment: Alignment.bottomCenter,
-                child: Transform.scale(
-                  scaleY: .14,
-                  alignment: Alignment.bottomCenter,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        colors: [
-                          Colors.black.withValues(alpha: dark ? .44 : .18),
-                          Colors.transparent,
-                        ],
-                      ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      colors: [
+                        Colors.black.withValues(alpha: dark ? .44 : .18),
+                        Colors.transparent,
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
-          // Never composite the product artwork over a decoded frame. They
-          // can have different orientations, silhouettes and canvas margins.
-          Transform.scale(
-            scale: frame == null ? 1 : scale,
-            child: Opacity(
-              opacity: online || controller.inspecting ? 1 : .76,
-              child: frame == null
-                  ? hasArtwork
-                        ? Image.file(
-                            File(asset),
-                            key: ValueKey(asset),
-                            fit: BoxFit.contain,
-                            excludeFromSemantics: true,
-                            filterQuality: FilterQuality.medium,
-                            errorBuilder: (_, _, _) => fallback,
-                          )
-                        : fallback
-                  : RepaintBoundary(
-                      child: frame.texture != null
-                          ? Texture(textureId: frame.texture!)
-                          : RawImage(image: frame.image, fit: BoxFit.contain),
-                    ),
-            ),
           ),
-        ],
-      ),
+        // Never composite the product artwork over a decoded frame. They
+        // can have different orientations, silhouettes and canvas margins.
+        Transform.scale(
+          scale: frame == null ? 1 : scale,
+          child: Opacity(
+            opacity: online || controller?.inspecting == true ? 1 : .76,
+            child: frame == null
+                ? hasArtwork
+                      ? Image.file(
+                          File(asset),
+                          key: ValueKey(asset),
+                          fit: BoxFit.contain,
+                          excludeFromSemantics: true,
+                          filterQuality: FilterQuality.medium,
+                          errorBuilder: (_, _, _) => fallback,
+                        )
+                      : fallback
+                : RepaintBoundary(
+                    child: frame.texture != null
+                        ? Texture(textureId: frame.texture!)
+                        : RawImage(
+                            image: frame.image,
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.medium,
+                          ),
+                  ),
+          ),
+        ),
+      ],
     );
   }
 }

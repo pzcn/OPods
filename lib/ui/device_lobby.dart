@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/prism_ui.dart' as p;
@@ -7,6 +5,7 @@ import 'package:prism_ui/prism_ui.dart' as p;
 import '../app_info.dart';
 import '../device.dart';
 import '../i18n.dart';
+import 'model_preview.dart';
 import 'settings.dart';
 import 'shared.dart';
 
@@ -336,12 +335,25 @@ class _HelpButton extends StatelessWidget {
   );
 }
 
+class _HeadphonePlaceholder extends StatelessWidget {
+  const _HeadphonePlaceholder();
+
+  @override
+  Widget build(BuildContext context) => FractionallySizedBox(
+    widthFactor: .56,
+    heightFactor: .56,
+    child: FittedBox(
+      child: Icon(Icons.headphones_rounded, color: context.colors.primary),
+    ),
+  );
+}
+
 class _EmptyState extends StatelessWidget {
   const _EmptyState();
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      _ProductImage(path: null, size: 160),
+      const SizedBox.square(dimension: 160, child: _HeadphonePlaceholder()),
       Text(
         tr('添加你的第一副耳机', 'Add your first earbuds'),
         textAlign: TextAlign.center,
@@ -439,7 +451,10 @@ class _DeviceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final address = item['address'] as String? ?? '';
     final name = savedEarbudName(item);
-    final art = d.artworkFor(item['product'] as String?, item['color'] as int?);
+    final image = d.productImage(
+      item['product'] as String?,
+      item['color'] as int?,
+    );
     final editing = onRemove != null;
     final access =
         editing && (d.companionSupported || item['companion'] == true);
@@ -450,7 +465,16 @@ class _DeviceRow extends StatelessWidget {
           DeviceArtworkHero(
             address: address,
             preview: true,
-            child: _ProductImage(path: art?['path'] as String?, size: 76),
+            child: SizedBox.square(
+              dimension: 76,
+              child: ProductVisual(
+                image: image,
+                online:
+                    d.online &&
+                    d.activeAddress?.toLowerCase() == address.toLowerCase(),
+                fallback: const _HeadphonePlaceholder(),
+              ),
+            ),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -503,8 +527,7 @@ class _DeviceRow extends StatelessWidget {
   }
 }
 
-/// The flight carries only the cached image. The model texture and its input
-/// controller remain owned by the dashboard throughout both transitions.
+/// Leave the model on its home pose when handing off to the list thumbnail.
 class DeviceArtworkHero extends StatelessWidget {
   const DeviceArtworkHero({
     super.key,
@@ -523,37 +546,16 @@ class DeviceArtworkHero extends StatelessWidget {
     }
     return Hero(
       tag: 'earbuds-${address!.toLowerCase()}',
-      flightShuttleBuilder: preview ? (_, _, _, _, _) => child : null,
+      flightShuttleBuilder: preview
+          ? (_, animation, _, from, _) {
+              final source = (from.widget as Hero).child;
+              if (source is HeroModelStage && source.controller.hasModel) {
+                return source.returnFlight(animation);
+              }
+              return child;
+            }
+          : null,
       child: child,
-    );
-  }
-}
-
-class _ProductImage extends StatelessWidget {
-  const _ProductImage({required this.path, required this.size});
-  final String? path;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final fallback = FractionallySizedBox(
-      widthFactor: .56,
-      heightFactor: .56,
-      child: FittedBox(
-        child: Icon(Icons.headphones_rounded, color: context.colors.primary),
-      ),
-    );
-    return SizedBox.square(
-      dimension: size,
-      child: path == null || path!.isEmpty
-          ? fallback
-          : Image.file(
-              File(path!),
-              fit: BoxFit.contain,
-              excludeFromSemantics: true,
-              filterQuality: FilterQuality.medium,
-              errorBuilder: (_, _, _) => fallback,
-            ),
     );
   }
 }

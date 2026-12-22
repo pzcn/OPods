@@ -37,7 +37,7 @@ Future<void> openModelInspector(
   final route = _ModelInspectRoute(
     model: controller,
     origin: origin,
-    image: d.artworkFor(product, color)?['path'] as String?,
+    image: d.productImage(product, color),
     hasColors: d.artworkChoicesFor(product, color).length > 1,
     reducedMotion: MediaQuery.disableAnimationsOf(context),
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
@@ -414,7 +414,7 @@ class _InspectorState extends State<_Inspector> with TickerProviderStateMixin {
                     rect: rect,
                     child: _stage(
                       side,
-                      _ModelVisual(
+                      ProductVisual(
                         key: model._visual,
                         controller: model,
                         image: route.image,

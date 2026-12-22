@@ -342,7 +342,7 @@ class _NotificationPreviewState extends State<NotificationPreview> {
         : choices.map((id, value) => MapEntry(id, value.$1));
     final color = d.device['color'] as int?;
     final image = d.isCurrentDeviceOnline && color != null
-        ? (d.artworkFor(d.displayProduct, color)?['path'] as String?)
+        ? d.productImage(d.displayProduct, color)
         : null;
     final compact =
         MediaQuery.sizeOf(context).width < 375 ||

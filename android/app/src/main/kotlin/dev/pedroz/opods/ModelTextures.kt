@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** A model sheet owns one Flutter texture. Frames are requested only as its pose changes. */
 internal class ModelTextures(context: Context, engine: FlutterEngine) : AutoCloseable {
+    private val app = context.applicationContext
     private val root = File(context.filesDir, "artwork")
     private val registry = engine.renderer
     private val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "opods/model")
@@ -42,7 +43,7 @@ internal class ModelTextures(context: Context, engine: FlutterEngine) : AutoClos
                 "open" -> {
                     check(supported)
                     val file = File(requireNotNull(call.argument<String>("path")))
-                    require(file.parentFile == root && file.name.matches(Regex("[0-9A-F]{4,12}_[0-9]{1,3}\\.model\\.mesh")))
+                    require(ModelStill.validSource(root, file) && file.extension == "mesh")
                     val size = (call.argument<Int>("size") ?: 768).coerceIn(320, 1280)
                     current?.close()
                     val next = Session(registry.createSurfaceProducer())
@@ -52,6 +53,22 @@ internal class ModelTextures(context: Context, engine: FlutterEngine) : AutoClos
                     } catch (e: Exception) {
                         next.close()
                         throw e
+                    }
+                }
+                "webpStillVersion", "saveWebpStill" -> {
+                    val file = File(requireNotNull(call.argument<String>("path")))
+                    require(ModelStill.validSource(root, file) && file.extension == "webp")
+                    val still = ModelStill(file)
+                    if (!still.current() || still.file.length() > 0) {
+                        result.success(null)
+                    } else if (call.method == "webpStillVersion") {
+                        result.success(still.file.name)
+                    } else {
+                        if (call.argument<String>("version") == still.file.name) {
+                            val png = requireNotNull(call.argument<ByteArray>("png"))
+                            ArtworkStore.saveStill(app, still) { it.write(png) }
+                        }
+                        result.success(null)
                     }
                 }
                 "pose" -> {
@@ -84,7 +101,7 @@ internal class ModelTextures(context: Context, engine: FlutterEngine) : AutoClos
         @Volatile private var closed = false
         @Volatile private var failed = false
         @Volatile private var pendingYaw = 0.0
-        @Volatile private var pendingPitch = Math.PI / 12
+        @Volatile private var pendingPitch = FilamentModel.HOME_PITCH
         @Volatile private var dirty = false
         private var frameScheduled = false
         private var choreographer: Choreographer? = null
@@ -117,9 +134,10 @@ internal class ModelTextures(context: Context, engine: FlutterEngine) : AutoClos
             val surface = producer.surface
             submit(result, id) {
                 require(file.length() in 28L..HeyMelodyArtwork.MAX_MODEL.toLong())
+                val capture = ArtworkStore.homeFrameWriter(app, file, size)
                 val document = checkNotNull(ModelDocument.parse(file.readBytes()))
                 choreographer = Choreographer.getInstance()
-                scene = FilamentModel.create(document, size, refreshRate)
+                scene = FilamentModel.create(document, size, refreshRate).also { it.onHomeFrame = capture }
                 attach(surface)
             }
         }
@@ -157,7 +175,7 @@ internal class ModelTextures(context: Context, engine: FlutterEngine) : AutoClos
             val x = pendingYaw
             val y = pendingPitch
             dirty = false
-            val drawn = model.draw(x, y, System.nanoTime())
+            val drawn = model.draw(x, y)
             if ((!drawn || dirty) && !closed) {
                 dirty = true
                 scheduleOnWorker()

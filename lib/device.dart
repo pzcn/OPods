@@ -308,6 +308,13 @@ class Devices extends ChangeNotifier {
   }
 
   Data? get currentArtwork => artworkFor(displayProduct, displayColor);
+
+  // Keep catalog details intact for color selection and diagnostics.
+  String? productImage(String? product, int? color) {
+    final art = artworkFor(product, color);
+    return (art?['modelPath'] ?? art?['path']) as String?;
+  }
+
   List<Data> artworkChoicesFor(String? product, int? color) {
     final raw = artworkFor(product, color)?['choices'];
     if (raw is! List) return const [];

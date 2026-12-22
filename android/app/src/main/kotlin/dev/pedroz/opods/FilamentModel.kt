@@ -1,11 +1,14 @@
 package dev.pedroz.opods
 
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import com.google.android.filament.Camera
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
 import com.google.android.filament.IndirectLight
 import com.google.android.filament.LightManager
+import com.google.android.filament.PixelBufferDescriptor
 import com.google.android.filament.Renderer
 import com.google.android.filament.SwapChain
 import com.google.android.filament.Texture
@@ -25,6 +28,8 @@ import kotlin.math.sin
 /** All Filament objects are created, drawn and destroyed on the same render thread. */
 internal class FilamentModel private constructor(private val engine: Engine) : AutoCloseable {
     companion object {
+        const val HOME_PITCH = Math.PI / 12
+
         fun create(document: ModelDocument, size: Int, refreshRate: Float = 60f): FilamentModel {
             Gltfio.init()
             Utils.init()
@@ -114,10 +119,14 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
         scene.indirectLight = environment
     }
 
+    var onHomeFrame: ((ByteBuffer) -> Unit)? = null
+
     fun attach(surface: Surface) {
         detach()
         check(surface.isValid)
-        swap = engine.createSwapChain(surface, SwapChain.CONFIG_TRANSPARENT)
+        val flags = if (onHomeFrame != null) SwapChain.CONFIG_TRANSPARENT or SwapChain.CONFIG_READABLE
+            else SwapChain.CONFIG_TRANSPARENT
+        swap = engine.createSwapChain(surface, flags)
     }
 
     fun detach() {
@@ -139,7 +148,20 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
             z + horizontal * cos(yaw), x, y, z, 0.0, 1.0, 0.0)
         if (!renderer.beginFrame(target, frameTimeNanos)) return false
         renderer.render(view)
+        val capture = if (yaw == 0.0 && pitch == HOME_PITCH) onHomeFrame else null
+        if (capture != null) {
+            onHomeFrame = null
+            runCatching {
+                val size = view.viewport.width
+                val pixels = ByteBuffer.allocateDirect(size * size * 4)
+                val buffer = PixelBufferDescriptor(pixels, Texture.Format.RGBA, Texture.Type.UBYTE)
+                buffer.setCallback(Handler(Looper.getMainLooper()), Runnable { capture(pixels) })
+                renderer.readPixels(0, 0, size, size, buffer)
+            }
+        }
         renderer.endFrame()
+        // An offline dashboard may never request another frame to drain the readback.
+        if (capture != null) engine.flushAndWait()
         return true
     }
 

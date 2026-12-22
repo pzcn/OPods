@@ -88,6 +88,85 @@ void main() {
     expectLiveModel(t);
   }
 
+  void saveHeadset() {
+    const address = 'AA:BB:CC:DD:EE:01';
+    d
+      ..phase = 'connected'
+      ..activeAddress = address
+      ..addDevice(address, 'OPPO Enco X3');
+    d.selectedSavedDevice!.addAll({'product': '067410', 'color': 2});
+    d.setArtworkEntries({
+      '067410_2': {
+        'path': 'catalog.img',
+        'modelPath': 'home.png',
+        'colorName': '深灰',
+      },
+      '067410_1': {'path': 'white.img'},
+    });
+  }
+
+  testWidgets('list and offline dashboard prefer the same model still', (
+    t,
+  ) async {
+    saveHeadset();
+    d.phase = 'idle';
+    d.activeAddress = null;
+    available = false;
+    expect(d.productImage('067410', 1), 'white.img');
+    expect(d.productImage('067410', 2), 'home.png');
+    expect(d.productImage('067410', null), isNull);
+    expect(d.currentArtwork?['path'], 'catalog.img');
+    expect(d.currentArtwork?['colorName'], '深灰');
+    final still = find.byWidgetPredicate(
+      (w) =>
+          w is Image &&
+          w.image is FileImage &&
+          (w.image as FileImage).file.path == 'home.png',
+    );
+    await showDashboard(t);
+    expect(still, findsOneWidget);
+    expect(requests, isEmpty);
+    await t.tap(find.text('Enco X3'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 180));
+    expect(still, findsOneWidget);
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home.png')), findsOneWidget);
+    expect(find.byKey(const ValueKey('catalog.img')), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+    'switcher eases the current texture home before showing the still',
+    (t) async {
+      saveHeadset();
+      await showDashboard(t);
+      await t.drag(hitbox, const Offset(75, 0));
+      await t.pump();
+      final yaw = lastPose()['yaw'] as double;
+      expect(yaw, greaterThan(0));
+      await t.tap(find.byTooltip('切换耳机'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 90));
+      final midway = lastPose()['yaw'] as double;
+      expect(midway, greaterThan(0));
+      expect(midway, lessThan(yaw));
+      expect(find.byType(Texture), findsOneWidget);
+      await t.pumpAndSettle();
+      expect(lastPose()['yaw'], closeTo(0, .0001));
+      expect(lastPose()['pitch'], homePitch);
+      await t.tap(find.text('Enco X3'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 180));
+      expect(lastPose()['yaw'], closeTo(0, .0001));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pump();
+      expectLiveModel(t);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'the inline model spins, scrubs and moves to the center without a preview flash',
     (t) async {

@@ -1,16 +1,21 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:opods/device.dart';
 import 'package:opods/turntable.dart';
+import 'package:opods/ui/model_preview.dart';
 import 'package:opods/ui/turntable_view.dart';
 
-// A tiny 3x1 canvas. Two independent single-pixel frames occupy opposite ends.
+// A tiny 3x1 canvas. Place an opaque white pixel at opposite ends in each frame.
 Uint8List _sample() {
   final pixel = base64Decode(
-    'UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==',
+    'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=',
   );
   final bytes = Uint8List.fromList([
     ...'RIFF'.codeUnits,
@@ -43,6 +48,56 @@ Uint8List _sample() {
 }
 
 void main() {
+  test(
+    'the stored turntable still is frame zero with its canvas intact',
+    () async {
+      const renderer = MethodChannel('opods/model');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final folder = await Directory.systemTemp.createTemp('opods-model-');
+      final source = await File('${folder.path}/067410_2.model.webp')
+          .writeAsBytes(_sample());
+      final result = Completer<Uint8List>();
+      final model = HeroModelController();
+      addTearDown(() async {
+        model.dispose();
+        messenger.setMockMethodCallHandler(Devices.endpoint, null);
+        messenger.setMockMethodCallHandler(renderer, null);
+        await folder.delete(recursive: true);
+      });
+      messenger.setMockMethodCallHandler(
+        Devices.endpoint,
+        (_) async => [source.path],
+      );
+      messenger.setMockMethodCallHandler(renderer, (call) async {
+        if (call.method == 'webpStillVersion') return 'revision';
+        if (call.method == 'saveWebpStill') {
+          expect(call.arguments['version'], 'revision');
+          expect(call.arguments['path'], source.path);
+          result.complete(call.arguments['png'] as Uint8List);
+        }
+        return null;
+      });
+      model.sync(
+        product: '067410',
+        color: 2,
+        auto: true,
+        revision: 0,
+        renderSize: 480,
+      );
+      final png = await result.future.timeout(const Duration(seconds: 5));
+      final codec = await ui.instantiateImageCodec(png);
+      final image = (await codec.getNextFrame()).image;
+      expect(image.width, 3);
+      expect(image.height, 1);
+      final rgba = await image.toByteData();
+      expect(rgba!.getUint8(3), 255);
+      expect(rgba.getUint8(11), 0);
+      image.dispose();
+      codec.dispose();
+    },
+  );
+
   test('rotation wraps both ways and preserves the WebP canvas', () async {
     final model = Turntable.parse(_sample());
     expect(model.length, 2);
