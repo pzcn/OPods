@@ -31,6 +31,7 @@ class OPods extends StatefulWidget {
 
 class _OPodsState extends State<OPods> with WidgetsBindingObserver {
   late final Devices d = widget.source ?? Devices();
+  final _motion = _GlassMotion();
 
   @override
   void initState() {
@@ -54,6 +55,7 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _motion.dispose();
     if (widget.source == null) d.dispose();
     super.dispose();
   }
@@ -61,12 +63,31 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: d,
-    builder: (context, _) {
-      final locale = resolveLanguage(
+    builder: (_, _) => _themedApp(
+      resolveLanguage(
         d.language,
         WidgetsBinding.instance.platformDispatcher.locale,
-      );
-      final seed = resolvedSeedColor(d);
+      ),
+      resolvedSeedColor(d),
+    ),
+  );
+
+  // Keep Material and Prism themes stable during earbud reports. The shell
+  // listens separately so battery, mode and command changes remain live.
+  Widget _themedApp(Locale locale, Color seed) => p.MemoBuilder(
+    inputs: [
+      locale,
+      seed,
+      d.theme,
+      d.colorStyle,
+      d.fontFamily,
+      d.fontWeightScale,
+      d.filledIcons,
+      d.liquidGlass,
+      d.pureBlack,
+      if (d.textScaleEnabled) d.textScale,
+    ],
+    builder: (_) {
       final font = resolveAppFont(d.fontFamily);
       final schemeVariant = schemeVariantFor(d.colorStyle);
       final prismStyle = prismColorStyleFor(d.colorStyle);
@@ -141,6 +162,7 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
 
       return MaterialApp(
         title: appName,
+        navigatorObservers: [_motion],
         debugShowCheckedModeBanner: false,
         themeMode: themeMode,
         theme: theme(Brightness.light),
@@ -185,11 +207,20 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
                       fontFamily: font.family,
                     ),
               ),
-              child: p.LiquidGlassScope(
-                enabled: glassQuality != null,
-                quality: glassQuality ?? p.LiquidGlassQuality.standard,
-                child: p.LiquidGlassHost(
-                  enabled: glassQuality != null,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: _motion.onScroll,
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _motion.moving,
+                  builder: (_, moving, child) => p.LiquidGlassScope(
+                    enabled: glassQuality != null,
+                    quality: moving
+                        ? p.LiquidGlassQuality.standard
+                        : glassQuality ?? p.LiquidGlassQuality.standard,
+                    child: p.LiquidGlassHost(
+                      enabled: glassQuality != null,
+                      child: child!,
+                    ),
+                  ),
                   child: p.ViewScope(
                     size: mq.size,
                     isMobile: true,
@@ -217,10 +248,61 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
             child: scoped,
           );
         },
-        home: AppShell(d),
+        home: ListenableBuilder(listenable: d, builder: (_, _) => AppShell(d)),
       );
     },
   );
+}
+
+// Ultra glass samples an extra full-resolution backdrop. Keep the same panes
+// and hit targets but use Prism's downsampled pass while the background moves.
+class _GlassMotion extends NavigatorObserver {
+  final moving = ValueNotifier(false);
+  final _scrolling = <BuildContext>{};
+  bool _backGesture = false;
+
+  bool onScroll(ScrollNotification event) {
+    final source = event.context;
+    if (source == null) return false;
+    if (event is ScrollStartNotification && _scrolling.add(source) ||
+        event is ScrollEndNotification && _scrolling.remove(source)) {
+      _sync();
+    }
+    return false;
+  }
+
+  @override
+  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    // A scrollable can leave the tree without sending an end notification.
+    _scrolling.clear();
+    _sync();
+  }
+
+  @override
+  void didStartUserGesture(
+    Route<dynamic> route,
+    Route<dynamic>? previousRoute,
+  ) {
+    _backGesture = true;
+    _sync();
+  }
+
+  @override
+  void didStopUserGesture() {
+    _backGesture = false;
+    _sync();
+  }
+
+  void _sync() {
+    // PageView can start scrolling during layout.
+    scheduleMicrotask(() {
+      if (navigator?.mounted == true) {
+        moving.value = _backGesture || _scrolling.isNotEmpty;
+      }
+    });
+  }
+
+  void dispose() => moving.dispose();
 }
 
 class AppShell extends StatefulWidget {
