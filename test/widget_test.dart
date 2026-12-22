@@ -1395,19 +1395,41 @@ void main() {
 
     await scrollAndTap(t, find.text('详情'));
     expect(find.text('多设备连接'), findsOneWidget);
+    expect(find.byTooltip('删除 iPad Air'), findsNothing);
+    expect(find.text('MacBook Pro'), findsOneWidget);
+    expect(find.text('Find X8'), findsOneWidget);
+    final connect = find.text('连接');
+    final disconnect = find.text('断开');
+    expect(t.getCenter(connect).dx, closeTo(t.getCenter(disconnect).dx, 1));
+    await t.tap(disconnect);
+    await t.pumpAndSettle();
+    expect(d.calls.last.$2, {'key': 'peer.1', 'value': 0});
+    await t.tap(connect);
+    await t.pumpAndSettle();
+    expect(d.calls.last.$2, {'key': 'peer.2', 'value': 1});
+
+    Future<void> choosePriority(String name, int index) async {
+      d.calls.clear();
+      await t.tap(find.text('优先连接'));
+      await t.pumpAndSettle();
+      expect(d.calls, isEmpty);
+      final menu = find.byType(p.PopupMenu);
+      expect(menu, findsOneWidget);
+      expect(t.getRect(menu).overlaps(t.getRect(find.text('优先连接'))), isFalse);
+      await t.tap(find.descendant(of: menu, matching: find.text(name)));
+      await t.pumpAndSettle();
+      expect(d.calls.single.$2, {'key': 'priority', 'value': index});
+    }
+
+    await choosePriority('自动', -1);
+    await choosePriority('Find X8', 0);
+    await t.tap(find.text('编辑'));
+    await t.pumpAndSettle();
+    expect(connect, findsNothing);
+    expect(disconnect, findsNothing);
     expect(find.byTooltip('删除 MacBook Pro'), findsNothing);
     expect(find.byTooltip('删除 Find X8'), findsNothing);
     expect(find.byTooltip('删除 iPad Air'), findsOneWidget);
-
-    await t.tap(find.widgetWithText(PrismPill, '自动'));
-    await t.pumpAndSettle();
-    expect(d.calls.last.$2['key'], 'priority');
-    expect(d.calls.last.$2['value'], -1);
-
-    await t.tap(find.widgetWithText(PrismPill, 'Find X8'));
-    await t.pumpAndSettle();
-    expect(d.calls.last.$2['key'], 'priority');
-    expect(d.calls.last.$2['value'], 0);
 
     await t.tap(find.byTooltip('删除 iPad Air'));
     await t.pumpAndSettle();
@@ -1418,6 +1440,67 @@ void main() {
     expect(d.calls.last.$2['value'], 1);
     expect(t.takeException(), isNull);
   });
+
+  testWidgets(
+    'multipoint keeps the selected name visible and guards stale device actions',
+    (t) async {
+      t.view.physicalSize = const Size(320, 690);
+      t.view.devicePixelRatio = 1;
+      t.platformDispatcher.textScaleFactorTestValue = 1.4;
+      addTearDown(t.view.reset);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      final d = Harness()..show();
+      const laptop = 'DESKTOP-JV9872 Workstation';
+      final paired = <Data>[
+        {'name': 'Phone', 'connected': true, 'local': true},
+        {'name': laptop, 'connected': false},
+        {'name': 'iPad', 'connected': false},
+      ];
+      d.setPeers(
+        paired,
+        extraControls: {
+          'priority': {
+            'value': 1,
+            'options': [-1, 0, 1, 2],
+          },
+          'forget.1': {
+            'value': 0,
+            'options': [1],
+          },
+        },
+      );
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+      openMultipointSettings(t.element(find.byType(AppShell)), d);
+      await t.pumpAndSettle();
+      d.calls.clear();
+      final selected = t.getRect(find.text(laptop).first);
+      await t.tap(find.text(laptop).first);
+      await t.pumpAndSettle();
+      final popup = find.byType(p.PopupMenu);
+      expect(t.getRect(popup).top, greaterThanOrEqualTo(selected.bottom));
+      final updated = [paired.first, paired.last, paired[1]];
+      d.setPeers(updated);
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: popup, matching: find.text('iPad')));
+      await t.pumpAndSettle();
+      expect(d.calls, isEmpty);
+
+      await t.tap(find.text('编辑'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('删除 iPad'));
+      await t.pumpAndSettle();
+      d.setPeers(paired);
+      await t.pumpAndSettle();
+      await t.tap(find.text('删除'));
+      await t.pumpAndSettle();
+      expect(d.calls, isEmpty);
+      await t.tap(find.text('完成'));
+      await t.pumpAndSettle();
+      expect(find.byTooltip('删除 $laptop'), findsNothing);
+      expect(t.takeException(), isNull);
+    },
+  );
 
   testWidgets('control tab EQ editor and settings navigation', (t) async {
     final d = Harness()..show();

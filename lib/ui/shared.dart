@@ -2224,9 +2224,15 @@ Future<void> _confirmForgetPeer(
     action: tr('删除', 'Forget'),
     destructive: true,
   );
-  if (ok == true) {
-    d.change('forget.$index', 1, expected: token);
+  if (ok != true || !context.mounted) return;
+  // The earbuds can refresh or reorder paired devices during confirmation.
+  final peers = d.peers;
+  if (index >= peers.length ||
+      peerDisplayName(peers[index], index) != name ||
+      !_canForgetPeer(d, index, peers[index])) {
+    return;
   }
+  d.change('forget.$index', 1, expected: token);
 }
 
 String get multipointTitle => tr('多设备连接', 'Multipoint');
@@ -2245,49 +2251,83 @@ String? multipointStatus(Devices d) {
       : tr('已连接 $count 台', '$count connected');
 }
 
+Widget _preferredDeviceRow(BuildContext context, Devices d) {
+  final peers = d.peers;
+  final current = d.value('priority') ?? -1;
+  final session = d.session;
+  final labels = {
+    -1: tr('自动', 'Auto'),
+    for (final (i, peer) in peers.indexed) i: peerDisplayName(peer, i),
+  };
+  final options = d.options('priority').where(labels.containsKey).toList();
+  final enabled = d.editable && options.any((i) => i != current);
+
+  void select(int i) {
+    if (!context.mounted ||
+        d.value('priority') == i ||
+        !d.options('priority').contains(i)) {
+      return;
+    }
+    final latest = d.peers;
+    if (i >= 0 &&
+        (i >= latest.length || peerDisplayName(latest[i], i) != labels[i])) {
+      return;
+    }
+    HapticFeedback.selectionClick();
+    d.change('priority', i, expected: session);
+  }
+
+  // Keep the selected name visible while the menu is open, even if it wraps.
+  void open(BuildContext target) {
+    final box = target.findRenderObject() as RenderBox;
+    final bounds = box.localToGlobal(Offset.zero) & box.size;
+    Navigator.of(target).push(
+      p.AnchoredPopupRoute<void>(
+        placement: p.PopupPlacement.belowPoint,
+        barrierLabel: MaterialLocalizations.of(target).modalBarrierDismissLabel,
+        anchorOf: () => bounds.bottomRight & Size.zero,
+        avoid: bounds,
+        builder: (_) => p.PopupMenu(
+          maxVisibleItems: 6,
+          items: [
+            for (final i in options)
+              p.PopupMenuItem(
+                label: labels[i]!,
+                checked: i == current,
+                onPressed: () => select(i),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  return Builder(
+    builder: (target) => row(
+      context,
+      Icons.star_outline_rounded,
+      tr('优先连接', 'Preferred device'),
+      value: labels[current] ?? '—',
+      tap: enabled ? () => open(target) : null,
+      end: enabled ? _choiceEnd(context, null) : null,
+    ),
+  );
+}
+
 void openMultipointSettings(BuildContext context, Devices d) {
   devicePage(context, d, multipointTitle, (ctx) {
     final peers = d.peers;
     final hasDual = d.controls.containsKey('dual');
     final hasPriority = d.controls.containsKey('priority') && peers.isNotEmpty;
-    final priorityValue = d.value('priority') ?? -1;
     return [
-      if (hasDual) Panel([feature(ctx, d, 'dual')]),
-      if (hasPriority) ...[
-        SectionHeader(tr('优先连接', 'Preferred device')),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              PrismPill(
-                icon: Icons.auto_awesome_rounded,
-                label: tr('自动', 'Auto'),
-                selected: priorityValue == -1,
-                onTap: d.editable ? () => d.change('priority', -1) : null,
-              ),
-              for (final (i, peer) in peers.indexed)
-                PrismPill(
-                  icon: peerDeviceIcon(peer),
-                  label: peerDisplayName(peer, i),
-                  selected: priorityValue == i,
-                  onTap: d.editable ? () => d.change('priority', i) : null,
-                ),
-            ],
-          ),
-        ),
-      ],
-      if (peers.isNotEmpty) ...[
-        SectionHeader(tr('已配对设备', 'Paired devices')),
+      if (hasDual || hasPriority)
         Panel([
-          for (final (i, peer) in peers.indexed)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: _PeerManageRow(d: d, index: i, peer: peer),
-            ),
+          if (hasDual) feature(ctx, d, 'dual'),
+          if (hasPriority) _preferredDeviceRow(ctx, d),
         ]),
-      ] else if (!hasDual)
+      if (peers.isNotEmpty)
+        _PairedDevices(d: d)
+      else if (!hasDual)
         hint(ctx, tr('暂无配对设备', 'No paired devices')),
     ];
   });
@@ -2604,123 +2644,172 @@ class _PeerCircleNode extends StatelessWidget {
   }
 }
 
+bool _canForgetPeer(Devices d, int index, Data peer) =>
+    peer['local'] != true &&
+    peer['connected'] != true &&
+    d.options('forget.$index').contains(1);
+
+class _PairedDevices extends StatefulWidget {
+  const _PairedDevices({required this.d});
+
+  final Devices d;
+
+  @override
+  State<_PairedDevices> createState() => _PairedDevicesState();
+}
+
+class _PairedDevicesState extends State<_PairedDevices> {
+  bool _editing = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.d;
+    final peers = d.peers;
+    final canEdit = peers.indexed.any((e) => _canForgetPeer(d, e.$1, e.$2));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionHeader(
+          tr('已配对设备', 'Paired devices'),
+          trailing: canEdit || _editing
+              ? p.TextButton(
+                  style: p.ButtonStyle.from(
+                    foregroundColor: context.colors.primary,
+                    minimumSize: const Size(48, 36),
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: _editing || d.editable
+                      ? () => setState(() => _editing = !_editing)
+                      : null,
+                  child: Text(_editing ? tr('完成', 'Done') : tr('编辑', 'Edit')),
+                )
+              : null,
+        ),
+        Panel([
+          for (final (i, peer) in peers.indexed) ...[
+            if (i > 0)
+              Divider(
+                indent: 66,
+                endIndent: 16,
+                height: 1,
+                thickness: .6,
+                color: context.hair,
+              ),
+            _PeerManageRow(d: d, index: i, peer: peer, editing: _editing),
+          ],
+        ]),
+      ],
+    );
+  }
+}
+
 class _PeerManageRow extends StatelessWidget {
   const _PeerManageRow({
     required this.d,
     required this.index,
     required this.peer,
+    required this.editing,
   });
 
   final Devices d;
   final int index;
   final Data peer;
+  final bool editing;
 
   @override
   Widget build(BuildContext context) {
-    final blue = peerConnectedColor(context);
+    final c = context.colors;
     final name = peerDisplayName(peer, index);
     final connected = peer['connected'] == true;
     final local = peer['local'] == true;
+    final playing = connected && peer['playing'] == true;
     final priority = peer['priority'] == true || d.value('priority') == index;
     final next = connected ? 0 : 1;
     final canChange = !local && d.options('peer.$index').contains(next);
-    final canForget =
-        !connected && !local && d.options('forget.$index').contains(1);
-    final change = canChange && d.editable
-        ? () => d.change('peer.$index', next)
-        : null;
-
-    final title = Row(
-      children: [
-        Flexible(
-          child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.txt(14, weight: FontWeight.w600),
-          ),
+    final status = [
+      if (local) tr('本机', 'This device'),
+      if (playing)
+        tr('播放中', 'Playing')
+      else if (connected)
+        tr('已连接', 'Connected')
+      else
+        tr('未连接', 'Offline'),
+    ].join(' · ');
+    Widget? action;
+    if (editing) {
+      if (_canForgetPeer(d, index, peer)) {
+        action = p.IconButton(
+          tooltip: tr('删除 $name', 'Forget $name'),
+          onPressed: d.editable
+              ? () => _confirmForgetPeer(context, d, index, name)
+              : null,
+          icon: Icon(Icons.delete_outline_rounded, size: 20, color: c.error),
+        );
+      }
+    } else if (canChange) {
+      action = p.TextButton(
+        onPressed: d.editable ? () => d.change('peer.$index', next) : null,
+        style: p.ButtonStyle.from(
+          foregroundColor: connected ? c.onSurfaceVariant : c.primary,
+          backgroundColor: connected
+              ? c.surfaceContainerHighest
+              : c.primary.withValues(alpha: .12),
+          minimumSize: const Size(64, 34),
+          fixedSize: Size.fromWidth(isEnglish ? 108 : 64),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          textStyle: p.AppTextStyle.subheadline
+              .of(context)
+              .copyWith(
+                fontSize: 13.5,
+                fontWeight: context.adjustedWeight(FontWeight.w600),
+              ),
         ),
-        if (priority) ...[
-          const SizedBox(width: 6),
-          Icon(
-            Icons.star_rounded,
-            size: 16,
-            color: context.colors.secondary,
-            semanticLabel: tr('优先连接', 'Preferred device'),
-          ),
-        ],
-        if (peer['playing'] == true) ...[
-          const SizedBox(width: 6),
-          Icon(
-            Icons.equalizer_rounded,
-            size: 16,
-            color: blue,
-            semanticLabel: tr('正在播放', 'Playing'),
-          ),
-        ],
-      ],
-    );
-    final actions = Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      alignment: WrapAlignment.end,
-      children: [
-        if (canChange)
-          p.TextButton(
-            onPressed: change,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(connected ? tr('断开', 'Disconnect') : tr('连接', 'Connect')),
+        ),
+      );
+    }
+    return p.ListRow(
+      minHeight: 68,
+      minVerticalPadding: 10,
+      horizontalTitleGap: 8,
+      leading: settingIcon(
+        context,
+        peerDeviceIcon(peer),
+        color: connected ? c.primary : context.faint,
+      ),
+      title: Text(
+        name,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: context.txt(15.5, weight: FontWeight.w600),
+      ),
+      subtitle: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 4,
+        children: [
+          if (priority)
+            Icon(
+              Icons.star_rounded,
+              size: 14,
+              color: context.faint,
+              semanticLabel: tr('优先连接', 'Preferred device'),
+            ),
+          if (playing)
+            Icon(Icons.graphic_eq_rounded, size: 14, color: c.primary),
+          Flexible(
             child: Text(
-              connected ? tr('断开', 'Disconnect') : tr('连接', 'Connect'),
-            ),
-          )
-        else
-          Text(
-            local
-                ? tr('本机', 'This device')
-                : connected
-                ? tr('已连接', 'Connected')
-                : tr('未连接', 'Disconnected'),
-            style: context.txt(13, color: connected ? blue : context.faint),
-          ),
-        if (canForget)
-          p.IconButton(
-            tooltip: tr('删除 $name', 'Forget $name'),
-            onPressed: d.editable
-                ? () => _confirmForgetPeer(context, d, index, name)
-                : null,
-            icon: Icon(
-              Icons.delete_outline_rounded,
-              size: 20,
-              color: context.colors.error,
+              status,
+              style: context.txt(
+                13,
+                color: connected ? c.primary : context.faint,
+              ),
             ),
           ),
-      ],
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-        final compact = constraints.maxWidth / scale < 320;
-        final identity = p.ListRow(
-          padding: EdgeInsets.zero,
-          minHeight: 48,
-          minVerticalPadding: 0,
-          horizontalTitleGap: 10,
-          leading: _peerAvatar(
-            context,
-            peerDeviceIcon(peer),
-            connected: connected,
-            radius: 18,
-          ),
-          title: title,
-          trailing: compact ? null : actions,
-        );
-        if (!compact) return identity;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            identity,
-            Align(alignment: AlignmentDirectional.centerEnd, child: actions),
-          ],
-        );
-      },
+        ],
+      ),
+      trailing: action,
     );
   }
 }
