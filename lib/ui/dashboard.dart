@@ -751,15 +751,8 @@ class _HeroTopSection extends StatelessWidget {
                                 );
                               },
                             ),
-                            if (working) ...[
-                              const SizedBox(height: 10),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: const p.LinearProgressIndicator(
-                                  minHeight: 3,
-                                ),
-                              ),
-                            ] else if (!online &&
+                            if (!working &&
+                                !online &&
                                 !d.mock &&
                                 d.selectedAddress != null) ...[
                               const SizedBox(height: 10),
@@ -774,7 +767,7 @@ class _HeroTopSection extends StatelessWidget {
                                   label: Text(tr('尝试连接', 'Connect')),
                                 ),
                               ),
-                            ] else if (needsColorPick) ...[
+                            ] else if (!working && needsColorPick) ...[
                               const SizedBox(height: 10),
                               Center(
                                 child: p.OutlinedButton.icon(
@@ -853,12 +846,7 @@ class _DashboardHeader extends StatelessWidget {
         : online
         ? tr('已连接', 'Connected')
         : working
-        ? (<String, String>{
-                'connecting': tr('正在连接', 'Connecting'),
-                'reconnecting': tr('正在重连', 'Reconnecting'),
-                'identifying': tr('正在读取耳机', 'Reading earbuds'),
-              }[d.phase] ??
-              tr('正在连接', 'Connecting'))
+        ? tr('正在连接', 'Connecting')
         : tr('未连接', 'Disconnected');
     final autoOff = !online && !working && !d.autoConnect;
 

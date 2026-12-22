@@ -169,8 +169,6 @@ class ControlPage extends StatelessWidget {
                         ),
                         style: context.txt(17, weight: FontWeight.w700),
                       ),
-                      const SizedBox(height: 12),
-                      const p.LinearProgressIndicator(),
                     ], inset: 18)
                   else if (d.hasCurrentDevice)
                     Panel([

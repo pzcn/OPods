@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:opods/device.dart';
 import 'package:opods/main.dart';
 import 'package:opods/ui/shared.dart';
+import 'package:prism_ui/prism_ui.dart' as p;
 
 import 'widget_test.dart' show Harness;
 
@@ -285,11 +286,27 @@ void main() {
     expect(find.byType(AppShell), findsOneWidget);
     expect(find.text('Enco Clip2'), findsOneWidget);
     expect(d.calls.where((call) => call.$1 == 'selectDevice'), isEmpty);
+    for (final phase in ['connecting', 'identifying', 'reconnecting']) {
+      d
+        ..phase = phase
+        ..emit();
+      await tester.pumpAndSettle();
+      expect(find.text('正在连接'), findsOneWidget);
+      expect(find.byType(p.LinearProgressIndicator), findsNothing);
+      expect(find.text('尝试连接'), findsNothing);
+    }
+    await _tap(tester, find.text('控制'));
+    expect(find.textContaining('正在连接'), findsOneWidget);
+    expect(find.byType(p.LinearProgressIndicator), findsNothing);
+    expect(find.text('尝试连接'), findsNothing);
+    await _tap(tester, find.text('仪表盘'));
     d
       ..phase = 'failed'
       ..emit();
     await tester.pumpAndSettle();
     expect(_lobby, findsNothing);
+    expect(find.text('正在连接'), findsNothing);
+    expect(find.textContaining('控制连接未建立'), findsOneWidget);
     expect(find.text('尝试连接'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
