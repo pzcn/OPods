@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -733,10 +734,13 @@ class SectionHeader extends StatelessWidget {
   final double top;
 
   @override
-  Widget build(BuildContext context) => p.ListHeader(
-    title: title,
-    padding: EdgeInsets.fromLTRB(6, top, 6, 8),
-    trailing: trailing,
+  Widget build(BuildContext context) => p.ListTextScope(
+    scale: p.ListTextScale.compact,
+    child: p.ListHeader(
+      title: title,
+      padding: EdgeInsets.fromLTRB(16, top + 3, 16, 8),
+      trailing: trailing,
+    ),
   );
 }
 
@@ -752,18 +756,83 @@ Widget settingsLink(
   VoidCallback onTap,
 ) => row(context, icon, title, value: value, tap: onTap);
 
+TextStyle _settingValueStyle(BuildContext context) => p.AppTextStyle.subheadline
+    .of(context)
+    .copyWith(
+      fontSize: 14,
+      height: 20 / 14,
+      fontWeight: context.adjustedWeight(FontWeight.w500),
+      color: context.faint,
+    );
+
+// With no leading icon a gesture row has room for the value on phones
+// where a regular setting already needs a second line.
+bool _stackChoiceValue(BuildContext context, IconData? icon) => icon != null
+    ? _stackSettingValue(context)
+    : MediaQuery.sizeOf(context).width < (isEnglish ? 430 : 350) ||
+          MediaQuery.textScalerOf(context).scale(14) > 17;
+
+Widget _choiceEnd(BuildContext context, String? value, {bool locked = false}) =>
+    Padding(
+      padding: const EdgeInsetsDirectional.only(end: 15),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 8,
+        children: [
+          if (value != null)
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 160),
+                child: DefaultTextStyle(
+                  style: _settingValueStyle(context),
+                  child: p.PopupValueText(
+                    value,
+                    alignment: AlignmentDirectional.centerEnd,
+                  ),
+                ),
+              ),
+            ),
+          if (locked)
+            Icon(
+              Icons.lock_outline_rounded,
+              size: 18,
+              color: context.faint,
+              semanticLabel: tr('只读', 'Read only'),
+            )
+          else
+            const GlyphIcon(Glyphs.picker, size: 18),
+        ],
+      ),
+    );
+
+Widget _staticGestureRow(
+  BuildContext context,
+  String title,
+  String value, {
+  required bool locked,
+}) {
+  final stacked = _stackChoiceValue(context, null);
+  return row(
+    context,
+    null,
+    title,
+    detail: stacked ? value : null,
+    end: _choiceEnd(context, stacked ? null : value, locked: locked),
+  );
+}
+
 /// The whole row responds to taps. When a value shares the title's layout,
 /// anchor the menu below the picker so it never covers the title.
 Widget popupRow(
   BuildContext context,
-  IconData icon,
+  IconData? icon,
   String title,
   String value,
   WidgetBuilder popupBuilder, {
   bool wideMenu = false,
   bool inlineValue = false,
 }) {
-  final stacked = !inlineValue && _stackSettingValue(context);
+  final stacked = !inlineValue && _stackChoiceValue(context, icon);
   p.PopupOpen? openMenu;
   return row(
     context,
@@ -774,7 +843,7 @@ Widget popupRow(
     tap: () => openMenu?.call(),
     end: p.PopupAnchor(
       bare: true,
-      placement: stacked || inlineValue || wideMenu
+      placement: stacked || inlineValue || wideMenu || icon == null
           ? p.PopupPlacement.belowPoint
           : p.PopupPlacement.overAnchorEnd,
       targetBuilder: (open) {
@@ -782,32 +851,13 @@ Widget popupRow(
         return p.TextButton(
           onPressed: open,
           style: p.ButtonStyle.from(
-            // Align the picker with the navigation chevrons on this page.
-            padding: const EdgeInsetsDirectional.only(end: 15),
-            minimumSize: stacked || inlineValue
-                ? const Size(33, 56)
-                : const Size(33, 44),
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(33, 48),
             tapTargetSize: p.TapTargetSize.shrinkWrap,
             foregroundColor: context.faint,
-            textStyle: p.AppTextStyle.subheadline.of(context),
+            textStyle: _settingValueStyle(context),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 4,
-            children: [
-              if (!stacked && !inlineValue)
-                Flexible(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 160),
-                    child: p.PopupValueText(
-                      value,
-                      alignment: AlignmentDirectional.centerEnd,
-                    ),
-                  ),
-                ),
-              const GlyphIcon(Glyphs.picker, size: 18),
-            ],
-          ),
+          child: _choiceEnd(context, stacked || inlineValue ? null : value),
         );
       },
       popupBuilder: popupBuilder,
@@ -817,7 +867,7 @@ Widget popupRow(
 
 Widget choiceRow<T extends Object>(
   BuildContext context,
-  IconData icon,
+  IconData? icon,
   String title,
   T? value,
   Map<T, String> labels,
@@ -827,7 +877,11 @@ Widget choiceRow<T extends Object>(
 }) {
   final current = labels[value] ?? fallback ?? '—';
   // The current firmware value may be outside the writable choices.
-  if (onChanged == null || !labels.keys.any((key) => key != value)) {
+  final fixed = !labels.keys.any((key) => key != value);
+  if (onChanged == null || fixed) {
+    if (icon == null) {
+      return _staticGestureRow(context, title, current, locked: fixed);
+    }
     return row(
       context,
       icon,
@@ -859,9 +913,25 @@ Widget choiceRow<T extends Object>(
   );
 }
 
+// Prism reserves a 16 dp gap after the visible leading. Use the same
+// footprint for plain icons, tinted icons and controls with their own header.
+Widget settingIcon(BuildContext context, IconData icon, {Color? color}) {
+  final tint = color ?? context.colors.primary;
+  return SizedBox.square(
+    dimension: 34,
+    child: AppearanceScope.filledOf(context)
+        ? p.Surface(
+            shape: p.AppShape.all(11),
+            color: tint.withValues(alpha: context.dark ? .14 : .095),
+            child: Icon(icon, color: tint, size: 19),
+          )
+        : Icon(icon, color: tint, size: 21),
+  );
+}
+
 Widget row(
   BuildContext context,
-  IconData icon,
+  IconData? icon,
   String label, {
   String? qualifier,
   String? detail,
@@ -871,14 +941,16 @@ Widget row(
   Widget? end,
   Color? color,
 }) {
-  final tint = color ?? context.colors.primary;
   final titleStyle = TextStyle(
     fontSize: 16,
     height: 22 / 16,
-    fontWeight: context.adjustedWeight(FontWeight.w600),
+    fontWeight: context.adjustedWeight(
+      icon == null ? FontWeight.w500 : FontWeight.w600,
+    ),
   );
   final title = qualifier != null && _stackSettingValue(context)
       ? Wrap(
+          spacing: isEnglish ? 4 : 0,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(label, style: titleStyle),
@@ -890,21 +962,18 @@ Widget row(
         )
       : Text(label + (qualifier ?? ''), style: titleStyle);
   final item = p.ListRow(
-    minHeight: 54,
+    minHeight: 56,
     minVerticalPadding: 8,
-    horizontalTitleGap: _stackSettingValue(context) ? 8 : null,
+    // Prism's switch is 60 dp wide, its disclosure indicator is 48 dp.
+    // Keep their centers on the same line without shrinking the hit areas.
+    padding: EdgeInsetsDirectional.only(
+      start: 16,
+      end: end is p.Switch ? 10 : 16,
+    ),
+    horizontalTitleGap: 8,
     leading:
         leading ??
-        SizedBox.square(
-          dimension: 36,
-          child: AppearanceScope.filledOf(context)
-              ? p.Surface(
-                  shape: p.AppShape.all(12),
-                  color: tint.withValues(alpha: .11),
-                  child: Icon(icon, color: tint, size: 20),
-                )
-              : Icon(icon, color: tint, size: 22),
-        ),
+        (icon == null ? null : settingIcon(context, icon, color: color)),
     title: value == null
         ? title
         : SizedBox(
@@ -917,7 +986,7 @@ Widget row(
                 title,
                 Text(
                   value,
-                  style: context.txt(14, color: context.faint),
+                  style: _settingValueStyle(context),
                   maxLines: tap == null ? null : 2,
                   overflow: tap == null ? null : TextOverflow.ellipsis,
                 ),
@@ -1490,6 +1559,11 @@ Widget taskRow(
     detail: detail,
     tap: action,
     end: p.TextButton(
+      style: p.ButtonStyle.from(
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        tapTargetSize: p.TapTargetSize.shrinkWrap,
+      ),
       onPressed: action,
       child: Text(active ? tr('停止', 'Stop') : tr('开始', 'Start')),
     ),
@@ -1500,7 +1574,7 @@ Widget deviceChoiceRow(
   BuildContext context,
   Devices d,
   String key,
-  IconData icon,
+  IconData? icon,
   String label,
   Map<int, String> names, {
   String? fallback,
@@ -1590,7 +1664,6 @@ class _CycleModeControlState extends State<CycleModeControl> {
       for (final item in cycleModeBits)
         if ((supportedMask & item.$1) != 0) item,
     ];
-    final tint = context.colors.primary;
     final session = d.session;
     int selectedCount(int value) =>
         items.where((item) => value & item.$1 != 0).length;
@@ -1598,8 +1671,8 @@ class _CycleModeControlState extends State<CycleModeControl> {
         ? 0
         : options.map(selectedCount).reduce((a, b) => a < b ? a : b);
 
-    Widget buildTile((int, String) item) {
-      final (bit, label) = item;
+    CheckOptionTile buildTile(int index, int columns) {
+      final (bit, label) = items[index];
       final checked = (mask & bit) != 0;
       final nextMask = checked ? (mask & ~bit) : (mask | bit);
       final allowed = options.contains(nextMask);
@@ -1618,6 +1691,7 @@ class _CycleModeControlState extends State<CycleModeControl> {
       }
       return CheckOptionTile(
         key: ValueKey('cycle.$key.$bit'),
+        centered: columns == items.length,
         label: label,
         checked: checked,
         enabled: interactive && (allowed || atMinimum),
@@ -1633,24 +1707,22 @@ class _CycleModeControlState extends State<CycleModeControl> {
         p.ListRow(
           minHeight: 54,
           minVerticalPadding: 10,
-          leading: SizedBox.square(
-            dimension: 36,
-            child: AppearanceScope.filledOf(context)
-                ? p.Surface(
-                    shape: p.AppShape.all(12),
-                    color: tint.withValues(alpha: .11),
-                    child: Icon(Icons.loop_rounded, color: tint, size: 20),
-                  )
-                : Icon(Icons.loop_rounded, color: tint, size: 22),
+          leading: settingIcon(context, Icons.loop_rounded),
+          title: Text(
+            widget.title,
+            style: context.txt(16, weight: FontWeight.w600),
           ),
-          title: Text(widget.title),
           subtitle: AnimatedDefaultTextStyle(
             duration: const Duration(milliseconds: 180),
-            style: context.txt(
-              12.5,
-              weight: _warnMin ? FontWeight.w600 : FontWeight.w400,
-              color: _warnMin ? context.colors.error : context.faint,
-            ),
+            style: p.AppTextStyle.footnote
+                .of(context)
+                .copyWith(
+                  fontSize: 12.5,
+                  fontWeight: context.adjustedWeight(
+                    _warnMin ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                  color: _warnMin ? context.colors.error : context.faint,
+                ),
             child: Text(
               readOnly
                   ? tr('只读', 'Read only')
@@ -1660,23 +1732,69 @@ class _CycleModeControlState extends State<CycleModeControl> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
-          child: Column(
-            spacing: 8,
-            children: [
-              for (final group
-                  in items.length == 4
-                      ? [items.take(2), items.skip(2)]
-                      : [items])
-                Row(
-                  spacing: 8,
-                  children: [
-                    for (final item in group) Expanded(child: buildTile(item)),
-                  ],
-                ),
-            ],
-          ),
+          child: CheckOptionGrid([
+            for (final item in items) item.$2,
+          ], itemBuilder: buildTile),
         ),
       ],
+    );
+  }
+}
+
+/// Keep a common column width for all rows, including the last one.
+/// Measure with the selected weight so a tap never reflows the grid.
+class CheckOptionGrid extends StatelessWidget {
+  const CheckOptionGrid(this.labels, {super.key, required this.itemBuilder});
+
+  final List<String> labels;
+  final CheckOptionTile Function(int index, int columns) itemBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    if (labels.isEmpty) return const SizedBox.shrink();
+    final style = _settingValueStyle(context)
+        .copyWith(fontWeight: context.adjustedWeight(FontWeight.w600));
+    final scale = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    const gap = 8.0;
+    final widest = labels
+        .map(
+          (label) => TextPainter.computeWidth(
+            text: TextSpan(text: label, style: style),
+            textDirection: direction,
+            textScaler: scale,
+            maxLines: 1,
+          ),
+        )
+        .reduce(math.max);
+    // Tick, label gap, inner padding and 2 dp for rounding.
+    final minimum = widest + 18 + 7 + 24 + 2;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final limit = math.min(labels.length, labels.length == 4 ? 2 : 3);
+        final fit = ((box.maxWidth + gap) / (minimum + gap)).floor().clamp(
+          1,
+          limit,
+        );
+        final columns = labels.length == 3 && fit == 2 ? 1 : fit;
+        return Column(
+          spacing: gap,
+          children: [
+            for (int start = 0; start < labels.length; start += columns)
+              Row(
+                spacing: gap,
+                children: [
+                  for (int i = start; i < start + columns; i++)
+                    Expanded(
+                      child: i < labels.length
+                          ? itemBuilder(i, columns)
+                          : const SizedBox.shrink(),
+                    ),
+                ],
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -1689,6 +1807,7 @@ class CheckOptionTile extends StatelessWidget {
     required this.enabled,
     required this.inert,
     this.exclusive = false,
+    this.centered = false,
     required this.onPressed,
   });
 
@@ -1697,6 +1816,7 @@ class CheckOptionTile extends StatelessWidget {
   final bool enabled;
   final bool inert;
   final bool exclusive;
+  final bool centered;
   final VoidCallback? onPressed;
 
   @override
@@ -1731,12 +1851,14 @@ class CheckOptionTile extends StatelessWidget {
         shape: p.AppShape.all(14).copyWith(
           side: BorderSide(color: border, width: checked ? 1 : 0.7),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         onPressed: onPressed,
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 32),
           child: Row(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: centered
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.start,
             spacing: 7,
             children: [
               AnimatedContainer(
@@ -1764,14 +1886,18 @@ class CheckOptionTile extends StatelessWidget {
                       )
                     : null,
               ),
-              Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
-                style: context.txt(
-                  14,
-                  weight: checked ? FontWeight.w600 : FontWeight.w500,
-                  color: labelColor,
+              Flexible(
+                child: Text(
+                  label,
+                  textAlign: centered ? TextAlign.center : TextAlign.start,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: _settingValueStyle(context).copyWith(
+                    fontWeight: context.adjustedWeight(
+                      checked ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                    color: labelColor,
+                  ),
                 ),
               ),
             ],
@@ -1782,21 +1908,34 @@ class CheckOptionTile extends StatelessWidget {
   }
 }
 
-Widget soundControlTitle(BuildContext context, IconData icon, String title) =>
-    Row(
-      spacing: 8,
-      children: [
-        Icon(icon, size: 19, color: context.colors.primary),
-        Expanded(
-          child: Text(title, style: context.txt(15.5, weight: FontWeight.w700)),
-        ),
-      ],
-    );
+Widget soundControlTitle(
+  BuildContext context,
+  IconData icon,
+  String title, {
+  bool compact = false,
+}) => Row(
+  spacing: compact ? 8 : 16,
+  children: [
+    if (compact)
+      Icon(icon, size: 19, color: context.colors.primary)
+    else
+      settingIcon(context, icon),
+    Expanded(
+      child: Text(title, style: context.txt(16, weight: FontWeight.w600)),
+    ),
+  ],
+);
 
 enum _NoiseGroup { anc, adaptive, off, transparency, other }
 
 class NoiseControlBody extends StatefulWidget {
-  const NoiseControlBody(this.d, {super.key, this.offlinePlaceholder = false});
+  const NoiseControlBody(
+    this.d, {
+    super.key,
+    this.offlinePlaceholder = false,
+    this.compactHeading = false,
+  });
+  final bool compactHeading;
 
   final Devices d;
   final bool offlinePlaceholder;
@@ -1974,6 +2113,7 @@ class _NoiseControlBodyState extends State<NoiseControlBody> {
           context,
           Icons.graphic_eq_rounded,
           tr('降噪控制', 'Noise control'),
+          compact: widget.compactHeading,
         ),
         const SizedBox(height: 12),
         if (primarySegments.length >= 2)

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:opods/main.dart';
 import 'package:opods/ui/device_controls.dart';
 import 'package:opods/ui/shared.dart';
+import 'package:prism_ui/icons/icons.dart' show GlyphIcon;
 import 'package:prism_ui/prism_ui.dart' as p;
 
 import 'widget_test.dart' show Harness;
@@ -25,6 +26,98 @@ Future<BuildContext> _mount(
 }
 
 void main() {
+  testWidgets('control headers, switches and actions use the same columns', (
+    tester,
+  ) async {
+    final d = Harness()..show();
+    d.controls['wind'] = {
+      'value': 1,
+      'options': [0, 1],
+    };
+    d.controls['spatial'] = {
+      'value': 1,
+      'options': [0, 1, 2],
+    };
+    d.controls['eq'] = {
+      'value': 0,
+      'options': [0, 1, 2, 3, 7],
+    };
+    await _mount(tester, d, size: const Size(390, 1350));
+    await tester.tap(find.text('控制'));
+    await tester.pumpAndSettle();
+    final titleX = tester.getTopLeft(find.text('降噪控制')).dx;
+    for (final label in ['Enco X3', '抗风噪', '大师调音', '空间音频', '耳机手势']) {
+      expect(
+        tester.getTopLeft(find.text(label)).dx,
+        closeTo(titleX, .5),
+        reason: label,
+      );
+    }
+    final column = tester
+        .getCenter(find.byType(p.DisclosureIndicator).first)
+        .dx;
+    expect(
+      tester.getCenter(find.byType(p.Switch).first).dx,
+      closeTo(column, .5),
+    );
+    final picker = find.descendant(
+      of: find.byType(p.PopupAnchor),
+      matching: find.byType(GlyphIcon),
+    );
+    expect(tester.getCenter(picker.first).dx, closeTo(column, .5));
+    final cells = [
+      for (final id in [0, 1, 2, 3, 7])
+        tester.getRect(find.byKey(ValueKey('preset.$id'))),
+    ];
+    for (final cell in cells) {
+      expect(cell.width, closeTo(cells.first.width, .5));
+      expect(cell.height, closeTo(cells.first.height, .5));
+    }
+    expect(cells.last.left, closeTo(cells.first.left, .5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'gesture locks and pickers stay aligned across widths and during writes',
+    (tester) async {
+      final d = Harness()..show();
+      d.controls['gesture.4.6.1'] = {'value': 29, 'options': <int>[]};
+      final context = await _mount(tester, d);
+      openGestureSettings(context, d);
+      await tester.pumpAndSettle();
+      for (final width in [390.0, 320.0]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpAndSettle();
+        final lock = find.byIcon(Icons.lock_outline_rounded);
+        final picker = find.descendant(
+          of: find.byType(p.PopupAnchor),
+          matching: find.byType(GlyphIcon),
+        );
+        expect(
+          tester.getCenter(lock).dx,
+          closeTo(tester.getCenter(picker).dx, .5),
+        );
+        final current = find.text('播放 / 暂停');
+        final fixed = find.text('接听 / 结束通话');
+        final before = tester.getRect(current);
+        final other = tester.getRect(fixed);
+        if (width >= 380) {
+          expect(before.right, closeTo(other.right, .5));
+        } else {
+          expect(before.left, closeTo(other.left, .5));
+        }
+        d.device['busy'] = 'gesture.1.1.2';
+        d.emit();
+        await tester.pumpAndSettle();
+        expect(tester.getRect(current), before);
+        d.device['busy'] = null;
+        d.emit();
+        await tester.pumpAndSettle();
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('rapid repeated sheet requests open only one dismissible sheet', (
     tester,
   ) async {

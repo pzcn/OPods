@@ -27,7 +27,7 @@ class AppIconSetting extends StatelessWidget {
             final current = snapshot.data
                 ?.where((icon) => icon.id == d.appIcon)
                 .firstOrNull;
-            if (current == null) return const OPodsMark(size: 26);
+            if (current == null) return const OPodsMark(size: 28);
             return Semantics(
               label: current.name,
               child: _IconImage(current, size: 28),

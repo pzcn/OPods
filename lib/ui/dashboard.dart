@@ -468,7 +468,7 @@ class _DashboardPageState extends State<DashboardPage> {
   }) {
     return switch (spec.id) {
       'anc' => Panel([
-        NoiseControlBody(d, offlinePlaceholder: offline),
+        NoiseControlBody(d, offlinePlaceholder: offline, compactHeading: true),
       ], inset: 16),
       'wear' => _SwitchTileCard(d: d, controlKey: 'wear', offline: offline),
       'game' => _SwitchTileCard(

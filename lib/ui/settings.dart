@@ -71,9 +71,14 @@ class SettingsPage extends StatelessWidget {
                   end: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Badge(
-                        smallSize: 18,
-                        backgroundColor: context.colors.primary,
+                      SizedBox.square(
+                        dimension: 28,
+                        child: Center(
+                          child: Badge(
+                            smallSize: 20,
+                            backgroundColor: context.colors.primary,
+                          ),
+                        ),
                       ),
                       const SizedBox(width: 6),
                       const p.DisclosureIndicator(),

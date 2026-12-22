@@ -68,38 +68,22 @@ Future<void> openGestureSettings(BuildContext context, Devices d) => devicePage(
         if (call && experimental) calls,
         _gestures.labelFor(parts[3]) ?? tr('自定义手势', 'Custom gesture'),
       ].join(' · ');
-      final icon = call ? Icons.call_outlined : Icons.touch_app_outlined;
       final names = d.controls[key]['oldTracks'] == true
           ? legacyFunctions
           : functions;
       final fallback = tr('自定义动作 $current', 'Custom action $current');
-      final fixed = !d.options(key).any((v) => v != current);
       (groups[section] ??= []).add(
         Builder(
           key: ValueKey(key),
-          builder: (context) => fixed
-              ? row(
-                  context,
-                  icon,
-                  title,
-                  value: names[current] ?? fallback,
-                  end: Icon(
-                    Icons.lock_outline_rounded,
-                    color: context.faint,
-                    size: 17,
-                    semanticLabel: tr('只读', 'Read only'),
-                  ),
-                )
-              : deviceChoiceRow(
-                  context,
-                  d,
-                  key,
-                  icon,
-                  title,
-                  names,
-                  fallback: fallback,
-                  inlineValue: call || experimental,
-                ),
+          builder: (context) => deviceChoiceRow(
+            context,
+            d,
+            key,
+            null,
+            title,
+            names,
+            fallback: fallback,
+          ),
         ),
       );
     }
@@ -108,7 +92,19 @@ Future<void> openGestureSettings(BuildContext context, Devices d) => devicePage(
       for (final section in [...ears.values, calls, hidden])
         if (groups[section] case final rows?) ...[
           SectionHeader(section),
-          Panel(rows),
+          Panel([
+            for (final (index, item) in rows.indexed) ...[
+              if (index > 0)
+                Divider(
+                  indent: 16,
+                  endIndent: 16,
+                  height: 1,
+                  thickness: 0.6,
+                  color: ctx.hair,
+                ),
+              item,
+            ],
+          ]),
         ],
       if (groups.isEmpty && cycles.isEmpty)
         hint(ctx, tr('暂无可用的手势设置', 'No gesture settings available')),

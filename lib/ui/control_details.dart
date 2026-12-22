@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
@@ -62,7 +60,7 @@ Widget? noiseControlCard(BuildContext ctx, Devices d) {
     Padding(
       padding: EdgeInsets.fromLTRB(
         16,
-        16,
+        12,
         16,
         extras.isEmpty && personal.isEmpty ? 16 : 6,
       ),
@@ -90,11 +88,7 @@ class MasterTuning extends StatelessWidget {
     final slots = d.options('eq');
     final current = d.value('eq');
     final labels = [for (final (i, v) in slots.indexed) eqLabel(d, v, i)];
-    final style = context.txt(14, weight: FontWeight.w600);
-    final scale = MediaQuery.textScalerOf(context);
-    final direction = Directionality.of(context);
-
-    Widget option(int i) {
+    CheckOptionTile option(int i, int _) {
       final slot = slots[i];
       return CheckOptionTile(
         key: ValueKey('preset.$slot'),
@@ -118,7 +112,7 @@ class MasterTuning extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -128,43 +122,7 @@ class MasterTuning extends StatelessWidget {
             tr('大师调音', 'Master tuning'),
           ),
           const SizedBox(height: 12),
-          LayoutBuilder(
-            builder: (context, box) {
-              // The indicator and tile padding take 45 logical pixels.
-              const gap = 8.0;
-              final widest = labels
-                  .map(
-                    (label) => TextPainter.computeWidth(
-                      text: TextSpan(text: label, style: style),
-                      textDirection: direction,
-                      textScaler: scale,
-                      maxLines: 1,
-                    ),
-                  )
-                  .reduce(math.max);
-              final fits = ((box.maxWidth + gap) / (widest + 48 + gap))
-                  .floor()
-                  .clamp(1, 3);
-              final columns = slots.length == 4 ? math.min(fits, 2) : fits;
-              return Column(
-                spacing: gap,
-                children: [
-                  for (int start = 0; start < slots.length; start += columns)
-                    Row(
-                      spacing: gap,
-                      children: [
-                        for (
-                          int i = start;
-                          i < math.min(start + columns, slots.length);
-                          i++
-                        )
-                          Expanded(child: option(i)),
-                      ],
-                    ),
-                ],
-              );
-            },
-          ),
+          CheckOptionGrid(labels, itemBuilder: option),
         ],
       ),
     );

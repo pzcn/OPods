@@ -56,22 +56,11 @@ class ControlPage extends StatelessWidget {
         shape: p.AppShape.all(0),
         onPressed: () => openDeviceInfo(context, d),
         child: p.ListRow(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           horizontalTitleGap: 8,
           minVerticalPadding: 0,
           trailing: const p.DisclosureIndicator(),
-          leading: SizedBox.square(
-            dimension: 40,
-            child: p.Surface(
-              color: context.colors.primary.withValues(alpha: .12),
-              shape: p.AppShape.all(13),
-              child: Icon(
-                Icons.headphones_rounded,
-                size: 22,
-                color: context.colors.primary,
-              ),
-            ),
-          ),
+          leading: settingIcon(context, Icons.headphones_rounded),
           title: Text(
             d.displayModel,
             maxLines: 1,
