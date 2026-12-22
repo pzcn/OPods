@@ -1,14 +1,14 @@
-# OPods 0.10.0
+# OPods 0.11
 
 [项目首页](../README.md) · [路线图和真机检查表](ROADMAP.md) · [候选型号](DEVICES.md) · [技术架构](ARCHITECTURE.md)
 
-当前版本为 0.10.0。真机回归仍在进行，首批验证对象是 OPPO Enco X3（067410）和 Enco Clip2（06E010）。各项验收进度见[路线图](ROADMAP.md)。
+当前开发版本为 0.11 系列。真机回归仍在进行，首批验证对象是 OPPO Enco X3（067410）和 Enco Clip2（06E010）。各项验收进度见[路线图](ROADMAP.md)。
 
 当前适配与验收范围收缩为 OPPO 和一加，共 92 个候选产品 ID。realme 暂缓；其已有型号数据、协议实现和合成测试保留，下表涉及 realme 的内容仅记录既有开发进度。
 
 ## 安装与连接
 
-1. 安装 ARM64 APK。最低 Android 8.0，目标 Android 17，版本码为 94。CI 无固定密钥时生成独立的 `dev.pedroz.opods.preview`，与正式包数据隔离。不同构建的临时签名可能不同，更新预览包可能需要先卸载旧预览包。
+1. 安装 ARM64 APK。最低 Android 8.0，目标 Android 17。CI 无固定密钥时生成独立的 `dev.pedroz.opods.preview`，与正式包数据隔离。不同构建的临时签名可能不同，更新预览包可能需要先卸载旧预览包。
 2. 在系统蓝牙设置中配对并连接耳机。打开 OPods 点「添加耳机」，允许附近设备权限，选择目标耳机。
 3. 启动后会复用已有的控制连接，或从已添加的耳机中自动连接当前使用的设备。多副同时在线时优先当前媒体输出，无法判断时在「我的耳机」中点选。手动选择时直接进入对应仪表盘，连接成功后启用耳机控制。若控制通道正被其他耳机应用占用，可先退出相应应用。音频连接成功后仍需完成独立的控制通道握手。
 4. 允许通知可查看电量和快捷操作。Android 16 及以上可在「设置 → 灵动岛」开启智能显示。新安装默认关闭，升级保留总开关。默认仅亮屏时提示，在 OPods 内隐藏，不常驻。可以单独配置电量与充电、连接与佩戴、操作反馈和特殊提醒。系统可能只显示普通通知。拒绝通知后仍可在应用内查看。Fast Pair 补充电量默认关闭，可在「设置 → 连接与后台」开启。
@@ -109,6 +109,14 @@ GitHub Actions 在推送到 `main` 或向 `main` 提交拉取请求时并行运�
 - [Android Build](../.github/workflows/android.yml) 构建 ARM64 APK，校验包名和签名后上传。测试失败不会阻止 APK 生成或下载。
 - [Tests](../.github/workflows/tests.yml) 分别运行 Rust 测试和 Clippy、Flutter 静态分析和组件测试、Android 单元测试。三个任务互不依赖，不使用签名密钥。
 
+### 版本与文件名
+
+开发包形如 `OPods-0.11.1-abcdef0-arm64.apk`。末段数字按最近一个正式标签之后的主线提交计数，每次合并计一次。后缀是实际构建提交的前七位。预览包使用 `OPods-preview-` 前缀。
+
+手动在 `main` 上运行 Android Build 时，留空 `release_version` 生成开发包，填写 `0.11.0` 等三段数字版本生成固定签名的正式包，如 `OPods-0.11.0-arm64.apk`。工作流只读，不创建标签或发布 Release。后续提交从最近的主线正式标签（如 `v0.11.0`）重新计数，重建标签所在提交的开发包仍使用原开发版本号。
+
+首次计数从 `013f04e` 之后开始。`pubspec.yaml` 中的 `0.11.0-dev+120` 是计算基准。Android 版本码按基准以来的主线提交总数增长，开发版使用奇数，同一提交的正式版使用下一个偶数。打标签不重置版本码。
+
 ## 本地构建与测试
 
 构建环境使用 Flutter 3.50.3、Dart 3.14.3、Rust stable、JDK 21、Android SDK 37（`platforms;android-37.0`）、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1 和 Gradle 9.5.0。设置好 Android SDK、Flutter 和 Cargo 环境后，在仓库根目录执行以下命令。
@@ -126,7 +134,7 @@ flutter build apk --config-only --debug --target-platform android-arm64 --no-pub
 
 `--config-only` 生成 Gradle 包装脚本和本地配置，不打包 APK。Android 工程的 `preBuild` 自动调用 Cargo 构建 ARM64 原生库。
 
-只需打包时，准备好 Rust 目标和 Flutter 依赖后，直接运行 `flutter build apk --debug --target-platform android-arm64` 即可生成 `build/app/outputs/flutter-apk/app-debug.apk`。若需要未签名的 Release 包，初始化 Flutter 工程后运行以下命令。
+在带完整 Git 历史和标签的仓库根目录运行 `python scripts/android_version.py` 可查看本次构建版本。加上 `--debug-apk` 会构建本地调试包，并在 `build/app/outputs/flutter-apk/` 中保留 Flutter 的 `app-debug.apk` 和带版本号的 `OPods-…-arm64-debug.apk`。若需要未签名的 Release 包，初始化 Flutter 工程后运行以下命令。
 
 ```sh
 (cd android && ./gradlew -Ptarget-platform=android-arm64 :app:assembleRelease)

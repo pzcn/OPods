@@ -53,9 +53,9 @@ void main() {
         urls.add(jsonDecode(call.arguments as String)['url'] as String);
         return true;
       });
-      await openAbout(t, '0.10.0');
+      await openAbout(t, '0.11.0');
       expect(find.text(appName), findsOneWidget);
-      expect(find.text('0.10.0'), findsOneWidget);
+      expect(find.text('0.11.0'), findsOneWidget);
       expect(find.text('GPL-3.0-only'), findsOneWidget);
       expect(find.text('测试版'), findsNothing);
       expect(find.text('预览版'), findsNothing);
@@ -101,7 +101,8 @@ void main() {
         }
         return null;
       });
-      final d = await openAbout(t, '2.1.3');
+      final d = await openAbout(t, '0.11.1-abcdef0');
+      expect(find.text('0.11.1-abcdef0'), findsOneWidget);
       expect(find.text('预览版'), findsNothing);
       expect(find.text('开发版'), findsNothing);
       await scrollAndTap(t, find.text('HeyMelody for Windows'));

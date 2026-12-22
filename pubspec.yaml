@@ -1,7 +1,8 @@
 name: opods
 description: Android companion for OPPO and OnePlus earphones.
 publish_to: none
-version: 0.10.0+94
+# 0.11 baseline. scripts/android_version.py supplies the per-commit values.
+version: 0.11.0-dev+120
 environment:
   sdk: ">=3.14.0 <4.0.0"
   flutter: ">=3.50.0"

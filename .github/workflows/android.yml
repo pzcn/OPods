@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Leave empty for development. Enter X.Y.Z for a signed main build.'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -22,9 +27,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Set up Android
-        uses: ./.github/actions/setup-android
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Choose package identity
         env:
@@ -37,15 +42,22 @@ jobs:
           fi
           if [[ "$HAS_KEY" == true ]]; then
             echo 'OBUDS_PREVIEW=false' >> "$GITHUB_ENV"
-            echo 'APK_NAME=OPods-arm64' >> "$GITHUB_ENV"
           else
             echo 'OBUDS_PREVIEW=true' >> "$GITHUB_ENV"
-            echo 'APK_NAME=OPods-preview-arm64' >> "$GITHUB_ENV"
           fi
+
+      - name: Resolve Android version and artifact name
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: python3 scripts/android_version.py --release="$RELEASE_VERSION" >> "$GITHUB_ENV"
+
+      - name: Set up Android
+        uses: ./.github/actions/setup-android
 
       - name: Build release APK
         run: |
-          flutter build apk --release --target-platform android-arm64 --no-pub
+          flutter build apk --release --target-platform android-arm64 --no-pub \
+            --build-name "$VERSION_NAME" --build-number "$VERSION_CODE"
           mkdir -p dist
           if [[ "$OBUDS_PREVIEW" == true ]]; then
             cp build/app/outputs/flutter-apk/app-release.apk "dist/$APK_NAME.apk"
@@ -79,6 +91,7 @@ jobs:
           [[ "$OBUDS_PREVIEW" != true ]] || package+=.preview
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='$package'" "$RUNNER_TEMP/badging.txt"
+          grep -F "versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$RUNNER_TEMP/badging.txt"
           grep -F "targetSdkVersion:'37'" "$RUNNER_TEMP/badging.txt"
           "$tools/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
           if [[ "$OBUDS_PREVIEW" != true ]]; then
