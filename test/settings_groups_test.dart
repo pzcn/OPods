@@ -49,7 +49,7 @@ void main() {
       final d = _Paired()
         ..show()
         ..phase = 'idle';
-      d.env.addAll({'allowed': false, 'notices': true});
+      d.env.addAll({'allowed': false, 'enabled': false, 'notices': true});
       await t.pumpWidget(OPods(source: d));
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('设置'));
@@ -62,6 +62,9 @@ void main() {
       expect(find.text('2 副'), findsNothing);
       await scrollAndTap(t, find.text('连接与后台'));
       expect(find.byTooltip('刷新诊断'), findsOneWidget);
+      expect(find.text('系统蓝牙'), findsNothing);
+      expect(find.text('系统监听状态'), findsNothing);
+      expect(find.text('厂商自启动管理'), findsNothing);
       expect(
         t.getTopLeft(find.text('补充电量读数')).dy,
         lessThan(t.getTopLeft(find.text('连接诊断')).dy),
@@ -103,8 +106,87 @@ void main() {
     await scrollAndTap(t, find.text('Connections & background'));
     expect(find.byTooltip('Refresh diagnostics'), findsOneWidget);
     expect(find.text('Auto-connect'), findsOneWidget);
-    await scrollAndTap(t, find.text('No earbuds selected'));
+    await scrollAndTap(t, find.text('Add earbuds'));
     expect(d.sent.last, 'authorize');
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('only the next applicable connection repair is shown', (t) async {
+    final d = _Paired()
+      ..show()
+      ..phase = 'idle';
+    d.env.addAll({'enabled': false, 'registered': false, 'notices': true});
+    await t.pumpWidget(OPods(source: d));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('设置'));
+    await t.pumpAndSettle();
+    await scrollAndTap(t, find.text('连接与后台'));
+    expect(find.text('后台监听失败'), findsNothing);
+    await scrollAndTap(t, find.text('系统蓝牙'));
+    expect(d.calls.last.$2['target'], 'bluetooth');
+
+    d.env['enabled'] = true;
+    d.emit();
+    await t.pumpAndSettle();
+    expect(find.text('系统蓝牙'), findsNothing);
+    await scrollAndTap(t, find.text('后台监听失败'));
+    expect(d.calls.last.$1, 'companionSync');
+    expect(d.calls.last.$2, isEmpty);
+
+    d.env['registered'] = true;
+    d.emit();
+    await t.pumpAndSettle();
+    expect(find.text('后台监听失败'), findsNothing);
+    expect(find.text('伴随设备绑定'), findsNothing);
+    await scrollAndTap(t, find.text('连接诊断'));
+    expect(find.text('已绑定'), findsOneWidget);
+    expect(find.text('已注册'), findsOneWidget);
+    expect(find.text('暂无后台记录'), findsOneWidget);
+    expect(find.text('最近连接失败'), findsNothing);
+  });
+
+  testWidgets('notification repairs follow the active system restriction', (
+    t,
+  ) async {
+    final d = _Paired()
+      ..show()
+      ..phase = 'idle';
+    d.env.addAll({
+      'notices': false,
+      'channelImportance': 1,
+      'promotable': false,
+    });
+    d.updateNotification(live: true);
+    await t.pumpWidget(OPods(source: d));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('设置'));
+    await t.pumpAndSettle();
+    await scrollAndTap(t, find.text('连接与后台'));
+    expect(find.text('实时更新'), findsNothing);
+    await scrollAndTap(t, find.text('耳机通知'));
+    expect(d.calls.last.$2['target'], 'notices');
+
+    d.env['notices'] = true;
+    d.emit();
+    await t.pumpAndSettle();
+    await scrollAndTap(t, find.text('重要性过低'));
+    expect(d.calls.last.$2['target'], 'channel');
+
+    d.env['channelImportance'] = 3;
+    d.emit();
+    await t.pumpAndSettle();
+    await scrollAndTap(t, find.text('实时更新'));
+    expect(d.calls.last.$2['target'], 'live');
+
+    d.updateNotification(live: false);
+    await t.pumpAndSettle();
+    expect(find.text('实时更新'), findsNothing);
+    d.env.addAll({'api': 30, 'companionSupported': false});
+    d.updateNotification(live: true);
+    await t.pumpAndSettle();
+    expect(find.text('实时更新'), findsNothing);
+    expect(find.text('附近设备'), findsNothing);
+    await scrollAndTap(t, find.text('连接诊断'));
+    expect(find.text('伴随设备绑定'), findsNothing);
   });
 }

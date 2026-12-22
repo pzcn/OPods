@@ -2000,22 +2000,19 @@ void main() {
     await t.tap(find.byTooltip('刷新诊断'));
     await t.pumpAndSettle();
     expect(d.sent.last, 'status');
+    expect(find.text('最近连接失败'), findsNothing);
     await scrollAndTap(t, find.text('伴随设备绑定'));
     expect(d.sent.last, 'companionAssociate');
+    expect(d.calls.last.$2['address'], 'AA:BB:CC:DD:EE:01');
     await scrollAndTap(t, find.text('已限制'));
-    expect(d.sent.last, 'settings');
-    expect(find.textContaining('未豁免'), findsOneWidget);
-    await scrollAndTap(t, find.text('耳机监控通知渠道已关闭'));
-    await t.scrollUntilVisible(
-      find.text('最近连接失败'),
-      250,
-      scrollable: find
-          .byWidgetPredicate(
-            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-          )
-          .first,
-    );
-    await t.pumpAndSettle();
+    expect(d.calls.last.$2['target'], 'app');
+    await scrollAndTap(t, find.text('未豁免'));
+    expect(d.calls.last.$2['target'], 'battery');
+    await scrollAndTap(t, find.text('渠道已关闭'));
+    expect(d.calls.last.$2['target'], 'channel');
+    await scrollAndTap(t, find.text('连接诊断'));
+    expect(find.text('最近系统唤醒'), findsOneWidget);
+    expect(find.text('最近连接失败'), findsOneWidget);
     expect(find.text('已完成耳机握手'), findsOneWidget);
     expect(find.textContaining('控制通道连接失败'), findsOneWidget);
     expect(t.takeException(), isNull);

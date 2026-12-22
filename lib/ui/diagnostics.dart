@@ -27,7 +27,7 @@ Map<String, String> get _states => {
   ),
   'bluetooth': tr('蓝牙已关闭或配对不可用', 'Bluetooth off or pairing unavailable'),
   'socket': tr(
-    '控制通道连接失败，请检查是否有其他耳机应用占用',
+    '控制通道连接失败，请关闭其他耳机应用后重试',
     'Control channel failed. Close any other earbud apps and try again.',
   ),
   'handshake': tr(
@@ -44,22 +44,23 @@ String _time(Object? value) {
   return '${t.year}-${two(t.month)}-${two(t.day)}  ${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
 }
 
+bool _channelBlocked(Data env) =>
+    env['channelBlocked'] == true || env['channelImportance'] == 0;
+
+bool _liveBlocked(Devices d) =>
+    LiveStatus(d).supported &&
+    d.liveEnabled &&
+    (d.env['promotable'] == false || d.env['channelImportance'] == 1);
+
 /// Report only known problems, without warning about unused features.
 String? permissionAlert(Devices d) {
   if (d.mock) return null;
   final env = d.env;
-  final live = LiveStatus(d);
   if (env['allowed'] == false) return tr('需要授权', 'Access needed');
-  if (env['notices'] == false ||
-      env['channelBlocked'] == true ||
-      env['channelImportance'] == 0) {
+  if (env['notices'] == false || _channelBlocked(env)) {
     return tr('通知已关闭', 'Notifications off');
   }
-  if (live.supported &&
-      d.liveEnabled &&
-      (env['promotable'] == false || env['channelImportance'] == 1)) {
-    return tr('检查实时更新', 'Check Live Updates');
-  }
+  if (_liveBlocked(d)) return tr('检查实时更新', 'Check Live Updates');
   final saved = d.selectedSavedDevice;
   if (d.autoConnect && saved != null) {
     if (env['restricted'] == true) return tr('后台受限', 'Restricted');
@@ -100,52 +101,20 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
       final fastTitle = tr('补充电量读数', 'Extra battery readings');
       final api = env['api'] as int? ?? 0;
       final allowed = env['allowed'] == true;
-      final enabled = env['enabled'] == true;
       final saved = d.selectedSavedDevice;
       final bound = saved?['companion'] == true;
-      final supported = d.companionSupported;
-      final notices = env['notices'] == true;
-      final blocked =
-          env['channelBlocked'] == true || env['channelImportance'] == 0;
+      final monitor =
+          d.companionSupported &&
+          d.autoConnect &&
+          saved != null &&
+          allowed &&
+          env['enabled'] == true;
+      final noticesOff = env['notices'] == false;
+      final blocked = _channelBlocked(env);
       final live = LiveStatus(d);
-      final minimum = live.supported && env['channelImportance'] == 1;
-      final restricted = env['restricted'] == true;
-      final record = env['presence'] as Data? ?? const {};
       final warning = context.colors.error;
-      final name = saved == null
-          ? tr('未选择耳机', 'No earbuds selected')
-          : savedEarbudName(saved);
-      final summary = switch (true) {
-        _ when d.mock => tr(
-          '模拟预览不会触发真实耳机连接',
-          'Demo mode does not connect to real earbuds',
-        ),
-        _ when !allowed => tr('请允许访问附近设备', 'Allow Nearby devices access'),
-        _ when !enabled => tr('请先打开蓝牙', 'Turn on Bluetooth'),
-        _ when saved == null => tr('请添加已配对的耳机', 'Add paired earbuds'),
-        _ when !supported => tr(
-          '系统不支持伴随感知，可打开应用连接',
-          'Companion detection unavailable. Open the app to connect.',
-        ),
-        _ when !d.autoConnect => tr('后台自动感知已关闭', 'Auto-connect is off'),
-        _ when !bound => tr(
-          '请为当前耳机授权伴随设备绑定',
-          'Allow companion device association for these earbuds',
-        ),
-        _ when env['registered'] == false => tr(
-          '系统未接受监听请求',
-          'The system rejected the monitoring request',
-        ),
-        _ when restricted => tr(
-          '系统限制了后台运行',
-          'Background activity is restricted',
-        ),
-        _ when !notices || blocked => tr(
-          '通知已关闭，无法从通知栏判断连接状态',
-          'Notifications are off. Connection status is hidden in the notification shade.',
-        ),
-        _ => tr('可测试锁屏重连', 'Ready to test reconnecting with the screen locked'),
-      };
+      final unknown = tr('未知', 'Unknown');
+      final granted = tr('已允许', 'Allowed');
       return SettingsScaffold(
         title: tr('连接与后台', 'Connections & background'),
         actions: [
@@ -162,11 +131,8 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
               Icons.sensors_rounded,
               autoTitle,
               detail: d.autoConnect
-                  ? tr(
-                      '在后台连接已授权的耳机',
-                      'Connect to linked earbuds in the background',
-                    )
-                  : tr('打开应用时仍会尝试连接', 'OPods still tries to connect on launch'),
+                  ? tr('在后台连接已授权的耳机', 'Reconnect in the background')
+                  : tr('打开应用时仍会尝试连接', 'Still tries on launch'),
               tap: () => d.setAutoConnect(!d.autoConnect),
               end: p.Switch(
                 semanticLabel: autoTitle,
@@ -178,10 +144,7 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
               context,
               Icons.battery_charging_full_rounded,
               fastTitle,
-              detail: tr(
-                '通过快速配对获取，限部分机型',
-                'Use Fast Pair on supported earbuds and cases',
-              ),
+              detail: tr('通过快速配对获取，限部分机型', 'Via Fast Pair where supported'),
               tap: () => d.setFastPair(!fast),
               end: p.Switch(
                 semanticLabel: fastTitle,
@@ -191,177 +154,216 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
             ),
           ]),
           if (d.problem != null) hint(context, d.problem!),
-          SectionHeader(tr('连接诊断', 'Connection diagnostics')),
+          SectionHeader(tr('系统权限', 'System permissions')),
           Panel([
-            row(
-              context,
-              Icons.earbuds_outlined,
-              name,
-              detail: summary,
-              tap: saved == null ? () => chooseDevice(context, d) : null,
-            ),
             if (api >= 31)
               row(
                 context,
                 Icons.near_me_outlined,
                 tr('附近设备', 'Nearby devices'),
-                detail: allowed
-                    ? tr('已允许', 'Allowed')
-                    : tr('未允许', 'Not allowed'),
-                color: allowed ? null : warning,
+                value: switch (env['allowed']) {
+                  true => granted,
+                  false => tr('未允许', 'Not allowed'),
+                  _ => unknown,
+                },
+                color: env['allowed'] == false ? warning : null,
                 tap: () => d.settings('app'),
               ),
-            row(
-              context,
-              Icons.bluetooth_rounded,
-              tr('系统蓝牙', 'Bluetooth'),
-              detail: !allowed
-                  ? tr('待授权后检测', 'Waiting for permission')
-                  : enabled
-                  ? tr('已打开', 'On')
-                  : tr('已关闭', 'Off'),
-              tap: () => d.settings('bluetooth'),
-            ),
-            row(
-              context,
-              Icons.link_rounded,
-              tr('伴随设备绑定', 'Companion device'),
-              detail: !supported
-                  ? tr('需要 Android 12 及以上', 'Requires Android 12 or later')
-                  : saved == null
-                  ? tr('未添加耳机', 'No earbuds added')
-                  : bound
-                  ? tr('已绑定', 'Associated')
-                  : tr('未绑定', 'Not associated'),
-              tap: !supported || bound
-                  ? null
-                  : () {
-                      if (!allowed) {
-                        d.settings('app');
-                        return;
-                      }
-                      if (!enabled) {
-                        d.settings('bluetooth');
-                        return;
-                      }
-                      if (saved == null) {
-                        chooseDevice(context, d);
-                        return;
-                      }
-                      d.associateCompanion(saved['address'] as String);
-                    },
-            ),
-            if (supported && bound && d.autoConnect)
+            if (allowed && env['enabled'] == false)
               row(
                 context,
-                Icons.sensors_rounded,
-                tr('系统监听状态', 'System monitoring'),
-                detail: switch (env['registered']) {
-                  true => tr('已注册', 'Registered'),
-                  false => tr('注册失败', 'Registration failed'),
-                  _ => tr('状态未知', 'Unknown status'),
-                },
-                color: env['registered'] == false ? warning : null,
-                tap: env['registered'] == true
-                    ? null
-                    : () => d.request('companionSync'),
+                Icons.bluetooth_disabled_rounded,
+                tr('系统蓝牙', 'Bluetooth'),
+                value: tr('已关闭', 'Off'),
+                color: warning,
+                tap: () => d.settings('bluetooth'),
+              )
+            else if (monitor && !bound)
+              _companionRow(context, saved)
+            else if (monitor && env['registered'] == false)
+              row(
+                context,
+                Icons.sensors_off_rounded,
+                tr('后台监听失败', 'Monitoring failed'),
+                value: tr('重试', 'Retry'),
+                color: warning,
+                tap: () => d.request('companionSync'),
               ),
-          ]),
-          SectionHeader(tr('电池与后台', 'Battery and background')),
-          Panel([
+            row(
+              context,
+              Icons.notifications_outlined,
+              tr('耳机通知', 'Earbud notifications'),
+              value: switch (env['notices']) {
+                false => tr('已关闭', 'Off'),
+                _ when blocked => tr('渠道已关闭', 'Channel off'),
+                true => granted,
+                _ => unknown,
+              },
+              color: noticesOff || blocked ? warning : null,
+              tap: () =>
+                  d.settings(!noticesOff && blocked ? 'channel' : 'notices'),
+            ),
+            if (!noticesOff && !blocked && _liveBlocked(d))
+              row(
+                context,
+                Icons.view_day_outlined,
+                tr('实时更新', 'Live Updates'),
+                value: live.target == 'channel'
+                    ? tr('重要性过低', 'Importance too low')
+                    : tr('未允许', 'Not allowed'),
+                color: warning,
+                tap: () => d.settings(live.target),
+              ),
             row(
               context,
               Icons.settings_applications_outlined,
-              tr('后台运行限制', 'Background restrictions'),
-              detail: env['restricted'] == null
-                  ? tr('当前系统无法检测', 'Unavailable on this system')
-                  : restricted
-                  ? tr('已限制', 'Restricted')
-                  : tr('未受限', 'Unrestricted'),
-              color: restricted ? warning : null,
+              tr('后台运行', 'Background activity'),
+              value: switch (env['restricted']) {
+                true => tr('已限制', 'Restricted'),
+                false => tr('未受限', 'Unrestricted'),
+                _ => null,
+              },
+              color: env['restricted'] == true && d.autoConnect && saved != null
+                  ? warning
+                  : null,
               tap: () => d.settings('app'),
             ),
             row(
               context,
               Icons.battery_saver_outlined,
               tr('电池优化', 'Battery optimization'),
-              detail: switch (env['batteryExempt']) {
+              value: switch (env['batteryExempt']) {
                 true => tr('已豁免', 'Exempt'),
                 false => tr('未豁免', 'Not exempt'),
-                _ => tr('当前系统无法检测', 'Unavailable on this system'),
+                _ => null,
               },
               tap: () => d.settings('battery'),
             ),
-            row(
-              context,
-              Icons.power_settings_new_rounded,
-              tr('厂商自启动管理', 'Auto-start settings'),
-              tap: () => d.settings('app'),
-            ),
           ]),
-          SectionHeader(tr('通知与灵动岛', 'Notifications and Live Updates')),
+          const SizedBox(height: 16),
           Panel([
-            row(
-              context,
-              Icons.notifications_outlined,
-              tr('耳机通知', 'Earbud notifications'),
-              detail: !notices
-                  ? tr('应用通知已关闭', 'App notifications are off')
-                  : blocked
-                  ? tr('耳机监控通知渠道已关闭', 'Earbud monitoring channel is off')
-                  : minimum
-                  ? tr(
-                      '通知重要性过低，无法显示实时更新',
-                      'Notification importance is too low for Live Updates',
-                    )
-                  : tr('已允许', 'Allowed'),
-              color: !notices || blocked || minimum ? warning : null,
-              tap: () => d.settings(
-                notices && (blocked || minimum) ? 'channel' : 'notices',
+            if (saved == null && !d.mock)
+              row(
+                context,
+                Icons.add_rounded,
+                tr('添加耳机', 'Add earbuds'),
+                tap: () => chooseDevice(context, d),
+              )
+            else
+              row(
+                context,
+                Icons.troubleshoot_rounded,
+                tr('连接诊断', 'Connection diagnostics'),
+                value: saved == null
+                    ? tr('模拟预览', 'Demo')
+                    : savedEarbudName(saved),
+                tap: () => _showDiagnostics(context),
               ),
-            ),
-            row(
-              context,
-              Icons.view_day_outlined,
-              tr('灵动岛权限', 'Live Updates permission'),
-              detail: live.supported ? live.promotionPermission : live.status,
-              color:
-                  live.supported && d.liveEnabled && env['promotable'] == false
-                  ? warning
-                  : null,
-              tap: live.supported ? () => d.settings('live') : null,
-            ),
-            ?live.history(context),
           ]),
-          if (supported && saved != null) ...[
-            SectionHeader(
-              tr('当前耳机的后台记录', 'Background activity for these earbuds'),
-            ),
-            Panel([
-              row(
-                context,
-                Icons.schedule_rounded,
-                tr('最近系统唤醒', 'Last system wake-up'),
-                detail: _time(record['wake']),
-              ),
-              row(
-                context,
-                Icons.sync_rounded,
-                tr('最近处理结果', 'Last result'),
-                detail: _states[record['state']] ?? tr('暂无记录', 'No records'),
-              ),
-              row(
-                context,
-                Icons.history_rounded,
-                tr('最近连接失败', 'Last connection failure'),
-                detail: record['failedAt'] == null
-                    ? tr('暂无记录', 'No records')
-                    : "${_time(record['failedAt'])}\n${_states[record['failure']] ?? tr('原因未知', 'Unknown reason')}",
-              ),
-            ]),
-          ],
         ],
       );
     },
   );
+
+  Widget _companionRow(BuildContext context, Data saved) {
+    final bound = saved['companion'] == true;
+    void link() {
+      if (d.env['allowed'] != true) {
+        d.settings('app');
+      } else if (d.env['enabled'] != true) {
+        d.settings('bluetooth');
+      } else {
+        d.associateCompanion(saved['address'] as String);
+      }
+    }
+
+    return row(
+      context,
+      Icons.link_rounded,
+      tr('伴随设备绑定', 'Companion device'),
+      detail: savedEarbudName(saved),
+      value: bound ? tr('已绑定', 'Linked') : tr('去绑定', 'Link'),
+      color: !bound && d.autoConnect ? context.colors.error : null,
+      tap: bound ? null : link,
+    );
+  }
+
+  void _showDiagnostics(BuildContext context) {
+    sheet(context, d, tr('连接诊断', 'Connection diagnostics'), (ctx) {
+      final env = d.env;
+      final saved = d.selectedSavedDevice;
+      final bound = saved?['companion'] == true;
+      final record = env['presence'] as Data? ?? const {};
+      return [
+        if (d.mock)
+          hint(
+            ctx,
+            tr('模拟预览不会连接真实耳机', 'Demo mode does not connect to real earbuds'),
+          ),
+        row(
+          ctx,
+          Icons.bluetooth_rounded,
+          tr('系统蓝牙', 'Bluetooth'),
+          value: env['allowed'] != true
+              ? tr('待授权', 'Access needed')
+              : env['enabled'] == true
+              ? tr('已打开', 'On')
+              : tr('已关闭', 'Off'),
+          tap: () => d.settings(env['allowed'] == true ? 'bluetooth' : 'app'),
+        ),
+        if (!d.companionSupported && !d.mock)
+          hint(
+            ctx,
+            tr(
+              '伴随设备感知需要 Android 12 及以上',
+              'Companion detection requires Android 12 or later',
+            ),
+          ),
+        if (d.companionSupported && saved != null) ...[
+          _companionRow(ctx, saved),
+          if (bound && d.autoConnect)
+            row(
+              ctx,
+              Icons.sensors_rounded,
+              tr('系统监听状态', 'System monitoring'),
+              value: switch (env['registered']) {
+                true => tr('已注册', 'Registered'),
+                false => tr('注册失败', 'Registration failed'),
+                _ => tr('未知', 'Unknown'),
+              },
+              tap: env['registered'] == true
+                  ? null
+                  : () => d.request('companionSync'),
+            ),
+          if (record.isEmpty)
+            hint(ctx, tr('暂无后台记录', 'No background activity yet'))
+          else ...[
+            const p.Divider(height: 1),
+            if (record['wake'] != null)
+              row(
+                ctx,
+                Icons.schedule_rounded,
+                tr('最近系统唤醒', 'Last system wake-up'),
+                detail: _time(record['wake']),
+              ),
+            if (record['state'] != null)
+              row(
+                ctx,
+                Icons.sync_rounded,
+                tr('最近处理结果', 'Last result'),
+                detail: _states[record['state']] ?? tr('未知', 'Unknown'),
+              ),
+            if (record['failedAt'] != null)
+              row(
+                ctx,
+                Icons.history_rounded,
+                tr('最近连接失败', 'Last connection failure'),
+                detail:
+                    "${_time(record['failedAt'])}\n${_states[record['failure']] ?? tr('原因未知', 'Unknown reason')}",
+              ),
+          ],
+        ],
+      ];
+    }, bound: false);
+  }
 }
