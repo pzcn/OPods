@@ -30,6 +30,7 @@ Data report() => {
     result('windPlus', 'condition', code: 14),
     result('sleep', 'unknown', code: 3, response: 'AA BB CC DD EE FF'),
     result('camera', 'timeout'),
+    {...result('hiddenGestures', 'experimental'), 'cmd': 0, 'bit': 3},
     {...result('gestures', 'experimental'), 'cmd': 0, 'bit': 3},
   ],
 };
@@ -47,6 +48,27 @@ Future<void> open(WidgetTester t, Harness d, {bool narrow = false}) async {
 }
 
 void main() {
+  testWidgets('hidden gestures and extra choices are independent opt-ins', (
+    t,
+  ) async {
+    final d = Harness()..show();
+    d.device['discovery'] = report();
+    await open(t, d);
+    expect(d.discovery.enabled, isEmpty);
+    await scrollAndTap(t, find.text('显示隐藏手势'));
+    expect(d.calls.last.$1, 'featureSelection');
+    expect(d.calls.last.$2, {'key': 'hiddenGestures', 'enabled': true});
+    d.device['discovery']['enabled'] = ['hiddenGestures'];
+    d.emit();
+    await t.pumpAndSettle();
+    await scrollAndTap(t, find.text('扩展可选动作'));
+    expect(d.calls.last.$2, {'key': 'gestures', 'enabled': true});
+    await scrollAndTap(t, find.text('显示隐藏手势'));
+    expect(d.calls.last.$2, {'key': 'hiddenGestures', 'enabled': false});
+    expect(d.sent, isNot(contains('change')));
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets(
     'waits for firmware, auto checks once and only reads requested retries',
     (t) async {

@@ -322,6 +322,26 @@ class _AppShellState extends State<AppShell>
 
   Devices get d => widget.d;
 
+  @override
+  void initState() {
+    super.initState();
+    d.addListener(_gestureFeedback);
+  }
+
+  void _gestureFeedback() {
+    final message = d.takeGestureFeedback();
+    if (message == null) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
+
   Widget _buildEditAction(BuildContext context) {
     final canAdd = unaddedDashboardSpecs(d).isNotEmpty;
     return p.FilledButton.icon(
@@ -345,6 +365,7 @@ class _AppShellState extends State<AppShell>
 
   @override
   void dispose() {
+    d.removeListener(_gestureFeedback);
     _tabs.dispose();
     super.dispose();
   }

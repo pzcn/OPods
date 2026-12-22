@@ -6,7 +6,8 @@ import '../i18n.dart';
 import 'shared.dart';
 
 List<Widget> cycleModeSettings(Devices d) {
-  final separate = d.value('cycleRight') != null;
+  final right = d.value('cycleRight') != null;
+  final separate = right || d.controls['cycle']?['perEar'] == true;
   return [
     if (d.value('cycle') != null)
       CycleModeControl(
@@ -16,7 +17,7 @@ List<Widget> cycleModeSettings(Devices d) {
             ? tr('左耳长按切换模式', 'Hold left to switch modes')
             : tr('长按切换模式', 'Hold to switch modes'),
       ),
-    if (separate)
+    if (right)
       CycleModeControl(
         d,
         controlKey: 'cycleRight',
@@ -25,65 +26,95 @@ List<Widget> cycleModeSettings(Devices d) {
   ];
 }
 
-Future<void> openGestureSettings(BuildContext context, Devices d) =>
-    devicePage(context, d, tr('耳机手势', 'Earbud gestures'), (ctx) {
-      final sections = <Widget>[];
-      final cycles = cycleModeSettings(d);
-      if (cycles.isNotEmpty) sections.add(Panel(cycles));
-      for (final (side, name) in [
-        (1, tr('左耳', 'Left')),
-        (2, tr('右耳', 'Right')),
-        (4, tr('双耳', 'Both earbuds')),
-      ]) {
-        final keys =
-            d.controls.keys
-                .where((key) => key.startsWith('gesture.$side.'))
-                .toList()
-              ..sort();
-        if (keys.isEmpty) continue;
-        sections.add(SectionHeader(name));
-        sections.add(
-          Panel([
-            for (final key in keys)
-              Builder(
-                builder: (_) {
-                  final parts = key.split('.');
-                  final actionId = parts.length > 3
-                      ? int.tryParse(parts[3])
-                      : null;
-                  final action =
-                      {
-                        1: tr('单击', 'Single tap'),
-                        2: tr('双击', 'Double tap'),
-                        3: tr('三击', 'Triple tap'),
-                        4: tr('长按', 'Touch and hold'),
-                        5: tr('滑动', 'Swipe'),
-                        6: tr('超长按', 'Long hold'),
-                      }[actionId] ??
-                      tr('自定义手势', 'Custom gesture');
-                  final label =
-                      (parts.length > 2 && parts[2] == '6'
-                          ? tr('通话 · ', 'Calls · ')
-                          : '') +
-                      action;
-                  return deviceChoiceRow(
-                    ctx,
-                    d,
-                    key,
-                    Icons.touch_app_outlined,
-                    label,
-                    functionNames.localized,
-                    fallback: tr('耳机自定义动作', 'Custom action'),
-                  );
-                },
-              ),
-          ]),
-        );
-      }
-      return sections.isEmpty
-          ? [hint(ctx, tr('暂无可用的手势设置', 'No gesture settings available'))]
-          : sections;
-    });
+const _gestures = {
+  '1': ('单击', 'Single tap'),
+  '2': ('双击', 'Double tap'),
+  '3': ('三击', 'Triple tap'),
+  '4': ('长按', 'Touch and hold'),
+  '5': ('滑动', 'Swipe'),
+  '6': ('超长按', 'Long hold'),
+};
+
+Future<void> openGestureSettings(BuildContext context, Devices d) => devicePage(
+  context,
+  d,
+  tr('耳机手势', 'Earbud gestures'),
+  (ctx) {
+    final cycles = cycleModeSettings(d);
+    final ears = {
+      '1': tr('左耳', 'Left'),
+      '2': tr('右耳', 'Right'),
+      '4': tr('双耳', 'Both earbuds'),
+    };
+    final calls = tr('通话', 'Calls');
+    final hidden = tr('隐藏手势', 'Hidden gestures');
+    final groups = <String, List<Widget>>{};
+    final functions = functionNames.localized;
+    final legacyFunctions = {...functions, 4: functions[5]!, 5: functions[6]!}
+      ..remove(6);
+    final keys = d.controls.keys.where((k) => k.startsWith('gesture.')).toList()
+      ..sort();
+    for (final key in keys) {
+      final parts = key.split('.');
+      if (parts.length != 4) continue;
+      final ear = ears[parts[1]];
+      final current = d.value(key);
+      if (ear == null || current == null) continue;
+      final call = parts[2] == '6';
+      final experimental = d.controls[key]['experimental'] == true;
+      final section = experimental ? hidden : (call ? calls : ear);
+      final title = [
+        if (call || experimental) ear,
+        if (call && experimental) calls,
+        _gestures.labelFor(parts[3]) ?? tr('自定义手势', 'Custom gesture'),
+      ].join(' · ');
+      final icon = call ? Icons.call_outlined : Icons.touch_app_outlined;
+      final names = d.controls[key]['oldTracks'] == true
+          ? legacyFunctions
+          : functions;
+      final fallback = tr('自定义动作 $current', 'Custom action $current');
+      final fixed = !d.options(key).any((v) => v != current);
+      (groups[section] ??= []).add(
+        Builder(
+          key: ValueKey(key),
+          builder: (context) => fixed
+              ? row(
+                  context,
+                  icon,
+                  title,
+                  value: names[current] ?? fallback,
+                  end: Icon(
+                    Icons.lock_outline_rounded,
+                    color: context.faint,
+                    size: 17,
+                    semanticLabel: tr('只读', 'Read only'),
+                  ),
+                )
+              : deviceChoiceRow(
+                  context,
+                  d,
+                  key,
+                  icon,
+                  title,
+                  names,
+                  fallback: fallback,
+                  inlineValue: call || experimental,
+                ),
+        ),
+      );
+    }
+    return [
+      if (cycles.isNotEmpty) Panel(cycles),
+      for (final section in [...ears.values, calls, hidden])
+        if (groups[section] case final rows?) ...[
+          SectionHeader(section),
+          Panel(rows),
+        ],
+      if (groups.isEmpty && cycles.isEmpty)
+        hint(ctx, tr('暂无可用的手势设置', 'No gesture settings available')),
+    ];
+  },
+);
 
 Future<void> editCurve(BuildContext context, Devices d, Data? curve) async {
   if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return;

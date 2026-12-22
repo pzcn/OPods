@@ -1,5 +1,9 @@
 use super::*;
 
+pub(super) fn read_mask(bytes: &[u8]) -> u32 {
+    bytes.iter().rev().fold(0, |n, x| (n << 8) | u32::from(*x))
+}
+
 fn pairs(b: &[u8]) -> Option<Vec<(u8, u8)>> {
     let (&n, d) = b.split_first()?;
     if n == 0 || d.len() != 2 * n as usize {
@@ -242,20 +246,9 @@ impl Oplus {
         let v = b[0] as i32;
         match cmd {
             0x10c if self.bit(8) && b.len() >= 3 && b.len() <= 6 => {
-                let mask = b[2..]
-                    .iter()
-                    .rev()
-                    .fold(0u32, |n, x| (n << 8) | u32::from(*x));
-                if (b[..2] == [2, 1]
-                    || (self.probe.enabled.contains("cycleRight") && b[..2] == [2, 2]))
-                    && mask > 0
-                {
-                    let opts = self.cycle_options();
-                    if opts.contains(&(mask as i32)) {
-                        let key = if b[1] == 2 { "cycleRight" } else { "cycle" };
-                        self.state.control(key, mask as i32, opts);
-                    }
-                    return true;
+                let mask = read_mask(&b[2..]);
+                if b[0] == 2 {
+                    return self.apply_cycle(b[1], mask);
                 }
                 if b[..2] != [1, 1] || mask.count_ones() != 1 {
                     return false;
@@ -361,69 +354,6 @@ impl Oplus {
         }
         self.state.control(k, n, (lo..=hi).collect());
         true
-    }
-    fn gestures(&mut self, b: &[u8]) -> bool {
-        if b[0] == 0 || b.len() != 1 + 4 * usize::from(b[0]) || b[0] > 32 {
-            return false;
-        }
-        let rows = b[1..].as_chunks::<4>().0.to_vec();
-        if rows
-            .iter()
-            .enumerate()
-            .any(|(i, r)| rows[..i].iter().any(|v| v[..3] == r[..3]))
-        {
-            return false;
-        }
-        self.keys = rows;
-        self.sync_gestures();
-        true
-    }
-    pub(super) fn sync_gestures(&mut self) {
-        self.state
-            .controls
-            .retain(|k, _| !k.starts_with("gesture."));
-        let old = self.has("old");
-        let expanded = self.probe.enabled.contains("gestures") && !old;
-        let defaults = self.has("gestureDefaults");
-        let anc_ok = self.bit(8) && self.profile.is_some_and(|p| !p.modes.is_empty());
-        for &[side, group, action, function] in &self.keys {
-            if !matches!(side, 1 | 2 | 4) || !matches!(group, 1 | 6) || !(1..=6).contains(&action) {
-                continue;
-            }
-            let mut opts = self
-                .keys
-                .iter()
-                .filter(|r| r[1] == group && r[2] == action)
-                .map(|r| i32::from(r[3]))
-                .collect::<Vec<_>>();
-            if defaults || expanded {
-                match (group, action) {
-                    (6, _) => opts.extend([0, 28, 29]),
-                    (1, 5) => opts.extend([0, 7, 10]),
-                    (1, 1..=3) => opts.extend([0, 1, 3, 5, 6]),
-                    (1, 4 | 6) if expanded => opts.extend([0, 3]),
-                    (1, 4) if anc_ok => opts.extend([0, 3, 8]),
-                    _ => {}
-                }
-                if expanded && group == 1 && action != 5 {
-                    opts.extend([11, 12, 13, 17]);
-                    if anc_ok {
-                        opts.push(8);
-                    }
-                }
-            }
-            opts.retain(|x| matches!(x, 0 | 1 | 3 | 5..=13 | 17 | 18 | 28 | 29));
-            opts.sort();
-            opts.dedup();
-            if old || !opts.contains(&(function as i32)) {
-                opts.clear()
-            }
-            self.state.control(
-                &format!("gesture.{side}.{group}.{action}"),
-                function as i32,
-                opts,
-            );
-        }
     }
     fn hosts(&mut self, b: &[u8]) -> bool {
         let mut peers = vec![];

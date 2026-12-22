@@ -77,19 +77,21 @@ impl Preview {
         }
         let mut gestures = vec![0];
         for side in [1, 2] {
-            for (a, f) in [
-                (1, 1),
-                (2, 6),
-                (3, 5),
-                (4, if clip { 3 } else { 8 }),
-                (5, 7),
-            ] {
-                if clip && (a == 1 || a == 5) {
+            for (a, f) in [(1, 1), (2, 6), (3, 5), (4, 8), (5, 7)] {
+                if clip && (a == 1 || a == 4) {
                     continue;
                 }
                 gestures.extend([side, 1, a, f]);
                 gestures[0] += 1;
             }
+        }
+        for (action, function) in if clip {
+            [(2, 29), (3, 0)]
+        } else {
+            [(1, 29), (2, 28)]
+        } {
+            gestures.extend([4, 6, action, function]);
+            gestures[0] += 1;
         }
         replies.insert(0x108, gestures);
         Self {

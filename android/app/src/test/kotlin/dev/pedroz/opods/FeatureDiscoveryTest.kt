@@ -60,6 +60,38 @@ class FeatureDiscoveryTest {
         assertEquals("ok", restored.getJSONArray("items").getJSONObject(0).getString("status"))
     }
 
+    @Test fun oldGestureReportAddsAnIndependentOptInWithoutRescanning() {
+        val old = open()
+        old.begin(JSONObject())
+        old.update(scan("gestures" to "experimental", "host" to "timeout"))
+        old.select("gestures", true)
+        val restored = open()
+        assertNull(restored.begin(JSONObject().put("auto", true)))
+        assertEquals("""["gestures"]""", restored.enabled())
+        val hidden = restored.view().getJSONArray("items").getJSONObject(2)
+        assertEquals("hiddenGestures", hidden.getString("key"))
+        assertEquals("experimental", hidden.getString("status"))
+        assertEquals(3, hidden.getInt("bit"))
+        assertEquals(0, hidden.getInt("cmd"))
+        restored.select("hiddenGestures", true)
+        restored.select("gestures", false)
+        restored.begin(JSONObject().put("keys", JSONArray().put("host")))
+        restored.update(scan("host" to "ok"))
+        assertEquals("""["hiddenGestures"]""", open().enabled())
+        assertEquals(3, open().view().getJSONArray("items").length())
+        assertEquals(0, open(firmware = "102.102").view().getJSONArray("items").length())
+    }
+
+    @Test fun migrationRequiresEligibilityAndPreservesExistingResults() {
+        val state = open()
+        state.begin(JSONObject())
+        state.update(scan("gestures" to "unsupported"))
+        assertEquals(1, open().view().getJSONArray("items").length())
+        state.begin(JSONObject())
+        state.update(scan("gestures" to "experimental", "hiddenGestures" to "unsupported"))
+        assertThrows(IllegalArgumentException::class.java) { open().select("hiddenGestures", true) }
+    }
+
     @Test fun retriesOnlyUpdateRequestedRowsAndKeepPreviousChoices() {
         val state = open()
         state.begin(JSONObject())

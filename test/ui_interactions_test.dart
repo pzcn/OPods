@@ -148,6 +148,120 @@ void main() {
     },
   );
 
+  testWidgets('earbud, call and hidden gesture rows keep separate scopes', (
+    tester,
+  ) async {
+    final d = Harness()..show();
+    d.controls.addAll({
+      'gesture.2.1.6': {'value': 8, 'options': <int>[]},
+      'gesture.4.6.2': {
+        'value': 29,
+        'options': [0, 29],
+      },
+      'gesture.1.1.6': {'value': 42, 'options': <int>[], 'experimental': true},
+    });
+    final context = await _mount(tester, d);
+    openGestureSettings(context, d);
+    await tester.pumpAndSettle();
+    for (final label in [
+      '左耳',
+      '右耳',
+      '超长按',
+      '切换降噪',
+      '通话',
+      '双耳 · 双击',
+      '接听 / 结束通话',
+      '隐藏手势',
+      '左耳 · 超长按',
+      '自定义动作 42',
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(find.byIcon(Icons.lock_outline_rounded), findsNWidgets(2));
+    await tester.tap(find.text('左耳 · 超长按'));
+    await tester.pumpAndSettle();
+    expect(find.byType(p.PopupMenu), findsNothing);
+    await tester.tap(find.text('双耳 · 双击'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('无操作'));
+    await tester.pumpAndSettle();
+    expect(d.calls.last.$2, {'key': 'gesture.4.6.2', 'value': 0});
+    d.controls.remove('gesture.1.1.6');
+    d.emit();
+    await tester.pumpAndSettle();
+    expect(find.text('隐藏手势'), findsNothing);
+    expect(find.text('超长按'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'unknown assignments stay visible without becoming writable choices',
+    (tester) async {
+      final d = Harness()..show();
+      d.controls['gesture.1.1.2'] = {
+        'value': 42,
+        'options': [1],
+      };
+      d.controls['gesture.2.1.2'] = {
+        'value': 5,
+        'options': <int>[],
+        'oldTracks': true,
+      };
+      final context = await _mount(tester, d);
+      openGestureSettings(context, d);
+      await tester.pumpAndSettle();
+      expect(find.text('下一首'), findsOneWidget);
+      await tester.tap(find.text('自定义动作 42'));
+      await tester.pumpAndSettle();
+      final menu = tester.widget<p.PopupMenu>(find.byType(p.PopupMenu));
+      expect(menu.items.single.label, '播放 / 暂停');
+      expect(menu.items.single.checked, isFalse);
+      await tester.tap(find.text('播放 / 暂停'));
+      await tester.pumpAndSettle();
+      expect(d.calls.last.$2, {'key': 'gesture.1.1.2', 'value': 1});
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'per-ear hold cycles follow the returned modes and selection limits',
+    (tester) async {
+      final d = Harness()..show();
+      d.controls['cycle'] = {
+        'value': 2,
+        'options': [1, 2, 3, 4, 5, 6, 7, 2048, 2050],
+        'perEar': true,
+      };
+      final context = await _mount(
+        tester,
+        d,
+        size: const Size(320, 640),
+        textScale: 1.3,
+      );
+      openGestureSettings(context, d);
+      await tester.pumpAndSettle();
+      expect(find.text('左耳长按切换模式'), findsOneWidget);
+      expect(find.text('右耳长按切换模式'), findsNothing);
+      expect(find.text('至少选择 1 项'), findsOneWidget);
+      expect(find.text('自适应'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('cycle.cycle.2048')));
+      await tester.pumpAndSettle();
+      expect(d.calls.last.$2, {'key': 'cycle', 'value': 2050});
+      d.controls['cycle'] = {
+        'value': 24,
+        'options': [12, 20, 24, 28],
+      };
+      d.emit();
+      await tester.pumpAndSettle();
+      expect(find.text('长按切换模式'), findsOneWidget);
+      expect(find.text('至少选择 2 项'), findsOneWidget);
+      expect(find.text('强降噪'), findsOneWidget);
+      expect(find.text('弱降噪'), findsOneWidget);
+      expect(find.text('自适应'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('narrow large-text choices stay scrollable and can be closed', (
     tester,
   ) async {

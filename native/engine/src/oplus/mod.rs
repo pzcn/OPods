@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 
 mod controls;
 mod discovery;
+mod gestures;
 mod parse;
 
 #[derive(Clone)]
@@ -50,6 +51,7 @@ pub struct Oplus {
     waiting: Option<Waiting>,
     pending: Option<Pending>,
     keys: Vec<[u8; 4]>,
+    cycles: [Option<u32>; 2],
     events: Vec<u8>,
     seq: u8,
     last_refresh: u64,
@@ -84,6 +86,7 @@ impl Oplus {
             waiting: None,
             pending: None,
             keys: vec![],
+            cycles: [None; 2],
             events: vec![],
             seq: 0,
             last_refresh: 0,
@@ -130,15 +133,19 @@ impl Oplus {
         if self.bit(8) && !p.modes.is_empty() {
             v.push(query(0x10c));
         }
-        if self.bit(8) && !self.cycle_options().is_empty() {
-            v.push(Query {
-                cmd: 0x10c,
-                data: vec![2, 1],
-            });
+        if self.bit(8) && self.has_cycle() {
+            v.push(self.cycle_read(false));
+            if self.per_ear_cycle() {
+                v.push(self.cycle_read(true));
+            }
         }
-        if !p.switches.is_empty() {
+        if !p.switches.is_empty() || self.has_hold_volume() {
             let mut data = vec![p.switches.len() as u8];
             data.extend(&p.switches);
+            if self.has_hold_volume() && !p.switches.contains(&53) {
+                data.push(53);
+                data[0] += 1;
+            }
             v.push(Query { cmd: 0x10d, data })
         }
         for (bit, cmd, allow) in [
@@ -191,6 +198,12 @@ impl Oplus {
         }
     }
     fn finish(&mut self, reason: &str) {
+        if self.pending.as_ref().is_some_and(|p| {
+            p.change.key.starts_with("gesture.")
+                || matches!(p.change.key.as_str(), "cycle" | "cycleRight")
+        }) {
+            self.state.gesture_result_id += 1;
+        }
         self.wait_for_push = None;
         self.state.busy = None;
         self.pending = None;
@@ -211,6 +224,14 @@ impl Oplus {
                 .any(|r| r.id == p.change.value as u8 && r.gains == *gains);
         }
         let key = &p.change.key;
+        // A selection can change while the write is in flight. Compare the
+        // original protocol tuple, even if its row is no longer displayed.
+        if key.starts_with("gesture.") {
+            return self
+                .keys
+                .iter()
+                .any(|r| gestures::key(r) == *key && i32::from(r[3]) == p.change.value);
+        }
         let Some(v) = self.state.value(key) else {
             return false;
         };
@@ -339,7 +360,16 @@ impl Oplus {
             }
             if self.pending.is_some() {
                 self.finish(match status {
+                    _ if q.cmd == 0x108
+                        || (q.cmd == 0x10c && q.data.first() == Some(&2))
+                        || p.data.is_empty() =>
+                    {
+                        "unverified"
+                    }
                     14 => "wear",
+                    _ if q.cmd == 0x401 || (q.cmd == 0x404 && q.data.first() == Some(&2)) => {
+                        "rejected"
+                    }
                     1 => "unsupported",
                     2 => "condition",
                     _ => "rejected",
@@ -373,7 +403,8 @@ impl Oplus {
             0x200 => self.subscribe(body),
             0x400..=0x4ff => self.ack(&q, body, now),
             _ => {
-                let parsed = self.apply(q.cmd, body, now);
+                let parsed =
+                    (q.cmd != 0x10c || body.starts_with(&q.data)) && self.apply(q.cmd, body, now);
                 if self.pending.as_ref().is_some_and(|v| v.read.cmd == q.cmd) {
                     let matches = self.matches_target();
                     self.finish(if !parsed {
@@ -447,6 +478,13 @@ impl Oplus {
         }
         let before = self.state.clone();
         self.push(p.cmd, &p.data, now);
+        // A gesture event can announce a stale table. Always wait for the
+        // binding or mode-cycle readback that follows this particular write.
+        if self.pending.as_ref().is_some_and(|p| {
+            p.read.cmd == 0x108 || (p.read.cmd == 0x10c && p.read.data.first() == Some(&2))
+        }) {
+            return;
+        }
         if self.state != before && self.matches_target() {
             if self.wait_for_push.is_some() {
                 self.finish("confirmed");

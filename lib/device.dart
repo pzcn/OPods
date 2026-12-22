@@ -468,7 +468,42 @@ class Devices extends ChangeNotifier {
 
   bool get dynamicColors =>
       env['dynamic'] == true && env['accent'] is int && env['accent'] != 0;
-  String? get issue => problem ?? resultMessages[device['result']];
+  int get _gestureResultId => device['gestureResultId'] as int? ?? 0;
+  (int, int)? _pendingGesture;
+  (int, int, String?)? _reportedGesture;
+  String? get issue =>
+      problem ??
+      (_reportedGesture == (session, _gestureResultId, device['result'])
+          ? null
+          : resultMessages[device['result']]);
+
+  // Only a new readback for a locally requested change deserves a message.
+  // Preview can complete a write without first publishing a busy snapshot.
+  String? takeGestureFeedback() {
+    final code = device['result'] as String?;
+    final outcome = (session, _gestureResultId, code);
+    if (device['busy'] != null || _reportedGesture != outcome) {
+      _reportedGesture = null;
+    }
+    final pending = _pendingGesture;
+    if (pending == null) return null;
+    if (pending.$1 != session || !isCurrentDeviceOnline || problem != null) {
+      _pendingGesture = null;
+      return null;
+    }
+    if (_gestureResultId <= pending.$2) return null;
+    _pendingGesture = null;
+    _reportedGesture = outcome;
+    return switch (code) {
+      'confirmed' => tr('手势设置已保存', 'Gesture setting saved'),
+      'mismatch' => tr('手势设置未生效', 'Gesture setting did not take effect'),
+      'rejected' => tr('耳机拒绝了这项设置', 'Earbuds declined the setting'),
+      'timeout' => tr('耳机无响应，无法确认设置', 'No response from the earbuds'),
+      _ =>
+        resultMessages[code] ??
+            tr('无法确认手势设置', 'Could not verify the gesture setting'),
+    };
+  }
 
   void attach() {
     _events = events.receiveBroadcastStream().listen(
@@ -827,6 +862,11 @@ class Devices extends ChangeNotifier {
 
   void change(String key, int v, {List<int>? gains, int? expected}) {
     if (!editable || (expected != null && expected != session)) return;
+    _pendingGesture =
+        key.startsWith('gesture.') || key == 'cycle' || key == 'cycleRight'
+        ? (session, _gestureResultId)
+        : null;
+    _reportedGesture = null;
     request('change', {'key': key, 'value': v, 'gains': ?gains});
   }
 

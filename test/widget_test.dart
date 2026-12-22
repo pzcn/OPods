@@ -2756,7 +2756,7 @@ void main() {
       d.emit();
       await t.pumpAndSettle();
       expect(find.text('多设备管理'), findsOneWidget);
-      expect(find.text('扩展手势动作'), findsOneWidget);
+      expect(find.text('扩展可选动作'), findsOneWidget);
       expect(find.text('自定义均衡器解禁'), findsNothing);
       await t.tap(find.text('多设备管理'));
       await t.pumpAndSettle();

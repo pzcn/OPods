@@ -52,7 +52,8 @@ String _name(String key) => switch (key) {
   'host' => tr('多设备管理', 'Multipoint management'),
   'spatial' => tr('空间音频', 'Spatial audio'),
   'cycleRight' => tr('右耳长按切换模式', 'Hold right to switch modes'),
-  'gestures' => tr('扩展手势动作', 'Additional gesture actions'),
+  'hiddenGestures' => tr('显示隐藏手势', 'Show hidden gestures'),
+  'gestures' => tr('扩展可选动作', 'Show more actions'),
   'surround' => tr('环绕音效', 'Surround sound'),
   _ => switches.labelFor(key) ?? key,
 };
@@ -62,7 +63,8 @@ IconData _icon(String key) => switch (key) {
   'host' => Icons.devices_rounded,
   'spatial' => Icons.spatial_audio_rounded,
   'cycleRight' => Icons.sync_rounded,
-  'gestures' => Icons.touch_app_outlined,
+  'hiddenGestures' => Icons.touch_app_outlined,
+  'gestures' => Icons.playlist_add_rounded,
   _ => switchIcon(key),
 };
 
@@ -278,7 +280,15 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
                       context,
                       report,
                       i.key,
-                      detail: tr('部分动作可能无效', 'Some actions may not work'),
+                      detail: i.key == 'hiddenGestures'
+                          ? tr(
+                              '显示耳机已上报、机型配置中未列出的手势',
+                              'Show gestures reported by the earbuds but missing from the model profile.',
+                            )
+                          : tr(
+                              '为已有手势增加选项，部分动作可能无效',
+                              'Add choices for existing gestures. Some actions may not work.',
+                            ),
                     ),
                   for (final key in unconfirmed)
                     _feature(

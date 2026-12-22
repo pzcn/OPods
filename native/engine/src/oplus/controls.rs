@@ -10,17 +10,6 @@ fn mask_bytes(mask: u32) -> Vec<u8> {
 }
 
 impl Oplus {
-    pub(super) fn cycle_options(&self) -> Vec<i32> {
-        let Some(p) = self.profile else { return vec![] };
-        if p.realme()
-            || p.anc_slot(1) != Some(0)
-            || p.anc_slot(5) != Some(1)
-            || p.anc_slot(2) != Some(2)
-        {
-            return vec![];
-        }
-        vec![3, 5, 6, 7]
-    }
     pub(super) fn set(&mut self, c: Change, now: u64) -> Result<(), &'static str> {
         let p = self.profile.ok_or("unsupported")?;
         if !self.state.ready {
@@ -72,15 +61,13 @@ impl Oplus {
                 (0x404, b, query(0x10c))
             }
             "cycle" | "cycleRight" => {
-                let side = if key == "cycleRight" { 2 } else { 1 };
-                (
-                    0x404,
-                    vec![2, side, v],
-                    Query {
-                        cmd: 0x10c,
-                        data: vec![2, side],
-                    },
-                )
+                let right = key == "cycleRight";
+                let read = self.cycle_read(right);
+                let mut data = read.data.clone();
+                data.extend(mask_bytes(
+                    self.cycle_wire_mask(right, c.value).ok_or("unsupported")?,
+                ));
+                (0x404, data, read)
             }
             "eq" => (0x406, vec![v], query(0x10f)),
             "spatial" => (0x422, vec![v], query(0x12a)),
@@ -184,23 +171,11 @@ impl Oplus {
                 expected = Some(c.gains.clone());
                 (0x418, data, query(0x122))
             }
-            k if k.starts_with("gesture.") => {
-                let mut data = vec![self.keys.len() as u8];
-                let mut found = false;
-                for &[dev, button, action, old] in &self.keys {
-                    let value = if k == format!("gesture.{dev}.{button}.{action}") {
-                        found = true;
-                        v
-                    } else {
-                        old
-                    };
-                    data.extend([dev, button, action, value]);
-                }
-                if !found {
-                    return Err("unsupported");
-                }
-                (0x401, data, query(0x108))
-            }
+            k if k.starts_with("gesture.") => (
+                0x401,
+                self.gesture_write(k, v).ok_or("unsupported")?,
+                query(0x108),
+            ),
             k if k.starts_with("peer.") => {
                 let i = k[5..].parse::<usize>().map_err(|_| "unsupported")?;
                 let peer = self.state.peers.get(i).ok_or("unsupported")?;

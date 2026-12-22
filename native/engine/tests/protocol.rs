@@ -156,7 +156,7 @@ fn driver_with_capabilities(p: &Profile, bits: &[usize]) -> Oplus {
             0x103 => vec![0, id[0], id[1], id[2]],
             0x106 => vec![0, 1, 1, 80],
             0x10c if packet.data == [1, 1] => vec![0, 1, 1, 1],
-            0x10c => vec![0, 2, 1, 7],
+            0x10c => vec![0, 2, packet.data[1], 7],
             0x10d if p.switches.contains(&9) => vec![0, 1, 9, 0],
             _ => vec![0, 0],
         };
@@ -661,7 +661,7 @@ fn enable(keys: &[&str]) -> Event<'static> {
 fn gesture_options_revert_even_if_the_headset_stops_replying() {
     for clip in [false, true] {
         let mut d = preview(clip);
-        let key = "gesture.1.1.4";
+        let key = "gesture.1.1.2";
         let original = d.current().controls[key].clone();
         d.update(enable(&["gestures"]), 10);
         assert!(d.current().controls[key].options.contains(&13));
@@ -701,10 +701,10 @@ fn selected_extensions_can_be_used_and_removed_individually() {
     assert!(clip
         .current()
         .controls
-        .get("gesture.1.1.4")
+        .get("gesture.1.1.2")
         .unwrap()
         .options
-        .contains(&17));
+        .contains(&13));
 
     // Probed switches and spatial write & confirm via readback.
     clip.update(change("freeTalk", 1), 20);
@@ -733,7 +733,7 @@ fn selected_extensions_can_be_used_and_removed_individually() {
     assert_eq!(x3.current().value("priority"), Some(-1));
     assert!(x3.current().controls.contains_key("forget.1"));
     assert_eq!(x3.current().value("cycleRight"), Some(7));
-    assert!(!x3.current().controls["gesture.1.1.4"].options.contains(&13));
+    assert!(!x3.current().controls.contains_key("gesture.1.1.4"));
 
     x3.update(change("cycleRight", 6), 20);
     assert_eq!(x3.current().result, "confirmed");
@@ -768,6 +768,7 @@ fn discovery_reports_only_extensions_without_enabling_them() {
                 .map(|item| item.status)
         };
         assert_eq!(status("gestures"), Some("experimental"));
+        assert_eq!(status("hiddenGestures"), Some("experimental"));
         assert_eq!(status("freeTalk"), Some("ok"));
         assert_eq!(status("holdVolume"), Some("ok"));
         assert_eq!(status("sleep"), Some("timeout"));
@@ -910,7 +911,13 @@ fn discovery_checks_cycle_side_and_redacts_priority_addresses() {
     let p = resolve("067410", "OPPO Enco X3").unwrap();
     let mut d = driver_with_capabilities(p, &[8, 29, 59]);
     let mut now = 100;
-    for (side, mask, status) in [(1, 7, "unknown"), (2, 0, "unknown"), (2, 7, "ok")] {
+    for (side, mask, status) in [
+        (1, 7, "unknown"),
+        (2, 0, "unknown"),
+        (2, 1, "ok"),
+        (2, 32, "unknown"),
+        (2, 7, "ok"),
+    ] {
         let q = only_frame(&d.update(Event::Discover(vec!["cycleRight".into()]), now));
         assert_eq!(q.cmd, 0x10c);
         assert_eq!(q.data, [2, 2]);

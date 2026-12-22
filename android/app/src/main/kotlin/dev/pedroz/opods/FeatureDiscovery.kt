@@ -52,6 +52,12 @@ internal class FeatureDiscovery(
                         if (key in items && items[key]?.optString("status") != "unsupported") enabled.add(key)
                     }
                 }
+                // Older completed reports skip the automatic scan. Both local gesture
+                // options share eligibility, but showing hidden rows needs its own opt-in.
+                if ("hiddenGestures" !in items && items["gestures"]?.optString("status") == "experimental") {
+                    items["hiddenGestures"] = JSONObject().put("key", "hiddenGestures")
+                        .put("bit", 3).put("cmd", 0).put("status", "experimental")
+                }
             }
         }
     }

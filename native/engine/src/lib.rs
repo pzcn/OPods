@@ -21,10 +21,17 @@ pub struct Part {
     pub wear: Option<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct Control {
     pub value: i32,
     pub options: Vec<i32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub experimental: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub old_tracks: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub per_ear: bool,
 }
 #[derive(Default, Clone, PartialEq, Debug, Serialize)]
 pub struct Curve {
@@ -104,6 +111,8 @@ pub struct Device {
     pub hearing: Option<[[i8; 6]; 2]>,
     pub busy: Option<String>,
     pub result: String,
+    /// Local to this connection, including in-memory preview writes.
+    pub gesture_result_id: u64,
     pub revision: u64,
 }
 impl Device {
@@ -111,8 +120,14 @@ impl Device {
         self.controls.get(key).map(|c| c.value)
     }
     fn control(&mut self, key: &str, value: i32, options: Vec<i32>) {
-        self.controls
-            .insert(key.to_owned(), Control { value, options });
+        self.controls.insert(
+            key.to_owned(),
+            Control {
+                value,
+                options,
+                ..Default::default()
+            },
+        );
     }
 }
 

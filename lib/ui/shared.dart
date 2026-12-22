@@ -59,6 +59,10 @@ const functionNames = <int, (String, String)>{
   13: ('切换设备', 'Switch device'),
   17: ('游戏模式', 'Game mode'),
   18: ('禅定模式', 'Zen Mode'),
+  22: ('收藏音乐', 'Save track'),
+  25: ('AI 摘要', 'AI summary'),
+  26: ('AI 翻译', 'AI translation'),
+  27: ('AI 翻译', 'AI translation'),
   28: ('拒接电话', 'Decline call'),
   29: ('接听 / 结束通话', 'Answer / end call'),
 };
@@ -135,16 +139,21 @@ const spatialNames = <int, (String, String)>{
 
 List<(int, String)> get cycleModeBits => [
   (2, tr('降噪', 'ANC')),
+  (8, tr('强降噪', 'Deep ANC')),
+  (16, tr('弱降噪', 'Light ANC')),
   (1, tr('关闭', 'Off')),
   (4, tr('通透', 'Ambient')),
+  (2048, tr('自适应', 'Adaptive')),
 ];
 
-const cycleNames = <int, (String, String)>{
-  3: ('降噪、关闭', 'ANC, Off'),
-  5: ('关闭、通透', 'Off, Transparency'),
-  6: ('降噪、通透', 'ANC, Transparency'),
-  7: ('降噪、关闭、通透', 'ANC, Off, Transparency'),
-};
+String? cycleModeLabel(int? mask) {
+  if (mask == null) return null;
+  final names = [
+    for (final (bit, name) in cycleModeBits)
+      if (mask & bit != 0) name,
+  ];
+  return names.isEmpty ? null : names.join(tr('、', ', '));
+}
 
 const codecNames = <int, String>{
   1: 'SBC',
@@ -817,7 +826,8 @@ Widget choiceRow<T extends Object>(
   bool inlineValue = false,
 }) {
   final current = labels[value] ?? fallback ?? '—';
-  if (onChanged == null || labels.length < 2) {
+  // The current firmware value may be outside the writable choices.
+  if (onChanged == null || !labels.keys.any((key) => key != value)) {
     return row(
       context,
       icon,
@@ -1551,7 +1561,7 @@ class _CycleModeControlState extends State<CycleModeControl> {
     }
   }
 
-  void _notifyMinTwo() {
+  void _notifyMinimum() {
     HapticFeedback.lightImpact();
     _warnTimer?.cancel();
     if (!_warnMin && mounted) {
@@ -1575,21 +1585,25 @@ class _CycleModeControlState extends State<CycleModeControl> {
         !readOnly && d.isCurrentDeviceOnline && d.device['verified'] == true;
     final busy = canEdit && d.device['busy'] != null;
     final interactive = d.editable && !readOnly;
-    final supportedMask = options.isEmpty
-        ? (mask | 7)
-        : options.fold<int>(0, (acc, v) => acc | v);
+    final supportedMask = options.fold<int>(mask, (acc, v) => acc | v);
     final items = <(int, String)>[
       for (final item in cycleModeBits)
         if ((supportedMask & item.$1) != 0) item,
     ];
     final tint = context.colors.primary;
     final session = d.session;
+    int selectedCount(int value) =>
+        items.where((item) => value & item.$1 != 0).length;
+    final minimum = readOnly
+        ? 0
+        : options.map(selectedCount).reduce((a, b) => a < b ? a : b);
 
     Widget buildTile((int, String) item) {
       final (bit, label) = item;
       final checked = (mask & bit) != 0;
       final nextMask = checked ? (mask & ~bit) : (mask | bit);
       final allowed = options.contains(nextMask);
+      final atMinimum = checked && selectedCount(nextMask) < minimum;
       VoidCallback? onPressed;
       if (interactive) {
         if (allowed) {
@@ -1598,15 +1612,15 @@ class _CycleModeControlState extends State<CycleModeControl> {
             HapticFeedback.selectionClick();
             d.change(key, nextMask, expected: session);
           };
-        } else if (checked) {
-          onPressed = _notifyMinTwo;
+        } else if (atMinimum) {
+          onPressed = _notifyMinimum;
         }
       }
       return CheckOptionTile(
         key: ValueKey('cycle.$key.$bit'),
         label: label,
         checked: checked,
-        enabled: interactive && (allowed || checked),
+        enabled: interactive && (allowed || atMinimum),
         inert: busy,
         onPressed: onPressed,
       );
@@ -1640,24 +1654,27 @@ class _CycleModeControlState extends State<CycleModeControl> {
             child: Text(
               readOnly
                   ? tr('只读', 'Read only')
-                  : tr('至少选择 2 项', 'Select at least 2'),
+                  : tr('至少选择 $minimum 项', 'Select at least $minimum'),
             ),
           ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
-          child: items.length <= 3
-              ? Row(
+          child: Column(
+            spacing: 8,
+            children: [
+              for (final group
+                  in items.length == 4
+                      ? [items.take(2), items.skip(2)]
+                      : [items])
+                Row(
                   spacing: 8,
                   children: [
-                    for (final item in items) Expanded(child: buildTile(item)),
+                    for (final item in group) Expanded(child: buildTile(item)),
                   ],
-                )
-              : Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [for (final item in items) buildTile(item)],
                 ),
+            ],
+          ),
         ),
       ],
     );

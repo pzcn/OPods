@@ -1773,16 +1773,22 @@ class _GesturesCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cycle = offline ? null : cycleNames.labelFor(d.value('cycle'));
-    final count = offline
-        ? 0
-        : d.controls.keys.where((k) => k.startsWith('gesture.')).length;
+    final left = d.value('cycle');
+    final right = d.value('cycleRight');
+    final cycle = left != null && right != null && left != right
+        ? tr('左右耳独立设置', 'Separate settings per ear')
+        : cycleModeLabel(left ?? right);
+    final count = d.controls.keys.where((k) => k.startsWith('gesture.')).length;
     return _CompactTileCard(
       icon: Icons.touch_app_outlined,
       title: tr('耳机手势', 'Earbud gestures'),
       subtitle: offline
           ? tr('未连接', 'Disconnected')
-          : (cycle ?? tr('已配置 $count 项', '$count configured')),
+          : cycle ??
+                tr(
+                  '$count 项手势',
+                  '$count ${count == 1 ? "gesture" : "gestures"}',
+                ),
       trailing: const p.DisclosureIndicator(),
       onTap: offline ? null : () => openGestureSettings(context, d),
     );
