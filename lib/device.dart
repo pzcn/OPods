@@ -1130,10 +1130,10 @@ class Devices extends ChangeNotifier {
     await request('syncPosture', {'since': since});
   }
 
-  void stopPostureDetection() {
+  void stopTask(String key) {
     // The driver serializes cancellation behind an in-flight start.
     if (!isCurrentDeviceOnline || device['verified'] != true) return;
-    request('change', {'key': 'postureDetect', 'value': 0});
+    request('change', {'key': key, 'value': 0});
   }
 
   Future<void> refreshSdp() async {

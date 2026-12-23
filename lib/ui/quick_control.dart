@@ -4,6 +4,7 @@ import '../device.dart';
 import '../i18n.dart';
 import 'control_details.dart';
 import 'shared.dart';
+import 'task_window.dart';
 
 // Launcher and tile IDs are independent of the firmware's actual control keys.
 // Keep a busy control visible, but leave the decision to enable it to the UI.
@@ -51,8 +52,7 @@ Widget? quickControlPage(Devices d, String target) {
           taskRow(
             ctx,
             d,
-            key,
-            tr('查找耳机', 'Find earbuds'),
+            GuidedTask.ring,
             Icons.notifications_active_outlined,
             detail: d.value(key) == 1
                 ? tr('正在响铃', 'Ringing')

@@ -5,6 +5,7 @@ import '../device.dart';
 import '../i18n.dart';
 import 'device_controls.dart';
 import 'shared.dart';
+import 'task_window.dart';
 
 bool _hasBands(Devices d) => (d.device['bands'] as List?)?.isNotEmpty ?? false;
 
@@ -52,8 +53,7 @@ Widget? noiseControlCard(BuildContext ctx, Devices d) {
       taskRow(
         ctx,
         d,
-        'personal',
-        calibration,
+        GuidedTask.personal,
         Icons.auto_awesome_outlined,
         detail: d.value('personal') == 1
             ? tr('正在校准，请保持佩戴', 'Keep both earbuds in during calibration')

@@ -16,6 +16,7 @@ import 'device_lobby.dart';
 import 'model_preview.dart';
 import 'posture.dart';
 import 'shared.dart';
+import 'task_window.dart';
 
 class DashboardCardSpec {
   const DashboardCardSpec(
@@ -2000,7 +2001,7 @@ class _FinderCard extends StatelessWidget {
         color: active ? context.colors.primary : context.faint,
       ),
       onTap: !offline && d.editable
-          ? () => triggerTask(context, d, 'ring')
+          ? () => openTaskWindow(context, d, GuidedTask.ring)
           : null,
     );
   }
@@ -2034,7 +2035,7 @@ class _FitCard extends StatelessWidget {
         color: active ? context.colors.primary : context.faint,
       ),
       onTap: !offline && d.editable
-          ? () => triggerTask(context, d, 'fit')
+          ? () => openTaskWindow(context, d, GuidedTask.fit)
           : null,
     );
   }

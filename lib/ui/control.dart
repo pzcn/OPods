@@ -9,6 +9,7 @@ import 'device_lobby.dart';
 import 'endurance.dart';
 import 'posture.dart';
 import 'shared.dart';
+import 'task_window.dart';
 
 class ControlPage extends StatelessWidget {
   const ControlPage({super.key, required this.d, this.onDeviceChanged});
@@ -321,8 +322,7 @@ class ControlPage extends StatelessWidget {
           taskRow(
             context,
             d,
-            'fit',
-            tr('耳塞贴合度检测', 'Ear tip fit test'),
+            GuidedTask.fit,
             Icons.hearing_rounded,
             detail: has('fitLeft') && d.value('fit') != 1
                 ? fitSummary(d, compact: true)
@@ -342,8 +342,7 @@ class ControlPage extends StatelessWidget {
           taskRow(
             context,
             d,
-            'ring',
-            tr('查找耳机', 'Find earbuds'),
+            GuidedTask.ring,
             Icons.notifications_active_outlined,
           ),
         for (final key in ['phone', 'lost', 'swift'])

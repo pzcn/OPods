@@ -68,7 +68,8 @@ void main() {
     d.controls['ring'] = _control(0);
     d.emit();
     await t.pumpAndSettle();
-    await t.tap(find.text('已摘下，播放'));
+    expect(find.text('已摘下，播放'), findsNothing);
+    await t.tap(find.byKey(const ValueKey('taskClose')));
     await t.pumpAndSettle();
     expect(d.calls, isEmpty);
     expect(find.textContaining('连接已变化'), findsOneWidget);

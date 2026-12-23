@@ -1374,26 +1374,6 @@ Future<bool?> confirmAction(
   ),
 );
 
-Future<void> triggerTask(BuildContext context, Devices d, String key) async {
-  if (!d.editable) return;
-  final active = d.value(key) == 1;
-  final token = d.session;
-  if (key == 'ring' && !active) {
-    final deviceId = d.currentDeviceId;
-    final ok = await confirmAction(
-      context,
-      title: tr('确认已摘下双耳？', 'Have you taken out both earbuds?'),
-      message: tr(
-        '请将两只耳机放在桌面上并远离耳朵。耳机会同时响铃，请勿在佩戴时播放。',
-        'Place both earbuds on a table away from your ears. Both will ring. Never play the sound while wearing them.',
-      ),
-      action: tr('已摘下，播放', 'Earbuds out, play sound'),
-    );
-    if (ok != true || !context.mounted || d.currentDeviceId != deviceId) return;
-  }
-  d.change(key, active ? 0 : 1, expected: token);
-}
-
 Widget feature(BuildContext c, Devices d, String key, {String? detail}) {
   final session = d.session;
   final value = d.value(key) == 1;
@@ -1418,34 +1398,6 @@ Widget feature(BuildContext c, Devices d, String key, {String? detail}) {
       onChanged: enabled
           ? (v) => d.change(key, v ? 1 : 0, expected: session)
           : null,
-    ),
-  );
-}
-
-Widget taskRow(
-  BuildContext c,
-  Devices d,
-  String key,
-  String text,
-  IconData icon, {
-  String? detail,
-}) {
-  final active = d.value(key) == 1;
-  final action = d.editable ? () => triggerTask(c, d, key) : null;
-  return row(
-    c,
-    icon,
-    text,
-    detail: detail,
-    tap: action,
-    end: p.TextButton(
-      style: p.ButtonStyle.from(
-        minimumSize: const Size(48, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        tapTargetSize: p.TapTargetSize.shrinkWrap,
-      ),
-      onPressed: action,
-      child: Text(active ? tr('停止', 'Stop') : tr('开始', 'Start')),
     ),
   );
 }

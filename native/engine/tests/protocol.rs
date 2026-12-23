@@ -1231,6 +1231,131 @@ fn worn_posture_driver() -> Oplus {
     d
 }
 
+fn task_driver(key: &str) -> Oplus {
+    let mut d = worn_posture_driver();
+    // Isolate command serialization from model-specific capability discovery.
+    d.state.controls.insert(
+        key.into(),
+        Control {
+            options: vec![0, 1],
+            ..Default::default()
+        },
+    );
+    if key == "ring" {
+        d.update(
+            Event::Received(&encode(0x204, 255, &[2, 2, 1, 5, 2, 5])),
+            60,
+        );
+    }
+    d
+}
+
+#[test]
+fn task_exit_serializes_one_stop_and_ignores_other_windows() {
+    for (key, cmd, stop_data) in [
+        ("ring", 0x400, vec![0]),
+        ("fit", 0x405, vec![0]),
+        ("personal", 0x412, vec![3]),
+        ("postureCalibrate", 0x40d, vec![6, 0]),
+    ] {
+        let mut d = task_driver(key);
+        assert!(d.update(change(key, 0), 90).frames.is_empty());
+        let start = only_frame(&d.update(change(key, 1), 100));
+        assert_eq!(start.cmd, cmd);
+        for t in 101..=102 {
+            assert!(d.update(change(key, 0), t).frames.is_empty());
+        }
+        assert!(d.update(change("postureDetect", 0), 103).frames.is_empty());
+        let stop =
+            only_frame(&d.update(Event::Received(&encode(cmd | 0x8000, start.seq, &[0])), 104));
+        assert_eq!(stop.cmd, cmd);
+        assert_eq!(stop.data, stop_data);
+        assert!(d.update(change(key, 0), 105).frames.is_empty());
+        let done = d.update(Event::Received(&encode(cmd | 0x8000, stop.seq, &[0])), 106);
+        assert!(done.frames.is_empty());
+        assert_eq!(d.current().value(key), Some(0));
+        assert_eq!(d.current().busy, None);
+        assert!(d.update(change(key, 0), 107).frames.is_empty());
+        assert!(d.update(Event::Poll, 21_000).frames.is_empty());
+    }
+}
+
+#[test]
+fn closing_a_task_during_discovery_never_sends_the_queued_start() {
+    for key in ["fit", "personal", "ring", "postureCalibrate"] {
+        let mut d = task_driver(key);
+        let scan = only_frame(&d.update(Event::Discover(vec!["postureCalibration".into()]), 100));
+        assert!(d.update(change(key, 1), 110).frames.is_empty());
+        assert_eq!(d.current().busy.as_deref(), Some(key));
+        assert!(d.update(change(key, 0), 120).frames.is_empty());
+        let done = d.update(Event::Received(&encode(0x8129, scan.seq, &[0, 1])), 130);
+        assert!(done.frames.is_empty());
+        assert_eq!(d.current().busy, None);
+        assert!(d.update(Event::Poll, 21_000).frames.is_empty());
+    }
+}
+
+#[test]
+fn fit_and_anc_results_win_over_late_start_ack_and_window_exit() {
+    for (key, data, expected, followup) in [
+        ("fit", vec![4, 1, 1, 2, 6], "fitDone", 0x405),
+        ("personal", vec![11, 0], "calibrated", 0x11a),
+    ] {
+        let mut d = task_driver(key);
+        let start = only_frame(&d.update(change(key, 1), 100));
+        assert!(d.update(change(key, 0), 101).frames.is_empty());
+        let next = only_frame(&d.update(Event::Received(&encode(0x204, 255, &data)), 102));
+        assert_eq!(next.cmd, followup);
+        if key == "fit" {
+            assert_eq!(next.data, [0]);
+            assert_eq!(d.current().value("fitRight"), Some(6));
+        }
+        d.update(
+            Event::Received(&encode(start.cmd | 0x8000, start.seq, &[0])),
+            103,
+        );
+        d.update(
+            Event::Received(&encode(next.cmd | 0x8000, next.seq, &[0, 1])),
+            104,
+        );
+        assert_eq!(d.current().result, expected);
+        assert_eq!(d.current().value(key), Some(0));
+        assert_eq!(d.current().busy, None);
+        assert!(d.update(change(key, 0), 105).frames.is_empty());
+    }
+}
+
+#[test]
+fn finder_wear_report_before_ack_wins_over_both_start_and_window_exit() {
+    let mut d = task_driver("ring");
+    let start = only_frame(&d.update(change("ring", 1), 100));
+    d.update(change("ring", 0), 101);
+    let worn = encode(0x204, 255, &[2, 2, 1, 7, 2, 5]);
+    let stop = only_frame(&d.update(Event::Received(&worn), 102));
+    assert_eq!(stop.cmd, 0x400);
+    assert_eq!(stop.data, [0]);
+    for (now, seq) in [(103, start.seq), (104, stop.seq)] {
+        let done = d.update(Event::Received(&encode(0x8400, seq, &[0])), now);
+        assert!(done.frames.is_empty());
+        assert_eq!(d.current().value("ring"), Some(0));
+    }
+    assert_eq!(d.current().busy, None);
+    assert_eq!(d.current().result, "remove");
+    assert!(d.update(Event::Poll, 8101).frames.is_empty());
+}
+
+#[test]
+fn finder_stop_crossing_the_deadline_is_not_sent_twice() {
+    let mut d = task_driver("ring");
+    let start = only_frame(&d.update(change("ring", 1), 100));
+    d.update(Event::Received(&encode(0x8400, start.seq, &[0])), 101);
+    let stop = only_frame(&d.update(change("ring", 0), 8099));
+    assert_eq!(stop.data, [0]);
+    let done = d.update(Event::Received(&encode(0x8400, stop.seq, &[0])), 8101);
+    assert!(done.frames.is_empty());
+    assert_eq!(d.current().value("ring"), Some(0));
+}
+
 #[test]
 fn posture_stop_before_start_ack_is_sent_once_for_the_requested_step() {
     let mut d = worn_posture_driver();

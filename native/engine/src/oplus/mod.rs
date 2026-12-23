@@ -83,7 +83,7 @@ pub struct Oplus {
     tz_offset: i32,
     posture_step: u8,
     posture_support: PostureSupport,
-    deferred_posture_stop: Option<Change>,
+    deferred_stop: Option<Change>,
 }
 impl Oplus {
     pub fn new(name: &str) -> Self {
@@ -125,7 +125,7 @@ impl Oplus {
             tz_offset,
             posture_step: 2,
             posture_support: PostureSupport::Unknown,
-            deferred_posture_stop: None,
+            deferred_stop: None,
         }
     }
     pub(super) fn confirm_posture(&mut self) {
@@ -406,7 +406,19 @@ impl Oplus {
         }
         if let Some((deadline, key)) = self.stop {
             if now >= deadline {
+                // A stop already on the wire has its own timeout and retry.
+                if let Some(waiting) = &self.waiting {
+                    if self
+                        .pending
+                        .as_ref()
+                        .is_some_and(|p| p.change.key == key && p.change.value == 0)
+                    {
+                        self.stop = Some((waiting.deadline, key));
+                        return;
+                    }
+                }
                 self.stop = None;
+                self.deferred_stop = None;
                 self.queue.push_front(self.stop_command(key));
                 if let Some(c) = self.state.controls.get_mut(key) {
                     c.value = 0;
@@ -419,7 +431,6 @@ impl Oplus {
                         self.state.result = "timeout".into();
                     }
                 } else if key == "postureDetect" {
-                    self.deferred_posture_stop = None;
                     if let Some(posture) = self.state.posture.as_mut() {
                         posture.active_step = None;
                     }
@@ -432,22 +443,26 @@ impl Oplus {
             }
         }
     }
-    fn stop_posture_detection(&mut self, change: Change, now: u64) {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.change.key == "postureDetect")
-        {
+    fn stop_task(&mut self, change: Change, now: u64) {
+        let key = change.key.as_str();
+        if self.stop.is_none_or(|(_, task)| task != key) {
+            return;
+        }
+        if self.pending.as_ref().is_some_and(|p| p.change.key == key) {
             // With the wire idle, a pending start was queued behind discovery.
-            // Drop it before it can start a new measurement on a closed page.
-            self.queue.retain(|q| q.cmd != 0x421);
+            // Never start a task after its window was closed.
+            let cmd = self.stop_command(key).cmd;
+            self.queue.retain(|q| q.cmd != cmd);
             self.finish("accepted");
         }
-        let Some(step) = self.state.posture.as_ref().and_then(|p| p.active_step) else {
+        let Some(value) = self.state.value(key).filter(|&v| v > 0) else {
             self.stop = None;
             return;
         };
-        self.posture_step = step;
+        if key == "postureDetect" {
+            // A cancelled direction change must stop the previous step.
+            self.posture_step = value as u8;
+        }
         if let Err(reason) = self.set(change, now) {
             self.state.result = reason.into();
         }
@@ -465,8 +480,8 @@ impl Oplus {
         if self.waiting.is_some() || self.fatal.is_some() {
             return;
         }
-        if let Some(stop) = self.deferred_posture_stop.take() {
-            self.stop_posture_detection(stop, now);
+        if let Some(stop) = self.deferred_stop.take() {
+            self.stop_task(stop, now);
         }
         // A user command (including its readback) always precedes the next scan.
         let (q, discovery) = if let Some(q) = self.queue.pop_front() {
@@ -827,14 +842,18 @@ impl Driver for Oplus {
                 }
             }
             Event::Change(change)
-                if change.key == "postureDetect" && change.value == 0 && self.bit(40) =>
+                if change.value == 0
+                    && matches!(
+                        change.key.as_str(),
+                        "ring" | "fit" | "personal" | "postureCalibrate" | "postureDetect"
+                    ) =>
             {
                 // Page disposal can arrive before the start ACK. Keep the wire
                 // serialized and coalesce duplicate stops while one is pending.
-                if matches!(self.stop, Some((_, "postureDetect")))
+                if self.stop.is_some_and(|(_, key)| key == change.key)
                     && self.pending.as_ref().is_none_or(|p| p.change.value != 0)
                 {
-                    self.deferred_posture_stop = Some(change);
+                    self.deferred_stop = Some(change);
                 }
             }
             Event::Change(change) => {

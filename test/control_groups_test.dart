@@ -285,7 +285,8 @@ void main() {
       d.show(isClip: true);
       d.emit();
       await t.pumpAndSettle();
-      await t.tap(find.text('已摘下，播放'));
+      expect(find.text('已摘下，播放'), findsNothing);
+      await t.tap(find.byKey(const ValueKey('taskClose')));
       await t.pumpAndSettle();
       expect(d.sent, isNot(contains('change')));
       expect(t.takeException(), isNull);

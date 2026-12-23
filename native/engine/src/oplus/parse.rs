@@ -108,6 +108,9 @@ impl Oplus {
                 self.apply(if event == 3 { 0x10c } else { 0x112 }, data, now);
             }
             4 if self.stop.is_some_and(|v| v.1 == "fit") && data.len() == 4 => {
+                if !self.task_result("fit", "fitDone") {
+                    return;
+                }
                 let mut scores = [-1; 2];
                 for t in data.as_chunks::<2>().0 {
                     if (1..=2).contains(&t[0]) {
@@ -117,8 +120,6 @@ impl Oplus {
                 for (i, k) in ["fitLeft", "fitRight"].into_iter().enumerate() {
                     self.state.control(k, scores[i], vec![])
                 }
-                self.state.result = "fitDone".into();
-                self.stop = Some((now, "fit"));
             }
             5 if self.profile.is_some() => {
                 if let Some(&v) = data.last().filter(|&&x| x <= 1) {
@@ -130,15 +131,14 @@ impl Oplus {
                 }
             }
             11 if self.stop.is_some_and(|v| v.1 == "personal") && !data.is_empty() => {
-                self.stop = None;
-                self.state.control("personal", 0, vec![0, 1]);
-                self.state.result = if data[0] == 0 {
+                let result = if data[0] == 0 {
                     "calibrated"
                 } else {
                     "calibrationFailed"
+                };
+                if self.task_result("personal", result) {
+                    self.enqueue(query(0x11a));
                 }
-                .into();
-                self.enqueue(query(0x11a));
             }
             0x0a | 0xf9 => {
                 self.log_protocol(now, 0x204, Some(event), &[], data);
@@ -250,7 +250,25 @@ impl Oplus {
             .any(|v| v.wear.is_some_and(|x| x & 2 != 0))
             && self.stop.is_some_and(|v| v.1 == "ring")
         {
-            self.stop = Some((now, "ring"));
+            if self
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.change.key == "ring" && p.change.value == 1)
+            {
+                // A wear report can arrive before the finder start ACK. Cancel
+                // an unsent start or stop immediately, ignoring its late ACK.
+                if self.waiting.as_ref().is_some_and(|w| w.q.cmd == 0x400) {
+                    self.waiting = None;
+                    self.queue.push_front(self.stop_command("ring"));
+                } else {
+                    self.queue.retain(|q| q.cmd != 0x400);
+                }
+                self.finish("remove");
+                self.deferred_stop = None;
+                self.stop = None;
+            } else {
+                self.stop = Some((now, "ring"));
+            }
         }
         if self.profile.is_some() {
             if self.bit(5) && !self.has("noFind") {
@@ -266,6 +284,31 @@ impl Oplus {
         if !self.state.controls.contains_key(key) {
             self.state.control(key, 0, vec![0, 1])
         }
+    }
+    fn task_result(&mut self, key: &str, result: &str) -> bool {
+        let mut stopping = false;
+        if let Some(pending) = self.pending.as_ref().filter(|p| p.change.key == key) {
+            // Ignore a previous run's result while this start is queued behind discovery.
+            let cmd = self.stop_command(key).cmd;
+            if self.waiting.as_ref().is_none_or(|w| w.q.cmd != cmd) {
+                return false;
+            }
+            // A terminal push supersedes the ACK, even if that ACK is lost.
+            stopping = pending.change.value == 0;
+            self.waiting = None;
+            self.finish(result);
+        } else {
+            self.state.result = result.into();
+        }
+        if self.stop.is_some_and(|(_, task)| task == key) {
+            self.stop = None;
+            self.deferred_stop = None;
+        }
+        self.state.control(key, 0, vec![0, 1]);
+        if key == "fit" && !stopping {
+            self.queue.push_front(self.stop_command(key));
+        }
+        true
     }
     fn settings(&mut self, cmd: u16, b: &[u8]) -> bool {
         let Some(p) = self.profile else { return false };
@@ -588,31 +631,6 @@ impl Oplus {
             0x01 if p.len() >= 2 => {
                 self.confirm_posture();
                 let code = p[1];
-                let starting = self.pending.as_ref().is_some_and(|pending| {
-                    pending.change.key == "postureCalibrate" && pending.change.value == 1
-                });
-                if starting
-                    && !self.waiting.as_ref().is_some_and(|waiting| {
-                        waiting.discovery.is_none()
-                            && waiting.q.cmd == 0x40d
-                            && waiting.q.data == [6, 1]
-                    })
-                {
-                    // A start queued behind discovery has not reached the earbuds.
-                    // An earlier task's terminal push cannot complete that start.
-                    return;
-                }
-                if self.stop.is_some_and(|(_, k)| k == "postureCalibrate") {
-                    self.stop = None;
-                }
-                self.state.control("postureCalibrate", 0, vec![0, 1]);
-                let posture = self.state.posture.get_or_insert_with(PostureState::default);
-                posture.calibrating = false;
-                posture.calibration_code = Some(code);
-                if code == 0 {
-                    posture.calibrated = Some(true);
-                    self.enqueue(query(0x129));
-                }
                 let result = match code {
                     0 => "postureCalibrated",
                     2 => "postureNotMoved",
@@ -624,13 +642,15 @@ impl Oplus {
                     11 => "wear",
                     _ => "postureCalibrationFailed",
                 };
-                if starting {
-                    // The terminal push also confirms that the start was received.
-                    // Retire its ACK wait so a late/lost ACK cannot undo this result.
-                    self.waiting = None;
-                    self.finish(result);
-                } else {
-                    self.state.result = result.into();
+                if !self.task_result("postureCalibrate", result) {
+                    return;
+                }
+                let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                posture.calibrating = false;
+                posture.calibration_code = Some(code);
+                if code == 0 {
+                    posture.calibrated = Some(true);
+                    self.enqueue(query(0x129));
                 }
             }
             0x03 => self.apply_posture_buckets(p),

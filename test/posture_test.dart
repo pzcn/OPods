@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:opods/main.dart';
 import 'package:opods/posture.dart';
 import 'package:opods/ui/posture.dart';
+import 'package:opods/ui/task_illustration.dart';
 
 import 'widget_test.dart' show Harness, scrollAndTap;
 
@@ -291,6 +292,74 @@ void main() {
     expect(find.text('32.5°'), findsNothing);
   });
 
+  testWidgets(
+    'all six motion windows match the direction and keep real peaks',
+    (t) async {
+      t.view.physicalSize = const Size(390, 850);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final d = _connectedPosture('AA:BB:CC:DD:EE:01');
+      await _openPosture(t, d);
+      for (final direction in mobilityDirections) {
+        await scrollAndTap(t, find.text(direction.label));
+        d.calls.clear();
+        await scrollAndTap(t, find.text('开始检测${direction.label}'));
+        final window = find.byKey(const ValueKey('taskWindow'));
+        final painter = find.descendant(
+          of: window,
+          matching: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is TaskIllustration,
+          ),
+        );
+        expect(
+          (t.widget<CustomPaint>(painter).painter as TaskIllustration).step,
+          direction.step,
+        );
+        expect(d.calls, isEmpty);
+        final action = find.byKey(const ValueKey('taskAction'));
+        await t.tap(action);
+        expect(d.calls.single.$2, {
+          'key': 'postureDetect',
+          'value': direction.step,
+        });
+        d.controls['postureDetect']['value'] = direction.step;
+        d.device['posture']['activeStep'] = direction.step;
+        for (final angle in [31.5, 20.0]) {
+          d.device['posture']['liveRange'] = {
+            'step': direction.step,
+            'code': 0,
+            'angle': angle,
+          };
+          d.emit();
+          await t.pump();
+        }
+        expect(
+          find.descendant(of: window, matching: find.text('31.5°')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: window, matching: find.text('20.0°')),
+          findsOneWidget,
+        );
+        await t.tap(action);
+        expect(d.calls.last.$2, {'key': 'postureDetect', 'value': 0});
+        d.controls['postureDetect']['value'] = 0;
+        d.device['posture']['activeStep'] = null;
+        d.device['result'] = 'accepted';
+        d.emit();
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const ValueKey('taskClose')));
+        await t.pumpAndSettle();
+        expect(d.calls, hasLength(2));
+      }
+      await scrollAndTap(t, find.text('保存记录'));
+      for (final direction in mobilityDirections) {
+        expect(d.savedMobility.single.$2.angleForStep(direction.step), 31.5);
+      }
+    },
+  );
+
   testWidgets('recalibration keeps stop and completion feedback in view', (
     t,
   ) async {
@@ -301,6 +370,9 @@ void main() {
     };
     await _openPosture(t, d);
     await scrollAndTap(t, find.text('重新校准'));
+    expect(find.text('颈椎水平校准'), findsOneWidget);
+    expect(d.calls.where((c) => c.$1 == 'change'), isEmpty);
+    await t.tap(find.byKey(const ValueKey('taskAction')));
     expect(d.calls.last.$2, {'key': 'postureCalibrate', 'value': 1});
     d.device['posture']['calibrating'] = true;
     d.emit();
@@ -311,7 +383,10 @@ void main() {
     d.device['result'] = 'postureCalibrated';
     d.emit();
     await t.pumpAndSettle();
-    expect(find.text('颈椎姿态校准完成'), findsOneWidget);
+    expect(find.text('校准完成'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('taskClose')));
+    await t.pumpAndSettle();
+    expect(d.calls.where((c) => c.$1 == 'change'), hasLength(1));
   });
 
   testWidgets(
@@ -384,8 +459,18 @@ void main() {
 
       await t.tap(find.text('开始姿态校准'));
       await t.pumpAndSettle();
+      expect(find.text('平视前方，保持水平'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('taskAction')));
+      await t.pumpAndSettle();
       expect(d.calls.last.$1, 'change');
       expect(d.calls.last.$2, {'key': 'postureCalibrate', 'value': 1});
+      d.device['posture']['calibrated'] = true;
+      d.device['posture']['calibrationCode'] = 0;
+      d.device['result'] = 'postureCalibrated';
+      d.emit();
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('taskClose')));
+      await t.pumpAndSettle();
 
       // Enable X4's 0x3C tone switch and simulate live forward angle streaming.
       d.device['controls']['postureTone'] = {
@@ -536,6 +621,9 @@ void main() {
         await _openPosture(t, d);
         d.calls.clear();
         await scrollAndTap(t, find.text('开始检测前屈'));
+        expect(d.calls, isEmpty);
+        await t.tap(find.byKey(const ValueKey('taskAction')));
+        await t.pump();
         expect(d.calls.single.$1, 'change');
         expect(d.calls.single.$2, {'key': 'postureDetect', 'value': 2});
 
@@ -547,7 +635,14 @@ void main() {
         expect(d.value('postureDetect'), 0);
         expect(d.editable, !busyReceived);
         await t.binding.handlePopRoute();
-        await t.pumpAndSettle();
+        // The underlying device page keeps its busy indicator animating.
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 550));
+        expect(find.byKey(const ValueKey('taskWindow')), findsNothing);
+        await t.binding.handlePopRoute();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 550));
+        await t.pump();
         expect(find.byType(PosturePage, skipOffstage: false), findsNothing);
 
         // A delayed ACK arrives after dispose. Stop may be queued before it,

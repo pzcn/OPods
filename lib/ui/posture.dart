@@ -8,6 +8,7 @@ import '../i18n.dart';
 import '../posture.dart';
 import 'posture_trend.dart';
 import 'shared.dart';
+import 'task_window.dart';
 
 Widget postureOverview(
   Devices d,
@@ -63,8 +64,6 @@ class PosturePage extends StatefulWidget {
 
 class _PosturePageState extends State<PosturePage> {
   late final _address = widget.d.postureAddress;
-  int? _startingSession;
-  bool _wasCalibrating = false;
   int _windowDays = 1; // 1 = today (24h), 7 = last 7 days
   int _selectedStep = 2; // 2 = Forward flexion by default
   final Map<int, double> _sessionPeaks = {};
@@ -73,9 +72,6 @@ class _PosturePageState extends State<PosturePage> {
   Devices get d => widget.d;
   bool get _sameDevice =>
       _address?.toLowerCase() == d.postureAddress?.toLowerCase();
-  bool get _detectingOrBusy =>
-      d.device['busy'] == 'postureDetect' ||
-      (d.value('postureDetect') ?? 0) > 0;
 
   void _recordAngle(PostureState? posture) {
     if (posture?.liveAngle case final angle?) {
@@ -88,9 +84,7 @@ class _PosturePageState extends State<PosturePage> {
   @override
   void initState() {
     super.initState();
-    final posture = d.postureState;
-    _wasCalibrating = posture?.calibrating == true;
-    _recordAngle(posture);
+    _recordAngle(d.postureState);
     d.addListener(_onChanged);
   }
 
@@ -102,32 +96,15 @@ class _PosturePageState extends State<PosturePage> {
       if (route != null && route.isActive) route.navigator?.removeRoute(route);
       return;
     }
-    if (_detectingOrBusy) _startingSession = null;
-    final posture = d.postureState;
-    if (_wasCalibrating &&
-        posture?.calibrating == false &&
-        posture?.calibrationCode != null) {
-      final message = d.issue;
-      if (message != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _feedback(message));
-      }
-    }
-    _wasCalibrating = posture?.calibrating == true;
-    setState(() => _recordAngle(posture));
-  }
-
-  void _startDetection(int step) {
-    if (!_sameDevice || !d.editable) return;
-    // A pop can beat even the first busy snapshot from the service.
-    _startingSession = d.session;
-    d.change('postureDetect', step);
+    setState(() => _recordAngle(d.postureState));
   }
 
   @override
   void dispose() {
     d.removeListener(_onChanged);
-    if (_sameDevice && (_startingSession == d.session || _detectingOrBusy)) {
-      d.stopPostureDetection();
+    // The task window owns pending starts and cancels them on exit.
+    if (_sameDevice && (d.value('postureDetect') ?? 0) > 0) {
+      d.stopTask('postureDetect');
     }
     super.dispose();
   }
@@ -181,7 +158,7 @@ class _PosturePageState extends State<PosturePage> {
     final canCalibrate = d.controls.containsKey('postureCalibrate');
     final busy = d.device['busy'] != null || detecting || calibrating;
     final toggleCalibration = d.editable && !detecting
-        ? () => d.change('postureCalibrate', calibrating ? 0 : 1)
+        ? () => openTaskWindow(context, d, GuidedTask.postureCalibrate)
         : null;
     final result = d.device['result'];
     final showIssue =
@@ -468,12 +445,11 @@ class _PosturePageState extends State<PosturePage> {
                     waiting ||
                             _savingMobility ||
                             state.calibrating ||
-                            (active != null && !canStart)
+                            active != null
                         ? null
                         : () {
                             if (dir.step == direction.step) return;
                             setState(() => _selectedStep = dir.step);
-                            if (active != null) _startDetection(dir.step);
                           },
                   ),
                 ),
@@ -519,13 +495,20 @@ class _PosturePageState extends State<PosturePage> {
       const SizedBox(height: 16),
       if (active != null || waiting)
         p.FilledButton.icon(
-          onPressed: waiting ? null : d.stopPostureDetection,
+          onPressed: waiting ? null : () => d.stopTask('postureDetect'),
           icon: const Icon(Icons.stop_circle_outlined, size: 18),
           label: Text(waiting ? tr('正在切换…', 'Updating…') : tr('停止检测', 'Stop')),
         )
       else
         p.FilledButton.icon(
-          onPressed: canStart ? () => _startDetection(direction.step) : null,
+          onPressed: canStart
+              ? () => openTaskWindow(
+                  context,
+                  d,
+                  GuidedTask.postureDetect,
+                  step: direction.step,
+                )
+              : null,
           icon: const Icon(Icons.play_arrow_rounded, size: 20),
           label: Text(tr('开始检测${direction.label}', 'Test ${direction.label}')),
         ),
