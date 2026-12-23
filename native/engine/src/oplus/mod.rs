@@ -2,12 +2,15 @@ use crate::{
     catalog::{self, Profile},
     wire, *,
 };
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 mod controls;
 mod discovery;
 mod gestures;
 mod parse;
+
+#[cfg(test)]
+mod whitelist_tests;
 
 #[derive(Clone)]
 struct Query {
@@ -67,7 +70,7 @@ enum PostureSupport {
 
 pub struct Oplus {
     name: String,
-    profile: Option<&'static Profile>,
+    profile: Option<Arc<Profile>>,
     probe: Probe,
     bitmap: Vec<u8>,
     stream: wire::Stream,
@@ -108,6 +111,7 @@ pub struct Oplus {
     tz_offset: i32,
     posture_step: u8,
     posture_support: PostureSupport,
+    reload_pending: bool,
 }
 impl Oplus {
     pub fn new(name: &str) -> Self {
@@ -156,10 +160,11 @@ impl Oplus {
             tz_offset,
             posture_step: 2,
             posture_support: PostureSupport::Unknown,
+            reload_pending: false,
         }
     }
     pub(super) fn confirm_posture(&mut self) {
-        if !self.bit(40) {
+        if !self.can_posture() {
             return;
         }
         let first = self.posture_support != PostureSupport::Confirmed;
@@ -198,8 +203,63 @@ impl Oplus {
             .get(n / 8)
             .is_some_and(|v| v & (1 << (n % 8)) != 0)
     }
+    pub(super) fn reload_whitelist(&mut self, now: u64) {
+        if self.state.product.is_empty() {
+            return;
+        }
+        self.reload_pending = true;
+        // Finish writes/readbacks and retain the old task controls until their
+        // stop has completed. Never reinterpret an in-flight reply with new rules.
+        if self.waiting.is_some()
+            || self.pending.is_some()
+            || self.stop.is_some()
+            || !self.urgent_frames.is_empty()
+            || !self.urgent_stops.is_empty()
+            || !self.tx_queue.is_empty()
+            || !self.pending_changes.is_empty()
+        {
+            return;
+        }
+        self.reload_pending = false;
+        let next = catalog::resolve(&self.state.product, &self.name);
+        let changed = self.profile.as_deref() != next.as_deref();
+        self.profile = next;
+        if !changed {
+            return;
+        }
+        self.state.verified = self.profile.is_some();
+        self.state.model = self
+            .profile
+            .as_ref()
+            .map_or_else(|| self.name.clone(), |m| m.name.clone());
+        self.state.controls_ready = false;
+        self.state.controls.clear();
+        self.state.eq_modes.clear();
+        self.state.bands.clear();
+        self.state.curves.clear();
+        self.state.hearing = None;
+        self.state.posture = None;
+        self.state.peers.clear();
+        self.state.find_phone = false;
+        self.state.raw_gestures.clear();
+        self.state.discovery = None;
+        self.state.supported_events.clear();
+        self.keys.clear();
+        self.cycles = [None, None];
+        self.priority_supported = false;
+        self.priority_mac = None;
+        self.posture_support = PostureSupport::Unknown;
+        self.events.clear();
+        self.normal_reads.clear();
+        self.low_reads.clear();
+        self.scans.clear();
+        // Rebuild task support and subscriptions as well as ordinary settings.
+        // Battery, firmware, packet sequencing and operation outcomes survive.
+        self.enqueue_normal(query(0x200));
+        self.refresh_normal(now);
+    }
     pub(super) fn has(&self, name: &str) -> bool {
-        self.profile.is_some_and(|p| p.has(name))
+        self.profile.as_deref().is_some_and(|p| p.has(name))
     }
     pub(super) fn can_custom_eq(&self) -> bool {
         self.bit(34) && (self.has("eq6") || self.has("eq10") || self.probe.enabled.contains("eq"))
@@ -211,7 +271,13 @@ impl Oplus {
         self.can_host() && (self.has("host") || self.priority_supported)
     }
     pub(super) fn can_spatial(&self) -> bool {
-        self.bit(47) && (self.has("spatial") || self.probe.enabled.contains("spatial"))
+        self.bit(47)
+            && ((self.bit(43) && self.has("spatial")) || self.probe.enabled.contains("spatial"))
+    }
+    pub(super) fn can_posture(&self) -> bool {
+        self.profile.is_some()
+            && self.bit(40)
+            && (self.has("posture") || self.probe.enabled.contains("posture"))
     }
     fn reads(&self) -> Vec<Query> {
         let mut v = vec![query(0x106), query(0x10b)];
@@ -221,7 +287,9 @@ impl Oplus {
         if self.bit(0) {
             v.push(query(0x105))
         }
-        let Some(p) = self.profile else { return v };
+        let Some(p) = self.profile.as_deref() else {
+            return v;
+        };
         if self.bit(8) && !p.modes.is_empty() {
             v.push(query(0x10c));
         }
@@ -250,7 +318,7 @@ impl Oplus {
             (17, 0x114, true),
             (19, 0x115, p.switches.contains(&11)),
             (37, 0x123, true),
-            (47, 0x12a, p.has("spatial")),
+            (47, 0x12a, self.can_spatial()),
             (57, 0x130, true),
             (38, 0x124, p.has("bass")),
             (54, 0x12c, p.has("bands")),
@@ -275,9 +343,8 @@ impl Oplus {
                 .filter(|(_, _, read_only, _)| !read_only)
                 .map(|(_, _, _, q)| q),
         );
-        // Probe posture at the tail of refresh so models that declare Bit 40
-        // without posture firmware (e.g. Clip2) never delay core controls.
-        if self.bit(40) {
+        // Probe posture at the tail of refresh for models enabled via L1/L2/L3/L4.
+        if self.can_posture() {
             match self.posture_support {
                 PostureSupport::Unknown => {
                     v.push(Query {
@@ -406,13 +473,7 @@ impl Oplus {
         self.state.op_outcomes.push(outcome.clone());
         self.state.last_op = Some(outcome);
     }
-    fn record_failure(
-        &mut self,
-        id: u64,
-        key: String,
-        value: i32,
-        err: controls::OpError,
-    ) {
+    fn record_failure(&mut self, id: u64, key: String, value: i32, err: controls::OpError) {
         self.state.result = err.reason.to_owned();
         self.record_outcome(id, key, value, "failed", err.reason, err.conflict_task);
     }
@@ -763,6 +824,9 @@ impl Oplus {
             }
         }
         // Lane 2: bootstrap, manual refresh, SyncPosture, and explicit probes.
+        if self.reload_pending {
+            self.reload_whitelist(now);
+        }
         if let Some(q) = self.normal_reads.pop_front() {
             self.send_wire(q, None, now, out);
             return;
@@ -788,10 +852,7 @@ impl Oplus {
         // Relax matching only for a known legacy label during bootstrap and a
         // verified legacy product thereafter. A different command never matches.
         let relaxed = self.has("legacy")
-            || (matches!(w.q.cmd, 0x100 | 0x103)
-                && catalog::PROFILES
-                    .iter()
-                    .any(|v| v.has("legacy") && v.name.eq_ignore_ascii_case(&self.name)));
+            || (matches!(w.q.cmd, 0x100 | 0x103) && catalog::is_legacy_name(&self.name));
         if p.cmd != (w.q.cmd | 0x8000) || (p.seq != w.seq && !relaxed) {
             return;
         }
@@ -944,9 +1005,9 @@ impl Oplus {
                 let id = catalog::product(u32::from_le_bytes([body[0], body[1], body[2], 0]));
                 self.profile = catalog::resolve(&id, &self.name);
                 self.state.product = id;
-                if let Some(m) = self.profile {
+                if let Some(m) = self.profile.as_deref() {
                     self.state.verified = true;
-                    self.state.model = m.name.into();
+                    self.state.model = m.name.clone();
                 }
                 self.enqueue_normal(query(0x200));
                 self.refresh_normal(now);
@@ -1144,6 +1205,7 @@ impl Driver for Oplus {
                 self.refresh_normal(now)
             }
             Event::Configure(probe) => self.configure(probe),
+            Event::ReloadWhitelist => self.reload_whitelist(now),
             Event::Discover(keys) => report_requested = self.discover(&keys),
             Event::QueryVendor { oppo } => {
                 if self.state.ready && self.profile.is_some() {
@@ -1173,7 +1235,7 @@ impl Driver for Oplus {
             Event::SyncPosture { since } => {
                 if self.state.ready
                     && self.profile.is_some()
-                    && self.bit(40)
+                    && self.can_posture()
                     && self.posture_support == PostureSupport::Confirmed
                 {
                     self.enqueue_normal(Query {

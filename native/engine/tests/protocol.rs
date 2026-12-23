@@ -27,13 +27,13 @@ fn profile_sanity() {
     let mut ids = BTreeSet::new();
     let mut names = BTreeSet::new();
     for p in PROFILES.iter() {
-        assert!(ids.insert(p.id));
-        names.insert(p.name);
-        assert_eq!(resolve(p.id, p.name).unwrap().name, p.name);
-        assert_eq!(product(u32::from_str_radix(p.id, 16).unwrap()), p.id);
+        assert!(ids.insert(p.id.as_str()));
+        names.insert(p.name.as_str());
+        assert_eq!(resolve(&p.id, &p.name).unwrap().name, p.name);
+        assert_eq!(product(u32::from_str_radix(&p.id, 16).unwrap()), p.id);
         assert!(p.modes.iter().all(|x| x.0 < 32));
     }
-    assert_eq!(names.len(), 134);
+    assert_eq!(names.len(), 133);
     assert!(resolve("067410", "OPPO Enco X3i").is_none());
     assert!(resolve("060C12", "My buds").is_none());
     assert_eq!(product(0x108101), "068414");
@@ -132,13 +132,14 @@ fn write_is_not_authoritative() {
     assert_eq!(clip.current().result, "unsupported");
 }
 
-fn noise_driver(p: &Profile) -> Oplus {
-    driver_with_capabilities(p, &[7, 8]) // Switch writes and noise control.
+fn noise_driver(p: impl std::borrow::Borrow<Profile>) -> Oplus {
+    driver_with_capabilities(p.borrow(), &[7, 8]) // Switch writes and noise control.
 }
 
-fn driver_with_capabilities(p: &Profile, bits: &[usize]) -> Oplus {
-    let id = u32::from_str_radix(p.id, 16).unwrap().to_le_bytes();
-    let mut driver = Oplus::new(p.name);
+fn driver_with_capabilities(p: impl std::borrow::Borrow<Profile>, bits: &[usize]) -> Oplus {
+    let p = p.borrow();
+    let id = u32::from_str_radix(&p.id, 16).unwrap().to_le_bytes();
+    let mut driver = Oplus::new(&p.name);
     let mut batch = driver.update(Event::Poll, 0);
     for now in 1..=20 {
         let Some(frame) = batch.frames.first() else {
@@ -2017,7 +2018,10 @@ fn calibration_followup_read_never_rejects_immediate_posture_monitor_toggle() {
     let mut batch = d.update(Event::Poll, now);
     while let Some(frame) = batch.frames.first() {
         let q = Stream::default().feed(frame).remove(0);
-        batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &[0])), now + 1);
+        batch = d.update(
+            Event::Received(&encode(q.cmd | 0x8000, q.seq, &[0])),
+            now + 1,
+        );
         now += 2;
     }
 
@@ -2076,7 +2080,10 @@ fn scheduler_preempts_sync_posture_and_background_polls_without_busy() {
     let mut batch = d.update(Event::Poll, now);
     while let Some(frame) = batch.frames.first() {
         let q = Stream::default().feed(frame).remove(0);
-        batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &[0])), now + 1);
+        batch = d.update(
+            Event::Received(&encode(q.cmd | 0x8000, q.seq, &[0])),
+            now + 1,
+        );
         now += 2;
     }
 
@@ -2102,7 +2109,10 @@ fn scheduler_preempts_sync_posture_and_background_polls_without_busy() {
     ));
     assert_eq!((write.cmd, write.data.as_slice()), (0x403, &[0x23, 0][..]));
     let verify = only_frame(&d.update(Event::Received(&encode(0x8403, write.seq, &[0])), 115));
-    assert_eq!((verify.cmd, verify.data.as_slice()), (0x10d, &[1, 0x23][..]));
+    assert_eq!(
+        (verify.cmd, verify.data.as_slice()),
+        (0x10d, &[1, 0x23][..])
+    );
 
     // After user write confirms, remaining SyncPosture read resumes automatically.
     let resumed = only_frame(&d.update(
@@ -2111,13 +2121,16 @@ fn scheduler_preempts_sync_posture_and_background_polls_without_busy() {
     ));
     assert_eq!(d.current().result, "confirmed");
     assert_eq!(d.current().value("postureFatigue"), Some(0));
-    assert_eq!((resumed.cmd, resumed.data.as_slice()), (0x10d, &[1, 0x3c][..]));
+    assert_eq!(
+        (resumed.cmd, resumed.data.as_slice()),
+        (0x10d, &[1, 0x3c][..])
+    );
 }
 
 #[test]
 fn scheduler_coalesces_rapid_same_key_changes_and_serializes_distinct_controls() {
     let x3 = resolve("067410", "OPPO Enco X3").unwrap();
-    let mut d = driver_with_capabilities(x3, &[7, 8, 10]);
+    let mut d = driver_with_capabilities(&*x3, &[7, 8, 10]);
     let off_slot = x3.anc_slot(1).unwrap();
     d.update(
         Event::Received(&encode(0x204, 255, &[3, 1, 1, 1 << off_slot])),
@@ -2137,9 +2150,18 @@ fn scheduler_coalesces_rapid_same_key_changes_and_serializes_distinct_controls()
     // In-flight anc=2 + queued coalesced anc=4 + queued eq=1 (anc=1 was coalesced away).
     let ops = &d.current().pending_ops;
     assert_eq!(ops.len(), 3);
-    assert_eq!((ops[0].key.as_str(), ops[0].value, ops[0].stage), ("anc", 2, "sent"));
-    assert_eq!((ops[1].key.as_str(), ops[1].value, ops[1].stage), ("anc", 4, "queued"));
-    assert_eq!((ops[2].key.as_str(), ops[2].value, ops[2].stage), ("eq", 1, "queued"));
+    assert_eq!(
+        (ops[0].key.as_str(), ops[0].value, ops[0].stage),
+        ("anc", 2, "sent")
+    );
+    assert_eq!(
+        (ops[1].key.as_str(), ops[1].value, ops[1].stage),
+        ("anc", 4, "queued")
+    );
+    assert_eq!(
+        (ops[2].key.as_str(), ops[2].value, ops[2].stage),
+        ("eq", 1, "queued")
+    );
     assert!(ops[0].id < ops[2].id && ops[2].id < ops[1].id);
 
     // Finish anc=2 transaction.
@@ -2217,7 +2239,10 @@ fn game_wait_for_push_yields_quickly_when_another_user_change_is_queued() {
 
     // At 360ms (250ms after 110ms), fallback readback 0x10d flushes immediately.
     let read_game = only_frame(&d.update(Event::Poll, 360));
-    assert_eq!((read_game.cmd, read_game.data.as_slice()), (0x10d, &[1, 6][..]));
+    assert_eq!(
+        (read_game.cmd, read_game.data.as_slice()),
+        (0x10d, &[1, 6][..])
+    );
     let w_anc = only_frame(&d.update(
         Event::Received(&encode(0x810d, read_game.seq, &[0, 1, 6, 1])),
         370,
@@ -2252,7 +2277,10 @@ fn queued_peer_operations_bind_to_mac_across_list_shifts() {
     // Feed initial peers via 0x112 refresh + host priority via 0x132.
     let q_peers = only_frame(&d.update(Event::Refresh, 50));
     assert_eq!(q_peers.cmd, 0x106);
-    let mut batch = d.update(Event::Received(&encode(0x8106, q_peers.seq, &[0, 1, 1, 90])), 51);
+    let mut batch = d.update(
+        Event::Received(&encode(0x8106, q_peers.seq, &[0, 1, 1, 90])),
+        51,
+    );
     let mut now = 52;
     while let Some(frame) = batch.frames.first() {
         let q = Stream::default().feed(frame).remove(0);
@@ -2308,7 +2336,7 @@ fn queued_peer_operations_bind_to_mac_across_list_shifts() {
 #[test]
 fn previous_failure_survives_immediate_next_op_and_accumulates_in_op_outcomes() {
     let x3 = resolve("067410", "OPPO Enco X3").unwrap();
-    let mut d = driver_with_capabilities(x3, &[7, 8, 10]);
+    let mut d = driver_with_capabilities(&*x3, &[7, 8, 10]);
     let off_slot = x3.anc_slot(1).unwrap();
     d.update(
         Event::Received(&encode(0x204, 255, &[3, 1, 1, 1 << off_slot])),
@@ -2348,7 +2376,12 @@ fn rejected_task_start_releases_lock_immediately_for_all_tasks() {
         ("postureCalibrate", 0x40d),
         ("postureDetect", 0x421),
     ] {
-        for (status, expected) in [(1, "unsupported"), (2, "condition"), (14, "wear"), (5, "rejected")] {
+        for (status, expected) in [
+            (1, "unsupported"),
+            (2, "condition"),
+            (14, "wear"),
+            (5, "rejected"),
+        ] {
             let mut d = task_driver(key);
             if key == "postureDetect" {
                 d.state.controls.insert(
@@ -2363,10 +2396,17 @@ fn rejected_task_start_releases_lock_immediately_for_all_tasks() {
             assert_eq!(start.cmd, cmd, "{key}");
             assert_eq!(d.current().active_task.as_deref(), Some(key));
 
-            let rejected = d.update(Event::Received(&encode(cmd | 0x8000, start.seq, &[status])), 110);
+            let rejected = d.update(
+                Event::Received(&encode(cmd | 0x8000, start.seq, &[status])),
+                110,
+            );
             assert!(rejected.frames.is_empty(), "{key}");
             assert_eq!(d.current().result, expected, "{key} status={status}");
-            assert_eq!(d.current().active_task, None, "{key} must release task lock");
+            assert_eq!(
+                d.current().active_task,
+                None,
+                "{key} must release task lock"
+            );
             assert_eq!(d.current().busy, None, "{key}");
 
             // Immediate retry must NOT fail with taskActive or wait 8-15s.
@@ -2418,7 +2458,14 @@ fn empty_ack_on_task_start_triggers_immediate_failsafe_stop() {
         assert_eq!(d.current().result, "unverified", "{key}");
         assert_eq!(d.current().active_task, None, "{key}");
         let outcome = d.current().op_outcomes.last().unwrap();
-        assert_eq!((outcome.key.as_str(), outcome.status, outcome.reason.as_str()), (key, "failed", "unverified"));
+        assert_eq!(
+            (
+                outcome.key.as_str(),
+                outcome.status,
+                outcome.reason.as_str()
+            ),
+            (key, "failed", "unverified")
+        );
 
         // Completing the failsafe stop must not send a second stop or overwrite result.
         let after_stop = d.update(
@@ -2473,9 +2520,15 @@ fn empty_ack_on_task_start_triggers_immediate_failsafe_stop() {
     let mut batch = r.update(Event::Poll, now);
     while let Some(frame) = batch.frames.first() {
         let q = Stream::default().feed(frame).remove(0);
-        batch = r.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &[0])), now + 1);
+        batch = r.update(
+            Event::Received(&encode(q.cmd | 0x8000, q.seq, &[0])),
+            now + 1,
+        );
         now += 2;
     }
     let auto_stop = only_frame(&r.update(Event::Poll, 8_101));
-    assert_eq!((auto_stop.cmd, auto_stop.data.as_slice()), (0x400, &[0][..]));
+    assert_eq!(
+        (auto_stop.cmd, auto_stop.data.as_slice()),
+        (0x400, &[0][..])
+    );
 }

@@ -81,7 +81,7 @@ impl Oplus {
     }
 
     fn validate_options(&self, c: &Change) -> Result<(), OpError> {
-        let _p = self.profile.ok_or(OpError::new("unsupported"))?;
+        let _p = self.profile.as_deref().ok_or(OpError::new("unsupported"))?;
         if !self.state.ready {
             return Err(OpError::new("notReady"));
         }
@@ -132,11 +132,7 @@ impl Oplus {
                 let i = k[5..]
                     .parse::<usize>()
                     .map_err(|_| OpError::new("unsupported"))?;
-                let peer = self
-                    .state
-                    .peers
-                    .get(i)
-                    .ok_or(OpError::new("unsupported"))?;
+                let peer = self.state.peers.get(i).ok_or(OpError::new("unsupported"))?;
                 if peer.local {
                     return Err(OpError::new("unsupported"));
                 }
@@ -145,11 +141,7 @@ impl Oplus {
                 let i = k[7..]
                     .parse::<usize>()
                     .map_err(|_| OpError::new("unsupported"))?;
-                let peer = self
-                    .state
-                    .peers
-                    .get(i)
-                    .ok_or(OpError::new("unsupported"))?;
+                let peer = self.state.peers.get(i).ok_or(OpError::new("unsupported"))?;
                 if peer.local || peer.connected || !self.can_manage_peers() {
                     return Err(OpError::new("unsupported"));
                 }
@@ -159,8 +151,7 @@ impl Oplus {
                     return Err(OpError::new("unsupported"));
                 }
                 if c.value != -1 {
-                    let i =
-                        usize::try_from(c.value).map_err(|_| OpError::new("unsupported"))?;
+                    let i = usize::try_from(c.value).map_err(|_| OpError::new("unsupported"))?;
                     if i >= self.state.peers.len() {
                         return Err(OpError::new("unsupported"));
                     }
@@ -196,11 +187,7 @@ impl Oplus {
             let i = rest
                 .parse::<usize>()
                 .map_err(|_| OpError::new("unsupported"))?;
-            let peer = self
-                .state
-                .peers
-                .get(i)
-                .ok_or(OpError::new("unsupported"))?;
+            let peer = self.state.peers.get(i).ok_or(OpError::new("unsupported"))?;
             if peer.local {
                 return Err(OpError::new("unsupported"));
             }
@@ -210,11 +197,7 @@ impl Oplus {
             let i = rest
                 .parse::<usize>()
                 .map_err(|_| OpError::new("unsupported"))?;
-            let peer = self
-                .state
-                .peers
-                .get(i)
-                .ok_or(OpError::new("unsupported"))?;
+            let peer = self.state.peers.get(i).ok_or(OpError::new("unsupported"))?;
             if peer.local || peer.connected || !self.can_manage_peers() {
                 return Err(OpError::new("unsupported"));
             }
@@ -228,11 +211,7 @@ impl Oplus {
                 return Ok(None);
             }
             let i = usize::try_from(c.value).map_err(|_| OpError::new("unsupported"))?;
-            let peer = self
-                .state
-                .peers
-                .get(i)
-                .ok_or(OpError::new("unsupported"))?;
+            let peer = self.state.peers.get(i).ok_or(OpError::new("unsupported"))?;
             return Ok(Some(peer.address));
         }
         Ok(None)
@@ -319,13 +298,12 @@ impl Oplus {
                 return false;
             }
         } else if key.starts_with("forget.")
-            && (self
-                .pending
-                .as_ref()
-                .is_some_and(|p| p.change.key.starts_with("forget.") && p.target_peer == target_peer)
-                || self.pending_changes.iter().any(|q| {
-                    q.change.key.starts_with("forget.") && q.target_peer == target_peer
-                }))
+            && (self.pending.as_ref().is_some_and(|p| {
+                p.change.key.starts_with("forget.") && p.target_peer == target_peer
+            }) || self
+                .pending_changes
+                .iter()
+                .any(|q| q.change.key.starts_with("forget.") && q.target_peer == target_peer))
         {
             return false;
         }
@@ -367,7 +345,7 @@ impl Oplus {
     }
 
     pub(super) fn start_change(&mut self, op: QueuedChange, now: u64) -> Result<(), OpError> {
-        let p = self.profile.ok_or(OpError::new("unsupported"))?;
+        let p = self.profile.clone().ok_or(OpError::new("unsupported"))?;
         let c = op.change;
         if !self.state.ready {
             return Err(OpError::new("notReady"));
@@ -565,10 +543,7 @@ impl Oplus {
                     let i = k[5..]
                         .parse::<usize>()
                         .map_err(|_| OpError::new("unsupported"))?;
-                    self.state
-                        .peers
-                        .get(i)
-                        .ok_or(OpError::new("unsupported"))?
+                    self.state.peers.get(i).ok_or(OpError::new("unsupported"))?
                 };
                 if peer.local || !(c.value == 0 || c.value == 1) {
                     return Err(OpError::new("unsupported"));
@@ -596,10 +571,7 @@ impl Oplus {
                     let i = k[7..]
                         .parse::<usize>()
                         .map_err(|_| OpError::new("unsupported"))?;
-                    self.state
-                        .peers
-                        .get(i)
-                        .ok_or(OpError::new("unsupported"))?
+                    self.state.peers.get(i).ok_or(OpError::new("unsupported"))?
                 };
                 if peer.local || peer.connected || !self.can_manage_peers() {
                     return Err(OpError::new("unsupported"));
@@ -627,10 +599,7 @@ impl Oplus {
                     } else {
                         let i =
                             usize::try_from(c.value).map_err(|_| OpError::new("unsupported"))?;
-                        self.state
-                            .peers
-                            .get(i)
-                            .ok_or(OpError::new("unsupported"))?
+                        self.state.peers.get(i).ok_or(OpError::new("unsupported"))?
                     };
                     target_peer = Some(peer.address);
                     let mut data = vec![4, 1];

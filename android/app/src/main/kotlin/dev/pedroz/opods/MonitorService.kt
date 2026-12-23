@@ -152,6 +152,7 @@ class MonitorService : Service() {
     override fun onBind(i: Intent?) = null
     override fun onCreate() {
         super.onCreate()
+        WhitelistStore.ensureLoaded(this)
         Cards.channels(this)
         val filter = IntentFilter().apply {
             addAction(BluetoothDevice.ACTION_UUID)

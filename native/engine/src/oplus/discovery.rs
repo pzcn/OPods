@@ -42,10 +42,16 @@ pub(super) fn posture_window_since(since: u32) -> [u8; 8] {
 
 impl Oplus {
     fn native_switch(&self, id: u8) -> bool {
+        // Bit 43 declares earbud-side spatial rendering. A readable 0x1B
+        // switch alone can instead depend on an unsupported phone spatializer.
+        if id == 27 && !self.bit(43) {
+            return false;
+        }
         self.profile
+            .as_deref()
             .is_some_and(|p| p.switches.contains(&id) && (id != 22 || p.has("lost")))
             || (id == 53 && self.has_hold_volume())
-            || (self.bit(40) && matches!(id, 34 | 35 | 36 | 60))
+            || (self.can_posture() && matches!(id, 34 | 35 | 36 | 60))
     }
 
     pub(super) fn switch_enabled(&self, id: u8, key: &str) -> bool {
@@ -58,7 +64,7 @@ impl Oplus {
         &self,
         include: impl Fn(&str) -> bool,
     ) -> Vec<(&'static str, u8, bool, Query)> {
-        let Some(p) = self.profile else {
+        let Some(p) = self.profile.as_deref() else {
             return Vec::new();
         };
         let mut reads = Vec::new();
@@ -79,7 +85,7 @@ impl Oplus {
         if !p.has("eq6") && !p.has("eq10") {
             add("eq", 34, false, 0x122, &[]);
         }
-        if !p.has("spatial") {
+        if !p.has("spatial") || !self.bit(43) {
             add("spatial", 47, false, 0x12a, &[]);
         }
         if !p.has("host") {
@@ -91,7 +97,7 @@ impl Oplus {
         for &(id, key) in parse::SWITCHES {
             if matches!(id, 34 | 35 | 36 | 60)
                 || self.native_switch(id)
-                || (id == 27 && p.has("spatial") && self.bit(47))
+                || (id == 27 && p.has("spatial") && self.bit(47) && self.bit(43))
             {
                 continue;
             }
@@ -119,7 +125,9 @@ impl Oplus {
             return;
         }
         let previous = std::mem::replace(&mut self.probe, probe);
-        let Some(p) = self.profile else { return };
+        let Some(p) = self.profile.clone() else {
+            return;
+        };
         let enabled = &self.probe.enabled;
         let reads =
             self.extension_reads(|key| enabled.contains(key) && !previous.enabled.contains(key));

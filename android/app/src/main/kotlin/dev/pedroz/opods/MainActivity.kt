@@ -92,8 +92,19 @@ object Live {
             .put("postureRevision", postureRevision)
             .put("endurance", endurance)
             .put("artwork", artwork)
+            .put("whitelist", WhitelistStore.lastStatus())
             .put("notifActionLabels", JSONObject(QuickActions.available(snapshot).mapValues { it.value.label }))
             .put("device", device).toString())
+    }
+    fun reloadWhitelist() {
+        if (session == 0L) return
+        val req = JSONObject().put("op", "reloadWhitelist")
+        if (preview) {
+            send(req)
+            publish()
+        } else {
+            service?.command(req)
+        }
     }
     fun clear(phase: String = "idle", keepAddress: Boolean = false) {
         if (endurance != null) powerRevision++
@@ -267,6 +278,8 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         if (savedInstanceState == null) pendingShortcut = SystemShortcuts.read(intent)
         super.onCreate(savedInstanceState)
+        WhitelistStore.ensureLoaded(this)
+        WhitelistStore.sync(this, force = false) { Live.publish() }
         if (pendingShortcut != null) lobby.show(visible = true, automatic = false, resumed = false)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes.layoutInDisplayCutoutMode =
@@ -663,6 +676,12 @@ class MainActivity : FlutterActivity() {
                             ArtworkStore.configure(this, auto, source, key)
                         }
                         "artworkClear" -> ArtworkStore.clear(this)
+                        "whitelistSync" -> WhitelistStore.sync(this, force = true) { Live.publish() }
+                        "whitelistReset" -> WhitelistStore.reset(this) { Live.publish() }
+                        "whitelistConfig" -> {
+                            if (j.has("auto")) WhitelistStore.setAutoEnabled(this, j.getBoolean("auto"))
+                            Live.publish()
+                        }
                         "settings" -> {
                             val intent = when (j.optString("target")) {
                                 "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -794,6 +813,7 @@ class MainActivity : FlutterActivity() {
         out.put("artworkCount", artCount)
         out.put("artworkCacheBytes", artBytes)
         out.put("artwork", ArtworkStore.snapshot(this))
+        out.put("whitelist", WhitelistStore.status(this))
         return out
     }
 

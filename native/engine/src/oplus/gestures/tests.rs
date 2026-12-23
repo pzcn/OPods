@@ -38,29 +38,37 @@ fn reply(d: &mut Oplus, request: &Packet, data: &[u8], at: u64) -> Batch {
 }
 
 #[test]
+fn firmware_read_updates_a_gesture_table_received_before_the_version() {
+    let mut d = headset("063410");
+    assert!(d.gestures(&[1, 1, 1, 1, 1]));
+    assert!(!d.state.controls.contains_key("gesture.1.1.1"));
+    assert!(d.apply(0x105, b"\x011,2,120", 10));
+    assert!(d.state.controls["gesture.1.1.1"].options.contains(&1));
+}
+
+#[test]
 fn catalog_covers_the_supported_products_and_no_preview_only_rows() {
-    let ids: BTreeSet<_> = catalog::PROFILES
-        .iter()
-        .filter(|p| !p.realme())
-        .map(|p| p.id)
-        .collect();
-    assert_eq!(RULES.keys().copied().collect::<BTreeSet<_>>(), ids);
-    assert_eq!(ids.len(), 92);
+    let supported: Vec<&catalog::Profile> =
+        catalog::PROFILES.iter().filter(|p| !p.realme()).collect();
+    assert_eq!(supported.len(), 92);
     assert_eq!(
-        RULES
-            .values()
+        supported
+            .iter()
+            .filter_map(|p| p.gestures.as_ref().map(Rules::from_spec))
             .filter(|r| r.masks.keys().any(|k| k.0 == MAIN))
             .count(),
         84
     );
     assert_eq!(
-        RULES
-            .values()
+        supported
+            .iter()
+            .filter_map(|p| p.gestures.as_ref().map(Rules::from_spec))
             .filter(|r| r.masks.keys().any(|k| k.0 == CALL))
             .count(),
         51
     );
-    for id in ids {
+    for p in supported {
+        let id = p.id.as_str();
         let mut d = headset(id);
         configure(&mut d, &["gestures", "hiddenGestures"]);
         assert!(d.state.controls.is_empty());
@@ -296,9 +304,12 @@ fn cycle_options_follow_slot_order_and_minimum_for_each_family() {
 
 #[test]
 fn phone_link_gestures_unlock_focus_summary_and_translation_opt_in() {
-    // Enco X3: triple tap supports Focus (18) and AI Translate (26, 27);
-    // call triple tap supports AI Summary (25). All hidden unless opted in.
+    // Enco X3 firmware declares Bit 21 (Focus), Bit 55 (AI Summary) and Bit 58 (AI Translate).
     let mut x3 = headset("067410");
+    x3.bitmap = vec![0; 8];
+    for bit in [3, 8, 21, 55, 58] {
+        x3.bitmap[bit / 8] |= 1 << (bit % 8);
+    }
     let table = [3, 1, 1, 3, 5, 2, 1, 3, 6, 4, 6, 3, 0];
     assert!(x3.gestures(&table));
     assert_eq!(
@@ -344,8 +355,12 @@ fn phone_link_gestures_unlock_focus_summary_and_translation_opt_in() {
     assert_eq!(x3.state.result, "unsupported");
     assert!(x3.state.controls["gesture.4.6.3"].options.is_empty());
 
-    // Enco Clip2: triple tap declares AI Translate (26) and call triple tap AI Summary (25), not Focus (18).
+    // Enco Clip2 firmware declares Bit 55 and Bit 58, but not Bit 21 (Focus).
     let mut clip = headset("06E010");
+    clip.bitmap = vec![0; 8];
+    for bit in [3, 55, 58] {
+        clip.bitmap[bit / 8] |= 1 << (bit % 8);
+    }
     assert!(clip.gestures(&[2, 1, 1, 3, 5, 4, 6, 3, 0]));
     configure(&mut clip, &["phoneLinkGestures"]);
     assert!(!clip.state.controls["gesture.1.1.3"].options.contains(&18));

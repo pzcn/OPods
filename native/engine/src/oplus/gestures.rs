@@ -1,7 +1,6 @@
 //! Model menus restrict the writable choices. Only the current headset can
 //! supply a binding, and every write must preserve the full raw table.
 use super::*;
-use std::sync::LazyLock;
 
 #[cfg(test)]
 mod tests;
@@ -47,13 +46,9 @@ struct Rules {
 }
 
 impl Rules {
-    fn parse(fields: &str) -> Self {
-        let mut columns = fields.split('|');
-        let normal = columns.next().unwrap();
-        let calls = columns.next().unwrap();
-        let hold: u32 = columns.next().unwrap().parse().unwrap();
-        let flags = columns.next().unwrap();
-        let flag = |name| flags.split_ascii_whitespace().any(|v| v == name);
+    fn from_spec(spec: &catalog::GestureSpec) -> Self {
+        let flag = |name: &str| spec.traits.iter().any(|v| v == name);
+        let hold = spec.hold_mask;
         let mut rules = Self {
             per_ear: hold != 0,
             grouped_levels: flag("holdAncOne"),
@@ -62,29 +57,24 @@ impl Rules {
             button5: flag("button5"),
             ..Default::default()
         };
-        for (group, entries) in [(MAIN, normal), (CALL, calls)] {
-            for entry in entries.split(',').filter(|v| !v.is_empty()) {
-                let (style, value) = entry.split_once('=').unwrap();
-                let (mask, min) = match value.split_once('@') {
-                    Some((mask, n)) => (mask, Some(n.parse().unwrap())),
-                    None => (value, None),
-                };
+        for (group, entries) in [(MAIN, &spec.normal), (CALL, &spec.calls)] {
+            for entry in entries {
                 // Styles describe the vendor UI. Only translate styles with a
                 // known wire action, never the instructional rows in that UI.
-                let action = match style.parse::<u8>().unwrap() {
+                let action = match entry.style {
                     n @ 1..=6 => n,
                     16 | 28 | 32 => 1,
                     17 | 26 | 29 | 33 | 36 => 2,
                     18 | 30 | 34 => 3,
                     11 | 20 | 27 => {
                         rules.cycle = true;
-                        rules.min_modes = min;
+                        rules.min_modes = entry.min_selected;
                         HOLD
                     }
                     22 | 31 | 35 => 6,
                     _ => continue,
                 };
-                let mut mask = mask.parse::<u32>().unwrap();
+                let mut mask = entry.mask;
                 if group == MAIN && action == HOLD && rules.cycle {
                     mask = if hold == 0 { ANC } else { hold };
                 }
@@ -95,24 +85,16 @@ impl Rules {
     }
 }
 
-static RULES: LazyLock<BTreeMap<&str, Rules>> = LazyLock::new(|| {
-    include_str!("../gestures.txt")
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty())
-        .map(|line| {
-            let (id, data) = line.split_once('|').unwrap();
-            (id, Rules::parse(data))
-        })
-        .collect()
-});
-
 pub(super) fn key([side, group, action, _]: &[u8; 4]) -> String {
     format!("gesture.{side}.{group}.{action}")
 }
 
 impl Oplus {
-    fn rules(&self) -> Option<&'static Rules> {
-        RULES.get(self.profile?.id)
+    fn rules(&self) -> Option<Rules> {
+        self.profile
+            .as_deref()?
+            .gesture_spec(&self.state.firmware)
+            .map(Rules::from_spec)
     }
 
     pub(super) fn can_edit_gestures(&self) -> bool {
@@ -125,7 +107,8 @@ impl Oplus {
     }
 
     pub(super) fn has_cycle(&self) -> bool {
-        self.rules().is_some_and(|r| r.cycle) && self.profile.is_some_and(|p| !p.modes.is_empty())
+        self.rules().is_some_and(|r| r.cycle)
+            && self.profile.as_deref().is_some_and(|p| !p.modes.is_empty())
     }
 
     pub(super) fn has_hold_volume(&self) -> bool {
@@ -150,7 +133,9 @@ impl Oplus {
     // UI bits are stable across products. Wire bits come from the device's
     // own top-level slots; never include ANC strength or voice submodes.
     fn cycle_bits(&self, raw: u32) -> Vec<(i32, u32)> {
-        let Some(p) = self.profile else { return vec![] };
+        let Some(p) = self.profile.as_deref() else {
+            return vec![];
+        };
         let mut bits = Vec::new();
         let grouped = self.rules().is_some_and(|r| r.grouped_levels);
         let modes: &[(i32, i32)] = if p.anc_slot(5).is_none() && !grouped {
@@ -220,7 +205,10 @@ impl Oplus {
         let Some(rules) = self.rules().filter(|r| r.cycle) else {
             return;
         };
-        let oneplus = self.profile.is_some_and(|p| p.name.starts_with("OnePlus "));
+        let oneplus = self
+            .profile
+            .as_deref()
+            .is_some_and(|p| p.name.starts_with("OnePlus "));
         let min = rules
             .min_modes
             .unwrap_or(if oneplus || rules.per_ear { 2 } else { 1 });
@@ -295,17 +283,17 @@ impl Oplus {
             .controls
             .retain(|k, _| !k.starts_with("gesture."));
         let rules = self.rules();
-        let table = rules.filter(|r| !r.masks.is_empty() && !r.button5);
+        let table = rules.as_ref().filter(|r| !r.masks.is_empty() && !r.button5);
         let editable = self.can_edit_gestures();
         let hidden = editable && self.probe.enabled.contains("hiddenGestures");
         let expanded = editable && self.probe.enabled.contains("gestures");
         let phone_link = editable && self.probe.enabled.contains("phoneLinkGestures");
-        let anc = self.bit(8) && self.profile.is_some_and(|p| !p.modes.is_empty());
+        let anc = self.bit(8) && self.profile.as_deref().is_some_and(|p| !p.modes.is_empty());
         for row @ &[side, group, action, function] in &self.keys {
             if !matches!(side, 1 | 2 | 4)
                 || !(1..=6).contains(&action)
                 || !(matches!(group, MAIN | CALL)
-                    || (group == 5 && rules.is_some_and(|r| r.button5)))
+                    || (group == 5 && rules.as_ref().is_some_and(|r| r.button5)))
             {
                 continue;
             }
@@ -323,6 +311,18 @@ impl Oplus {
             }
             let actions = if group == CALL { CALL_ACTIONS } else { ACTIONS };
             let fixed_call = group == CALL && declared.is_some() && mask & NONE == 0;
+            if phone_link && !fixed_call && action == 3 {
+                if group == MAIN {
+                    if self.bit(21) {
+                        mask |= 65536;
+                    }
+                    if self.bit(58) {
+                        mask |= 1048576 | 2097152;
+                    }
+                } else if group == CALL && self.bit(55) {
+                    mask |= 131072;
+                }
+            }
             if expanded && !fixed_call {
                 mask |= match (group, action) {
                     (CALL, _) => {
@@ -376,7 +376,7 @@ impl Oplus {
                     value: function.into(),
                     options,
                     experimental,
-                    old_tracks: rules.is_some_and(|r| r.old_tracks),
+                    old_tracks: rules.as_ref().is_some_and(|r| r.old_tracks),
                     ..Default::default()
                 },
             );

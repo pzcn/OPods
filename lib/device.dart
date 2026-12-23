@@ -851,6 +851,7 @@ class Devices extends ChangeNotifier {
     }
     return task == null;
   }
+
   String get model =>
       (device['model'] as String?)?.replaceFirst('OPPO ', '') ??
       tr('我的耳机', 'My earbuds');
@@ -1097,6 +1098,11 @@ class Devices extends ChangeNotifier {
         activeAddress = event['address'] as String?;
         if (event['playing'] is bool) _playing = event['playing'] as bool;
         if (event['artwork'] is Map) _mergeArtwork(event['artwork']);
+        if (event['whitelist'] is Map) {
+          env['whitelist'] = Map<String, dynamic>.from(
+            event['whitelist'] as Map,
+          );
+        }
         device = event['device'] as Data;
         if (!_receivedInitialEvent) {
           _receivedInitialEvent = true;
@@ -1440,6 +1446,19 @@ class Devices extends ChangeNotifier {
       _maybeEnsureArtwork(recheck: true);
     }
   }
+
+  Data get whitelist => env['whitelist'] is Map
+      ? Map<String, dynamic>.from(env['whitelist'] as Map)
+      : const {};
+
+  bool get whitelistAuto => whitelist['auto'] != false;
+
+  Future<void> syncWhitelist() => request('whitelistSync');
+
+  Future<void> resetWhitelist() => request('whitelistReset');
+
+  Future<void> configureWhitelist({required bool auto}) =>
+      request('whitelistConfig', {'auto': auto});
 
   void change(String key, int v, {List<int>? gains, int? expected}) {
     if (!canEdit(key) || (expected != null && expected != session)) return;

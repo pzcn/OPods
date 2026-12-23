@@ -241,6 +241,7 @@ pub enum Event<'a> {
     Poll,
     Refresh,
     Configure(Probe),
+    ReloadWhitelist,
     Discover(Vec<String>),
     QueryVendor { oppo: bool },
     QueryPosture { history: bool },

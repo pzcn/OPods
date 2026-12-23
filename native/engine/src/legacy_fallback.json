@@ -1,0 +1,1538 @@
+{
+  "schemaVersion": 1,
+  "models": {
+    "050010": {
+      "name": "OPPO Enco Quiet"
+    },
+    "050412": {
+      "name": "realme Buds Wireless 2S"
+    },
+    "050414": {
+      "name": "OnePlus Bullets Wireless Z2"
+    },
+    "050810": {
+      "name": "OPPO Enco M32"
+    },
+    "050812": {
+      "name": "realme Buds Wireless 3",
+      "switches": [
+        5,
+        6,
+        17,
+        27,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 5
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "bass",
+        "finder"
+      ]
+    },
+    "050C12": {
+      "name": "realme Buds Wireless 3 Neo",
+      "switches": [
+        5,
+        6,
+        17,
+        38
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "remote",
+        "bass",
+        "finder"
+      ]
+    },
+    "051412": {
+      "name": "realme Buds Wireless 5 ANC",
+      "switches": [
+        5,
+        6,
+        9,
+        17,
+        27,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "bands",
+        "finder"
+      ]
+    },
+    "051812": {
+      "name": "realme Buds Wireless 6 Neo",
+      "switches": [
+        5,
+        6,
+        17,
+        27,
+        38
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "remote",
+        "bands",
+        "finder"
+      ]
+    },
+    "051C52": {
+      "name": "realme Buds Wireless 6",
+      "switches": [
+        5,
+        6,
+        17,
+        27,
+        38
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "remote",
+        "bands",
+        "finder"
+      ]
+    },
+    "052052": {
+      "name": "realme Buds Wireless 6 ANC",
+      "switches": [
+        5,
+        6,
+        9,
+        17,
+        27,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "bands",
+        "finder"
+      ]
+    },
+    "060020": {
+      "name": "realme Buds T100",
+      "switches": [
+        5,
+        6,
+        9
+      ],
+      "traits": [
+        "legacy"
+      ]
+    },
+    "060412": {
+      "name": "OPPO O-Free"
+    },
+    "060812": {
+      "name": "realme Buds Air 3"
+    },
+    "060C12": {
+      "name": "realme Buds Q2s"
+    },
+    "061010": {
+      "name": "OPPO Enco W11"
+    },
+    "061012": {
+      "name": "realme Buds Air 3S",
+      "switches": [
+        5,
+        6
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "eq6"
+      ]
+    },
+    "061412": {
+      "name": "realme Buds T100",
+      "switches": [
+        5,
+        6,
+        9
+      ],
+      "traits": [
+        "legacy"
+      ]
+    },
+    "061812": {
+      "name": "realme Buds Air 3 Neo"
+    },
+    "061814": {
+      "name": "OnePlus Buds N",
+      "switches": [
+        5,
+        6
+      ],
+      "eqPresets": [
+        {
+          "slot": 0,
+          "mode": 11
+        },
+        {
+          "slot": 3,
+          "mode": 13
+        },
+        {
+          "slot": 2,
+          "mode": 14
+        },
+        {
+          "slot": 1,
+          "mode": 12
+        }
+      ],
+      "traits": [
+        "eq6"
+      ],
+      "gestures": {
+        "normal": [
+          {
+            "style": 1,
+            "mask": 516
+          },
+          {
+            "style": 2,
+            "mask": 613
+          },
+          {
+            "style": 3,
+            "mask": 609
+          },
+          {
+            "style": 6,
+            "mask": 4608
+          }
+        ]
+      }
+    },
+    "061C12": {
+      "name": "realme Buds Air 5 Pro",
+      "switches": [
+        5,
+        6,
+        9,
+        11,
+        17,
+        24,
+        27,
+        4,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "personal",
+        "bass"
+      ]
+    },
+    "062012": {
+      "name": "realme Buds Air 5",
+      "switches": [
+        5,
+        4,
+        6,
+        9,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "bass",
+        "finder"
+      ]
+    },
+    "062412": {
+      "name": "realme Buds T300",
+      "switches": [
+        5,
+        6,
+        27,
+        38
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 5
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "finder"
+      ]
+    },
+    "062812": {
+      "name": "realme Buds T110",
+      "switches": [
+        5,
+        6
+      ],
+      "traits": [
+        "legacy"
+      ]
+    },
+    "062C10": {
+      "name": "OPPO Enco W31 Lite"
+    },
+    "063012": {
+      "name": "realme Buds Air6 Pro",
+      "switches": [
+        5,
+        6,
+        9,
+        11,
+        17,
+        24,
+        27,
+        4,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "personal",
+        "bass"
+      ]
+    },
+    "063412": {
+      "name": "realme Buds Air6",
+      "switches": [
+        5,
+        4,
+        6,
+        9,
+        24,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "bass",
+        "finder"
+      ]
+    },
+    "063812": {
+      "name": "realme Buds N1 Pro",
+      "switches": [
+        5,
+        4,
+        6,
+        9,
+        24,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "bass",
+        "finder"
+      ]
+    },
+    "063C12": {
+      "name": "realme Buds T310",
+      "switches": [
+        5,
+        6,
+        9,
+        17,
+        27,
+        29,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "eq6",
+        "wind",
+        "remote",
+        "bass",
+        "bands",
+        "finder"
+      ]
+    },
+    "064012": {
+      "name": "realme Buds N1",
+      "switches": [
+        5,
+        6,
+        9,
+        17,
+        27,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "bands",
+        "finder"
+      ]
+    },
+    "064412": {
+      "name": "realme Buds T01",
+      "switches": [
+        5,
+        6
+      ],
+      "eqPresets": [
+        {
+          "slot": 0
+        },
+        {
+          "slot": 1
+        },
+        {
+          "slot": 2
+        }
+      ],
+      "traits": [
+        "legacy"
+      ]
+    },
+    "064812": {
+      "name": "realme Buds Air7",
+      "switches": [
+        5,
+        4,
+        6,
+        9,
+        17,
+        24,
+        27,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "bands",
+        "finder"
+      ]
+    },
+    "064C12": {
+      "name": "realme Buds Air7 Pro",
+      "switches": [
+        4,
+        5,
+        6,
+        9,
+        11,
+        12,
+        17,
+        24,
+        26,
+        27,
+        29,
+        38
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "bands",
+        "finder"
+      ]
+    },
+    "065052": {
+      "name": "realme Buds T200 Lite",
+      "switches": [
+        5,
+        6,
+        17
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "noFind",
+        "remote"
+      ]
+    },
+    "065452": {
+      "name": "realme Buds T200",
+      "switches": [
+        5,
+        6,
+        17,
+        24,
+        27,
+        29,
+        38
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 5
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "remote",
+        "bass",
+        "bands",
+        "finder"
+      ]
+    },
+    "065852": {
+      "name": "realme Buds T200x",
+      "switches": [
+        5,
+        6,
+        17
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 5
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "noFind",
+        "eq6",
+        "remote"
+      ]
+    },
+    "065C12": {
+      "name": "realme Buds Clip",
+      "switches": [
+        5,
+        6,
+        17,
+        27
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "remote",
+        "bands"
+      ]
+    },
+    "066012": {
+      "name": "realme TechLife Buds",
+      "switches": [
+        5,
+        6,
+        17,
+        27
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "remote"
+      ]
+    },
+    "066452": {
+      "name": "realme Buds T500 Pro",
+      "switches": [
+        5,
+        4,
+        6,
+        9,
+        17,
+        24,
+        27,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "eq6",
+        "wind",
+        "remote",
+        "bands",
+        "triple",
+        "finder"
+      ]
+    },
+    "066812": {
+      "name": "realme Buds Air8",
+      "switches": [
+        5,
+        4,
+        6,
+        9,
+        17,
+        24,
+        27,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "eq6",
+        "wind",
+        "remote",
+        "bands",
+        "triple",
+        "finder"
+      ]
+    },
+    "066C12": {
+      "name": "realme Buds Air8 Pro",
+      "switches": [
+        5,
+        4,
+        6,
+        9,
+        11,
+        17,
+        24,
+        27,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "bands",
+        "triple",
+        "finder"
+      ]
+    },
+    "067052": {
+      "name": "realme Buds T500",
+      "switches": [
+        5,
+        6,
+        17,
+        27,
+        38
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 5
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "remote",
+        "bands",
+        "triple",
+        "finder"
+      ]
+    },
+    "067452": {
+      "name": "realme Buds T500 Pro Harry Potter Edition",
+      "switches": [
+        5,
+        4,
+        6,
+        9,
+        17,
+        24,
+        27,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "bands",
+        "triple",
+        "finder"
+      ]
+    },
+    "067852": {
+      "name": "realme TechLife Buds T500 Pro",
+      "switches": [
+        5,
+        4,
+        6,
+        9,
+        17,
+        24,
+        27,
+        38,
+        26
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 4
+        },
+        {
+          "slot": 5,
+          "mode": 7
+        },
+        {
+          "slot": 4,
+          "mode": 8
+        },
+        {
+          "slot": 2,
+          "mode": 3
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "eqPresets": [
+        {
+          "slot": 2
+        },
+        {
+          "slot": 0
+        },
+        {
+          "slot": 3
+        },
+        {
+          "slot": 1
+        }
+      ],
+      "traits": [
+        "wind",
+        "remote",
+        "bands",
+        "triple",
+        "finder"
+      ]
+    },
+    "1B5374": {
+      "name": "realme Buds Air 2 Neo"
+    },
+    "200006": {
+      "name": "realme Buds Air Pro",
+      "switches": [
+        5,
+        4,
+        6
+      ],
+      "ancModes": [
+        {
+          "slot": 3,
+          "mode": 5
+        },
+        {
+          "slot": 0,
+          "mode": 1
+        },
+        {
+          "slot": 1,
+          "mode": 2
+        }
+      ],
+      "traits": [
+        "cycle"
+      ]
+    },
+    "3D59CF": {
+      "name": "realme Buds Air"
+    },
+    "693878": {
+      "name": "realme Buds Q2"
+    },
+    "BA5D56": {
+      "name": "realme Buds Air 2"
+    },
+    "C1E2B1": {
+      "name": "realme Buds Wireless 2"
+    },
+    "C70A6D": {
+      "name": "realme Buds Wireless 2 Neo"
+    },
+    "E3009F": {
+      "name": "realme Buds Wireless Pro"
+    },
+    "F85450": {
+      "name": "realme Buds Air Neo"
+    }
+  }
+}

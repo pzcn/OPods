@@ -26,6 +26,44 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
         let estimate = model.observe(sample);
         return Some(serde_json::json!({"model": model, "estimate": estimate}).to_string());
     }
+    if op == "loadWhitelist" {
+        let json = req["json"].as_str()?;
+        let version = req["version"].as_u64().unwrap_or(0);
+        return Some(match opods_core::catalog::load_whitelist(json, version) {
+            Ok(info) => serde_json::json!({
+                "ok": true,
+                "whitelist": info,
+                "models": opods_core::catalog::model_names(),
+            })
+            .to_string(),
+            Err(err) => serde_json::json!({
+                "ok": false,
+                "error": err,
+                "whitelist": opods_core::catalog::whitelist_info(),
+            })
+            .to_string(),
+        });
+    }
+    if op == "resetWhitelist" {
+        let info = opods_core::catalog::reset_whitelist();
+        return Some(
+            serde_json::json!({
+                "ok": true,
+                "whitelist": info,
+                "models": opods_core::catalog::model_names(),
+            })
+            .to_string(),
+        );
+    }
+    if op == "whitelistStatus" {
+        return Some(
+            serde_json::json!({
+                "whitelist": opods_core::catalog::whitelist_info(),
+                "models": opods_core::catalog::model_names(),
+            })
+            .to_string(),
+        );
+    }
     let mut guard = ACTIVE.lock().ok()?;
     let event = match op {
         "open" => {
@@ -60,6 +98,7 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
             Event::Poll
         }
         "configure" => Event::Configure(serde_json::from_value(req["probe"].clone()).ok()?),
+        "reloadWhitelist" => Event::ReloadWhitelist,
         "discover" => Event::Discover(match req.get("keys") {
             None => vec![],
             Some(keys) => serde_json::from_value(keys.clone()).ok()?,
@@ -150,8 +189,12 @@ fn five_minute_battery_samples_survive_model_round_trips() {
     }
 }
 
+#[cfg(test)]
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[test]
 fn changes_session_and_discards_late_events() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let open = r#"{"v":1,"op":"preview","clip":true}"#;
     assert!(exchange(101, open, &[], 1).unwrap().contains("Clip2"));
     exchange(102, open, &[], 2).unwrap();
@@ -203,12 +246,12 @@ fn changes_session_and_discards_late_events() {
         .iter()
         .any(|e| e["cmd"] == 0x810d && e["request"] == "03 22 23 24"));
     assert!(logs.iter().any(|e| e["cmd"] == 0x8129));
+    // Diagnostics on Clip2 must not turn a readable posture register into a
+    // normal control when the profile does not enable that feature.
+    assert!(posture["snapshot"]["posture"].is_null());
     let synced = exchange(102, r#"{"v":1,"op":"syncPosture","since":0}"#, &[], 9).unwrap();
     let synced: Value = serde_json::from_str(&synced).unwrap();
-    assert!(!synced["snapshot"]["posture"]["buckets"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert!(synced["frames"].as_array().unwrap().is_empty());
     let cleared = exchange(102, r#"{"v":1,"op":"clearLog"}"#, &[], 10).unwrap();
     let cleared: Value = serde_json::from_str(&cleared).unwrap();
     assert!(cleared["snapshot"]["protocolLog"].is_null());
@@ -240,4 +283,88 @@ fn changes_session_and_discards_late_events() {
     assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0]["id"].as_u64(), Some(id1));
     assert_eq!(outcomes[1]["id"].as_u64(), Some(id2));
+}
+
+#[test]
+fn whitelist_overlay_adds_new_cloud_model_and_reloads_live_session() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let status: Value =
+        serde_json::from_str(&exchange(0, r#"{"v":1,"op":"whitelistStatus"}"#, &[], 1).unwrap())
+            .unwrap();
+    assert_eq!(status["whitelist"]["source"], "builtin");
+    let builtin_count = status["whitelist"]["modelCount"].as_u64().unwrap();
+    assert_eq!(builtin_count, 137);
+
+    // Connect an unknown future product ID before syncing the cloud whitelist.
+    let open = r#"{"v":1,"op":"open","name":"OPPO Enco Nova"}"#;
+    exchange(201, open, &[], 2).unwrap();
+    let cap = opods_core::wire::encode(0x8100, 1, &[0, 0xff, 0xff]);
+    exchange(201, r#"{"v":1,"op":"bytes"}"#, &cap, 3).unwrap();
+    let pid = opods_core::wire::encode(0x8103, 2, &[0, 0x10, 0xfe, 0x06]);
+    let before: Value =
+        serde_json::from_str(&exchange(201, r#"{"v":1,"op":"bytes"}"#, &pid, 4).unwrap()).unwrap();
+    assert_eq!(before["snapshot"]["product"], "06FE10");
+    assert_eq!(before["snapshot"]["verified"], false);
+
+    // Load a HeyMelody compatWhiteList overlay containing the new model.
+    let cloud_json = r#"{
+        "compatVersionCode": 117006009,
+        "compatWhiteList": [{
+            "id": "06FE10",
+            "name": "OPPO Enco X5",
+            "children": [{"name": "OPPO Enco Nova"}],
+            "function": {
+                "wearDetection": 1,
+                "noiseReductionMode": [
+                    {"protocolIndex": 1, "modeType": 5},
+                    {"protocolIndex": 0, "modeType": 1},
+                    {"protocolIndex": 2, "modeType": 2}
+                ]
+            }
+        }]
+    }"#;
+    let loaded: Value = serde_json::from_str(
+        &exchange(
+            0,
+            &serde_json::json!({
+                "v": 1,
+                "op": "loadWhitelist",
+                "version": 2610120001u64,
+                "json": cloud_json
+            })
+            .to_string(),
+            &[],
+            5,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(loaded["ok"], true);
+    assert_eq!(loaded["whitelist"]["source"], "heymelody");
+    assert_eq!(loaded["whitelist"]["version"], 2610120001u64);
+    assert_eq!(loaded["whitelist"]["cloudOnlyCount"], 1);
+    assert_eq!(loaded["whitelist"]["modelCount"], builtin_count + 1);
+    assert_eq!(loaded["models"]["06FE10"], "OPPO Enco X5");
+
+    // Finish the read already in flight before applying the new profile.
+    exchange(201, r#"{"v":1,"op":"reloadWhitelist"}"#, &[], 6).unwrap();
+    let frames: Vec<Vec<u8>> = serde_json::from_value(before["frames"].clone()).unwrap();
+    let pending = opods_core::wire::Stream::default()
+        .feed(&frames[0])
+        .remove(0);
+    let reply = opods_core::wire::encode(pending.cmd | 0x8000, pending.seq, &[0, 0]);
+    let reloaded: Value =
+        serde_json::from_str(&exchange(201, r#"{"v":1,"op":"bytes"}"#, &reply, 7).unwrap())
+            .unwrap();
+    assert_eq!(reloaded["snapshot"]["verified"], true);
+    assert_eq!(reloaded["snapshot"]["model"], "OPPO Enco X5");
+
+    // Resetting restores the built-in baseline cleanly.
+    let reset: Value =
+        serde_json::from_str(&exchange(0, r#"{"v":1,"op":"resetWhitelist"}"#, &[], 8).unwrap())
+            .unwrap();
+    assert_eq!(reset["ok"], true);
+    assert_eq!(reset["whitelist"]["source"], "builtin");
+    assert_eq!(reset["whitelist"]["modelCount"], builtin_count);
+    exchange(201, r#"{"v":1,"op":"close"}"#, &[], 9).unwrap();
 }

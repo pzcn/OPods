@@ -29,6 +29,11 @@ object ArtworkStore {
     private val localErrors = mutableMapOf<String, String>()
     private var generation = 0
     @Volatile private var modelNames: Map<String, String>? = null
+    @Volatile private var dynamicModelNames: Map<String, String> = emptyMap()
+
+    fun updateDynamicModelNames(names: Map<String, String>) {
+        dynamicModelNames = names
+    }
 
     fun isAutoEnabled(c: Context): Boolean = c.prefs().getBoolean(PREF_AUTO, true)
 
@@ -82,6 +87,7 @@ object ArtworkStore {
     }
 
     private fun loadModelName(c: Context, product: String): String? {
+        dynamicModelNames[product]?.let { return it }
         val cached = modelNames ?: runCatching {
             c.assets.open("artwork-models.txt").bufferedReader().useLines { lines ->
                 lines.mapNotNull { line ->

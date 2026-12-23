@@ -1,6 +1,6 @@
 # OPods 候选型号与能力表
 
-[适配进度](STATUS.md) · [证据等级](ROADMAP.md) · [资料来源](../native/README.md) · [当前参数表](../native/engine/src/profiles.txt)
+[适配进度](STATUS.md) · [证据等级](ROADMAP.md) · [资料来源](../native/README.md) · [内置欢律快照](../native/engine/src/heymelody_snapshot.json) · [OPods 覆盖表](../native/engine/src/whitelist_overrides.json)
 
 本表对应 0.10.0。当前适配范围为 OPPO 和一加，共 92 个候选产品 ID、90 个独立商品名。realme 暂缓，其 45 个产品 ID、44 个商品名保留在下方备查，不纳入本阶段适配与验收。全部行均为「已收录」，真机已验证数为 0。既有合成测试覆盖完整参数表的握手、模式映射和能力缺失情形。Enco X3 和 Enco Clip2 另有可交互的模拟设备。
 

@@ -358,6 +358,8 @@ class DebugSettingsPage extends StatelessWidget {
               tap: () => _clear(context),
             ),
           ]),
+          SectionHeader(tr('机型白名单', 'Model whitelist')),
+          _WhitelistPanel(d),
           SectionHeader(tr('最近一次下载', 'Last download')),
           if (time != null)
             hint(
@@ -567,4 +569,89 @@ class _SettingEditorPageState extends State<_SettingEditorPage> {
       ),
     ],
   );
+}
+
+class _WhitelistPanel extends StatelessWidget {
+  const _WhitelistPanel(this.d);
+  final Devices d;
+
+  @override
+  Widget build(BuildContext context) {
+    final wl = d.whitelist;
+    final source = wl['source'] as String? ?? 'builtin';
+    final cloud = source == 'heymelody';
+    final loading = wl['loading'] == true;
+    final version = wl['version'] as int? ?? 0;
+    final total = wl['modelCount'] as int? ?? 0;
+    final cloudCount = wl['cloudCount'] as int? ?? 0;
+    final cloudOnly = wl['cloudOnlyCount'] as int? ?? 0;
+    final syncedAt = wl['syncedAt'] as int?;
+    final error = wl['error'] as String?;
+
+    final sourceLabel = cloud
+        ? (version > 0
+              ? tr('欢律云端 · v$version', 'HeyMelody cloud · v$version')
+              : tr('欢律云端', 'HeyMelody cloud'))
+        : (version > 0
+              ? tr('内置离线 · v$version', 'Built-in offline · v$version')
+              : tr('内置离线', 'Built-in offline'));
+
+    final details = <String>[
+      if (total > 0) isEnglish ? '$total models' : '共 $total 款机型',
+      if (cloud && cloudCount > 0)
+        isEnglish
+            ? 'cloud $cloudCount${cloudOnly > 0 ? " (+$cloudOnly new)" : ""}'
+            : '云端 $cloudCount 款${cloudOnly > 0 ? "（新增 $cloudOnly）" : ""}',
+      if (syncedAt != null && syncedAt > 0)
+        DateTime.fromMillisecondsSinceEpoch(syncedAt)
+            .toString()
+            .split('.')
+            .first,
+      if (error != null && error.isNotEmpty) error,
+    ];
+
+    return Panel([
+      row(
+        context,
+        Icons.sync_rounded,
+        tr('自动同步欢律白名单', 'Sync HeyMelody whitelist automatically'),
+        end: p.Switch(
+          semanticLabel: tr(
+            '自动同步欢律白名单',
+            'Sync HeyMelody whitelist automatically',
+          ),
+          value: d.whitelistAuto,
+          onChanged: (value) => d.configureWhitelist(auto: value),
+        ),
+      ),
+      row(
+        context,
+        cloud ? Icons.cloud_done_outlined : Icons.inventory_2_outlined,
+        sourceLabel,
+        detail: details.isEmpty
+            ? tr(
+                '与内置基线合并，按产品 ID 匹配机型能力',
+                'Merged with built-in baseline by product ID',
+              )
+            : details.join(' · '),
+        end: loading
+            ? const SizedBox.square(
+                dimension: 20,
+                child: p.ActivityIndicator(size: 18),
+              )
+            : p.TextButton(
+                onPressed: d.syncWhitelist,
+                child: Text(tr('立即同步', 'Sync now')),
+              ),
+      ),
+      if (cloud)
+        row(
+          context,
+          Icons.restore_rounded,
+          tr('重置为内置白名单', 'Reset to built-in whitelist'),
+          detail: tr('清除已缓存的欢律云端快照', 'Clear cached HeyMelody cloud snapshot'),
+          tap: loading ? null : d.resetWhitelist,
+        ),
+    ]);
+  }
 }

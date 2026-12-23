@@ -324,7 +324,7 @@ internal object HeyMelodyArtwork {
         return roles.mapNotNull { results[it] }
     }
 
-    private fun requestHeaders(key: String, body: ByteArray): Map<String, String> {
+    internal fun requestHeaders(key: String, body: ByteArray): Map<String, String> {
         val activeKey = key.trim().ifEmpty { DEFAULT_KEY }
         return mapOf(
             "Content-Type" to "application/json",

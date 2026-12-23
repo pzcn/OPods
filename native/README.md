@@ -10,17 +10,18 @@
 
 参考 [QuickBuds v6.6.3 协议笔记](https://github.com/spizganed/QuickBuds/blob/v6.6.3/docs/OPPO-PROTOCOL.md) 的公开通信格式和[同版本设备资料](https://github.com/spizganed/QuickBuds/blob/v6.6.3/app/src/main/assets/models.json)。参考版本为 368291b214c3235864d635dfacdeba1b70ec1d4b。上游项目及原始资料归其各自作者所有。
 
-`engine/src/profiles.txt` 按产品 ID 整理名称、可查询的开关编号、降噪槽位、EQ 编号和需要单独判断的机型特征。它是从公开型号资料筛选、归一化得到的候选参数表，不能作为设备实测证据。Rust 实现、测试与模拟应答独立编写。兼容性等级见[版本计划](../docs/ROADMAP.md)。
+OPods 采用与欢律一致的四层优先级白名单架构（从低到高）：
+
+1. **L1 内置离线快照兜底**：[heymelody_snapshot.json](engine/src/heymelody_snapshot.json)（内置最新一份欢律官方快照，85 款现役机型）+ [legacy_fallback.json](engine/src/legacy_fallback.json)（欢律云端未收录的 52 款早期旧机型与 realme 兜底）。
+2. **L2 欢律云端最新白名单**：Android 侧打开应用时通过 `HeyMelodyWhitelist` / `WhitelistStore` 检查欢律官方 `v1/earphone/new/latestWhiteList`，自动检查间隔为 24 小时。请求使用签名，下载时检查受信任 CDN 和 JSON 内容，缓存通过临时文件替换。JNI `loadWhitelist` **整条替换** L1 中对应 `productId` 的功能配置；云端没有列出的型号保留离线兜底。新型号仍需使用当前驱动已实现的协议才能控制。
+3. **L3 OPods 独立覆盖表**：[whitelist_overrides.json](engine/src/whitelist_overrides.json) 只存放极少数需要高于欢律云端的 OPods 专属覆盖（当前仅对 `067410` Enco X3 开启澎湃低音与颈椎健康），在 L1/L2 之后叠加生效。
+4. **L4 用户手动解锁**：隐藏功能探测器勾选的项始终拥有最高优先级，白名单只收窄默认查询与菜单范围，最终控件仍需结合耳机 `0x0100` 能力位图与实际回包确认。
 
 ### 手势配置
 
-[手势参数表](engine/src/gestures.txt) 按 `profiles.txt` 中的产品 ID 匹配 [QuickBuds 机型资料](https://github.com/spizganed/QuickBuds/blob/368291b214c3235864d635dfacdeba1b70ec1d4b/app/src/main/assets/models.json)，并与 [HeyMelody for Windows 的欢律配置](https://github.com/swift-lee/heymelody-windows/blob/47e62740e90a070c19268d3325c5460e1606ec13/src/HeyMelody.Resources/Bundles/heymelody.json) 交叉核对。当前 92 款 OPPO 和一加机型中，84 款有日常手势资料，51 款有通话手势资料。留空表示缺少资料。
+手势规则由 L1/L2 欢律白名单的 `control`、`callControl`、`controlList`、`longPressType` 自动解析，早期 OnePlus 的 `oldTrackBytes`、无顶层降噪分组时的 `holdAncOne` 由通用解析器直接识别；ColorOS 专注/AI 互联手势由 L4 隐藏功能结合耳机固件能力位（Bit 21/55/58）动态开放。功能编号沿用 [QuickBuds 第 15 节](https://github.com/spizganed/QuickBuds/blob/368291b214c3235864d635dfacdeba1b70ec1d4b/docs/OPPO-PROTOCOL.md#15-gestures) 的约定。
 
-每行依次记录产品 ID、日常手势、通话手势、独立长按功能掩码和机型特征。手势项为 `样式=功能掩码[@最少选择数]`，数值使用十进制。未给出掩码时记为 `0`。例如 X3 的 `20=0` 表示长按降噪循环，循环模式另从 `0x010C` 读取。两份资料中的手势项均未声明固件版本限制。
-
-两份资料共有 85 款机型，手势样式和最少选择数一致。日常功能掩码的差异限于 `0xB10002` 中的位，独立长按掩码的差异限于 `0x800000`。参数表保留 QuickBuds 原始掩码，另标记欢律显式声明的按键组 `button5`。功能编号沿用 [QuickBuds 第 15 节](https://github.com/spizganed/QuickBuds/blob/368291b214c3235864d635dfacdeba1b70ec1d4b/docs/OPPO-PROTOCOL.md#15-gestures) 的 `07` 滑动调音量、`08` 长按切换降噪。该记录来自 OnePlus Buds 4，与 [Windows 的功能名称](https://github.com/swift-lee/heymelody-windows/blob/47e62740e90a070c19268d3325c5460e1606ec13/docs/research/daily-feature-codecs.md#L62-L84) 有差异，其他机型仍需真机核对。
-
-在仓库根目录使用 Python 3.10 或更高版本运行 `python scripts/generate_gestures.py` 重建参数表，或加 `--check` 只核对差异。[生成脚本](../scripts/generate_gestures.py) 联网读取固定版本的两份资料并校验 SHA-256。构建和运行只使用仓库内的离线参数表。
+`controlList` 按耳机固件版本选择匹配的手势菜单；版本未读到时保留基础菜单。在线配置更新会等待当前操作和任务结束，再清除旧控件并重新读取。空间音频的普通控制还要求 bit 43 声明耳机侧渲染能力；需要手机系统处理而尚未实现系统控制的情况，不开放耳机侧开关。姿态监测的读取和推送使用相同的功能门控。
 
 ### 降噪与通透
 

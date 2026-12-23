@@ -2663,6 +2663,39 @@ void main() {
   });
 
   testWidgets(
+    'debug settings show HeyMelody whitelist status, sync and reset',
+    (t) async {
+      final d = Harness()..show();
+      d.phase = 'connected';
+      d.env['whitelist'] = {
+        'auto': true,
+        'source': 'heymelody',
+        'version': 2610120001,
+        'modelCount': 138,
+        'cloudCount': 86,
+        'cloudOnlyCount': 1,
+        'loading': false,
+      };
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      await t.tap(find.text('设置'));
+      await t.pumpAndSettle();
+      await openDebugSettingsFromSettings(t);
+
+      await scrollAndTap(t, find.text('立即同步'));
+      expect(find.text('欢律云端 · v2610120001'), findsOneWidget);
+      expect(find.textContaining('共 138 款机型'), findsOneWidget);
+      expect(find.textContaining('新增 1'), findsOneWidget);
+      expect(d.calls.any((c) => c.$1 == 'whitelistSync'), isTrue);
+
+      await scrollAndTap(t, find.text('重置为内置白名单'));
+      expect(d.calls.any((c) => c.$1 == 'whitelistReset'), isTrue);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'minimal 0-card and 1-card devices render borderless showcase cleanly',
     (t) async {
       t.view.physicalSize = const Size(390, 680);

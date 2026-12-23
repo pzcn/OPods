@@ -16,7 +16,7 @@ fn start(name: &str, id: &str, features: u8) -> Oplus {
 #[test]
 fn catalog_handshakes_and_synthetic_mode_reports() {
     for p in PROFILES.iter() {
-        let mut d = start(p.name, p.id, 0xff);
+        let mut d = start(&p.name, &p.id, 0xff);
         assert_eq!(d.current().product, p.id);
         assert!(d.current().verified, "{}", p.name);
         assert!(d.current().controls.is_empty());
@@ -51,7 +51,7 @@ fn catalog_handshakes_and_synthetic_mode_reports() {
 #[test]
 fn missing_capability_bits_keep_controls_hidden_for_every_profile() {
     for p in PROFILES.iter() {
-        let mut d = start(p.name, p.id, 0);
+        let mut d = start(&p.name, &p.id, 0);
         d.update(Event::Received(&encode(0x204, 255, &[3, 1, 1, 2])), 3);
         d.update(Event::Received(&encode(0x504, 255, &[0])), 4);
         assert!(d.current().controls.is_empty(), "{}", p.name);

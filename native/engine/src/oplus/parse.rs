@@ -207,7 +207,8 @@ impl Oplus {
                     .map(|e| e[2])
                     .collect::<Vec<_>>();
                 self.state.firmware = values.join(".");
-                if let (Some(p), Some(cur)) = (self.profile, self.state.value("eq")) {
+                self.sync_gestures();
+                if let (Some(p), Some(cur)) = (self.profile.clone(), self.state.value("eq")) {
                     let opts = p.eq_options(&self.state.firmware, Some(cur));
                     self.state.control("eq", cur, opts);
                 }
@@ -319,7 +320,9 @@ impl Oplus {
         true
     }
     fn settings(&mut self, cmd: u16, b: &[u8]) -> bool {
-        let Some(p) = self.profile else { return false };
+        let Some(p) = self.profile.clone() else {
+            return false;
+        };
         let v = b[0] as i32;
         match cmd {
             0x10c if self.bit(8) && b.len() >= 3 && b.len() <= 6 => {
@@ -348,11 +351,7 @@ impl Oplus {
                     let Some(&(_, key)) = SWITCHES.iter().find(|(x, _)| *x == id) else {
                         continue;
                     };
-                    if !self.switch_enabled(id, key)
-                        || value > 1
-                        || id == 27
-                            && self.bit(47)
-                            && (p.has("spatial") || self.state.controls.contains_key("spatial"))
+                    if !self.switch_enabled(id, key) || value > 1 || id == 27 && self.can_spatial()
                     {
                         continue;
                     }
@@ -396,7 +395,7 @@ impl Oplus {
             0x130 if self.bit(57) && (1..=10).contains(&v) => {
                 self.state.control("prompt", v, (1..=10).collect())
             }
-            0x12a if self.can_spatial() && v <= 2 => {
+            0x12a if self.can_spatial() && b.len() == 1 && v <= 2 => {
                 self.state.controls.remove("surround");
                 self.state.control("spatial", v, vec![0, 1, 2])
             }
@@ -414,13 +413,13 @@ impl Oplus {
             }
             0x108 if self.bit(3) => return self.gestures(b),
             0x112 if self.bit(29) => return self.hosts(b),
-            0x126 if self.bit(40) => {
+            0x126 if self.can_posture() => {
                 if b.len() >= 14 && b[0] == 0x03 {
                     self.apply_posture_buckets(b);
                 }
                 return true;
             }
-            0x129 if self.bit(40) => {
+            0x129 if self.can_posture() => {
                 let posture = self.state.posture.get_or_insert_with(PostureState::default);
                 posture.calibrated = Some(b[0] != 0);
                 self.confirm_posture();
@@ -600,7 +599,7 @@ impl Oplus {
     }
 
     pub(super) fn apply_posture_buckets(&mut self, p: &[u8]) {
-        if !self.bit(40) || p.len() < 2 || p[0] != 0x03 {
+        if !self.can_posture() || p.len() < 2 || p[0] != 0x03 {
             return;
         }
         self.confirm_posture();
@@ -632,7 +631,7 @@ impl Oplus {
     }
 
     pub(super) fn apply_posture_push(&mut self, p: &[u8]) {
-        if !self.bit(40) || p.is_empty() {
+        if !self.can_posture() || p.is_empty() {
             return;
         }
         match p[0] {

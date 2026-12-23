@@ -12,17 +12,42 @@ val repo = rootProject.projectDir.parentFile
 // Generate only the public names and IDs. Never build a web URL from a Bluetooth alias.
 val artworkAssets = layout.buildDirectory.dir("generated/opods/artwork")
 val prepareArtworkModels by tasks.registering {
-    val profiles = repo.resolve("native/engine/src/profiles.txt")
+    val fallback = repo.resolve("native/engine/src/legacy_fallback.json")
+    val snapshot = repo.resolve("native/engine/src/heymelody_snapshot.json")
+    val overrides = repo.resolve("native/engine/src/whitelist_overrides.json")
     val models = artworkAssets.map { it.file("artwork-models.txt") }
-    inputs.file(profiles)
+    inputs.files(fallback, snapshot, overrides)
     outputs.file(models)
     doLast {
         val output = models.get().asFile
         output.parentFile.mkdirs()
-        output.writeText(profiles.readLines().mapNotNull { line ->
-            val parts = line.split('|', limit = 3)
-            val name = parts.getOrNull(1) ?: return@mapNotNull null
-            if (name.startsWith("OPPO ") || name.startsWith("OnePlus ")) "${parts[0]}|$name" else null
+        val parser = groovy.json.JsonSlurper()
+        val merged = linkedMapOf<String, String>()
+        @Suppress("UNCHECKED_CAST")
+        val fbModels = (parser.parse(fallback) as Map<String, Any?>)["models"] as? Map<String, Map<String, Any?>> ?: emptyMap()
+        for ((id, info) in fbModels) {
+            (info["name"] as? String)?.let { merged[id.uppercase()] = it }
+        }
+        @Suppress("UNCHECKED_CAST")
+        val snapRoot = parser.parse(snapshot) as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val snapList = (snapRoot["whiteList"] as? List<Map<String, Any?>>)?.takeIf { it.isNotEmpty() }
+            ?: (snapRoot["compatWhiteList"] as? List<Map<String, Any?>>) ?: emptyList()
+        for (item in snapList) {
+            val id = (item["id"] as? String)?.trim()?.uppercase() ?: continue
+            val name = (item["name"] as? String)?.trim() ?: continue
+            if (id.isNotEmpty() && name.isNotEmpty()) merged[id] = name
+        }
+        @Suppress("UNCHECKED_CAST")
+        val ovMap = (parser.parse(overrides) as Map<String, Any?>)["overrides"] as? Map<String, Map<String, Any?>> ?: emptyMap()
+        for ((id, info) in ovMap) {
+            val name = (info["name"] as? String)?.trim()
+            if (!name.isNullOrEmpty() && merged.containsKey(id.uppercase())) {
+                merged[id.uppercase()] = name
+            }
+        }
+        output.writeText(merged.entries.mapNotNull { (id, name) ->
+            if (name.startsWith("OPPO ") || name.startsWith("OnePlus ")) "$id|$name" else null
         }.joinToString("\n"))
     }
 }
