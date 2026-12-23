@@ -252,7 +252,12 @@ impl Preview {
         } else if p.cmd == 0x10d {
             let pairs = b[1..]
                 .iter()
-                .filter(|id| matches!(id, 4 | 6 | 11 | 17 | 21 | 22 | 24 | 28 | 53 | 55 | 62))
+                .filter(|id| {
+                    matches!(
+                        id,
+                        4 | 6 | 11 | 17 | 21 | 22 | 24 | 28 | 34 | 35 | 36 | 53 | 55 | 62
+                    )
+                })
                 .copied()
                 .collect::<Vec<_>>();
             // For unmapped switches simulate several plausible report outcomes.

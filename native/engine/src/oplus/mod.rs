@@ -263,7 +263,7 @@ impl Oplus {
             }
             if let Some(scan) = waiting.discovery {
                 self.complete_scan(scan, &waiting.q, None, now);
-            } else if cmd == 0x102 {
+            } else if Self::is_observer_query(&waiting.q) {
                 self.log_protocol(now, cmd, None, &waiting.q.data, &[]);
             } else if self.pending.is_some() {
                 if matches!(cmd, 0x400 | 0x405 | 0x412) {
@@ -349,7 +349,7 @@ impl Oplus {
             self.complete_scan(scan, &q, Some(&p.data), now);
             return;
         }
-        if q.cmd == 0x102 {
+        if Self::is_observer_query(&q) {
             let status = p.data.first().copied();
             let payload = if p.data.len() > 1 { &p.data[1..] } else { &[] };
             self.log_protocol(now, p.cmd, status, &q.data, payload);
@@ -433,7 +433,7 @@ impl Oplus {
         }
         self.state.supported_events = b[1..].to_vec();
         let allowed = if self.profile.is_some() {
-            &[1, 2, 3, 4, 5, 6, 8, 0x0a, 11, 0xf1, 0xf2, 0xf9][..]
+            &[1, 2, 3, 4, 5, 6, 8, 9, 0x0a, 11, 0xf1, 0xf2, 0xf9][..]
         } else {
             &[1, 2][..]
         };
@@ -458,6 +458,10 @@ impl Oplus {
             }
         }
     }
+    fn is_observer_query(q: &Query) -> bool {
+        matches!(q.cmd, 0x102 | 0x126 | 0x129)
+            || (q.cmd == 0x10d && q.data.as_slice() == [3, 0x22, 0x23, 0x24])
+    }
     pub(super) fn log_protocol(
         &mut self,
         now: u64,
@@ -475,7 +479,7 @@ impl Oplus {
             cmd,
             event,
             request: discovery::hex(&request[..request.len().min(8)]),
-            data: discovery::hex(&data[..data.len().min(32)]),
+            data: discovery::hex(&data[..data.len().min(64)]),
         });
     }
     fn receive(&mut self, p: Packet, now: u64, out: &mut Batch) {
@@ -491,6 +495,7 @@ impl Oplus {
                     .as_secs() as u32;
                 let mut b = vec![0];
                 b.extend(t.to_le_bytes());
+                self.log_protocol(now, p.cmd, None, &p.data, &b[1..]);
                 Some(b)
             }
             0x50c => {
@@ -573,6 +578,25 @@ impl Driver for Oplus {
                             vec![0xff, 0xff]
                         },
                     });
+                }
+            }
+            Event::QueryPosture { history } => {
+                if self.state.ready && self.profile.is_some() && self.bit(40) {
+                    if history {
+                        self.enqueue(Query {
+                            cmd: 0x126,
+                            data: discovery::posture_history_window().to_vec(),
+                        });
+                    } else {
+                        self.enqueue(Query {
+                            cmd: 0x10d,
+                            data: vec![3, 0x22, 0x23, 0x24],
+                        });
+                        self.enqueue(Query {
+                            cmd: 0x129,
+                            data: vec![],
+                        });
+                    }
                 }
             }
             Event::ClearProtocolLog => self.state.protocol_log.clear(),

@@ -53,6 +53,7 @@ class MonitorService : Service() {
     private var lowAlert = false
     private var pairedName = ""
     private var services = listOf<UUID>()
+    private var offeredUuids = listOf<String>()
     private var slot = 0
     private var lastPublished = 0L
     private var liveDisplay: SmartLive? = null
@@ -107,6 +108,24 @@ class MonitorService : Service() {
             if (!active) return
             when (intent.action) {
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> refreshCapsule()
+                BluetoothDevice.ACTION_UUID -> {
+                    val dev = if (Build.VERSION.SDK_INT >= 33) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    if (dev?.address.equals(endpoint?.address, ignoreCase = true)) {
+                        val extraUuids = if (Build.VERSION.SDK_INT >= 33) {
+                            intent.getParcelableArrayExtra(BluetoothDevice.EXTRA_UUID, ParcelUuid::class.java)?.asList()
+                        } else {
+                            @Suppress("DEPRECATION")
+                            intent.getParcelableArrayExtra(BluetoothDevice.EXTRA_UUID)?.filterIsInstance<ParcelUuid>()
+                        }
+                        syncSdpUuids(extraUuids)
+                        Live.publish()
+                    }
+                }
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     val dev = if (Build.VERSION.SDK_INT >= 33) {
                         intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
@@ -133,6 +152,7 @@ class MonitorService : Service() {
         super.onCreate()
         Cards.channels(this)
         val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_UUID)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -211,6 +231,8 @@ class MonitorService : Service() {
             }
             endpoint = device
             pairedName = device.name.orEmpty()
+            offeredUuids = emptyList()
+            syncSdpUuids(device.uuids?.asList())
             val offered = device.uuids.orEmpty().map { it.uuid }
             val vendor = listOf(UUID.fromString("0000079a-d102-11e1-9b23-00025b00a5a5"),
                 UUID.fromString("00001107-d102-11e1-9b23-00025b00a5a5"))
@@ -241,11 +263,31 @@ class MonitorService : Service() {
     }
 
     @Suppress("MissingPermission")
+    private fun syncSdpUuids(raw: Collection<ParcelUuid>? = endpoint?.uuids?.asList()) {
+        val next = (raw ?: endpoint?.uuids?.asList()).orEmpty()
+            .map { it.uuid.toString().uppercase() }
+            .distinct()
+        if (next.isNotEmpty()) offeredUuids = next
+        if (Live.service === this) {
+            Live.sdpUuids = offeredUuids
+        }
+    }
+
+    @Suppress("MissingPermission")
+    fun refreshSdp() {
+        if (!active || !btGranted()) return
+        syncSdpUuids()
+        runCatching { endpoint?.fetchUuidsWithSdp() }
+        Live.publish()
+    }
+
+    @Suppress("MissingPermission")
     private fun dial() {
         if (!active || !btGranted()) { end("permission"); return }
         val device = endpoint ?: return end("failed")
         releaseLink()
         Live.clear("connecting", keepAddress = true)
+        Live.sdpUuids = offeredUuids
         Live.session = SystemClock.elapsedRealtimeNanos()
         Live.snapshot.put("model", pairedName)
         render()

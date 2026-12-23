@@ -65,8 +65,12 @@ String _name(String key) => switch (key) {
   'phoneLinkGestures' => tr('专注与 AI 手势', 'Focus & AI gestures'),
   'vendorId' => tr('厂商 ID 查询', 'Vendor ID query'),
   'focusAudio' => tr('专注音频文件', 'Focus audio files'),
+  'focusSwitch' => tr('专注模式开关 (0x0F)', 'Focus switch (0x0F)'),
   'postureCalibration' => tr('颈椎校准状态', 'Posture calibration'),
   'postureHistory' => tr('颈椎姿态记录', 'Posture history'),
+  'postureSwitch22' => tr('颈椎健康开关 (0x22)', 'Posture switch (0x22)'),
+  'postureSwitch23' => tr('颈椎健康开关 (0x23)', 'Posture switch (0x23)'),
+  'postureSwitch24' => tr('颈椎健康开关 (0x24)', 'Posture switch (0x24)'),
   'aiSummary' => tr('AI 摘要模式', 'AI summary mode'),
   'aiTranslate' => tr('AI 翻译状态', 'AI translation status'),
   'voiceAssistant' => tr('语音助手配置', 'Voice assistant config'),
@@ -84,8 +88,12 @@ IconData _icon(String key) => switch (key) {
   'phoneLinkGestures' => Icons.auto_awesome_outlined,
   'vendorId' => Icons.badge_outlined,
   'focusAudio' => Icons.self_improvement_rounded,
+  'focusSwitch' => Icons.self_improvement_rounded,
   'postureCalibration' => Icons.accessibility_new_rounded,
   'postureHistory' => Icons.timeline_rounded,
+  'postureSwitch22' => Icons.accessibility_new_rounded,
+  'postureSwitch23' => Icons.accessibility_new_rounded,
+  'postureSwitch24' => Icons.accessibility_new_rounded,
   'aiSummary' => Icons.summarize_outlined,
   'aiTranslate' => Icons.translate_rounded,
   'voiceAssistant' => Icons.record_voice_over_outlined,
@@ -190,6 +198,7 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
     supportedEvents: d.supportedEvents,
     rawGestures: d.rawGestures,
     protocolLog: d.protocolLog,
+    sdpUuids: d.sdpUuids,
   );
 
   Future<void> _export(Discovery report) async {
@@ -755,6 +764,7 @@ String _eventLabel(int id) => switch (id) {
   0x05 => tr('游戏模式', 'Game mode'),
   0x06 => tr('多设备', 'Multipoint'),
   0x08 => tr('通话/状态', 'Status'),
+  0x09 => tr('频响/历史数据流', 'Data stream'),
   0x0A => tr('专注模式', 'Focus mode'),
   0x0B => tr('个性化降噪', 'Personalized ANC'),
   0xF1 => tr('手势触发', 'Gesture event'),
@@ -766,7 +776,15 @@ String _eventLabel(int id) => switch (id) {
 String _logTitle(ProtocolLogEntry entry) => switch (entry.cmd) {
   0x8102 => tr('厂商 ID 回复 (0x8102)', 'Vendor ID reply (0x8102)'),
   0x0102 => tr('厂商 ID 超时 (0x0102)', 'Vendor ID timeout (0x0102)'),
+  0x810D => tr('颈椎开关回复 (0x810D)', 'Posture switches reply (0x810D)'),
+  0x010D => tr('颈椎开关超时 (0x010D)', 'Posture switches timeout (0x010D)'),
+  0x8126 => tr('颈椎历史回复 (0x8126)', 'Posture history reply (0x8126)'),
+  0x0126 => tr('颈椎历史超时 (0x0126)', 'Posture history timeout (0x0126)'),
+  0x8129 => tr('颈椎校准回复 (0x8129)', 'Posture calibration reply (0x8129)'),
+  0x0129 => tr('颈椎校准超时 (0x0129)', 'Posture calibration timeout (0x0129)'),
+  0x0500 => tr('时间同步请求 (0x0500)', 'Time sync request (0x0500)'),
   0x0502 => tr('按键联动 (0x0502)', 'Action trigger (0x0502)'),
+  0x050A => tr('姿态/分桶上报 (0x050A)', 'Posture/bucket push (0x050A)'),
   0x050C => tr('设备查询 (0x050C)', 'Device inquiry (0x050C)'),
   0x050F => tr('离线语音词 (0x050F)', 'Offline voice word (0x050F)'),
   0x051C => tr('应用能力询问 (0x051C)', 'App capability query (0x051C)'),
@@ -774,6 +792,52 @@ String _logTitle(ProtocolLogEntry entry) => switch (entry.cmd) {
   0x0204 when entry.event != null =>
     '${_eventLabel(entry.event!)} (0x0204 · ${entry.eventHex})',
   _ => tr('协议事件 (${entry.cmdHex})', 'Protocol event (${entry.cmdHex})'),
+};
+
+const _observerReplyCmds = {0x8102, 0x810D, 0x8126, 0x8129};
+const _observerTimeoutCmds = {0x0102, 0x010D, 0x0126, 0x0129};
+
+bool _isVendorUuid(String uuid) =>
+    !uuid.endsWith('-0000-1000-8000-00805F9B34FB');
+
+String _sdpUuidLabel(String uuid) => switch (uuid) {
+  '0000079A-D102-11E1-9B23-00025B00A5A5' => tr(
+    'Oplus 主控制通道 (079A)',
+    'Oplus control channel (079A)',
+  ),
+  '0000079B-D102-11E1-9B23-00025B00A5A5' => tr(
+    'Oplus 录音通道 (079B)',
+    'Oplus sound record (079B)',
+  ),
+  '0000079F-D102-11E1-9B24-00025B00A5A5' => tr(
+    '欢律 AI 翻译通道 (079F)',
+    'HeyMelody AI translate (079F)',
+  ),
+  '00001107-D102-11E1-9B23-00025B00A5A5' => tr(
+    'Oplus 旧控制通道 (1107)',
+    'Legacy Oplus control (1107)',
+  ),
+  'DF21FE2C-2515-4FDB-8886-F12C4D67927C' => tr(
+    'Google Fast Pair 消息流',
+    'Google Fast Pair stream',
+  ),
+  '00001101-0000-1000-8000-00805F9B34FB' => tr(
+    '标准串口 SPP (1101)',
+    'Serial Port Profile (1101)',
+  ),
+  '0000110B-0000-1000-8000-00805F9B34FB' => tr('A2DP 音频接收', 'A2DP Sink'),
+  '0000110C-0000-1000-8000-00805F9B34FB' => tr('AVRCP 远程控制目标', 'AVRCP Target'),
+  '0000110E-0000-1000-8000-00805F9B34FB' => tr(
+    'AVRCP 远程控制',
+    'AVRCP Controller',
+  ),
+  '0000111E-0000-1000-8000-00805F9B34FB' => tr('HFP 免提通话', 'Hands-Free (HFP)'),
+  '00001108-0000-1000-8000-00805F9B34FB' => tr('HSP 耳机通话', 'Headset (HSP)'),
+  '00001200-0000-1000-8000-00805F9B34FB' => tr('PnP 设备信息', 'PnP Information'),
+  _ =>
+    _isVendorUuid(uuid)
+        ? tr('厂商自定义通道', 'Vendor service')
+        : tr('标准蓝牙服务', 'Bluetooth service'),
 };
 
 String _gestureTupleTitle(List<int> row) {
@@ -819,6 +883,7 @@ class _ProtocolObserverPage extends StatelessWidget {
       'supportedEvents': [
         for (final id in d.supportedEvents) '0x${_hexByte(id)}',
       ],
+      if (d.sdpUuids.isNotEmpty) 'sdpUuids': d.sdpUuids,
       'gestures': d.rawGestures,
       'protocolLog': [for (final entry in d.protocolLog) entry.toJson()],
     });
@@ -837,6 +902,8 @@ class _ProtocolObserverPage extends StatelessWidget {
     builder: (context, _) {
       final online = d.isCurrentDeviceOnline;
       final events = d.supportedEvents;
+      final sdpUuids = d.sdpUuids;
+      final hasPosture = d.capabilities.contains(40);
       final log = d.protocolLog.reversed.toList();
       final gestures = d.rawGestures;
       final names = functionNames.localized;
@@ -893,6 +960,51 @@ class _ProtocolObserverPage extends StatelessWidget {
                 ),
               ),
             ]),
+            if (hasPosture) ...[
+              SectionHeader(
+                tr('颈椎健康只读探测（Bit 40）', 'Posture read-only probe (Bit 40)'),
+              ),
+              Panel([
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        tr(
+                          '只读查询颈椎开关 0x22–0x24、校准状态 0x0129，以及带近 24 小时时间戳的 0x0126 姿态历史，并在下方捕获后续 0x050A / 0x0204 上报。',
+                          'Read posture switches 0x22–0x24, calibration 0x0129, and 24-hour 0x0126 history, capturing follow-up 0x050A / 0x0204 pushes below.',
+                        ),
+                        style: context.txt(13, color: context.faint),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          p.OutlinedButton(
+                            onPressed: d.editable
+                                ? () => d.queryPosture(history: false)
+                                : null,
+                            child: Text(
+                              tr('开关 22/23/24 + 校准', 'Switches 22/23/24 + cal'),
+                            ),
+                          ),
+                          p.FilledButton(
+                            onPressed: d.editable
+                                ? () => d.queryPosture(history: true)
+                                : null,
+                            child: Text(
+                              tr('查近 24 小时记录 (0x0126)', '24h history (0x0126)'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ]),
+            ],
             SectionHeader(
               tr('实时事件流', 'Live event log'),
               trailing: Wrap(
@@ -931,13 +1043,47 @@ class _ProtocolObserverPage extends StatelessWidget {
                     detail: [
                       if (entry.request.isNotEmpty)
                         tr('请求  ${entry.request}', 'Req  ${entry.request}'),
-                      if (entry.cmd == 0x8102 && entry.event != null)
+                      if (_observerReplyCmds.contains(entry.cmd) &&
+                          entry.event != null)
                         tr('状态码  ${entry.event}', 'Status  ${entry.event}'),
                       if (entry.data.isNotEmpty)
                         tr('数据  ${entry.data}', 'Data  ${entry.data}')
-                      else if (entry.cmd != 0x0102)
+                      else if (!_observerTimeoutCmds.contains(entry.cmd))
                         tr('空载荷', 'Empty payload'),
                     ].join('  ·  '),
+                  ),
+              ]),
+            SectionHeader(
+              tr('经典蓝牙通道（SDP UUID）', 'Bluetooth SDP UUIDs'),
+              trailing: d.mock
+                  ? null
+                  : p.IconButton(
+                      tooltip: tr('刷新蓝牙通道', 'Refresh SDP UUIDs'),
+                      icon: const Icon(Icons.refresh_rounded),
+                      onPressed: d.refreshSdp,
+                    ),
+            ),
+            if (sdpUuids.isEmpty)
+              hint(
+                context,
+                tr(
+                  '尚未读取到 SDP 服务列表，可点击右上角刷新向耳机发起查询。',
+                  'No SDP UUIDs cached yet. Tap refresh above to query the earbuds.',
+                ),
+              )
+            else
+              Panel([
+                for (final uuid in sdpUuids)
+                  row(
+                    context,
+                    _isVendorUuid(uuid)
+                        ? Icons.bluetooth_connected_rounded
+                        : Icons.bluetooth_rounded,
+                    _sdpUuidLabel(uuid),
+                    detail: uuid,
+                    color: _isVendorUuid(uuid)
+                        ? context.colors.primary
+                        : context.faint,
                   ),
               ]),
             SectionHeader(tr('0x200 支持事件', '0x200 supported events')),

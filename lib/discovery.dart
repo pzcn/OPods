@@ -39,7 +39,7 @@ class ProbeItem {
               .where((s) => s.name == data['status'])
               .firstOrNull ??
           ProbeStatus.unknown,
-      request = _bytes(data['request'], 4),
+      request = _bytes(data['request'], 8),
       response = data['status'] == 'ok'
           ? _shortResponseCmds.contains(data['cmd'])
                 ? _bytes(data['response'], 3)
@@ -83,7 +83,7 @@ class ProtocolLogEntry {
       cmd = data['cmd'] as int? ?? 0,
       event = data['event'] as int?,
       request = ProbeItem._bytes(data['request'], 8),
-      data = ProbeItem._bytes(data['data'], 32);
+      data = ProbeItem._bytes(data['data'], 64);
 
   final int atMs;
   final int cmd;
@@ -137,6 +137,23 @@ class Discovery {
       if (i.status == ProbeStatus.timeout) i.key,
   ];
 
+  static final _uuidPattern = RegExp(
+    r'^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$',
+  );
+
+  static List<String> cleanUuids(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <String>[];
+    for (final item in raw) {
+      if (item is! String) continue;
+      final normalized = item.trim().toUpperCase();
+      if (_uuidPattern.hasMatch(normalized) && !out.contains(normalized)) {
+        out.add(normalized);
+      }
+    }
+    return out;
+  }
+
   // Never serialize the session, settings, user alias or peer list.
   String export({
     required String model,
@@ -148,20 +165,25 @@ class Discovery {
     List<int> supportedEvents = const [],
     List<List<int>> rawGestures = const [],
     List<ProtocolLogEntry> protocolLog = const [],
-  }) => const JsonEncoder.withIndent('  ').convert({
-    'version': 1,
-    'demo': demo,
-    'model': model,
-    'product': product,
-    'firmware': firmware,
-    'scannedAt': scannedAt,
-    'capabilities': capabilities.toList()..sort(),
-    if (supportedEvents.isNotEmpty) 'supportedEvents': supportedEvents,
-    if (rawGestures.isNotEmpty) 'gestures': rawGestures,
-    if (protocolLog.isNotEmpty)
-      'protocolLog': [for (final entry in protocolLog) entry.toJson()],
-    'items': [
-      for (final item in items) {...item.toJson(), 'name': label(item.key)},
-    ],
-  });
+    List<String> sdpUuids = const [],
+  }) {
+    final cleanSdp = cleanUuids(sdpUuids);
+    return const JsonEncoder.withIndent('  ').convert({
+      'version': 1,
+      'demo': demo,
+      'model': model,
+      'product': product,
+      'firmware': firmware,
+      'scannedAt': scannedAt,
+      'capabilities': capabilities.toList()..sort(),
+      if (supportedEvents.isNotEmpty) 'supportedEvents': supportedEvents,
+      if (cleanSdp.isNotEmpty) 'sdpUuids': cleanSdp,
+      if (rawGestures.isNotEmpty) 'gestures': rawGestures,
+      if (protocolLog.isNotEmpty)
+        'protocolLog': [for (final entry in protocolLog) entry.toJson()],
+      'items': [
+        for (final item in items) {...item.toJson(), 'name': label(item.key)},
+      ],
+    });
+  }
 }

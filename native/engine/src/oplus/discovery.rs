@@ -15,6 +15,19 @@ pub(super) fn hex(bytes: &[u8]) -> String {
         .join(" ")
 }
 
+/// Last 24 hours as two little-endian Unix-second timestamps for 0x0126.
+pub(super) fn posture_history_window() -> [u8; 8] {
+    let end = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as u32;
+    let start = end.saturating_sub(24 * 60 * 60);
+    let mut out = [0u8; 8];
+    out[..4].copy_from_slice(&start.to_le_bytes());
+    out[4..].copy_from_slice(&end.to_le_bytes());
+    out
+}
+
 impl Oplus {
     fn native_switch(&self, id: u8) -> bool {
         self.profile
@@ -70,8 +83,13 @@ impl Oplus {
         // Read-only research queries for ColorOS-linked earbud capabilities.
         add("vendorId", 0, true, 0x102, &[0xff, 0xff]);
         add("focusAudio", 21, true, 0x119, &[]);
+        add("focusSwitch", 21, true, 0x10d, &[1, 0x0f]);
         add("postureCalibration", 40, true, 0x129, &[]);
-        add("postureHistory", 40, true, 0x126, &[]);
+        let history_window = posture_history_window();
+        add("postureHistory", 40, true, 0x126, &history_window);
+        add("postureSwitch22", 40, true, 0x10d, &[1, 0x22]);
+        add("postureSwitch23", 40, true, 0x10d, &[1, 0x23]);
+        add("postureSwitch24", 40, true, 0x10d, &[1, 0x24]);
         add("aiSummary", 55, true, 0x12e, &[]);
         add("aiTranslate", 58, true, 0x131, &[]);
         add("voiceAssistant", 67, true, 0x135, &[]);
@@ -202,9 +220,15 @@ impl Oplus {
         data: Option<&[u8]>,
         now: u64,
     ) {
+        let read_only = self
+            .state
+            .discovery
+            .as_ref()
+            .and_then(|r| r.items.get(scan.index))
+            .is_some_and(|i| i.read_only);
         let valid = data.is_some_and(|bytes| {
             matches!(bytes.split_first(),
-            Some((0, body)) if valid_reply(self, q, body))
+            Some((0, body)) if valid_reply(self, q, body, read_only))
         });
         let Some(report) = self.state.discovery.as_mut() else {
             return;
@@ -238,8 +262,9 @@ impl Oplus {
 
 // An ACK alone, an empty switch list, or a response for another side/ID
 // cannot establish support for the control we asked about.
-fn valid_reply(device: &Oplus, q: &Query, b: &[u8]) -> bool {
+fn valid_reply(device: &Oplus, q: &Query, b: &[u8], read_only: bool) -> bool {
     match q.cmd {
+        0x10d if read_only => matches!(b, [1, id, _] if q.data.get(1) == Some(id)),
         0x10d => matches!(b, [1, id, 0..=1] if q.data.get(1) == Some(id)),
         0x10c if (3..=6).contains(&b.len()) && b[..2] == q.data => {
             device.valid_cycle_mask(parse::read_mask(&b[2..]))

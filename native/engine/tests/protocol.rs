@@ -1003,20 +1003,33 @@ fn read_only_protocol_probes_capture_validated_hex_and_never_enable_controls() {
     let keys = vec![
         "vendorId".into(),
         "focusAudio".into(),
+        "focusSwitch".into(),
         "postureCalibration".into(),
         "postureHistory".into(),
+        "postureSwitch22".into(),
+        "postureSwitch23".into(),
+        "postureSwitch24".into(),
         "aiSummary".into(),
         "aiTranslate".into(),
         "voiceAssistant".into(),
     ];
     let mut batch = d.update(Event::Discover(keys), 100);
-    for i in 1..=7 {
+    for i in 1..=11 {
         let q = only_frame(&batch);
         let body: Vec<u8> = match (q.cmd, q.data.as_slice()) {
             (0x102, [0xff, 0xff]) => vec![0, 0x9a, 0x07],
             (0x119, []) => vec![0, 0x05, 0x01, 0x02],
+            (0x10d, [1, 0x0f]) => vec![0, 0], // Set-only switch omitted by firmware.
             (0x129, []) => vec![0, 0x01],
-            (0x126, []) => vec![0], // Empty ACK -> unknown, never ok.
+            (0x126, window) if window.len() == 8 => {
+                let start = u32::from_le_bytes(window[..4].try_into().unwrap());
+                let end = u32::from_le_bytes(window[4..].try_into().unwrap());
+                assert_eq!(end.saturating_sub(start), 24 * 60 * 60);
+                vec![0] // Empty ACK -> unknown, never ok.
+            }
+            (0x10d, [1, 0x22]) => vec![0, 1, 0x22, 0x01],
+            (0x10d, [1, 0x23]) => vec![0, 1, 0x23, 0x02], // Multi-value read-only state allowed.
+            (0x10d, [1, 0x24]) => vec![0, 1, 0x24, 0x00],
             (0x12e, []) => vec![0, 0x02],
             (0x131, []) => vec![1], // Explicitly unsupported.
             (0x135, []) => vec![0, 0x03, 0x00],
@@ -1035,10 +1048,20 @@ fn read_only_protocol_probes_capture_validated_hex_and_never_enable_controls() {
     assert_eq!(item("vendorId").response, "9A 07");
     assert_eq!(item("focusAudio").status, "ok");
     assert_eq!(item("focusAudio").response, "05 01 02");
+    assert!(item("focusSwitch").read_only);
+    assert_eq!(item("focusSwitch").status, "unknown");
     assert_eq!(item("postureCalibration").status, "ok");
     assert_eq!(item("postureCalibration").response, "01");
     assert_eq!(item("postureHistory").status, "unknown");
+    assert_eq!(item("postureHistory").request.split(' ').count(), 8);
     assert!(item("postureHistory").response.is_empty());
+    assert!(item("postureSwitch22").read_only);
+    assert_eq!(item("postureSwitch22").status, "ok");
+    assert_eq!(item("postureSwitch22").response, "01 22 01");
+    assert_eq!(item("postureSwitch23").status, "ok");
+    assert_eq!(item("postureSwitch23").response, "01 23 02");
+    assert_eq!(item("postureSwitch24").status, "ok");
+    assert_eq!(item("postureSwitch24").response, "01 24 00");
     assert_eq!(item("aiSummary").status, "ok");
     assert_eq!(item("aiSummary").response, "02");
     assert_eq!(item("aiTranslate").status, "unsupported");
@@ -1046,7 +1069,7 @@ fn read_only_protocol_probes_capture_validated_hex_and_never_enable_controls() {
     assert_eq!(item("voiceAssistant").response, "03 00");
 
     // Enabling a read-only key via Probe never issues queries.
-    let cfg = d.update(enable(&["focusAudio", "vendorId"]), 200);
+    let cfg = d.update(enable(&["focusAudio", "vendorId", "postureSwitch22"]), 200);
     assert!(cfg.frames.is_empty());
 }
 
@@ -1137,4 +1160,56 @@ fn protocol_observer_tracks_supported_events_pushes_and_vendor_probes() {
 
     d.update(Event::ClearProtocolLog, 2020);
     assert!(d.current().protocol_log.is_empty());
+}
+
+#[test]
+fn posture_observer_queries_switches_calibration_history_and_logs_50a() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[0, 7, 40]);
+
+    // 0x0500 time sync request is answered and logged.
+    let sync = d.update(Event::Received(&encode(0x500, 7, &[])), 50);
+    let reply = only_frame(&sync);
+    assert_eq!(reply.cmd, 0x8500);
+    assert_eq!(reply.seq, 7);
+    assert_eq!(reply.data.len(), 5);
+    assert_eq!(d.current().protocol_log.last().unwrap().cmd, 0x500);
+
+    // Switches + calibration read-only probe.
+    let q1 = only_frame(&d.update(Event::QueryPosture { history: false }, 100));
+    assert_eq!(q1.cmd, 0x10d);
+    assert_eq!(q1.data, [3, 0x22, 0x23, 0x24]);
+    let q2 = only_frame(&d.update(
+        Event::Received(&encode(0x810d, q1.seq, &[0, 3, 0x22, 1, 0x23, 0, 0x24, 1])),
+        110,
+    ));
+    assert_eq!(q2.cmd, 0x129);
+    assert!(q2.data.is_empty());
+    assert!(d
+        .update(Event::Received(&encode(0x8129, q2.seq, &[0, 0])), 120)
+        .frames
+        .is_empty());
+
+    // Timestamped 24h posture history query + 0x050A multi-bucket push (>32 bytes preserved).
+    let q3 = only_frame(&d.update(Event::QueryPosture { history: true }, 130));
+    assert_eq!(q3.cmd, 0x126);
+    assert_eq!(q3.data.len(), 8);
+    d.update(Event::Received(&encode(0x8126, q3.seq, &[0])), 140);
+    let mut bucket = vec![0x03, 0x03];
+    for _ in 0..3 {
+        bucket.extend([0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x0e]);
+    }
+    assert_eq!(bucket.len(), 38);
+    d.update(Event::Received(&encode(0x50a, 255, &bucket)), 150);
+
+    let log = &d.current().protocol_log;
+    assert_eq!(log[1].cmd, 0x810d);
+    assert_eq!(log[1].request, "03 22 23 24");
+    assert_eq!(log[1].data, "03 22 01 23 00 24 01");
+    assert_eq!(log[2].cmd, 0x8129);
+    assert_eq!(log[2].data, "00");
+    assert_eq!(log[3].cmd, 0x8126);
+    assert_eq!(log[3].request.split(' ').count(), 8);
+    assert_eq!(log[4].cmd, 0x50a);
+    assert_eq!(log[4].data.split(' ').count(), 38);
 }

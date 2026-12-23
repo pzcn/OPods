@@ -59,6 +59,9 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
         "vendorProbe" => Event::QueryVendor {
             oppo: req["oppo"].as_bool().unwrap_or(false),
         },
+        "postureProbe" => Event::QueryPosture {
+            history: req["history"].as_bool().unwrap_or(false),
+        },
         "clearLog" => Event::ClearProtocolLog,
         "close" => {
             if guard.as_ref().is_some_and(|v| v.0 == id) {
@@ -174,7 +177,20 @@ fn changes_session_and_discards_late_events() {
     let probed: Value = serde_json::from_str(&probed).unwrap();
     assert_eq!(probed["snapshot"]["protocolLog"][0]["cmd"], 0x8102);
     assert_eq!(probed["snapshot"]["protocolLog"][0]["request"], "9A 07");
-    let cleared = exchange(102, r#"{"v":1,"op":"clearLog"}"#, &[], 8).unwrap();
+    let posture = exchange(
+        102,
+        r#"{"v":1,"op":"postureProbe","history":false}"#,
+        &[],
+        8,
+    )
+    .unwrap();
+    let posture: Value = serde_json::from_str(&posture).unwrap();
+    let logs = posture["snapshot"]["protocolLog"].as_array().unwrap();
+    assert!(logs
+        .iter()
+        .any(|e| e["cmd"] == 0x810d && e["request"] == "03 22 23 24"));
+    assert!(logs.iter().any(|e| e["cmd"] == 0x8129));
+    let cleared = exchange(102, r#"{"v":1,"op":"clearLog"}"#, &[], 9).unwrap();
     let cleared: Value = serde_json::from_str(&cleared).unwrap();
     assert!(cleared["snapshot"]["protocolLog"].is_null());
     assert!(exchange(102, r#"{"v":2,"op":"open"}"#, &[], 6).is_none());

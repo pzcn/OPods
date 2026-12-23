@@ -164,6 +164,7 @@ pub enum Event<'a> {
     Configure(Probe),
     Discover(Vec<String>),
     QueryVendor { oppo: bool },
+    QueryPosture { history: bool },
     ClearProtocolLog,
     Received(&'a [u8]),
     FastPair(&'a [u8]),

@@ -485,6 +485,9 @@ class Devices extends ChangeNotifier {
             .map(ProtocolLogEntry.fromJson)
             .toList()
       : const [];
+  List<String> get sdpUuids => isCurrentDeviceOnline
+      ? Discovery.cleanUuids(device['sdpUuids'])
+      : const [];
   // The headset can also be playing media from a computer over multipoint.
   // Only the local audio route can drive the dashboard's music visualization.
   bool get localPlaying => isCurrentDeviceOnline && _playing;
@@ -997,6 +1000,16 @@ class Devices extends ChangeNotifier {
   Future<void> queryVendor({required bool oppo}) async {
     if (!editable) return;
     await request('vendorProbe', {'oppo': oppo});
+  }
+
+  Future<void> queryPosture({required bool history}) async {
+    if (!editable) return;
+    await request('postureProbe', {'history': history});
+  }
+
+  Future<void> refreshSdp() async {
+    if (!isCurrentDeviceOnline || mock) return;
+    await request('refreshSdp');
   }
 
   Future<void> clearProtocolLog() async {

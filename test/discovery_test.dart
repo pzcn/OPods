@@ -208,6 +208,11 @@ void main() {
       final d = Harness()..show();
       d.device['capabilities'] = [0, 3, 21, 35, 40, 55, 58, 67];
       d.device['supportedEvents'] = [1, 2, 0x0a, 0xf1, 0xf9];
+      d.device['sdpUuids'] = [
+        '0000079a-d102-11e1-9b23-00025b00a5a5',
+        '0000079b-d102-11e1-9b23-00025b00a5a5',
+        'not-a-uuid',
+      ];
       d.device['rawGestures'] = [
         [1, 1, 3, 18],
         [4, 6, 3, 25],
@@ -221,6 +226,11 @@ void main() {
           'request': '9A 07',
           'data': '9A 07',
         },
+        {
+          'atMs': 360,
+          'cmd': 0x050a,
+          'data': '03 02 05 00 00 00 00 00 00 00 00 00 10 0E 05 00 00 00 00 00 00 00 00 00 10 0E',
+        },
       ];
       d.device['discovery'] = {
         'scannedAt': 1723000000000,
@@ -233,6 +243,27 @@ void main() {
             'code': 0,
             'response': '05 01 02',
             'elapsedMs': 24,
+            'readOnly': true,
+          },
+          {
+            'key': 'postureHistory',
+            'status': 'unknown',
+            'bit': 40,
+            'cmd': 0x126,
+            'code': 0,
+            'request': '10 20 30 40 50 60 70 80',
+            'elapsedMs': 35,
+            'readOnly': true,
+          },
+          {
+            'key': 'postureSwitch22',
+            'status': 'ok',
+            'bit': 40,
+            'cmd': 0x10d,
+            'code': 0,
+            'request': '01 22',
+            'response': '01 22 00',
+            'elapsedMs': 20,
             'readOnly': true,
           },
           {
@@ -272,28 +303,64 @@ void main() {
       await scrollAndTap(t, find.text('导出检测报告'));
       final parsed = jsonDecode(exported!) as Data;
       expect(parsed['supportedEvents'], [1, 2, 10, 241, 249]);
+      expect(parsed['sdpUuids'], [
+        '0000079A-D102-11E1-9B23-00025B00A5A5',
+        '0000079B-D102-11E1-9B23-00025B00A5A5',
+      ]);
       expect(parsed['gestures'], [
         [1, 1, 3, 18],
         [4, 6, 3, 25],
       ]);
-      expect((parsed['protocolLog'] as List).length, 2);
+      expect((parsed['protocolLog'] as List).length, 3);
       expect(parsed['items'][0]['response'], '05 01 02');
       expect(parsed['items'][0]['readOnly'], isTrue);
+      expect(parsed['items'][1]['request'], '10 20 30 40 50 60 70 80');
+      expect(parsed['items'][2]['response'], '01 22 00');
 
       await scrollAndTap(t, find.text('协议联动观测'));
       expect(find.text('0x0102 · 9A 07 (OPPO)'), findsOneWidget);
-      expect(find.textContaining('厂商 ID 回复 (0x8102)'), findsOneWidget);
-      expect(find.textContaining('专注模式 (0x0204 · 0x0A)'), findsOneWidget);
-      expect(find.text('翻译音频焦点'), findsOneWidget);
+      expect(find.text('开关 22/23/24 + 校准'), findsOneWidget);
+      expect(find.text('查近 24 小时记录 (0x0126)'), findsOneWidget);
 
       await t.tap(find.text('0x0102 · 9A 07 (OPPO)'));
       await t.pumpAndSettle();
       expect(d.calls.last.$1, 'vendorProbe');
       expect(d.calls.last.$2, {'oppo': true});
 
-      await t.tap(find.byTooltip('清空事件流'));
-      await t.pumpAndSettle();
+      await scrollAndTap(t, find.text('开关 22/23/24 + 校准'));
+      expect(d.calls.last.$1, 'postureProbe');
+      expect(d.calls.last.$2, {'history': false});
+
+      await scrollAndTap(t, find.text('查近 24 小时记录 (0x0126)'));
+      expect(d.calls.last.$1, 'postureProbe');
+      expect(d.calls.last.$2, {'history': true});
+
+      final observerScroll = find.byType(Scrollable).last;
+      await t.scrollUntilVisible(
+        find.textContaining('姿态/分桶上报 (0x050A)'),
+        200,
+        scrollable: observerScroll,
+      );
+      expect(find.textContaining('厂商 ID 回复 (0x8102)'), findsOneWidget);
+      expect(find.textContaining('专注模式 (0x0204 · 0x0A)'), findsOneWidget);
+
+      await scrollAndTap(t, find.byTooltip('清空事件流'));
       expect(d.calls.last.$1, 'clearLog');
+
+      await t.scrollUntilVisible(
+        find.text('Oplus 录音通道 (079B)'),
+        200,
+        scrollable: observerScroll,
+      );
+      expect(find.text('Oplus 主控制通道 (079A)'), findsOneWidget);
+      expect(find.text('Oplus 录音通道 (079B)'), findsOneWidget);
+
+      await t.scrollUntilVisible(
+        find.text('翻译音频焦点'),
+        200,
+        scrollable: observerScroll,
+      );
+      expect(find.text('翻译音频焦点'), findsOneWidget);
       expect(t.takeException(), isNull);
     },
   );

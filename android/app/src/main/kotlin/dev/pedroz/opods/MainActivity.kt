@@ -52,6 +52,7 @@ object Live {
     var status = "idle"
     var address: String? = null
     var snapshot = JSONObject()
+    var sdpUuids: List<String> = emptyList()
     private var discovery: FeatureDiscovery? = null
     var outputs = emptySet<String>()
     private var endurance: JSONObject? = null
@@ -73,9 +74,10 @@ object Live {
         if (sink == null) return
         val model = snapshot.optString("model")
         val display = NativeLanguage.model(model)
-        val device = if (display == model && discovery == null && !snapshot.has("discovery")) snapshot
+        val device = if (display == model && discovery == null && !snapshot.has("discovery") && sdpUuids.isEmpty()) snapshot
             else JSONObject(snapshot, snapshot.keys().asSequence().toList().toTypedArray())
                 .put("model", display).put("discovery", discovery?.view())
+                .also { if (sdpUuids.isNotEmpty()) it.put("sdpUuids", JSONArray(sdpUuids)) }
         sink?.success(JSONObject().put("phase", status).put("id", session)
             .also { LivePromotion.append(it) }
             .put("address", address ?: JSONObject.NULL)
@@ -93,6 +95,7 @@ object Live {
         if (session != 0L) send(JSONObject().put("op", "close"))
         session = 0L
         discovery = null
+        sdpUuids = emptyList()
         snapshot = JSONObject()
         if (!keepAddress) address = null
         status = phase
@@ -498,9 +501,14 @@ class MainActivity : FlutterActivity() {
                             }
                             CompanionBridge.syncPresence(this)
                         }
-                        "change", "refresh", "case", "silence", "vendorProbe", "clearLog" -> {
+                        "change", "refresh", "case", "silence", "vendorProbe", "postureProbe", "clearLog" -> {
                             // Device state arrives on opods/events. No settings or cache scan here.
                             Live.action(j.put("op", call.method))
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        "refreshSdp" -> {
+                            Live.service?.refreshSdp()
                             result.success(null)
                             return@setMethodCallHandler
                         }
