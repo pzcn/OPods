@@ -39,6 +39,11 @@ class _OnboardingState extends State<Onboarding>
   PlaybackEffect? _comparison;
   bool _busy = false;
   bool _restored = false;
+  bool _forward = true;
+  bool _returning = false;
+  bool _skipping = false;
+  double _transitionFrom = 0;
+  double _transitionCompare = 0;
 
   @override
   void dispose() {
@@ -51,8 +56,21 @@ class _OnboardingState extends State<Onboarding>
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (MediaQuery.disableAnimationsOf(context) && _film.isAnimating) {
-      _film.value = 1;
+      _film.value = _returning ? 0 : 1;
+      _returning = false;
+      _skipping = false;
     }
+  }
+
+  double _introCompare(double t) {
+    final compareIn = const Interval(
+      .055,
+      .155,
+      curve: Curves.easeOutCubic,
+    ).transform(t);
+    final compareOut =
+        1 - const Interval(.72, .79, curve: Curves.easeInCubic).transform(t);
+    return compareIn * compareOut;
   }
 
   void _start() {
@@ -60,27 +78,86 @@ class _OnboardingState extends State<Onboarding>
       _step = _Step.appearance;
       _comparison = null;
       _restored = false;
+      _forward = true;
+      _returning = false;
+      _skipping = false;
     });
     if (MediaQuery.disableAnimationsOf(context)) {
       _film.value = 1;
     } else {
-      _film.forward(from: 0);
+      _film.forward(from: _film.value.clamp(0.0, 0.14));
     }
+  }
+
+  void _skipPreview() {
+    if (_skipping || _film.value >= 1) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      setState(() => _skipping = false);
+      _film.value = 1;
+      return;
+    }
+    final from = _film.value;
+    setState(() {
+      _skipping = true;
+      _returning = false;
+      _transitionFrom = from;
+      _transitionCompare = _introCompare(from);
+    });
+    _film
+        .animateTo(
+          1,
+          duration: const Duration(milliseconds: 340),
+          curve: Curves.easeInOutCubic,
+        )
+        .whenComplete(() {
+          if (mounted && _skipping) setState(() => _skipping = false);
+        });
   }
 
   void _back() {
     if (_busy) return;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final prev = _step;
+    final from = _film.value;
+    final next = switch (_step) {
+      _Step.welcome || _Step.appearance => _Step.welcome,
+      _Step.access => _restored ? _Step.welcome : _Step.appearance,
+      _Step.guide => _Step.access,
+    };
     setState(() {
-      _step = switch (_step) {
-        _Step.welcome || _Step.appearance => _Step.welcome,
-        _Step.access => _restored ? _Step.welcome : _Step.appearance,
-        _Step.guide => _Step.access,
-      };
-      if (_step == _Step.welcome) {
+      _forward = false;
+      _skipping = false;
+      _step = next;
+      if (next == _Step.welcome && prev == _Step.appearance && !reduced) {
+        _returning = true;
+        _transitionFrom = from;
+        _transitionCompare = _introCompare(from);
+      } else if (next == _Step.welcome) {
+        _returning = false;
         _film.value = 0;
         if (_scroll.hasClients) _scroll.jumpTo(0);
       }
     });
+    if (next == _Step.welcome && prev == _Step.appearance && !reduced) {
+      if (_scroll.hasClients && _scroll.offset > 0) {
+        _scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      _film
+          .animateTo(
+            0,
+            duration: Duration(milliseconds: from >= .765 ? 420 : 340),
+            curve: Curves.easeInOutCubic,
+          )
+          .whenComplete(() {
+            if (mounted && _step == _Step.welcome) {
+              setState(() => _returning = false);
+            }
+          });
+    }
   }
 
   Future<void> _finish() async {
@@ -128,21 +205,34 @@ class _OnboardingState extends State<Onboarding>
     }
     setState(() {
       _busy = false;
+      _forward = true;
       _step = _Step.access;
     });
   }
+
+  Key get _pageKey => switch (_step) {
+    _Step.welcome || _Step.appearance => const ValueKey('onboarding-showcase'),
+    _Step.access => const ValueKey('onboarding-access'),
+    _Step.guide => const ValueKey('onboarding-guide'),
+  };
 
   @override
   Widget build(BuildContext context) {
     final reduced = MediaQuery.disableAnimationsOf(context);
     final atStart = _step == _Step.welcome;
+    final activeKey = _pageKey;
     final page = switch (_step) {
       _Step.welcome || _Step.appearance => ListenableBuilder(
+        key: const ValueKey('onboarding-showcase'),
         listenable: Listenable.merge([d, _film]),
         builder: (context, _) => LayoutBuilder(builder: _showcase),
       ),
       _Step.access => _access(),
-      _Step.guide => QuickGuide(onBack: _back, onDone: _finish),
+      _Step.guide => QuickGuide(
+        key: const ValueKey('onboarding-guide'),
+        onBack: _back,
+        onDone: _finish,
+      ),
     };
     return PopScope(
       canPop: atStart && !_busy,
@@ -156,19 +246,31 @@ class _OnboardingState extends State<Onboarding>
           child: AnimatedSwitcher(
             duration: reduced
                 ? Duration.zero
-                : const Duration(milliseconds: 320),
+                : const Duration(milliseconds: 360),
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: SlideTransition(
-                position: Tween(
-                  begin: const Offset(0, .055),
-                  end: Offset.zero,
-                ).animate(animation),
-                child: child,
-              ),
-            ),
+            transitionBuilder: (child, animation) {
+              if (reduced) return child;
+              final incoming = child.key == activeKey;
+              final dx = incoming
+                  ? (_forward ? .08 : -.08)
+                  : (_forward ? -.05 : .05);
+              return FadeTransition(
+                opacity: animation,
+                child: SlideTransition(
+                  position: Tween(
+                    begin: Offset(dx, 0),
+                    end: Offset.zero,
+                  ).animate(animation),
+                  child: incoming
+                      ? ScaleTransition(
+                          scale: Tween(begin: .985, end: 1.0).animate(animation),
+                          child: child,
+                        )
+                      : child,
+                ),
+              );
+            },
             child: page,
           ),
         ),
@@ -221,6 +323,7 @@ class _OnboardingState extends State<Onboarding>
   );
 
   Widget _access() => SafeArea(
+    key: const ValueKey('onboarding-access'),
     child: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 528),
@@ -243,7 +346,10 @@ class _OnboardingState extends State<Onboarding>
               padding: const EdgeInsets.fromLTRB(24, 10, 24, 20),
               child: _primary(
                 tr('继续', 'Continue'),
-                () => setState(() => _step = _Step.guide),
+                () => setState(() {
+                  _forward = true;
+                  _step = _Step.guide;
+                }),
               ),
             ),
           ],
@@ -254,27 +360,116 @@ class _OnboardingState extends State<Onboarding>
 
   Widget _showcase(BuildContext context, BoxConstraints bounds) {
     final t = _film.value;
+    final reduced = MediaQuery.disableAnimationsOf(context);
     final welcome = _step == _Step.welcome;
     final insets = MediaQuery.paddingOf(context);
-    final reveal = const Interval(0, .11, curve: Curves.easeInOut).transform(t);
-    final compare = reveal * (1 - const Interval(.73, .795).transform(t));
-    final dock = const Interval(
-      .765,
-      .965,
-      curve: Curves.easeInOutCubic,
-    ).transform(t);
-    final settings = const Interval(
-      .884,
-      1,
+    final returnP = _returning && _transitionFrom > 0
+        ? (t / _transitionFrom).clamp(0.0, 1.0)
+        : 0.0;
+    final returnDocked = _returning && _transitionFrom >= .765;
+    final skipP = _skipping && _transitionFrom < 1
+        ? ((t - _transitionFrom) / (1 - _transitionFrom)).clamp(0.0, 1.0)
+        : 1.0;
+    final reveal = _returning
+        ? (returnDocked
+              ? const Interval(0, .55, curve: Curves.easeOutCubic)
+              : const Interval(0, .85, curve: Curves.easeOutCubic))
+            .transform(returnP)
+        : _skipping
+        ? 1.0
+        : const Interval(0, .13, curve: Curves.easeOutCubic).transform(t);
+    final markReveal = _returning
+        ? (returnDocked
+              ? reveal
+              : const Interval(
+                  .15,
+                  .95,
+                  curve: Curves.easeOutCubic,
+                ).transform(returnP))
+        : _skipping
+        ? 1.0
+        : const Interval(.032, .145, curve: Curves.easeOutCubic).transform(t);
+    final compareIn = const Interval(
+      .055,
+      .155,
       curve: Curves.easeOutCubic,
     ).transform(t);
+    final compareOut =
+        1 - const Interval(.72, .79, curve: Curves.easeInCubic).transform(t);
+    final double compare;
+    final double compareSlide;
+    final double compareScale;
+    if (_returning) {
+      if (returnDocked) {
+        compare = 0.0;
+        compareSlide = 0.0;
+        compareScale = 1.0;
+      } else {
+        final fade = const Interval(
+          .35,
+          1,
+          curve: Curves.easeInCubic,
+        ).transform(returnP);
+        compare = _transitionCompare * fade;
+        compareSlide = 24 * (1 - fade);
+        compareScale = lerpDouble(.95, 1.0, fade)!;
+      }
+    } else if (_skipping) {
+      final fade =
+          1 - const Interval(0, .38, curve: Curves.easeInCubic).transform(skipP);
+      compare = _transitionCompare * fade;
+      compareSlide = 16 * (1 - fade);
+      compareScale = lerpDouble(.96, 1.0, fade)!;
+    } else {
+      compare = compareIn * compareOut;
+      compareSlide = 32 * (1 - compareIn) + 16 * (1 - compareOut);
+      compareScale = lerpDouble(.93, 1.0, compareIn)!;
+    }
+    final skipIn = _skipping
+        ? 1.0
+        : const Interval(.02, .075, curve: Curves.easeOutCubic).transform(t);
+    final dock = _returning
+        ? (returnDocked
+              ? const Interval(
+                  .15,
+                  .95,
+                  curve: Curves.easeInOutCubic,
+                ).transform(returnP)
+              : 0.0)
+        : _skipping
+        ? const Interval(
+            .05,
+            .88,
+            curve: Curves.easeInOutCubicEmphasized,
+          ).transform(skipP)
+        : const Interval(
+            .765,
+            .965,
+            curve: Curves.easeInOutCubicEmphasized,
+          ).transform(t);
+    final settings = _returning
+        ? (returnDocked
+              ? const Interval(
+                  .55,
+                  1,
+                  curve: Curves.easeInCubic,
+                ).transform(returnP)
+              : 0.0)
+        : _skipping
+        ? const Interval(.32, 1, curve: Curves.easeOutCubic).transform(skipP)
+        : const Interval(.884, 1, curve: Curves.easeOutCubic).transform(t);
+    final welcomeT = _returning
+        ? (returnP / (returnDocked ? .55 : .85)).clamp(0.0, 1.0) * .105
+        : _skipping
+        ? .105
+        : t;
     final width = (bounds.maxWidth - 48).clamp(0.0, 480.0);
     final height = (bounds.maxHeight * .27).clamp(150.0, 245.0);
     final demoMode =
         _comparison ??
         (t < .38 ? PlaybackEffect.ambient : PlaybackEffect.music);
-    final mode = compare > 0 ? demoMode : _mode;
-    final ready = t == 1;
+    final mode = (!_skipping && compare > 0) ? demoMode : _mode;
+    final ready = !welcome && !_skipping && t == 1;
     final bottom = insets.bottom + 20;
     return Stack(
       fit: StackFit.expand,
@@ -294,8 +489,11 @@ class _OnboardingState extends State<Onboarding>
                     mode: welcome ? PlaybackEffect.ambient : mode,
                     style: d.mistStyle,
                     reveal: reveal,
+                    markReveal: markReveal,
                     dock: dock,
                     compare: compare,
+                    compareSlide: compareSlide,
+                    compareScale: compareScale,
                     onCompare: (mode) => setState(() {
                       _comparison = mode;
                       _mode = mode;
@@ -308,8 +506,12 @@ class _OnboardingState extends State<Onboarding>
                     child: Opacity(
                       opacity: settings,
                       child: Transform.translate(
-                        offset: Offset(0, 96 * (1 - settings)),
-                        child: SizedBox(width: width, child: _appearance()),
+                        offset: Offset(0, reduced ? 0 : 64 * (1 - settings)),
+                        child: Transform.scale(
+                          scale: reduced ? 1.0 : lerpDouble(.97, 1.0, settings)!,
+                          alignment: Alignment.topCenter,
+                          child: SizedBox(width: width, child: _appearance()),
+                        ),
                       ),
                     ),
                   ),
@@ -320,8 +522,8 @@ class _OnboardingState extends State<Onboarding>
         ),
         if (reveal < 1)
           IgnorePointer(
-            ignoring: !welcome,
-            child: Opacity(opacity: 1 - reveal, child: _welcome(width)),
+            ignoring: !welcome || _returning,
+            child: _welcome(width, welcomeT, reduced),
           ),
         if (!welcome)
           Positioned(
@@ -338,10 +540,16 @@ class _OnboardingState extends State<Onboarding>
                   child: SizedBox(
                     width: width + 28,
                     height: 56,
-                    child: _bar(
-                      tr('个性化设置', 'Personalize'),
-                      ready ? _finish : () => _film.value = 1,
-                      reveal: settings,
+                    child: Opacity(
+                      opacity: reduced ? 1.0 : skipIn,
+                      child: Transform.translate(
+                        offset: Offset(0, reduced ? 0 : -10 * (1 - skipIn)),
+                        child: _bar(
+                          tr('个性化设置', 'Personalize'),
+                          ready ? _finish : _skipPreview,
+                          reveal: settings,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -357,14 +565,20 @@ class _OnboardingState extends State<Onboarding>
               ignoring: !ready,
               child: Opacity(
                 opacity: settings,
-                child: ColoredBox(
-                  color: Theme.of(context).scaffoldBackgroundColor,
-                  child: Padding(
-                    padding: EdgeInsets.only(top: 10, bottom: bottom),
-                    child: Center(
-                      child: SizedBox(
-                        width: width,
-                        child: _primary(tr('继续', 'Continue'), _applyAppearance),
+                child: Transform.translate(
+                  offset: Offset(0, reduced ? 0 : 24 * (1 - settings)),
+                  child: ColoredBox(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    child: Padding(
+                      padding: EdgeInsets.only(top: 10, bottom: bottom),
+                      child: Center(
+                        child: SizedBox(
+                          width: width,
+                          child: _primary(
+                            tr('继续', 'Continue'),
+                            _applyAppearance,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -376,7 +590,23 @@ class _OnboardingState extends State<Onboarding>
     );
   }
 
-  Widget _welcome(double width) {
+  Widget _welcome(double width, double t, bool reduced) {
+    final topExit = reduced
+        ? (t > 0 ? 1.0 : 0.0)
+        : const Interval(0, .065, curve: Curves.easeInOutCubic).transform(t);
+    final markExit = reduced
+        ? (t > 0 ? 1.0 : 0.0)
+        : const Interval(0, .095, curve: Curves.easeInOutCubic).transform(t);
+    final copyExit = reduced
+        ? (t > 0 ? 1.0 : 0.0)
+        : const Interval(
+            .012,
+            .092,
+            curve: Curves.easeInOutCubic,
+          ).transform(t);
+    final footerExit = reduced
+        ? (t > 0 ? 1.0 : 0.0)
+        : const Interval(0, .088, curve: Curves.easeInOutCubic).transform(t);
     final labels = {
       'system': tr('跟随系统', 'System'),
       'zh': '简体中文',
@@ -388,26 +618,34 @@ class _OnboardingState extends State<Onboarding>
           width: width,
           child: Column(
             children: [
-              Align(
-                alignment: Alignment.centerRight,
-                child: p.PopupAnchor(
-                  bare: true,
-                  placement: p.PopupPlacement.belowPoint,
-                  targetBuilder: (open) => p.TextButton.icon(
-                    style: p.ButtonStyle.from(foregroundColor: context.faint),
-                    icon: const Icon(Icons.translate_rounded, size: 18),
-                    label: Text(isEnglish ? 'English' : '简体中文'),
-                    onPressed: open,
-                  ),
-                  popupBuilder: (_) => p.PopupMenu(
-                    items: [
-                      for (final e in labels.entries)
-                        p.PopupMenuItem(
-                          label: e.value,
-                          checked: e.key == d.language,
-                          onPressed: () => d.setLanguage(e.key),
+              Opacity(
+                opacity: (1 - topExit).clamp(0.0, 1.0),
+                child: Transform.translate(
+                  offset: Offset(0, reduced ? 0 : -16 * topExit),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: p.PopupAnchor(
+                      bare: true,
+                      placement: p.PopupPlacement.belowPoint,
+                      targetBuilder: (open) => p.TextButton.icon(
+                        style: p.ButtonStyle.from(
+                          foregroundColor: context.faint,
                         ),
-                    ],
+                        icon: const Icon(Icons.translate_rounded, size: 18),
+                        label: Text(isEnglish ? 'English' : '简体中文'),
+                        onPressed: open,
+                      ),
+                      popupBuilder: (_) => p.PopupMenu(
+                        items: [
+                          for (final e in labels.entries)
+                            p.PopupMenuItem(
+                              label: e.value,
+                              checked: e.key == d.language,
+                              onPressed: () => d.setLanguage(e.key),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -418,33 +656,78 @@ class _OnboardingState extends State<Onboarding>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const AppMark(size: 100),
-                        const SizedBox(height: 24),
-                        Text(
-                          appName,
-                          style: context
-                              .txt(45, weight: FontWeight.w800)
-                              .copyWith(letterSpacing: -1.6),
+                        Opacity(
+                          opacity: (1 - markExit * 1.12).clamp(0.0, 1.0),
+                          child: Transform.translate(
+                            offset: Offset(0, reduced ? 0 : -26 * markExit),
+                            child: Transform.scale(
+                              scale: reduced
+                                  ? 1.0
+                                  : lerpDouble(1.0, .82, markExit)!,
+                              child: const AppMark(size: 100),
+                            ),
+                          ),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          tr('你的耳机，更多可能', 'More from your earbuds'),
-                          style: context.txt(17, color: context.faint),
+                        const SizedBox(height: 24),
+                        Opacity(
+                          opacity: (1 - copyExit * 1.12).clamp(0.0, 1.0),
+                          child: Transform.translate(
+                            offset: Offset(0, reduced ? 0 : -20 * copyExit),
+                            child: Transform.scale(
+                              scale: reduced
+                                  ? 1.0
+                                  : lerpDouble(1.0, .94, copyExit)!,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    appName,
+                                    style: context
+                                        .txt(45, weight: FontWeight.w800)
+                                        .copyWith(letterSpacing: -1.6),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    tr('你的耳机，更多可能', 'More from your earbuds'),
+                                    style: context.txt(
+                                      17,
+                                      color: context.faint,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
-              _primary(tr('开始使用', 'Get started'), _start),
-              const SizedBox(height: 10),
-              BackupActions(
-                d: d,
-                onRestored: () => setState(() {
-                  _restored = true;
-                  _mode = d.playbackEffect;
-                  _step = _Step.access;
-                }),
+              Opacity(
+                opacity: (1 - footerExit * 1.12).clamp(0.0, 1.0),
+                child: Transform.translate(
+                  offset: Offset(0, reduced ? 0 : 40 * footerExit),
+                  child: Transform.scale(
+                    scale: reduced ? 1.0 : lerpDouble(1.0, .95, footerExit)!,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _primary(tr('开始使用', 'Get started'), _start),
+                        const SizedBox(height: 10),
+                        BackupActions(
+                          d: d,
+                          onRestored: () => setState(() {
+                            _restored = true;
+                            _forward = true;
+                            _mode = d.playbackEffect;
+                            _step = _Step.access;
+                          }),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
               const SizedBox(height: 12),
             ],

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:opods/artwork.dart';
 import 'package:opods/device.dart';
 import 'package:opods/main.dart';
+import 'package:opods/ui/app_mark.dart';
 import 'package:opods/ui/device_lobby.dart';
 import 'package:opods/ui/intro_mist.dart';
 import 'package:opods/ui/onboarding.dart';
@@ -192,4 +193,62 @@ void main() {
     expect(find.text('调试设置'), findsOneWidget);
     expect(d.sent, isNot(contains('completeOnboarding')));
   });
+
+  testWidgets(
+    'welcome exit choreographs brand lift, button glide, wave bloom and smooth back',
+    (t) async {
+      final d = _newInstall();
+      await t.pumpWidget(OPods(source: d));
+      await t.pump();
+
+      final markAtRest = t.getCenter(find.byType(AppMark));
+      final startAtRest = t.getCenter(find.text('开始使用'));
+
+      await t.tap(find.text('开始使用'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 220));
+
+      // Hero mark lifts upward while bottom CTA glides downward (not a flat fade).
+      expect(t.getCenter(find.byType(AppMark)).dy, lessThan(markAtRest.dy));
+      expect(t.getCenter(find.text('开始使用')).dy, greaterThan(startAtRest.dy));
+
+      // Sound waveform blooms radially and comparison pill rises smoothly into place.
+      await t.pump(const Duration(milliseconds: 260));
+      final entering = t.widget<IntroMist>(find.byType(IntroMist));
+      expect(entering.compare, greaterThan(0));
+      expect(entering.compareSlide, greaterThan(0));
+      expect(entering.compareScale, lessThan(1));
+
+      await t.pump(const Duration(milliseconds: 450));
+      final settled = t.widget<IntroMist>(find.byType(IntroMist));
+      expect(settled.compareSlide, closeTo(0, .01));
+      expect(settled.compareScale, closeTo(1, .01));
+
+      // Skip smoothly docks into personalization instead of hard-snapping.
+      await t.tap(find.text('跳过'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 160));
+      expect(
+        t.widget<IntroMist>(find.byType(IntroMist)).dock,
+        inExclusiveRange(0.0, 1.0),
+      );
+      await t.pump(const Duration(milliseconds: 240));
+      await t.pump();
+      expect(t.widget<IntroMist>(find.byType(IntroMist)).dock, 1);
+
+      // Returning from docked personalization animates smoothly back to welcome.
+      await t.tap(find.byTooltip('返回'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 180));
+      final returning = t.widget<IntroMist>(find.byType(IntroMist));
+      expect(returning.dock, inExclusiveRange(0.0, 1.0));
+      expect(returning.compare, 0);
+
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pump();
+      expect(t.widget<IntroMist>(find.byType(IntroMist)).dock, 0);
+      expect(t.getCenter(find.byType(AppMark)).dy, closeTo(markAtRest.dy, .1));
+      expect(t.takeException(), isNull);
+    },
+  );
 }

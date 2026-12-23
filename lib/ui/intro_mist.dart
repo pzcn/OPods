@@ -17,16 +17,22 @@ class IntroMist extends StatelessWidget {
     required this.mode,
     required this.style,
     required this.reveal,
+    this.markReveal,
     required this.dock,
     required this.compare,
+    this.compareSlide = 0,
+    this.compareScale = 1,
     required this.onCompare,
   });
 
   final PlaybackEffect mode;
   final int style;
   final double reveal;
+  final double? markReveal;
   final double dock;
   final double compare;
+  final double compareSlide;
+  final double compareScale;
   final ValueChanged<PlaybackEffect> onCompare;
 
   @override
@@ -35,6 +41,9 @@ class IntroMist extends StatelessWidget {
     final off = mode == PlaybackEffect.off;
     final reduced = MediaQuery.disableAnimationsOf(context);
     final c = context.colors;
+    final waveReveal = markReveal ?? reveal;
+    final mistScale = reduced ? 1.0 : lerpDouble(1.08, 1.0, reveal)!;
+    final markScale = reduced ? 1.0 : lerpDouble(.74, 1.0, waveReveal)!;
     return ClipRSuperellipse(
       borderRadius: BorderRadius.circular(dock * 32),
       child: ColoredBox(
@@ -44,28 +53,35 @@ class IntroMist extends StatelessWidget {
           children: [
             Opacity(
               opacity: lerpDouble(.32, 1, reveal)!,
-              child: AmbientGlow(
-                online: true,
-                hasDevice: true,
-                playing: !off,
-                example: music,
-                style: style,
-                ancMode: null,
-                primary: c.primary,
-                tertiary: c.tertiary,
-                dark: context.dark,
-                foreground: (motion) => Center(
-                  child: Opacity(
-                    opacity: reveal,
-                    child: SizedBox.square(
-                      dimension: lerpDouble(208, 128, dock)!,
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          painter: _SoundMark(
-                            motion,
-                            c.primary,
-                            !reduced && !off,
-                            off,
+              child: Transform.scale(
+                scale: mistScale,
+                child: AmbientGlow(
+                  online: true,
+                  hasDevice: true,
+                  playing: !off,
+                  example: music,
+                  style: style,
+                  ancMode: null,
+                  primary: c.primary,
+                  tertiary: c.tertiary,
+                  dark: context.dark,
+                  foreground: (motion) => Center(
+                    child: Opacity(
+                      opacity: waveReveal,
+                      child: Transform.scale(
+                        scale: markScale,
+                        child: SizedBox.square(
+                          dimension: lerpDouble(208, 128, dock)!,
+                          child: RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _SoundMark(
+                                motion,
+                                c.primary,
+                                !reduced && !off,
+                                off,
+                                reduced ? 1.0 : waveReveal,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -81,33 +97,42 @@ class IntroMist extends StatelessWidget {
                   alignment: const Alignment(0, .62),
                   child: Opacity(
                     opacity: compare,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 320),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          DraggableSegments<PlaybackEffect>(
-                            segments: [
-                              for (final m in [
-                                PlaybackEffect.ambient,
-                                PlaybackEffect.music,
-                              ])
-                                (m, m.label),
+                    child: Transform.translate(
+                      offset: Offset(0, reduced ? 0 : compareSlide),
+                      child: Transform.scale(
+                        scale: reduced ? 1.0 : compareScale,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              DraggableSegments<PlaybackEffect>(
+                                segments: [
+                                  for (final m in [
+                                    PlaybackEffect.ambient,
+                                    PlaybackEffect.music,
+                                  ])
+                                    (m, m.label),
+                                ],
+                                value: mode,
+                                onChanged: onCompare,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                music
+                                    ? tr('示例节奏', 'Sample rhythm')
+                                    : tr(
+                                        '自然舒展，缓慢流动',
+                                        'A gentle, continuous flow',
+                                      ),
+                                style: context.txt(14, color: context.faint),
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ],
-                            value: mode,
-                            onChanged: onCompare,
                           ),
-                          const SizedBox(height: 12),
-                          Text(
-                            music
-                                ? tr('示例节奏', 'Sample rhythm')
-                                : tr('自然舒展，缓慢流动', 'A gentle, continuous flow'),
-                            style: context.txt(14, color: context.faint),
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -138,13 +163,14 @@ class IntroMist extends StatelessWidget {
 /// A slow ribbon turns into a meter. Each wave travels from the center
 /// outwards at the same rate as its corresponding front in the mist shader.
 class _SoundMark extends CustomPainter {
-  _SoundMark(this.motion, this.color, this.showWaves, this.off)
+  _SoundMark(this.motion, this.color, this.showWaves, this.off, this.intro)
     : super(repaint: motion);
 
   final MistMotion motion;
   final Color color;
   final bool showWaves;
   final bool off;
+  final double intro;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -166,9 +192,12 @@ class _SoundMark extends CustomPainter {
           height += wave.power * side * math.exp(-delta * delta) * 32 * window;
         }
       }
-      height = height.clamp(0.0, 58.0);
+      final ripple = Curves.easeOutCubic.transform(
+        ((intro * 1.45) - x.abs() * .45).clamp(0.0, 1.0),
+      );
+      height = (height * ripple).clamp(0.0, 58.0);
       pen.color = color.withValues(
-        alpha: (off ? .34 : .98) * (.4 + window * .6),
+        alpha: (off ? .34 : .98) * (.4 + window * .6) * ripple,
       );
       canvas.drawLine(Offset(i * 7.5, -height), Offset(i * 7.5, height), pen);
     }
@@ -179,5 +208,6 @@ class _SoundMark extends CustomPainter {
       color != old.color ||
       showWaves != old.showWaves ||
       off != old.off ||
+      intro != old.intro ||
       motion != old.motion;
 }
