@@ -107,6 +107,7 @@ impl Oplus {
         add("postureSwitch22", 40, true, 0x10d, &[1, 0x22]);
         add("postureSwitch23", 40, true, 0x10d, &[1, 0x23]);
         add("postureSwitch24", 40, true, 0x10d, &[1, 0x24]);
+        add("postureSwitch3C", 40, true, 0x10d, &[1, 0x3c]);
         add("aiSummary", 55, true, 0x12e, &[]);
         add("aiTranslate", 58, true, 0x131, &[]);
         add("voiceAssistant", 67, true, 0x135, &[]);

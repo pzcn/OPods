@@ -308,6 +308,9 @@ impl Oplus {
                     if id == 38 && value == 0 {
                         self.state.find_phone = false;
                     }
+                    if matches!(id, 34 | 35 | 36 | 60) {
+                        self.confirm_posture();
+                    }
                     let opts = if self.bit(7) { vec![0, 1] } else { vec![] };
                     self.state.control(key, value.into(), opts);
                 }
@@ -369,6 +372,7 @@ impl Oplus {
             0x129 if self.bit(40) => {
                 let posture = self.state.posture.get_or_insert_with(PostureState::default);
                 posture.calibrated = Some(b[0] != 0);
+                self.confirm_posture();
             }
             0x132 if self.can_host() => return self.priority_info(b),
             0x122 if self.can_custom_eq() => return self.custom(b),
@@ -548,6 +552,7 @@ impl Oplus {
         if !self.bit(40) || p.len() < 2 || p[0] != 0x03 {
             return;
         }
+        self.confirm_posture();
         let count = usize::from(p[1]);
         let posture = self.state.posture.get_or_insert_with(PostureState::default);
         for i in 0..count {
@@ -581,6 +586,7 @@ impl Oplus {
         }
         match p[0] {
             0x01 if p.len() >= 2 => {
+                self.confirm_posture();
                 let code = p[1];
                 let starting = self.pending.as_ref().is_some_and(|pending| {
                     pending.change.key == "postureCalibrate" && pending.change.value == 1
@@ -631,6 +637,7 @@ impl Oplus {
             0x04 if p.len() >= 7 => {
                 let angle = f32::from_le_bytes([p[3], p[4], p[5], p[6]]);
                 if angle.is_finite() {
+                    self.confirm_posture();
                     let posture = self.state.posture.get_or_insert_with(PostureState::default);
                     posture.live_range = Some(PostureRange {
                         step: p[1],
@@ -640,12 +647,14 @@ impl Oplus {
                 }
             }
             0x05 => {
+                self.confirm_posture();
                 let posture = self.state.posture.get_or_insert_with(PostureState::default);
                 posture.alert_seq += 1;
                 posture.alert_kind = "fatigue".into();
                 self.state.result = "postureFatigueAlert".into();
             }
             0x06 => {
+                self.confirm_posture();
                 let posture = self.state.posture.get_or_insert_with(PostureState::default);
                 posture.alert_seq += 1;
                 posture.alert_kind = "exercise".into();
