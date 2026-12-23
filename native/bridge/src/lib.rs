@@ -213,4 +213,31 @@ fn changes_session_and_discards_late_events() {
     let cleared: Value = serde_json::from_str(&cleared).unwrap();
     assert!(cleared["snapshot"]["protocolLog"].is_null());
     assert!(exchange(102, r#"{"v":2,"op":"open"}"#, &[], 6).is_none());
+
+    // Session envelope `id` must never overwrite monotonic per-operation request IDs.
+    let first = exchange(
+        102,
+        r#"{"v":1,"op":"change","id":999999999,"key":"eq","value":2}"#,
+        &[],
+        11,
+    )
+    .unwrap();
+    let first: Value = serde_json::from_str(&first).unwrap();
+    let second = exchange(
+        102,
+        r#"{"v":1,"op":"change","id":999999999,"key":"eq","value":3}"#,
+        &[],
+        12,
+    )
+    .unwrap();
+    let second: Value = serde_json::from_str(&second).unwrap();
+    let id1 = first["snapshot"]["lastOp"]["id"].as_u64().unwrap();
+    let id2 = second["snapshot"]["lastOp"]["id"].as_u64().unwrap();
+    assert_ne!(id1, 999_999_999);
+    assert_ne!(id2, 999_999_999);
+    assert!(id2 > id1);
+    let outcomes = second["snapshot"]["opOutcomes"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 2);
+    assert_eq!(outcomes[0]["id"].as_u64(), Some(id1));
+    assert_eq!(outcomes[1]["id"].as_u64(), Some(id2));
 }

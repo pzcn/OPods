@@ -1971,7 +1971,8 @@ class _FinderCard extends StatelessWidget {
         size: 20,
         color: active ? context.colors.primary : context.faint,
       ),
-      onTap: !offline && d.editable
+      onTap:
+          !offline && (active ? d.canStopTask('ring') : d.canEdit('ring'))
           ? () => openTaskWindow(context, d, GuidedTask.ring)
           : null,
     );
@@ -2005,7 +2006,8 @@ class _FitCard extends StatelessWidget {
         size: 20,
         color: active ? context.colors.primary : context.faint,
       ),
-      onTap: !offline && d.editable
+      onTap:
+          !offline && (active ? d.canStopTask('fit') : d.canEdit('fit'))
           ? () => openTaskWindow(context, d, GuidedTask.fit)
           : null,
     );

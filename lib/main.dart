@@ -418,6 +418,9 @@ class _AppShellState extends State<AppShell>
   }
 
   (int, String, int?, String)? _lastNotice;
+  int _seenOpSession = -1;
+  String _seenOpDevice = '';
+  int _seenOpId = 0;
 
   // The same snapshot feeds several tabs and detail routes. Present a new
   // result once, above the current route, without shifting its controls.
@@ -428,30 +431,66 @@ class _AppShellState extends State<AppShell>
         d.isCurrentDeviceOnline &&
         d.device['verified'] == false &&
         d.device['controlsReady'] != false;
+
+    if (d.session != _seenOpSession || d.currentDeviceId != _seenOpDevice) {
+      _seenOpSession = d.session;
+      _seenOpDevice = d.currentDeviceId;
+      _seenOpId = 0;
+    }
+
+    final outcomes = d.opOutcomes;
+    final newFailures = <String>[];
+    int? latestFailedOpId;
+    if (outcomes.isNotEmpty) {
+      for (final outcome in outcomes) {
+        if (outcome.id <= _seenOpId) continue;
+        _seenOpId = outcome.id;
+        final isGesture =
+            outcome.key.startsWith('gesture.') ||
+            outcome.key == 'cycle' ||
+            outcome.key == 'cycleRight';
+        if (isGesture) continue;
+        final text = d.messageForOutcome(outcome);
+        if (text != null) {
+          latestFailedOpId = outcome.id;
+          if (!newFailures.contains(text)) {
+            newFailures.add(text);
+          }
+        }
+      }
+    }
+
     final code = d.device['result'];
-    final outcome = d.lastOp;
-    final hasOutcomeFailure =
-        outcome != null && outcome.status == 'failed' && outcome.reason == code;
-    final issue =
-        d.problem ??
-        phaseError ??
-        (unrecognized
-            ? tr(
-                '型号未匹配，仅显示已读到的状态。',
-                'Unknown model. Only reported settings are shown.',
-              )
-            : hasOutcomeFailure
-            ? d.issue
-            : outcome != null &&
-                  (outcome.status == 'confirmed' ||
-                      outcome.status == 'accepted' ||
-                      outcome.status == 'cancelled') &&
-                  outcome.reason == code
-            ? null
-            : d.device['busy'] != null || code == 'accepted'
-            ? null
-            : d.issue);
-    final opId = hasOutcomeFailure ? outcome.id : null;
+    final outcomeFailure = newFailures.isEmpty ? null : newFailures.join(' · ');
+    final String? issue;
+    final int? opId;
+    if (d.problem != null || phaseError != null) {
+      issue = d.problem ?? phaseError;
+      opId = null;
+    } else if (unrecognized) {
+      issue = tr(
+        '型号未匹配，仅显示已读到的状态。',
+        'Unknown model. Only reported settings are shown.',
+      );
+      opId = null;
+    } else if (outcomeFailure != null) {
+      issue = outcomeFailure;
+      opId = latestFailedOpId;
+    } else if (outcomes.isNotEmpty) {
+      // Unsolicited device notices (e.g. drop / posture alerts) still surface
+      // through `device['result']` when they don't match an already-handled op.
+      final latest = outcomes.last;
+      final isTaskAlert =
+          code != latest.reason &&
+          d.device['busy'] == null &&
+          code != 'accepted';
+      issue = isTaskAlert ? d.issue : null;
+      opId = null;
+    } else {
+      issue = d.device['busy'] != null || code == 'accepted' ? null : d.issue;
+      opId = null;
+    }
+
     final notice = issue == null
         ? null
         : (d.session, d.currentDeviceId, opId, issue);

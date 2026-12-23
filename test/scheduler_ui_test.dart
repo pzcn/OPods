@@ -160,4 +160,108 @@ void main() {
       expect(find.text(resultMessages['timeout']!), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'active exclusive task keeps dashboard and control stop actions working',
+    (t) async {
+      final d = Harness()..show();
+      d.controls['ring'] = {
+        'value': 1,
+        'options': [0, 1],
+      };
+      d.device = {
+        ...d.device,
+        'activeTask': 'ring',
+      };
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      // General controls are locked while ring is active, but stopping ring stays enabled.
+      expect(d.editable, isFalse);
+      expect(d.canStopTask('ring'), isTrue);
+
+      // Dashboard Finder card stops ring in one tap even while editable is false.
+      d.saveDashboard(['finder']);
+      d.emit();
+      await t.pumpAndSettle();
+      await t.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await t.pumpAndSettle();
+      d.calls.clear();
+      await t.tap(find.text('正在响铃'));
+      await t.pump();
+      expect(
+        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
+        [
+          {'key': 'ring', 'value': 0},
+        ],
+      );
+
+      await t.tap(find.text('控制'));
+      await t.pumpAndSettle();
+      await t.drag(find.byType(ListView).first, const Offset(0, -600));
+      await t.pumpAndSettle();
+
+      d.calls.clear();
+      final stopButton = find.text('停止');
+      expect(stopButton, findsOneWidget);
+      await t.tap(stopButton);
+      await t.pump();
+      expect(
+        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
+        [
+          {'key': 'ring', 'value': 0},
+        ],
+      );
+    },
+  );
+
+  testWidgets(
+    'opOutcomes delivers an earlier failure even after a later op confirms in the same snapshot',
+    (t) async {
+      final d = Harness()..show();
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      // Op #20 failed with condition, then op #21 already confirmed before Flutter painted.
+      d.device = {
+        ...d.device,
+        'result': 'confirmed',
+        'lastOp': {
+          'id': 21,
+          'key': 'eq',
+          'value': 1,
+          'status': 'confirmed',
+          'reason': 'confirmed',
+        },
+        'opOutcomes': [
+          {
+            'id': 20,
+            'key': 'anc',
+            'value': 2,
+            'status': 'failed',
+            'reason': 'condition',
+          },
+          {
+            'id': 21,
+            'key': 'eq',
+            'value': 1,
+            'status': 'confirmed',
+            'reason': 'confirmed',
+          },
+        ],
+      };
+      d.emit();
+      await t.pumpAndSettle();
+
+      // The earlier failure is STILL delivered to the user once.
+      expect(find.text(resultMessages['condition']!), findsOneWidget);
+
+      // Subsequent routine status updates must not re-show the already-consumed failure.
+      await t.pump(const Duration(seconds: 4));
+      await t.pumpAndSettle();
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text(resultMessages['condition']!), findsNothing);
+    },
+  );
 }

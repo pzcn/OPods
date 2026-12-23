@@ -753,8 +753,37 @@ class Devices extends ChangeNotifier {
     return const [];
   }
 
+  List<OpOutcome> get opOutcomes {
+    if (!isCurrentDeviceOnline) return const [];
+    final raw = device['opOutcomes'];
+    if (raw is List) {
+      final list = <OpOutcome>[];
+      for (final item in raw) {
+        final parsed = OpOutcome.fromJson(item);
+        if (parsed != null) list.add(parsed);
+      }
+      if (list.isNotEmpty) return list;
+    }
+    final latest = lastOp;
+    return latest == null ? const [] : [latest];
+  }
+
   OpOutcome? get lastOp =>
       isCurrentDeviceOnline ? OpOutcome.fromJson(device['lastOp']) : null;
+
+  String? messageForOutcome(OpOutcome outcome) {
+    if (outcome.status != 'failed') return null;
+    if (outcome.reason == 'taskActive' && outcome.conflictTask != null) {
+      final name = taskDisplayName(outcome.conflictTask!);
+      return tr('请先结束「$name」', 'Finish “$name” first');
+    }
+    return resultMessages[outcome.reason];
+  }
+
+  bool canStopTask(String key) =>
+      isCurrentDeviceOnline &&
+      device['verified'] == true &&
+      (value(key) ?? 0) > 0;
 
   String? get activeTask {
     if (!isCurrentDeviceOnline) return null;

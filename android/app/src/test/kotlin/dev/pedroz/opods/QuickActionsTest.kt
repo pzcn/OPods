@@ -77,7 +77,7 @@ class QuickActionsTest {
             assertNull(QuickActions.noiseAction(snapshot))
             assertNull(command(button))
         }
-        for (key in listOf("ready", "verified")) {
+        for (key in listOf("ready", "verified", "controlsReady")) {
             snapshot.put(key, false)
             blocked()
             snapshot.put(key, true)

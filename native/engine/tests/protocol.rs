@@ -1857,8 +1857,11 @@ fn posture_calibration_queued_start_ignores_an_old_terminal_push() {
         assert_eq!((start.cmd, start.data.as_slice()), (0x40d, &[6, 1][..]));
         d.update(Event::Received(&encode(0x840d, start.seq, &[0])), 140);
         assert!(d.current().posture.as_ref().unwrap().calibrating);
-        // The queued task still owns its stop deadline after the unrelated push.
-        let stop = only_frame(&d.update(Event::Poll, 20_111));
+        // The queued task starts its 20s timeout when actually dispatched (130),
+        // not when originally queued behind discovery (110).
+        assert!(d.update(Event::Poll, 20_111).frames.is_empty());
+        assert!(d.current().posture.as_ref().unwrap().calibrating);
+        let stop = only_frame(&d.update(Event::Poll, 20_131));
         assert_eq!((stop.cmd, stop.data.as_slice()), (0x40d, &[6, 0][..]));
         assert!(!d.current().posture.as_ref().unwrap().calibrating);
         assert_eq!(d.current().result, "timeout");
@@ -2220,4 +2223,118 @@ fn game_wait_for_push_yields_quickly_when_another_user_change_is_queued() {
         370,
     ));
     assert_eq!(w_anc.cmd, 0x404);
+}
+
+#[test]
+fn queued_peer_operations_bind_to_mac_across_list_shifts() {
+    let clip = resolve("06E010", "OPPO Enco Clip2").unwrap();
+    let mut d = driver_with_capabilities(clip, &[29, 59]);
+    let encode_peers = |entries: &[([u8; 6], u8, u8, &str)]| {
+        let mut out = vec![entries.len() as u8];
+        for (mac, state, flags, name) in entries {
+            out.extend(mac);
+            out.push((3 + name.len()) as u8);
+            out.push(*state);
+            out.push(*flags);
+            out.push(name.len() as u8);
+            out.extend(name.as_bytes());
+        }
+        out
+    };
+    let mac_a = [1, 2, 3, 4, 5, 6];
+    let mac_b = [11, 12, 13, 14, 15, 16];
+    let mac_c = [21, 22, 23, 24, 25, 26];
+    let initial = encode_peers(&[
+        (mac_a, 2, 0x0b, "Phone"),
+        (mac_b, 0, 0x10, "Tablet"),
+        (mac_c, 0, 0x10, "Laptop"),
+    ]);
+    // Feed initial peers via 0x112 refresh + host priority via 0x132.
+    let q_peers = only_frame(&d.update(Event::Refresh, 50));
+    assert_eq!(q_peers.cmd, 0x106);
+    let mut batch = d.update(Event::Received(&encode(0x8106, q_peers.seq, &[0, 1, 1, 90])), 51);
+    let mut now = 52;
+    while let Some(frame) = batch.frames.first() {
+        let q = Stream::default().feed(frame).remove(0);
+        let mut body = vec![0];
+        if q.cmd == 0x112 {
+            body.extend(&initial);
+        } else if q.cmd == 0x132 {
+            body.extend([2, 0]);
+        }
+        batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)), now);
+        now += 1;
+    }
+    assert_eq!(d.current().peers.len(), 3);
+
+    // Start forgetting index 1 (mac_b), queue forgetting index 2 (mac_c),
+    // and queue a stale connect for index 1 (mac_b) which must NOT hit mac_c!
+    let w1 = only_frame(&d.update(change("forget.1", 1), 100));
+    assert_eq!(w1.cmd, 0x429);
+    assert_eq!(w1.data, vec![3, 16, 15, 14, 13, 12, 11]);
+    assert!(d.update(change("forget.1", 1), 101).frames.is_empty()); // duplicate MAC deduplicated
+    assert!(d.update(change("peer.1", 1), 102).frames.is_empty()); // bound to mac_b
+    assert!(d.update(change("forget.2", 1), 103).frames.is_empty()); // bound to mac_c
+    assert_eq!(d.current().pending_ops.len(), 3);
+
+    // Confirm forget mac_b -> peers list shifts so mac_c is now at index 1!
+    let r1 = only_frame(&d.update(Event::Received(&encode(0x8429, w1.seq, &[0])), 105));
+    assert_eq!(r1.cmd, 0x112);
+    let mut after_b = vec![0];
+    after_b.extend(encode_peers(&[
+        (mac_a, 2, 0x0b, "Phone"),
+        (mac_c, 0, 0x10, "Laptop"),
+    ]));
+    // peer.1 (bound to mac_b) must fail cleanly ("unsupported") rather than connecting mac_c,
+    // and forget.2 (bound to mac_c) must immediately dispatch with mac_c's reversed MAC!
+    let w2 = only_frame(&d.update(Event::Received(&encode(0x8112, r1.seq, &after_b)), 110));
+    assert_eq!(w2.cmd, 0x429);
+    assert_eq!(w2.data, vec![3, 26, 25, 24, 23, 22, 21]);
+    assert!(d
+        .current()
+        .op_outcomes
+        .iter()
+        .any(|o| o.key == "peer.1" && o.status == "failed" && o.reason == "unsupported"));
+
+    // Confirm forget mac_c -> only Phone remains.
+    let r2 = only_frame(&d.update(Event::Received(&encode(0x8429, w2.seq, &[0])), 115));
+    let mut after_c = vec![0];
+    after_c.extend(encode_peers(&[(mac_a, 2, 0x0b, "Phone")]));
+    d.update(Event::Received(&encode(0x8112, r2.seq, &after_c)), 120);
+    assert_eq!(d.current().peers.len(), 1);
+    assert_eq!(d.current().peers[0].name, "Phone");
+}
+
+#[test]
+fn previous_failure_survives_immediate_next_op_and_accumulates_in_op_outcomes() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[7, 8, 10]);
+    let off_slot = x3.anc_slot(1).unwrap();
+    d.update(
+        Event::Received(&encode(0x204, 255, &[3, 1, 1, 1 << off_slot])),
+        24,
+    );
+    d.update(Event::Received(&encode(0x504, 255, &[0])), 25);
+
+    let w_anc = only_frame(&d.update(change("anc", 2), 30));
+    assert!(d.update(change("eq", 1), 31).frames.is_empty());
+
+    // ANC write fails with condition(2); EQ write starts immediately in the same update.
+    let next = d.update(Event::Received(&encode(0x8404, w_anc.seq, &[2])), 35);
+    let w_eq = only_frame(&next);
+    assert_eq!((w_eq.cmd, w_eq.data.as_slice()), (0x406, &[1][..]));
+    // The failure result MUST NOT be wiped out when EQ starts in the same cycle.
+    assert_eq!(d.current().result, "condition");
+    assert_eq!(d.current().op_outcomes.len(), 1);
+    assert_eq!(d.current().op_outcomes[0].key, "anc");
+    assert_eq!(d.current().op_outcomes[0].status, "failed");
+    assert_eq!(d.current().op_outcomes[0].reason, "condition");
+
+    // Complete EQ write; both outcomes remain observable in monotonic ID order.
+    let r_eq = only_frame(&d.update(Event::Received(&encode(0x8406, w_eq.seq, &[0])), 40));
+    d.update(Event::Received(&encode(0x810f, r_eq.seq, &[0, 1])), 45);
+    assert_eq!(d.current().op_outcomes.len(), 2);
+    assert_eq!(d.current().op_outcomes[0].reason, "condition");
+    assert_eq!(d.current().op_outcomes[1].reason, "confirmed");
+    assert!(d.current().op_outcomes[1].id > d.current().op_outcomes[0].id);
 }

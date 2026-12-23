@@ -41,12 +41,13 @@ struct Waiting {
 pub(super) struct QueuedChange {
     pub(super) id: u64,
     pub(super) change: Change,
-    pub(super) enqueued_at: u64,
+    /// Stable MAC captured at submit time for `peer.*`, `forget.*`, and `priority`.
+    pub(super) target_peer: Option<[u8; 6]>,
 }
 struct Pending {
     id: u64,
     change: Change,
-    enqueued_at: u64,
+    target_peer: Option<[u8; 6]>,
     read: Query,
     stage: &'static str,
     expected: Option<Vec<i8>>,
@@ -310,8 +311,8 @@ impl Oplus {
         v
     }
     fn alloc_op_id(&mut self, requested: u64) -> u64 {
-        if requested != 0 {
-            self.next_op_id = self.next_op_id.max(requested.saturating_add(1));
+        if requested != 0 && requested >= self.next_op_id {
+            self.next_op_id = requested.saturating_add(1);
             requested
         } else {
             let id = self.next_op_id;
@@ -389,14 +390,21 @@ impl Oplus {
         reason: &str,
         conflict_task: Option<&'static str>,
     ) {
-        self.state.last_op = Some(OpOutcome {
+        const MAX_OUTCOMES: usize = 16;
+        let outcome = OpOutcome {
             id,
             key,
             value,
             status,
             reason: reason.to_owned(),
             conflict_task: conflict_task.map(str::to_owned),
-        });
+        };
+        if self.state.op_outcomes.len() >= MAX_OUTCOMES {
+            let overflow = self.state.op_outcomes.len() + 1 - MAX_OUTCOMES;
+            self.state.op_outcomes.drain(..overflow);
+        }
+        self.state.op_outcomes.push(outcome.clone());
+        self.state.last_op = Some(outcome);
     }
     fn record_failure(
         &mut self,
@@ -497,6 +505,25 @@ impl Oplus {
                 .any(|r| r.id == p.change.value as u8 && r.gains == *gains);
         }
         let key = &p.change.key;
+        if key.starts_with("peer.") {
+            if let Some(addr) = p.target_peer {
+                return self
+                    .state
+                    .peers
+                    .iter()
+                    .find(|peer| peer.address == addr)
+                    .is_some_and(|peer| i32::from(peer.connected) == p.change.value);
+            }
+        }
+        if key == "priority" {
+            return if p.change.value == -1 {
+                self.priority_mac.is_none()
+            } else if let Some(addr) = p.target_peer {
+                self.priority_mac == Some(addr)
+            } else {
+                self.state.value(key) == Some(p.change.value)
+            };
+        }
         // A selection can change while the write is in flight. Compare the
         // original protocol tuple, even if its row is no longer displayed.
         if key.starts_with("gesture.") {
@@ -881,7 +908,7 @@ impl Oplus {
                         QueuedChange {
                             id,
                             change: pending.change,
-                            enqueued_at: pending.enqueued_at,
+                            target_peer: pending.target_peer,
                         },
                         now,
                     ) {

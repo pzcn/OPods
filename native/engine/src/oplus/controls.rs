@@ -190,10 +190,58 @@ impl Oplus {
         Ok(())
     }
 
+    fn resolve_submit_peer(&self, c: &Change) -> Result<Option<[u8; 6]>, OpError> {
+        let key = c.key.as_str();
+        if let Some(rest) = key.strip_prefix("peer.") {
+            let i = rest
+                .parse::<usize>()
+                .map_err(|_| OpError::new("unsupported"))?;
+            let peer = self
+                .state
+                .peers
+                .get(i)
+                .ok_or(OpError::new("unsupported"))?;
+            if peer.local {
+                return Err(OpError::new("unsupported"));
+            }
+            return Ok(Some(peer.address));
+        }
+        if let Some(rest) = key.strip_prefix("forget.") {
+            let i = rest
+                .parse::<usize>()
+                .map_err(|_| OpError::new("unsupported"))?;
+            let peer = self
+                .state
+                .peers
+                .get(i)
+                .ok_or(OpError::new("unsupported"))?;
+            if peer.local || peer.connected || !self.can_manage_peers() {
+                return Err(OpError::new("unsupported"));
+            }
+            return Ok(Some(peer.address));
+        }
+        if key == "priority" {
+            if !(self.can_host() && self.priority_supported) {
+                return Err(OpError::new("unsupported"));
+            }
+            if c.value == -1 {
+                return Ok(None);
+            }
+            let i = usize::try_from(c.value).map_err(|_| OpError::new("unsupported"))?;
+            let peer = self
+                .state
+                .peers
+                .get(i)
+                .ok_or(OpError::new("unsupported"))?;
+            return Ok(Some(peer.address));
+        }
+        Ok(None)
+    }
+
     /// Submit a user operation into the unified command scheduler.
     /// Returns `true` if the operation was rejected locally.
-    pub(super) fn submit_change(&mut self, c: Change, now: u64) -> bool {
-        let id = self.alloc_op_id(c.id);
+    pub(super) fn submit_change(&mut self, c: Change, _now: u64) -> bool {
+        let id = self.alloc_op_id(c.op_id);
         let key = c.key.as_str();
 
         // Lane 0: urgent task cancellation / stop.
@@ -226,7 +274,7 @@ impl Oplus {
                 self.urgent_stops.push_back(QueuedChange {
                     id,
                     change: c,
-                    enqueued_at: now,
+                    target_peer: None,
                 });
             }
             return false;
@@ -236,6 +284,13 @@ impl Oplus {
             self.record_failure(id, c.key, c.value, err);
             return true;
         }
+        let target_peer = match self.resolve_submit_peer(&c) {
+            Ok(peer) => peer,
+            Err(err) => {
+                self.record_failure(id, c.key, c.value, err);
+                return true;
+            }
+        };
 
         // Deduplicate duplicate non-coalesceable task starts or forget operations.
         if is_task(key) && c.value > 0 {
@@ -248,7 +303,7 @@ impl Oplus {
                     *existing = QueuedChange {
                         id,
                         change: c,
-                        enqueued_at: now,
+                        target_peer: None,
                     };
                     return false;
                 }
@@ -264,36 +319,34 @@ impl Oplus {
                 return false;
             }
         } else if key.starts_with("forget.")
-            && (self.pending.as_ref().is_some_and(|p| p.change.key == key)
-                || self.pending_changes.iter().any(|q| q.change.key == key))
+            && (self
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.change.key.starts_with("forget.") && p.target_peer == target_peer)
+                || self.pending_changes.iter().any(|q| {
+                    q.change.key.starts_with("forget.") && q.target_peer == target_peer
+                }))
         {
             return false;
         }
 
         // Coalesce pending declarative settings so rapid taps keep only the latest target.
         if is_coalesceable(&c) {
-            let barrier = if key.starts_with("peer.") || key == "priority" {
-                self.pending_changes
-                    .iter()
-                    .rposition(|q| q.change.key.starts_with("forget.") || q.change.key == "dual")
-                    .map(|idx| idx + 1)
-                    .unwrap_or(0)
-            } else {
-                0
-            };
-            let existing = (barrier..self.pending_changes.len()).rev().find(|&idx| {
-                let q = &self.pending_changes[idx].change;
+            let existing = (0..self.pending_changes.len()).rev().find(|&idx| {
+                let q = &self.pending_changes[idx];
                 if key == "curve" {
-                    q.key == "curve" && q.value == c.value
+                    q.change.key == "curve" && q.change.value == c.value
+                } else if key.starts_with("peer.") {
+                    q.change.key.starts_with("peer.") && q.target_peer == target_peer
                 } else {
-                    q.key == key
+                    q.change.key == key
                 }
             });
             if let Some(idx) = existing {
                 self.pending_changes[idx] = QueuedChange {
                     id,
                     change: c,
-                    enqueued_at: now,
+                    target_peer,
                 };
                 if self.pending.is_none() {
                     self.state.result.clear();
@@ -305,7 +358,7 @@ impl Oplus {
         self.pending_changes.push_back(QueuedChange {
             id,
             change: c,
-            enqueued_at: now,
+            target_peer,
         });
         if self.pending.is_none() {
             self.state.result.clear();
@@ -325,6 +378,8 @@ impl Oplus {
                 return Err(OpError::conflict(task));
             }
         }
+        let peer_bound = op.target_peer.is_some()
+            && (key.starts_with("peer.") || key.starts_with("forget.") || key == "priority");
         let allowed_custom_eq = key == "eq"
             && self
                 .state
@@ -332,6 +387,7 @@ impl Oplus {
                 .iter()
                 .any(|curve| i32::from(curve.id) == c.value);
         if key != "curve"
+            && !peer_bound
             && !allowed_custom_eq
             && !self
                 .state
@@ -345,6 +401,7 @@ impl Oplus {
         let previous_stop = self.stop;
         let mut expected = None;
         let mut removed_peer = None;
+        let mut target_peer = op.target_peer;
         let mut recall_transparency = false;
         let (cmd, data, read) = match key {
             "anc" => {
@@ -429,7 +486,8 @@ impl Oplus {
                     if key == "postureDetect" {
                         self.posture_step = v;
                     }
-                    self.stop = Some((op.enqueued_at.saturating_add(timeout), task));
+                    // Start the task timeout when the start command is actually dispatched.
+                    self.stop = Some((now.saturating_add(timeout), task));
                 }
                 match key {
                     "ring" => (0x400, vec![v], query(0)),
@@ -497,17 +555,25 @@ impl Oplus {
                 query(0x108),
             ),
             k if k.starts_with("peer.") => {
-                let i = k[5..]
-                    .parse::<usize>()
-                    .map_err(|_| OpError::new("unsupported"))?;
-                let peer = self
-                    .state
-                    .peers
-                    .get(i)
-                    .ok_or(OpError::new("unsupported"))?;
-                if peer.local {
+                let peer = if let Some(addr) = op.target_peer {
+                    self.state
+                        .peers
+                        .iter()
+                        .find(|peer| peer.address == addr)
+                        .ok_or(OpError::new("unsupported"))?
+                } else {
+                    let i = k[5..]
+                        .parse::<usize>()
+                        .map_err(|_| OpError::new("unsupported"))?;
+                    self.state
+                        .peers
+                        .get(i)
+                        .ok_or(OpError::new("unsupported"))?
+                };
+                if peer.local || !(c.value == 0 || c.value == 1) {
                     return Err(OpError::new("unsupported"));
                 }
+                target_peer = Some(peer.address);
                 if self.can_manage_peers() {
                     let mut data = vec![if v == 1 { 1 } else { 2 }];
                     data.extend(peer.address.iter().rev());
@@ -520,20 +586,28 @@ impl Oplus {
                 }
             }
             k if k.starts_with("forget.") => {
-                let i = k[7..]
-                    .parse::<usize>()
-                    .map_err(|_| OpError::new("unsupported"))?;
-                let peer = self
-                    .state
-                    .peers
-                    .get(i)
-                    .ok_or(OpError::new("unsupported"))?;
+                let peer = if let Some(addr) = op.target_peer {
+                    self.state
+                        .peers
+                        .iter()
+                        .find(|peer| peer.address == addr)
+                        .ok_or(OpError::new("unsupported"))?
+                } else {
+                    let i = k[7..]
+                        .parse::<usize>()
+                        .map_err(|_| OpError::new("unsupported"))?;
+                    self.state
+                        .peers
+                        .get(i)
+                        .ok_or(OpError::new("unsupported"))?
+                };
                 if peer.local || peer.connected || !self.can_manage_peers() {
                     return Err(OpError::new("unsupported"));
                 }
                 let mut data = vec![3];
                 data.extend(peer.address.iter().rev());
                 removed_peer = Some(peer.address);
+                target_peer = Some(peer.address);
                 (0x429, data, query(0x112))
             }
             "priority" => {
@@ -541,15 +615,24 @@ impl Oplus {
                     return Err(OpError::new("unsupported"));
                 }
                 let data = if c.value == -1 {
+                    target_peer = None;
                     vec![4, 0]
                 } else {
-                    let i =
-                        usize::try_from(c.value).map_err(|_| OpError::new("unsupported"))?;
-                    let peer = self
-                        .state
-                        .peers
-                        .get(i)
-                        .ok_or(OpError::new("unsupported"))?;
+                    let peer = if let Some(addr) = op.target_peer {
+                        self.state
+                            .peers
+                            .iter()
+                            .find(|peer| peer.address == addr)
+                            .ok_or(OpError::new("unsupported"))?
+                    } else {
+                        let i =
+                            usize::try_from(c.value).map_err(|_| OpError::new("unsupported"))?;
+                        self.state
+                            .peers
+                            .get(i)
+                            .ok_or(OpError::new("unsupported"))?
+                    };
+                    target_peer = Some(peer.address);
                     let mut data = vec![4, 1];
                     data.extend(peer.address.iter().rev());
                     data
@@ -590,11 +673,12 @@ impl Oplus {
                 )
             }
         };
-        self.state.result.clear();
+        // Preserve any previous op outcome set earlier in this update cycle;
+        // fresh idle submissions clear `state.result` in `submit_change`.
         self.pending = Some(Pending {
             id: op.id,
             change: c,
-            enqueued_at: op.enqueued_at,
+            target_peer,
             read,
             stage: "sent",
             expected,

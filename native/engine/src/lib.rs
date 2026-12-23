@@ -199,6 +199,9 @@ pub struct Device {
     /// Active and queued user operations owned by the unified command scheduler.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pending_ops: Vec<PendingOp>,
+    /// Recent operation outcomes ordered by monotonic request ID.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub op_outcomes: Vec<OpOutcome>,
     /// Latest completed, failed, or cancelled operation outcome with its request ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_op: Option<OpOutcome>,
@@ -230,8 +233,9 @@ pub struct Change {
     pub value: i32,
     #[serde(default)]
     pub gains: Vec<i8>,
-    #[serde(default)]
-    pub id: u64,
+    /// Optional client request ID, kept separate from the session envelope's `id`.
+    #[serde(default, rename = "opId")]
+    pub op_id: u64,
 }
 pub enum Event<'a> {
     Poll,

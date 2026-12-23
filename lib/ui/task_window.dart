@@ -37,7 +37,8 @@ Widget taskRow(
   String? detail,
 }) {
   final active = d.value(task.name) == 1;
-  final action = d.editable ? () => openTaskWindow(context, d, task) : null;
+  final canAct = active ? d.canStopTask(task.name) : d.canEdit(task.name);
+  final action = canAct ? () => openTaskWindow(context, d, task) : null;
   return row(
     context,
     icon,
@@ -66,12 +67,16 @@ Future<double?> openTaskWindow(
   int? step,
   int? guidedIndex,
 }) async {
-  if (taskWindowOpen(d) || !d.editable || !d.controls.containsKey(task.name)) {
+  if (taskWindowOpen(d) || !d.controls.containsKey(task.name)) {
     return null;
   }
-  // Active shortcuts must still silence the earbuds in one tap.
+  // Active shortcuts must still silence the earbuds in one tap, even while
+  // `editable` is false due to the running exclusive task.
   if ((d.value(task.name) ?? 0) > 0) {
-    d.stopTask(task.name);
+    if (d.canStopTask(task.name)) d.stopTask(task.name);
+    return null;
+  }
+  if (!d.canEdit(task.name)) {
     return null;
   }
   assert(task != GuidedTask.postureDetect || step != null);

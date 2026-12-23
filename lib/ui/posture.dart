@@ -130,7 +130,10 @@ class _PosturePageState extends State<PosturePage> {
     final canDetect = controls.contains('postureDetect');
     final busy = d.activeTask != null || detecting || calibrating;
     final toggleCalibration =
-        state != null && d.canEdit('postureCalibrate') && !detecting
+        state != null &&
+            (calibrating
+                ? d.canStopTask('postureCalibrate')
+                : d.canEdit('postureCalibrate') && !detecting)
         ? () => openTaskWindow(context, d, GuidedTask.postureCalibrate)
         : null;
     final now = DateTime.now();

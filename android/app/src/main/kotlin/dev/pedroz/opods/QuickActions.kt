@@ -91,10 +91,11 @@ internal object QuickActions {
 
         val phone = snapshot.optBoolean("findPhone")
         val buds = running("ring")
-        val writable = snapshot.optBoolean("ready") && snapshot.optBoolean("verified")
+        val verified = snapshot.optBoolean("ready") && snapshot.optBoolean("verified")
+        val writable = verified && snapshot.optBoolean("controlsReady", true)
         if (phone || buds) {
             if (phone) put("silence", QuickAction("silence", if (buds) tr("停止手机响铃", "Stop phone") else tr("停止响铃", "Stop ringing")))
-            if (buds && writable && 0 in options(control("ring"))) {
+            if (buds && verified && 0 in options(control("ring"))) {
                 put("ring", QuickAction("ring", if (phone) tr("停止耳机响铃", "Stop earbuds") else tr("停止响铃", "Stop ringing"), 1, 0))
             }
             return@buildMap
