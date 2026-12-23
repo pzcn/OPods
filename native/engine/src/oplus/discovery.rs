@@ -41,7 +41,7 @@ pub(super) fn posture_window_since(since: u32) -> [u8; 8] {
 }
 
 impl Oplus {
-    fn native_switch(&self, id: u8) -> bool {
+    pub(super) fn native_switch(&self, id: u8) -> bool {
         // Bit 43 declares earbud-side spatial rendering. A readable 0x1B
         // switch alone can instead depend on an unsupported phone spatializer.
         if id == 27 && !self.bit(43) {
@@ -55,7 +55,12 @@ impl Oplus {
     }
 
     pub(super) fn switch_enabled(&self, id: u8, key: &str) -> bool {
-        self.native_switch(id) || (self.bit(7) && self.probe.enabled.contains(key))
+        self.native_switch(id)
+            || (self.bit(7)
+                && (self.probe.enabled.contains(key)
+                    || (id == 27
+                        && self.probe.enabled.contains("spatial")
+                        && (!self.bit(47) || self.spatial_v2_rejected))))
     }
 
     /// Only commands implemented by this driver, excluding native controls.
@@ -124,16 +129,53 @@ impl Oplus {
         if self.probe == probe {
             return;
         }
+        let was_posture = self.can_posture();
+        let was_boost = self.can_boost();
+        let was_bands = self.can_bands();
+        let was_personal = self.can_personal();
+        let was_golden = self.can_golden();
         let previous = std::mem::replace(&mut self.probe, probe);
         let Some(p) = self.profile.clone() else {
             return;
         };
+        if previous.enabled.contains("spatial") != self.probe.enabled.contains("spatial") {
+            self.spatial_v2_rejected = false;
+        }
         let enabled = &self.probe.enabled;
         let reads =
             self.extension_reads(|key| enabled.contains(key) && !previous.enabled.contains(key));
         if !self.can_custom_eq() {
             self.state.bands.clear();
             self.state.curves.clear();
+        }
+        if !self.can_boost() {
+            self.state.controls.remove("boost");
+        }
+        if !self.can_bands() {
+            for k in ["low", "mid", "high"] {
+                self.state.controls.remove(k);
+            }
+        }
+        if !self.can_personal() {
+            self.state.controls.remove("personalSaved");
+            self.state.controls.remove("personal");
+        }
+        if !self.can_golden() {
+            self.state.hearing = None;
+        }
+        if was_posture && !self.can_posture() {
+            self.state.posture = None;
+            self.posture_support = PostureSupport::Unknown;
+            for k in [
+                "postureMonitor",
+                "postureFatigue",
+                "postureExercise",
+                "postureTone",
+                "postureCalibrate",
+                "postureDetect",
+            ] {
+                self.state.controls.remove(k);
+            }
         }
         let restore_surround = !self.can_spatial()
             && self.state.controls.remove("spatial").is_some()
@@ -157,12 +199,62 @@ impl Oplus {
         {
             self.sync_gestures();
         }
+        let mut restore_v1_switches = Vec::new();
         for &(id, key) in parse::SWITCHES {
             if !self.switch_enabled(id, key) {
-                self.state.controls.remove(key);
+                let removed = self.state.controls.remove(key).is_some();
+                if removed {
+                    if let Some(&(_, v1, v1_id)) = parse::V2_SUPERSEDES_V1
+                        .iter()
+                        .find(|&&(v2, _, _)| v2 == key)
+                    {
+                        if self.switch_enabled(v1_id, v1) && !self.state.controls.contains_key(v1) {
+                            restore_v1_switches.push(v1_id);
+                        }
+                    }
+                }
             }
         }
         if restore_surround {
+            self.enqueue_normal(Query {
+                cmd: 0x10d,
+                data: vec![1, 27],
+                log: false,
+            });
+        }
+        for v1_id in restore_v1_switches {
+            self.enqueue_normal(Query {
+                cmd: 0x10d,
+                data: vec![1, v1_id],
+                log: false,
+            });
+        }
+        if !was_boost && self.can_boost() && self.bit(38) {
+            self.enqueue_normal(query(0x124));
+        }
+        if !was_bands && self.can_bands() && self.bit(54) {
+            self.enqueue_normal(query(0x12c));
+        }
+        if !was_personal && self.can_personal() && self.bit(26) {
+            self.enqueue_normal(query(0x11a));
+        }
+        if !was_golden && self.can_golden() && self.bit(19) {
+            self.enqueue_normal(query(0x115));
+        }
+        if !was_posture && self.can_posture() {
+            self.posture_support = PostureSupport::Unknown;
+            self.enqueue_normal(Query {
+                cmd: 0x10d,
+                data: vec![3, 0x22, 0x23, 0x24],
+                log: false,
+            });
+            self.enqueue_normal(query(0x129));
+        }
+        if !previous.enabled.contains("spatial")
+            && self.probe.enabled.contains("spatial")
+            && !self.bit(47)
+            && self.bit(7)
+        {
             self.enqueue_normal(Query {
                 cmd: 0x10d,
                 data: vec![1, 27],
@@ -337,5 +429,185 @@ mod tests {
                 response.is_some_and(|b| b[0] == 0)
             );
         }
+    }
+
+    fn handshake(name: &str, product_bytes: [u8; 3], bits: &[usize]) -> Oplus {
+        let mut d = Oplus::new(name);
+        let mut bitmap = vec![0u8; 9];
+        for &b in bits {
+            bitmap[b / 8] |= 1 << (b % 8);
+        }
+        d.update(Event::Poll, 0);
+        let mut cap_payload = vec![0u8];
+        cap_payload.extend(&bitmap);
+        let caps = wire::encode(0x8100, 1, &cap_payload);
+        d.update(Event::Received(&caps), 1);
+        let mut prod_payload = vec![0u8];
+        prod_payload.extend(product_bytes);
+        let prod = wire::encode(0x8103, 2, &prod_payload);
+        d.update(Event::Received(&prod), 2);
+        // Drain bootstrap queue so tests can inspect subsequent L4 commands cleanly.
+        d.waiting = None;
+        d.normal_reads.clear();
+        d.low_reads.clear();
+        d
+    }
+
+    #[test]
+    fn feature_sources_distinguish_l12_defaults_from_l3_overrides() {
+        // Enco X3 (067410): BassWave & posture come from L3 overrides, wear/dual from L1/L2.
+        let d = handshake(
+            "OPPO Enco X3",
+            [0x10, 0x74, 0x06],
+            &[7, 34, 38, 40, 43, 47, 59],
+        );
+        assert!(d.state.default_features.iter().any(|k| k == "wear"));
+        assert!(d.state.default_features.iter().any(|k| k == "dual"));
+        assert!(d.state.override_features.iter().any(|k| k == "bass"));
+        assert!(d.state.override_features.iter().any(|k| k == "posture"));
+        assert!(!d.state.default_features.iter().any(|k| k == "bass"));
+        assert!(!d.state.default_features.iter().any(|k| k == "posture"));
+    }
+
+    #[test]
+    fn v2_switch_supersedes_v1_and_turning_off_v2_restores_v1() {
+        let mut d = handshake("OPPO Enco X3", [0x10, 0x74, 0x06], &[7]);
+        d.configure(Probe {
+            enabled: ["wind".into(), "windPlus".into()].into_iter().collect(),
+        });
+        // v1 arrives first, then v2 arrives and supersedes v1.
+        assert!(d.apply(0x10d, &[1, 26, 1], 10));
+        assert_eq!(d.state.value("wind"), Some(1));
+        assert!(d.apply(0x10d, &[1, 62, 1], 11));
+        assert_eq!(d.state.value("windPlus"), Some(1));
+        assert!(!d.state.controls.contains_key("wind"));
+        // Subsequent v1 report stays suppressed while v2 is active.
+        assert!(d.apply(0x10d, &[1, 26, 0], 12));
+        assert!(!d.state.controls.contains_key("wind"));
+        // Removing v2 while v1 stays enabled enqueues a restore read for v1 (0x1A = 26).
+        d.normal_reads.clear();
+        d.configure(Probe {
+            enabled: ["wind".into()].into_iter().collect(),
+        });
+        assert!(!d.state.controls.contains_key("windPlus"));
+        assert!(d
+            .normal_reads
+            .iter()
+            .any(|q| q.cmd == 0x10d && q.data == vec![1, 26]));
+    }
+
+    #[test]
+    fn spatial_unlock_falls_back_to_v1_surround_when_v2_is_rejected() {
+        // Enco Clip2 (06E010) has Bit 7 + Bit 47, no official spatial/surround in L1.
+        let mut d = handshake("OPPO Enco Clip2", [0x10, 0xE0, 0x06], &[7, 47]);
+        d.configure(Probe {
+            enabled: ["spatial".into()].into_iter().collect(),
+        });
+        let b = d.update(Event::Poll, 10);
+        assert_eq!(b.frames.len(), 1);
+        let seq = d.waiting.as_ref().unwrap().seq;
+        assert_eq!(d.waiting.as_ref().unwrap().q.cmd, 0x12a);
+        // Earbud rejects 0x012A (status = 1) -> engine marks v2 rejected and falls back to 0x10D [1, 27].
+        let reject = wire::encode(0x812a, seq, &[1]);
+        let b2 = d.update(Event::Received(&reject), 11);
+        assert_eq!(b2.frames.len(), 1);
+        assert_eq!(d.waiting.as_ref().unwrap().q.cmd, 0x10d);
+        assert_eq!(d.waiting.as_ref().unwrap().q.data, vec![1, 27]);
+        let seq2 = d.waiting.as_ref().unwrap().seq;
+        let ok = wire::encode(0x810d, seq2, &[0, 1, 27, 1]);
+        d.update(Event::Received(&ok), 12);
+        assert_eq!(d.state.value("surround"), Some(1));
+    }
+
+    #[test]
+    fn l4_bass_unlock_queries_linked_boost_slider_and_cleans_up_on_disable() {
+        let mut d = handshake("OPPO Enco Clip2", [0x10, 0xE0, 0x06], &[7, 38]);
+        d.configure(Probe {
+            enabled: ["bass".into()].into_iter().collect(),
+        });
+        assert!(d.normal_reads.iter().any(|q| q.cmd == 0x124));
+        assert!(d
+            .normal_reads
+            .iter()
+            .any(|q| q.cmd == 0x10d && q.data == vec![1, 29]));
+        assert!(d.apply(0x10d, &[1, 29, 1], 10));
+        assert!(d.apply(0x124, &[0xfb, 5, 2], 11));
+        assert_eq!(d.state.value("bass"), Some(1));
+        assert_eq!(d.state.value("boost"), Some(2));
+        d.configure(Probe::default());
+        assert!(!d.state.controls.contains_key("bass"));
+        assert!(!d.state.controls.contains_key("boost"));
+    }
+
+    #[test]
+    fn spatial_unlock_falls_back_after_timeout_even_with_a_profile_spatial_trait() {
+        for (name, product) in [
+            ("OPPO Enco Clip2", [0x10, 0xe0, 0x06]),
+            ("OPPO Enco X3", [0x10, 0x74, 0x06]),
+        ] {
+            let mut d = handshake(name, product, &[7, 47]);
+            d.configure(Probe {
+                enabled: ["spatial".into()].into_iter().collect(),
+            });
+            d.update(Event::Poll, 10);
+            let waiting = d.waiting.as_ref().unwrap();
+            assert_eq!(waiting.q.cmd, 0x12a);
+            let deadline = waiting.deadline;
+            d.update(Event::Poll, deadline);
+            let fallback = d.waiting.as_ref().expect("timeout must read surround");
+            assert_eq!(fallback.q.cmd, 0x10d);
+            assert_eq!(fallback.q.data, [1, 27]);
+            let response = wire::encode(0x810d, fallback.seq, &[0, 1, 27, 1]);
+            d.update(Event::Received(&response), deadline + 1);
+            assert_eq!(d.state.value("surround"), Some(1));
+            // A later refresh must continue to read the selected fallback.
+            assert!(d
+                .reads()
+                .iter()
+                .any(|q| q.cmd == 0x10d && q.data == [1, 27]));
+            d.configure(Probe::default());
+            assert!(!d.state.controls.contains_key("surround"));
+        }
+    }
+
+    #[test]
+    fn disabling_bass_unlock_keeps_native_boost_but_removes_unlocked_bands() {
+        let mut d = handshake("OPPO Enco X3", [0x10, 0x74, 0x06], &[7, 38, 54]);
+        d.configure(Probe {
+            enabled: ["bass".into()].into_iter().collect(),
+        });
+        assert!(d.normal_reads.iter().any(|q| q.cmd == 0x12c));
+        assert!(d.apply(0x124, &[0xfb, 5, 2], 10));
+        assert!(d.apply(0x12c, &[3, 0xfb, 5, 1, 1, 0xfb, 5, 2, 2, 0xfb, 5, 3, 3], 11));
+        assert_eq!(d.state.value("low"), Some(1));
+        d.configure(Probe::default());
+        assert_eq!(d.state.value("boost"), Some(2));
+        for key in ["low", "mid", "high"] {
+            assert!(!d.state.controls.contains_key(key), "{key} must be revoked");
+        }
+        // Late reads from the withdrawn unlock cannot re-enable its sliders.
+        assert!(d.apply(0x12c, &[1, 0xfb, 5, 1, 1], 12));
+        assert!(!d.state.controls.contains_key("low"));
+    }
+
+    #[test]
+    fn firmware_read_refreshes_feature_sources_for_versioned_gestures() {
+        let mut d = handshake("OPPO Enco X3", [0x10, 0x74, 0x06], &[3, 7, 8]);
+        let profile = std::sync::Arc::make_mut(d.profile.as_mut().unwrap());
+        profile.gestures = Some(catalog::GestureSpec::default());
+        profile.gesture_versions = vec![catalog::GestureVersion {
+            min_fw: 120,
+            spec: catalog::GestureSpec {
+                hold_mask: 128,
+                traits: vec!["holdVolume".into()],
+                ..Default::default()
+            },
+        }];
+        d.sync_feature_sources();
+        assert!(!d.state.default_features.iter().any(|k| k == "cycleRight"));
+        assert!(!d.state.default_features.iter().any(|k| k == "holdVolume"));
+        assert!(d.apply(0x105, b"\x011,2,120", 10));
+        assert!(d.state.default_features.iter().any(|k| k == "cycleRight"));
+        assert!(d.state.default_features.iter().any(|k| k == "holdVolume"));
     }
 }

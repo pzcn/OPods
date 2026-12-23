@@ -168,7 +168,15 @@ object Live {
         if (session == 0L || input.optLong("id", -1) != session) return
         val state = discovery ?: return
         if (method == "featureSelection") {
-            state.select(input.getString("key"), input.getBoolean("enabled"))
+            val keys = input.optJSONArray("keys")
+            if (keys != null) {
+                state.selectAll(
+                    List(keys.length()) { keys.getString(it) },
+                    input.getBoolean("enabled"),
+                )
+            } else {
+                state.select(input.getString("key"), input.getBoolean("enabled"))
+            }
             applySelection()
         } else {
             val command = state.begin(input) ?: return publish()

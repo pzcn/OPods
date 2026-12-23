@@ -178,6 +178,12 @@ pub struct Device {
     pub eq_modes: BTreeMap<i32, i32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<u16>,
+    /// Features enabled natively by L1/L2 official whitelist for this earbud.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub default_features: Vec<String>,
+    /// Features enabled via L3 OPods overrides (e.g. Enco X3 BassWave & posture).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub override_features: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub supported_events: Vec<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

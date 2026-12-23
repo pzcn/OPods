@@ -689,6 +689,16 @@ class Devices extends ChangeNotifier {
   Set<int> get capabilities => isCurrentDeviceOnline
       ? ((device['capabilities'] as List?) ?? const []).whereType<int>().toSet()
       : const <int>{};
+  Set<String> get defaultFeatures => isCurrentDeviceOnline
+      ? ((device['defaultFeatures'] as List?) ?? const [])
+            .whereType<String>()
+            .toSet()
+      : const <String>{};
+  Set<String> get overrideFeatures => isCurrentDeviceOnline
+      ? ((device['overrideFeatures'] as List?) ?? const [])
+            .whereType<String>()
+            .toSet()
+      : const <String>{};
   List<int> get supportedEvents => isCurrentDeviceOnline
       ? ((device['supportedEvents'] as List?) ?? const [])
             .whereType<int>()
@@ -1482,6 +1492,18 @@ class Devices extends ChangeNotifier {
   Future<void> selectFeature(String key, bool enabled) async {
     if (!canDiscover || discovery.running) return;
     await request('featureSelection', {'key': key, 'enabled': enabled});
+  }
+
+  Future<void> selectFeatures(List<String> keys, bool enabled) async {
+    if (!canDiscover || discovery.running || keys.isEmpty) return;
+    if (keys.length == 1) {
+      await request('featureSelection', {
+        'key': keys.first,
+        'enabled': enabled,
+      });
+      return;
+    }
+    await request('featureSelection', {'keys': keys, 'enabled': enabled});
   }
 
   Future<void> queryVendor({required bool oppo}) async {

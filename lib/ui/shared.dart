@@ -1443,6 +1443,72 @@ Future<bool?> confirmAction(
   ),
 );
 
+const _runtimeControlMutex = <String, List<String>>{
+  'hires': ['spatial', 'surround'],
+  'spatial': ['hires', 'gameAudio'],
+  'surround': ['hires', 'gameAudio'],
+  'gameAudio': ['spatial', 'surround', 'hearingAid'],
+  'hearingAid': ['gameAudio'],
+};
+
+String _controlDisplayName(String key) => switch (key) {
+  'spatial' => tr('空间音频', 'Spatial audio'),
+  _ => switches.labelFor(key) ?? key,
+};
+
+/// Applies a control change, showing a HeyMelody-aligned confirmation dialog
+/// when turning on a feature that conflicts with another active sound feature.
+void requestControlChange(
+  BuildContext context,
+  Devices d,
+  String key,
+  int value, {
+  int? expected,
+}) {
+  final session = expected ?? d.session;
+  final candidates = value > 0 ? _runtimeControlMutex[key] : null;
+  final activeConflicts = candidates == null
+      ? const <String>[]
+      : [
+          for (final other in candidates)
+            if ((d.effectiveValue(other) ?? 0) > 0 && d.canEdit(other)) other,
+        ];
+  if (activeConflicts.isEmpty) {
+    d.change(key, value, expected: session);
+    return;
+  }
+  final targetName = _controlDisplayName(key);
+  final conflictNames = activeConflicts
+      .map(_controlDisplayName)
+      .join(tr('、', ', '));
+  unawaited(
+    confirmAction(
+      context,
+      title: tr('开启 $targetName？', 'Turn on $targetName?'),
+      message: tr(
+        '为提供最佳音效体验，开启 $targetName 将关闭 $conflictNames。',
+        'Turning on $targetName will turn off $conflictNames for optimal sound experience.',
+      ),
+      action: tr('开启', 'Turn on'),
+    ).then((ok) {
+      if (ok != true ||
+          !context.mounted ||
+          d.session != session ||
+          !d.canEdit(key) ||
+          !d.options(key).contains(value) ||
+          d.effectiveValue(key) == value) {
+        return;
+      }
+      for (final other in activeConflicts) {
+        if ((d.effectiveValue(other) ?? 0) > 0 && d.canEdit(other)) {
+          d.change(other, 0, expected: session);
+        }
+      }
+      d.change(key, value, expected: session);
+    }),
+  );
+}
+
 Widget feature(BuildContext c, Devices d, String key, {String? detail}) {
   final session = d.session;
   final value = d.effectiveValue(key) == 1;
@@ -1460,7 +1526,7 @@ Widget feature(BuildContext c, Devices d, String key, {String? detail}) {
     semanticLabel: label,
     value: value,
     onChanged: enabled
-        ? (v) => d.change(key, v ? 1 : 0, expected: session)
+        ? (v) => requestControlChange(c, d, key, v ? 1 : 0, expected: session)
         : null,
   );
   return row(
@@ -1468,7 +1534,10 @@ Widget feature(BuildContext c, Devices d, String key, {String? detail}) {
     switchIcon(key),
     label,
     detail: resolvedDetail,
-    tap: enabled ? () => d.change(key, value ? 0 : 1, expected: session) : null,
+    tap: enabled
+        ? () =>
+              requestControlChange(c, d, key, value ? 0 : 1, expected: session)
+        : null,
     end: pending
         ? Row(
             mainAxisSize: MainAxisSize.min,
@@ -1504,7 +1573,7 @@ Widget deviceChoiceRow(
         : (next) {
             if (d.effectiveValue(key) != next &&
                 d.options(key).contains(next)) {
-              d.change(key, next, expected: session);
+              requestControlChange(context, d, key, next, expected: session);
             }
           },
     fallback: names[current] ?? fallback ?? current?.toString(),

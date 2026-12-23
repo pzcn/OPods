@@ -22,6 +22,12 @@ fn pairs(b: &[u8]) -> Option<Vec<(u8, u8)>> {
 fn parts(b: &[u8]) -> Option<Vec<(u8, u8)>> {
     pairs(b).filter(|v| v.iter().all(|(id, _)| (1..=3).contains(id)))
 }
+pub(super) const V2_SUPERSEDES_V1: &[(&str, &str, u8)] = &[
+    ("windPlus", "wind", 26),
+    ("conversation", "freeTalk", 21),
+    ("autoVolume", "smartVolume", 28),
+];
+
 pub(super) const SWITCHES: &[(u8, &str)] = &[
     (4, "wear"),
     (6, "game"),
@@ -208,6 +214,7 @@ impl Oplus {
                     .collect::<Vec<_>>();
                 self.state.firmware = values.join(".");
                 self.sync_gestures();
+                self.sync_feature_sources();
                 if let (Some(p), Some(cur)) = (self.profile.clone(), self.state.value("eq")) {
                     let opts = p.eq_options(&self.state.firmware, Some(cur));
                     self.state.control("eq", cur, opts);
@@ -351,7 +358,16 @@ impl Oplus {
                     let Some(&(_, key)) = SWITCHES.iter().find(|(x, _)| *x == id) else {
                         continue;
                     };
-                    if !self.switch_enabled(id, key) || value > 1 || id == 27 && self.can_spatial()
+                    let spatial_active = self.state.controls.contains_key("spatial")
+                        || (self.can_spatial() && !self.spatial_v2_rejected);
+                    if !self.switch_enabled(id, key) || value > 1 || id == 27 && spatial_active {
+                        continue;
+                    }
+                    // If v2 of a replacement family already responded, suppress v1 so
+                    // Controls never show duplicate entries for the same feature.
+                    if V2_SUPERSEDES_V1
+                        .iter()
+                        .any(|&(v2, v1, _)| v1 == key && self.state.controls.contains_key(v2))
                     {
                         continue;
                     }
@@ -363,6 +379,12 @@ impl Oplus {
                     }
                     let opts = if self.bit(7) { vec![0, 1] } else { vec![] };
                     self.state.control(key, value.into(), opts);
+                    // When v2 arrives, supersede any active v1 in the same family.
+                    if let Some(&(_, v1, _)) =
+                        V2_SUPERSEDES_V1.iter().find(|&&(v2, _, _)| v2 == key)
+                    {
+                        self.state.controls.remove(v1);
+                    }
                 }
             }
             0x10f if self.bit(10) && b.len() == 1 && !p.eq.is_empty() => {
@@ -370,7 +392,7 @@ impl Oplus {
                 self.state.eq_modes = p.eq_modes();
                 self.state.control("eq", v, opts);
             }
-            0x115 if self.bit(19) && p.switches.contains(&11) => {
+            0x115 if self.bit(19) && self.can_golden() => {
                 if b == [0] {
                     self.state.hearing = None;
                     return true;
@@ -396,10 +418,11 @@ impl Oplus {
                 self.state.control("prompt", v, (1..=10).collect())
             }
             0x12a if self.can_spatial() && b.len() == 1 && v <= 2 => {
+                self.spatial_v2_rejected = false;
                 self.state.controls.remove("surround");
                 self.state.control("spatial", v, vec![0, 1, 2])
             }
-            0x11a if self.bit(26) && p.has("personal") => {
+            0x11a if self.bit(26) && self.can_personal() => {
                 self.state.control("personalSaved", v, vec![]);
                 if self.events.contains(&11) {
                     self.enable_task("personal")
@@ -432,10 +455,10 @@ impl Oplus {
     }
     fn band(&mut self, b: &[u8]) -> bool {
         let k = match b.get(3) {
-            None if self.has("bass") => "boost",
-            Some(1) if self.has("bands") => "low",
-            Some(2) if self.has("bands") => "mid",
-            Some(3) if self.has("bands") => "high",
+            None if self.can_boost() => "boost",
+            Some(1) if self.can_bands() => "low",
+            Some(2) if self.can_bands() => "mid",
+            Some(3) if self.can_bands() => "high",
             _ => return false,
         };
         let (lo, hi, n) = (b[0] as i8 as i32, b[1] as i8 as i32, b[2] as i8 as i32);

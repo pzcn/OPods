@@ -1764,11 +1764,15 @@ class _SwitchTileCard extends StatelessWidget {
       title: label,
       subtitle: subtitle,
       active: on,
-      onTap: enabled ? () => d.change(controlKey, on ? 0 : 1) : null,
+      onTap: enabled
+          ? () => requestControlChange(context, d, controlKey, on ? 0 : 1)
+          : null,
       trailing: p.Switch(
         semanticLabel: label,
         value: on,
-        onChanged: enabled ? (v) => d.change(controlKey, v ? 1 : 0) : null,
+        onChanged: enabled
+            ? (v) => requestControlChange(context, d, controlKey, v ? 1 : 0)
+            : null,
       ),
     );
   }
@@ -1900,7 +1904,7 @@ class _SpatialCard extends StatelessWidget {
   final bool offline;
   final p.PopupPlacement popupPlacement;
 
-  List<p.PopupMenuItem> _menuItems(List<int> options) {
+  List<p.PopupMenuItem> _menuItems(BuildContext context, List<int> options) {
     final current = d.effectiveValue('spatial');
     final session = d.session;
     final canChange = d.canEdit('spatial');
@@ -1913,7 +1917,13 @@ class _SpatialCard extends StatelessWidget {
               ? () {
                   if (d.effectiveValue('spatial') != v) {
                     HapticFeedback.selectionClick();
-                    d.change('spatial', v, expected: session);
+                    requestControlChange(
+                      context,
+                      d,
+                      'spatial',
+                      v,
+                      expected: session,
+                    );
                   }
                 }
               : null,
@@ -1946,7 +1956,7 @@ class _SpatialCard extends StatelessWidget {
     return p.PopupAnchor(
       placement: popupPlacement,
       targetBuilder: (open) => card(d.canEdit('spatial') ? open : null),
-      popupBuilder: (_) => p.PopupMenu(items: _menuItems(options)),
+      popupBuilder: (_) => p.PopupMenu(items: _menuItems(context, options)),
     );
   }
 }

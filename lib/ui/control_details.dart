@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../device.dart';
 import '../i18n.dart';
 import 'device_controls.dart';
+import 'feature_unlock.dart';
 import 'shared.dart';
 import 'task_window.dart';
 
@@ -512,6 +513,29 @@ Future<void> openDeviceInfo(BuildContext context, Devices d) {
                           codecNames[d.value('codec')] ?? tr('未知', 'Unknown'),
                     ),
                 ]),
+              if (id == d.currentDeviceId.toLowerCase()) ...[
+                SectionHeader(tr('进阶配置', 'Advanced')),
+                Panel([
+                  row(
+                    ctx,
+                    Icons.extension_outlined,
+                    tr('功能解锁', 'Feature unlock'),
+                    detail: tr(
+                      '为当前耳机手动解锁未默认开放的功能',
+                      'Unlock additional features for these earbuds',
+                    ),
+                    value: !d.isCurrentDeviceOnline
+                        ? tr('需连接耳机', 'Connect earbuds')
+                        : countUserUnlockedFeatures(d) > 0
+                        ? tr(
+                            '已解锁 ${countUserUnlockedFeatures(d)} 项',
+                            '${countUserUnlockedFeatures(d)} unlocked',
+                          )
+                        : tr('默认配置', 'Default'),
+                    tap: () => openFeatureUnlock(ctx, d),
+                  ),
+                ]),
+              ],
             ],
           );
         },

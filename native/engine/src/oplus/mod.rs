@@ -111,6 +111,7 @@ pub struct Oplus {
     tz_offset: i32,
     posture_step: u8,
     posture_support: PostureSupport,
+    spatial_v2_rejected: bool,
     reload_pending: bool,
 }
 impl Oplus {
@@ -160,6 +161,7 @@ impl Oplus {
             tz_offset,
             posture_step: 2,
             posture_support: PostureSupport::Unknown,
+            spatial_v2_rejected: false,
             reload_pending: false,
         }
     }
@@ -249,6 +251,8 @@ impl Oplus {
         self.priority_supported = false;
         self.priority_mac = None;
         self.posture_support = PostureSupport::Unknown;
+        self.spatial_v2_rejected = false;
+        self.sync_feature_sources();
         self.events.clear();
         self.normal_reads.clear();
         self.low_reads.clear();
@@ -260,6 +264,18 @@ impl Oplus {
     }
     pub(super) fn has(&self, name: &str) -> bool {
         self.profile.as_deref().is_some_and(|p| p.has(name))
+    }
+    pub(super) fn can_boost(&self) -> bool {
+        self.has("bass") || self.probe.enabled.contains("bass")
+    }
+    pub(super) fn can_bands(&self) -> bool {
+        self.has("bands") || self.probe.enabled.contains("bass")
+    }
+    pub(super) fn can_personal(&self) -> bool {
+        self.has("personal") || self.probe.enabled.contains("personalized")
+    }
+    pub(super) fn can_golden(&self) -> bool {
+        self.switch_enabled(11, "golden")
     }
     pub(super) fn can_custom_eq(&self) -> bool {
         self.bit(34) && (self.has("eq6") || self.has("eq10") || self.probe.enabled.contains("eq"))
@@ -278,6 +294,80 @@ impl Oplus {
         self.profile.is_some()
             && self.bit(40)
             && (self.has("posture") || self.probe.enabled.contains("posture"))
+    }
+    fn fallback_spatial(&mut self) {
+        if self.probe.enabled.contains("spatial")
+            && !self.spatial_v2_rejected
+            && !self.state.controls.contains_key("spatial")
+        {
+            self.spatial_v2_rejected = true;
+            if self.bit(7) {
+                self.enqueue_low(Query {
+                    cmd: 0x10d,
+                    data: vec![1, 27],
+                    log: false,
+                });
+            }
+        }
+    }
+    pub(super) fn sync_feature_sources(&mut self) {
+        self.state.default_features.clear();
+        self.state.override_features.clear();
+        let Some(p) = self.profile.as_deref() else {
+            return;
+        };
+        let mut defaults = BTreeSet::new();
+        let mut overrides = BTreeSet::new();
+        let mut record = |key: &str, is_override: bool| {
+            if is_override {
+                overrides.insert(key.to_owned());
+            } else {
+                defaults.insert(key.to_owned());
+            }
+        };
+        for &(id, key) in parse::SWITCHES {
+            if matches!(id, 34 | 35 | 36 | 60 | 29 | 12) {
+                continue;
+            }
+            if self.native_switch(id) {
+                record(key, p.l3_switches.contains(&id));
+            }
+        }
+        if p.has("bass") || p.has("bands") || p.switches.contains(&29) {
+            let l12 = (p.has("bass") && !p.l3_traits.iter().any(|t| t == "bass"))
+                || (p.has("bands") && !p.l3_traits.iter().any(|t| t == "bands"))
+                || (p.switches.contains(&29) && !p.l3_switches.contains(&29));
+            record("bass", !l12);
+        }
+        if p.has("personal") || p.switches.contains(&12) {
+            let l12 = (p.has("personal") && !p.l3_traits.iter().any(|t| t == "personal"))
+                || (p.switches.contains(&12) && !p.l3_switches.contains(&12));
+            record("personalized", !l12);
+        }
+        if p.has("eq6") || p.has("eq10") {
+            let l3 = p.l3_traits.iter().any(|t| t == "eq6" || t == "eq10");
+            record("eq", l3);
+        }
+        if p.has("spatial") && self.bit(43) {
+            let l3 = p.l3_traits.iter().any(|t| t == "spatial");
+            record("spatial", l3);
+        }
+        if p.has("host") {
+            let l3 = p.l3_traits.iter().any(|t| t == "host");
+            record("host", l3);
+        }
+        if p.has("posture") {
+            let l3 = p.l3_traits.iter().any(|t| t == "posture");
+            record("posture", l3);
+        }
+        if self.per_ear_cycle() {
+            record("cycleRight", false);
+        }
+        if self.has_hold_volume() && !p.l3_switches.contains(&53) {
+            record("holdVolume", false);
+        }
+        self.state.default_features = defaults.into_iter().collect();
+        self.state.override_features = overrides.into_iter().collect();
     }
     fn reads(&self) -> Vec<Query> {
         let mut v = vec![query(0x106), query(0x10b)];
@@ -316,19 +406,29 @@ impl Oplus {
             (10, 0x10f, !p.eq.is_empty()),
             (3, 0x108, !p.has("legacy")),
             (17, 0x114, true),
-            (19, 0x115, p.switches.contains(&11)),
+            (19, 0x115, self.can_golden()),
             (37, 0x123, true),
             (47, 0x12a, self.can_spatial()),
             (57, 0x130, true),
-            (38, 0x124, p.has("bass")),
-            (54, 0x12c, p.has("bands")),
+            (38, 0x124, self.can_boost()),
+            (54, 0x12c, self.can_bands()),
             (34, 0x122, p.has("eq6") || p.has("eq10")),
             (29, 0x112, true),
-            (26, 0x11a, p.has("personal")),
+            (26, 0x11a, self.can_personal()),
         ] {
             if allow && self.bit(bit) {
                 v.push(query(cmd))
             }
+        }
+        if (!self.bit(47) || self.spatial_v2_rejected)
+            && self.bit(7)
+            && self.probe.enabled.contains("spatial")
+        {
+            v.push(Query {
+                cmd: 0x10d,
+                data: vec![1, 27],
+                log: false,
+            });
         }
         if self.bit(59) && p.has("host") {
             v.push(Query {
@@ -637,6 +737,9 @@ impl Oplus {
             if cmd == 0x105 {
                 self.state.firmware_checked = true;
             }
+            if cmd == 0x12a && waiting.discovery.is_none() && !waiting.q.log {
+                self.fallback_spatial();
+            }
             if cmd == 0x129
                 && waiting.discovery.is_none()
                 && !waiting.q.log
@@ -885,6 +988,9 @@ impl Oplus {
             if q.cmd == 0x129 && self.posture_support == PostureSupport::Unknown {
                 self.posture_support = PostureSupport::Unsupported;
             }
+            if q.cmd == 0x12a {
+                self.fallback_spatial();
+            }
             if matches!(q.cmd, 0x400 | 0x405 | 0x40d | 0x412 | 0x421) {
                 if !p.data.is_empty() {
                     if matches!(q.cmd, 0x40d | 0x421) {
@@ -1009,6 +1115,7 @@ impl Oplus {
                     self.state.verified = true;
                     self.state.model = m.name.clone();
                 }
+                self.sync_feature_sources();
                 self.enqueue_normal(query(0x200));
                 self.refresh_normal(now);
             }
@@ -1045,6 +1152,9 @@ impl Oplus {
                     (q.cmd != 0x10c || body.starts_with(&q.data)) && self.apply(q.cmd, body, now);
                 if q.cmd == 0x129 && !parsed && self.posture_support == PostureSupport::Unknown {
                     self.posture_support = PostureSupport::Unsupported;
+                }
+                if q.cmd == 0x12a && !parsed {
+                    self.fallback_spatial();
                 }
                 if self.pending.as_ref().is_some_and(|v| v.read.cmd == q.cmd) {
                     let matches = self.matches_target();

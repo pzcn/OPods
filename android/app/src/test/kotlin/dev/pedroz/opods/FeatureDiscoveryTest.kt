@@ -37,9 +37,15 @@ class FeatureDiscoveryTest {
         val auto = JSONObject().put("auto", true)
         assertNull(open().begin(auto))
         assertEquals("""["freeTalk"]""", open().enabled())
-        for (other in listOf(open("06E010"), open(firmware = "102.102"), open(firmware = ""))) {
-            assertFalse(other.hasSelection)
-            assertNotNull(other.begin(auto))
+        // Different product clears both scan telemetry and L4 unlocks.
+        val otherProduct = open("06E010")
+        assertFalse(otherProduct.hasSelection)
+        assertNotNull(otherProduct.begin(auto))
+        // Firmware change invalidates scan cache (auto-rescan runs), while keeping L4 unlocks.
+        for (sameProduct in listOf(open(firmware = "102.102"), open(firmware = ""))) {
+            assertEquals("""["freeTalk"]""", sameProduct.enabled())
+            assertEquals(0, sameProduct.view().getJSONArray("items").length())
+            assertNotNull(sameProduct.begin(auto))
         }
     }
 
@@ -98,14 +104,16 @@ class FeatureDiscoveryTest {
         assertEquals("""["freeTalk"]""", open().enabled())
     }
 
-    @Test fun migrationRequiresEligibilityAndPreservesExistingResults() {
+    @Test fun migrationPreservesExistingResultsAndAllowsDirectUnlock() {
         val state = open()
         state.begin(JSONObject())
         state.update(scan("gestures" to "unsupported"))
         assertEquals(1, open().view().getJSONArray("items").length())
         state.begin(JSONObject())
         state.update(scan("gestures" to "experimental", "hiddenGestures" to "unsupported"))
-        assertThrows(IllegalArgumentException::class.java) { open().select("hiddenGestures", true) }
+        // Advisory unlock: user can still enable unlockable keys even if probe returned unsupported.
+        open().select("hiddenGestures", true)
+        assertEquals("""["hiddenGestures"]""", open().enabled())
     }
 
     @Test fun retriesOnlyUpdateRequestedRowsAndKeepPreviousChoices() {
@@ -131,35 +139,39 @@ class FeatureDiscoveryTest {
         }
     }
 
-    @Test fun onlyReadableAndExplicitlyExperimentalItemsCanBeAdded() {
+    @Test fun validUnlockKeysCanBeSelectedDirectlyWhileBogusOrReadOnlyAreRejected() {
         val state = open()
+        // Direct L4 toggle works even before any debug probe scan has run.
+        state.selectAll(listOf("windPlus", "wind"), true)
+        assertEquals("""["windPlus","wind"]""", open().enabled())
+        state.selectAll(listOf("windPlus", "wind"), false)
+        assertFalse(open().hasSelection)
         state.begin(JSONObject())
         state.update(scan("cycleRight" to "ok", "gestures" to "experimental",
             "host" to "unsupported", "windPlus" to "timeout", "game" to "condition", "swift" to "unknown"))
-        for (key in listOf("host", "windPlus", "game", "swift", "bogus", "*")) {
+        for (key in listOf("bogus", "*", "vendorId", "focusAudio")) {
             assertThrows(IllegalArgumentException::class.java) { state.select(key, true) }
         }
+        // Valid unlock keys remain selectable regardless of probe status (advisory only).
+        state.select("host", true)
         state.select("cycleRight", true)
         state.select("gestures", true)
         state.select("cycleRight", false)
-        assertEquals("""["gestures"]""", open().enabled())
+        assertEquals("""["host","gestures"]""", open().enabled())
         state.select("*", false)
         assertFalse(open().hasSelection)
     }
 
-    @Test fun transientFailuresPreserveEnabledChoicesButExplicitRejectionWithdrawsThem() {
+    @Test fun probeResultsNeverAutoWithdrawUserUnlocks() {
         val state = open()
         state.begin(JSONObject())
         state.update(scan("host" to "ok"))
         state.select("host", true)
-        for (status in listOf("condition", "unknown", "timeout")) {
+        for (status in listOf("condition", "unknown", "timeout", "unsupported")) {
             state.begin(JSONObject())
             assertFalse(state.update(scan("host" to status)))
             assertTrue(open().hasSelection)
         }
-        state.begin(JSONObject())
-        assertTrue(state.update(scan("host" to "unsupported")))
-        assertFalse(open().hasSelection)
         assertFalse(state.update(scan("host" to "ok")))
         assertEquals("unsupported", open().view().getJSONArray("items").getJSONObject(0).getString("status"))
     }

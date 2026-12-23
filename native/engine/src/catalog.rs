@@ -62,6 +62,8 @@ pub struct Profile {
     pub modes: Vec<(u8, i32)>,
     pub eq: Vec<EqPreset>,
     pub traits: Vec<String>,
+    pub l3_switches: Vec<u8>,
+    pub l3_traits: Vec<String>,
     pub gestures: Option<GestureSpec>,
     pub gesture_versions: Vec<GestureVersion>,
 }
@@ -238,6 +240,8 @@ fn parse_fallback(raw: &str) -> Result<Vec<Profile>, String> {
             modes: m.anc_modes.into_iter().map(|a| (a.slot, a.mode)).collect(),
             eq: m.eq_presets,
             traits: m.traits,
+            l3_switches: vec![],
+            l3_traits: vec![],
             gestures: m.gestures,
             gesture_versions: vec![],
         });
@@ -271,9 +275,15 @@ fn apply_override(profile: &mut Profile, ov: &ModelOverride) {
         profile
             .switches
             .retain(|sw| !ov.remove_switches.contains(sw));
+        profile
+            .l3_switches
+            .retain(|sw| !ov.remove_switches.contains(sw));
     }
     for &sw in &ov.add_switches {
-        push_unique_u8(&mut profile.switches, sw);
+        if !profile.switches.contains(&sw) {
+            profile.switches.push(sw);
+            push_unique_u8(&mut profile.l3_switches, sw);
+        }
     }
     if let Some(presets) = &ov.eq_presets {
         profile.eq = presets.clone();
@@ -294,9 +304,15 @@ fn apply_override(profile: &mut Profile, ov: &ModelOverride) {
         profile
             .traits
             .retain(|tr| !ov.remove_traits.iter().any(|r| r == tr));
+        profile
+            .l3_traits
+            .retain(|tr| !ov.remove_traits.iter().any(|r| r == tr));
     }
     for tr in &ov.add_traits {
-        push_unique_str(&mut profile.traits, tr);
+        if !profile.traits.iter().any(|x| x == tr) {
+            profile.traits.push(tr.clone());
+            push_unique_str(&mut profile.l3_traits, tr);
+        }
     }
     if !ov.add_gesture_masks.is_empty()
         || !ov.add_gesture_traits.is_empty()
@@ -446,6 +462,8 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
             modes: vec![],
             eq: vec![],
             traits: vec![],
+            l3_switches: vec![],
+            l3_traits: vec![],
             gestures: None,
             gesture_versions: vec![],
         });
@@ -730,6 +748,8 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
         modes,
         eq,
         traits,
+        l3_switches: vec![],
+        l3_traits: vec![],
         gestures,
         gesture_versions,
     })
@@ -1014,6 +1034,8 @@ fn transparency_follows_declared_order_even_when_slots_are_remapped() {
         modes: vec![(12, 2), (4, 2)],
         eq: vec![],
         traits: vec![],
+        l3_switches: vec![],
+        l3_traits: vec![],
         gestures: None,
         gesture_versions: vec![],
     };

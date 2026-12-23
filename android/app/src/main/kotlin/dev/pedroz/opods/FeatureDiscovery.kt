@@ -18,6 +18,15 @@ internal class FeatureDiscovery(
         fun storageKey(address: String) = "discovery.v1.${address.uppercase()}"
         private val selectable = setOf("ok", "experimental")
         private val completed = selectable + setOf("condition", "unknown", "timeout", "unsupported")
+        private val unlockableKeys = setOf(
+            "eq", "spatial", "surround", "host", "cycleRight", "posture",
+            "hiddenGestures", "gestures", "phoneLinkGestures",
+            "wear", "game", "answer", "voice", "golden", "personalized", "camera",
+            "dual", "freeTalk", "lost", "eco", "hires", "wind", "smartVolume",
+            "bass", "gameEq", "phone", "gameAudio", "gaming", "autoVolume",
+            "adaptiveEar", "conversation", "callMic", "holdVolume", "virtualBass",
+            "swift", "hearingAid", "voiceCall", "sleep", "nod", "windPlus",
+        )
     }
 
     private val items = linkedMapOf<String, JSONObject>()
@@ -28,15 +37,16 @@ internal class FeatureDiscovery(
     private var subset = emptySet<String>()
 
     init {
-        // One entry per device. Never reuse results for a different product,
-        // an upgraded firmware or an unverified firmware version.
+        // One entry per device. Probe scan telemetry stays scoped to matching
+        // (product, firmware), while user L4 unlocks survive firmware updates
+        // and do not require running a debug scan first.
         val stored = cached?.let { runCatching { JSONObject(it) }.getOrNull() }
-        if (stored != null && firmware.isNotBlank() &&
-            stored.optString("product") == product && stored.optString("firmware") == firmware &&
-            stored.optLong("scannedAt") > 0 && !stored.optBoolean("running")
-        ) {
+        if (stored != null && product.isNotBlank() && stored.optString("product") == product) {
             val rows = stored.optJSONArray("items")
-            if (rows != null && (0 until rows.length()).all { i ->
+            if (firmware.isNotBlank() &&
+                stored.optString("firmware") == firmware &&
+                stored.optLong("scannedAt") > 0 && !stored.optBoolean("running") &&
+                rows != null && (0 until rows.length()).all { i ->
                     val row = rows.optJSONObject(i)
                     row != null && row.optString("key").isNotBlank() && row.optString("status") in completed
                 }
@@ -46,15 +56,6 @@ internal class FeatureDiscovery(
                     val row = rows.getJSONObject(i)
                     items[row.getString("key")] = row
                 }
-                stored.optJSONArray("enabled")?.let { list ->
-                    for (i in 0 until list.length()) {
-                        val key = list.optString(i)
-                        val row = items[key]
-                        if (row != null && row.optString("status") != "unsupported" &&
-                            !row.optBoolean("readOnly")
-                        ) enabled.add(key)
-                    }
-                }
                 // Older completed reports skip the automatic scan. Local gesture
                 // options share eligibility, but each requires its own opt-in.
                 if (items["gestures"]?.optString("status") == "experimental") {
@@ -63,6 +64,14 @@ internal class FeatureDiscovery(
                             items[key] = JSONObject().put("key", key)
                                 .put("bit", 3).put("cmd", 0).put("status", "experimental")
                         }
+                    }
+                }
+            }
+            stored.optJSONArray("enabled")?.let { list ->
+                for (i in 0 until list.length()) {
+                    val key = list.optString(i)
+                    if (key in unlockableKeys && items[key]?.optBoolean("readOnly") != true) {
+                        enabled.add(key)
                     }
                 }
             }
@@ -79,7 +88,7 @@ internal class FeatureDiscovery(
     }
 
     private fun persist() {
-        if (firmware.isNotBlank()) {
+        if (product.isNotBlank()) {
             save(view().put("product", product).put("firmware", firmware).toString())
         }
     }
@@ -116,11 +125,10 @@ internal class FeatureDiscovery(
         running = false
         current = ""
         scannedAt = System.currentTimeMillis()
-        // A transient timeout or a missing wear condition should not erase
-        // previous choices. An explicit rejection is different.
-        val changed = enabled.removeAll {
-            val row = items[it]
-            row == null || row.optString("status") == "unsupported" || row.optBoolean("readOnly")
+        // User L4 unlocks are advisory and never auto-reverted on probe rejection.
+        // Only strip invalid or read-only research entries.
+        val changed = enabled.removeAll { key ->
+            key !in unlockableKeys || items[key]?.optBoolean("readOnly") == true
         }
         persist()
         return changed
@@ -132,9 +140,23 @@ internal class FeatureDiscovery(
             key == "*" && !value -> enabled.clear()
             !value -> enabled.remove(key)
             else -> {
-                val row = items[key]
-                require(row?.optString("status") in selectable && !row!!.optBoolean("readOnly"))
+                require(key in unlockableKeys && items[key]?.optBoolean("readOnly") != true)
                 enabled.add(key)
+            }
+        }
+        persist()
+    }
+
+    fun selectAll(keys: List<String>, value: Boolean) {
+        check(!running)
+        if (value) {
+            for (key in keys) {
+                require(key in unlockableKeys && items[key]?.optBoolean("readOnly") != true)
+            }
+            enabled.addAll(keys)
+        } else {
+            for (key in keys) {
+                if (key == "*") enabled.clear() else enabled.remove(key)
             }
         }
         persist()
