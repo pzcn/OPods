@@ -145,6 +145,11 @@ Map<String, String> get resultMessages => {
   'dropped': tr('耳机可能已掉落，请及时查看', 'An earbud may have fallen out'),
   'full': tr('自定义预设已满', 'No space for more presets'),
   'range': tr('增益超出耳机支持的范围', 'Gain is outside the supported range'),
+  'name': tr('预设名称不能为空，且不超过 32 字节', 'Enter a preset name up to 32 bytes'),
+  'duplicateName': tr(
+    '已存在同名的自定义预设',
+    'A custom preset with this name already exists',
+  ),
   'postureCalibrating': tr(
     '正在校准，请佩戴双耳并保持头部正直静止',
     'Calibrating. Keep both earbuds in and hold your head upright and still.',
@@ -856,8 +861,11 @@ class Devices extends ChangeNotifier {
     if (exclusiveTaskKeys.contains(key)) {
       return (task == null || task == key) && !isPending(key);
     }
-    if (key.startsWith('forget.') || key == 'curve') {
+    if (key.startsWith('forget.')) {
       return task == null && !isPending(key);
+    }
+    if (key == 'curve' || key == 'deleteCurve') {
+      return task == null && !isPending('curve') && !isPending('deleteCurve');
     }
     return task == null;
   }
@@ -1470,13 +1478,19 @@ class Devices extends ChangeNotifier {
   Future<void> configureWhitelist({required bool auto}) =>
       request('whitelistConfig', {'auto': auto});
 
-  void change(String key, int v, {List<int>? gains, int? expected}) {
+  void change(
+    String key,
+    int v, {
+    List<int>? gains,
+    String? name,
+    int? expected,
+  }) {
     if (!canEdit(key) || (expected != null && expected != session)) return;
     if (isGestureKey(key) && opOutcomes.isEmpty) {
       _pendingLegacyGesture = (session, _gestureResultId);
     }
     _reportedLegacyGesture = null;
-    request('change', {'key': key, 'value': v, 'gains': ?gains});
+    request('change', {'key': key, 'value': v, 'gains': ?gains, 'name': ?name});
   }
 
   void setFastPair(bool enabled) => request('fastPair', {'value': enabled});

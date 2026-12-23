@@ -2532,3 +2532,243 @@ fn empty_ack_on_task_start_triggers_immediate_failsafe_stop() {
         (0x400, &[0][..])
     );
 }
+
+#[test]
+fn custom_curve_create_rename_delete_and_validation() {
+    let mut x = preview(false);
+
+    // Invalid names are rejected locally before touching the earbuds.
+    for bad in ["   ", "Line\nBreak", "一二三四五六七八九十一"] {
+        x.update(
+            Event::Change(Change {
+                key: "curve".into(),
+                value: -1,
+                gains: vec![0; 6],
+                name: Some(bad.into()),
+                ..Default::default()
+            }),
+            10,
+        );
+        assert_eq!(x.current().result, "name", "expected reject for {bad:?}");
+    }
+    assert!(x.current().curves.is_empty());
+
+    // Create two presets with custom names (including UTF-8 CJK at 30 bytes).
+    x.update(
+        Event::Change(Change {
+            key: "curve".into(),
+            value: -1,
+            gains: vec![3, 2, 0, -1, 1, 2],
+            name: Some("  摇滚低音  ".into()),
+            ..Default::default()
+        }),
+        11,
+    );
+    assert_eq!(x.current().result, "confirmed");
+    assert_eq!(x.current().curves.len(), 1);
+    assert_eq!(x.current().curves[0].id, 4);
+    assert_eq!(x.current().curves[0].name, "摇滚低音");
+    assert_eq!(x.current().curves[0].gains, vec![3, 2, 0, -1, 1, 2]);
+    assert_eq!(x.current().value("eq"), Some(4));
+
+    x.update(
+        Event::Change(Change {
+            key: "curve".into(),
+            value: -1,
+            gains: vec![0, 1, 3, 2, 1, 0],
+            name: Some("Vocal".into()),
+            ..Default::default()
+        }),
+        12,
+    );
+    assert_eq!(x.current().result, "confirmed");
+    assert_eq!(x.current().curves.len(), 2);
+    assert_eq!(x.current().curves[1].id, 5);
+    assert_eq!(x.current().curves[1].name, "Vocal");
+    assert_eq!(x.current().value("eq"), Some(5));
+
+    // Duplicate names are rejected on both create and rename.
+    x.update(
+        Event::Change(Change {
+            key: "curve".into(),
+            value: -1,
+            gains: vec![0; 6],
+            name: Some("Vocal".into()),
+            ..Default::default()
+        }),
+        13,
+    );
+    assert_eq!(x.current().result, "duplicateName");
+
+    x.update(
+        Event::Change(Change {
+            key: "curve".into(),
+            value: 5,
+            gains: vec![],
+            name: Some("摇滚低音".into()),
+            ..Default::default()
+        }),
+        14,
+    );
+    assert_eq!(x.current().result, "duplicateName");
+
+    // Rename-only (with empty gains) preserves existing gains and confirms name change.
+    x.update(
+        Event::Change(Change {
+            key: "curve".into(),
+            value: 4,
+            gains: vec![],
+            name: Some("深夜流行".into()),
+            ..Default::default()
+        }),
+        15,
+    );
+    assert_eq!(x.current().result, "confirmed");
+    assert_eq!(x.current().curves[0].name, "深夜流行");
+    assert_eq!(x.current().curves[0].gains, vec![3, 2, 0, -1, 1, 2]);
+
+    // Saving gains while keeping the same name succeeds.
+    x.update(
+        Event::Change(Change {
+            key: "curve".into(),
+            value: 4,
+            gains: vec![4, 2, 0, -1, 1, 2],
+            name: Some("深夜流行".into()),
+            ..Default::default()
+        }),
+        16,
+    );
+    assert_eq!(x.current().result, "confirmed");
+    assert_eq!(x.current().curves[0].name, "深夜流行");
+    assert_eq!(x.current().curves[0].gains, vec![4, 2, 0, -1, 1, 2]);
+
+    // Select preset 5, then delete preset 4: remaining preset 5 renumbers to 4
+    // and active EQ tracks the renumbered ID.
+    x.update(change("eq", 5), 17);
+    assert_eq!(x.current().value("eq"), Some(5));
+
+    x.update(change("deleteCurve", 4), 18);
+    assert_eq!(x.current().result, "confirmed");
+    assert_eq!(x.current().curves.len(), 1);
+    assert_eq!(x.current().curves[0].id, 4);
+    assert_eq!(x.current().curves[0].name, "Vocal");
+    assert_eq!(x.current().value("eq"), Some(4));
+
+    // Ignored delete reports mismatch and preserves the preset.
+    x.ignore = true;
+    x.update(change("deleteCurve", 4), 19);
+    assert_eq!(x.current().result, "mismatch");
+    assert_eq!(x.current().curves.len(), 1);
+    x.ignore = false;
+
+    // Deleting the active custom preset clears the list and falls active EQ back to 0.
+    x.update(change("deleteCurve", 4), 20);
+    assert_eq!(x.current().result, "confirmed");
+    assert!(x.current().curves.is_empty());
+    assert_eq!(x.current().value("eq"), Some(0));
+
+    // Deleting an unknown ID rejects locally.
+    x.update(change("deleteCurve", 4), 21);
+    assert_eq!(x.current().result, "unsupported");
+
+    // Default auto-naming picks the first unused "OPods N" after deletions.
+    x.update(
+        Event::Change(Change {
+            key: "curve".into(),
+            value: -1,
+            gains: vec![0; 6],
+            name: None,
+            ..Default::default()
+        }),
+        22,
+    );
+    x.update(
+        Event::Change(Change {
+            key: "curve".into(),
+            value: -1,
+            gains: vec![1; 6],
+            name: None,
+            ..Default::default()
+        }),
+        23,
+    );
+    assert_eq!(x.current().curves[0].name, "OPods 1");
+    assert_eq!(x.current().curves[1].name, "OPods 2");
+    x.update(change("deleteCurve", 4), 24);
+    assert_eq!(x.current().curves[0].name, "OPods 2");
+    x.update(
+        Event::Change(Change {
+            key: "curve".into(),
+            value: -1,
+            gains: vec![2; 6],
+            name: None,
+            ..Default::default()
+        }),
+        25,
+    );
+    assert_eq!(x.current().result, "confirmed");
+    assert_eq!(x.current().curves[1].name, "OPods 1");
+}
+
+#[test]
+fn custom_curve_delete_wire_payload_early_push_and_long_heymelody_name() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[7, 8, 34]);
+
+    // Earbud reports a curve created in HeyMelody with a 36-byte UTF-8 name (>32 bytes)
+    // and a second curve named "Pop".
+    let long_name = "丹拿人声增强深夜轻柔模式"; // 12 CJK chars = 36 UTF-8 bytes
+    assert_eq!(long_name.len(), 36);
+    let mut list = vec![2u8];
+    for (id, name, gains) in [
+        (4u8, long_name, [1i8, 0, 2, -1, 0, 1]),
+        (5u8, "Pop", [2i8, 1, 0, 0, 1, 2]),
+    ] {
+        list.extend([u8::from(id == 4), (-6i8) as u8, 6, id, name.len() as u8]);
+        list.extend(name.as_bytes());
+        list.push(6);
+        for (&f, &g) in [62u16, 250, 1000, 4000, 8000, 16000].iter().zip(&gains) {
+            list.extend(f.to_le_bytes());
+            list.push(g as u8);
+        }
+    }
+    d.update(Event::Received(&encode(0x506, 255, &list)), 30);
+    assert_eq!(d.current().curves.len(), 2);
+    assert_eq!(d.current().curves[0].name, long_name);
+    assert_eq!(d.current().curves[1].name, "Pop");
+
+    // Delete curve 4: wire frame must send 0x0418 action 3 with full EqInfo bytes.
+    let write = only_frame(&d.update(change("deleteCurve", 4), 40));
+    assert_eq!(write.cmd, 0x418);
+    assert_eq!(write.data[0], 3);
+    assert_eq!(write.data[1], (-6i8) as u8);
+    assert_eq!(write.data[2], 6);
+    assert_eq!(write.data[3], 4);
+    assert_eq!(write.data[4], 36);
+    assert_eq!(&write.data[5..41], long_name.as_bytes());
+    assert_eq!(write.data[41], 6);
+
+    // Earbud pushes 0x0506 with renumbered remaining curve ("Pop" -> id 4) BEFORE 0x8418 ACK.
+    let mut after_list = vec![1u8, 0, (-6i8) as u8, 6, 4, 3];
+    after_list.extend(b"Pop");
+    after_list.push(6);
+    for (&f, &g) in [62u16, 250, 1000, 4000, 8000, 16000]
+        .iter()
+        .zip(&[2i8, 1, 0, 0, 1, 2])
+    {
+        after_list.extend(f.to_le_bytes());
+        after_list.push(g as u8);
+    }
+    assert!(d
+        .update(Event::Received(&encode(0x506, 255, &after_list)), 41)
+        .frames
+        .is_empty());
+
+    // 0x8418 ACK immediately confirms via early push AND refreshes active EQ via 0x010F.
+    let followup = only_frame(&d.update(Event::Received(&encode(0x8418, write.seq, &[0])), 42));
+    assert_eq!(d.current().result, "confirmed");
+    assert_eq!(d.current().curves.len(), 1);
+    assert_eq!(d.current().curves[0].id, 4);
+    assert_eq!(d.current().curves[0].name, "Pop");
+    assert_eq!(followup.cmd, 0x10f);
+}

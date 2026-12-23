@@ -283,6 +283,38 @@ fn changes_session_and_discards_late_events() {
     assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0]["id"].as_u64(), Some(id1));
     assert_eq!(outcomes[1]["id"].as_u64(), Some(id2));
+
+    // Custom EQ name and deleteCurve pass cleanly through the JSON bridge.
+    let created = exchange(
+        102,
+        r#"{"v":1,"op":"change","key":"curve","value":-1,"gains":[1,2,0,-1,1,2],"name":"Rock"}"#,
+        &[],
+        13,
+    )
+    .unwrap();
+    let created: Value = serde_json::from_str(&created).unwrap();
+    assert_eq!(created["snapshot"]["result"], "confirmed");
+    assert_eq!(created["snapshot"]["curves"][0]["name"], "Rock");
+    let renamed = exchange(
+        102,
+        r#"{"v":1,"op":"change","key":"curve","value":4,"gains":[1,2,0,-1,1,2],"name":"Jazz"}"#,
+        &[],
+        14,
+    )
+    .unwrap();
+    let renamed: Value = serde_json::from_str(&renamed).unwrap();
+    assert_eq!(renamed["snapshot"]["result"], "confirmed");
+    assert_eq!(renamed["snapshot"]["curves"][0]["name"], "Jazz");
+    let deleted = exchange(
+        102,
+        r#"{"v":1,"op":"change","key":"deleteCurve","value":4}"#,
+        &[],
+        15,
+    )
+    .unwrap();
+    let deleted: Value = serde_json::from_str(&deleted).unwrap();
+    assert_eq!(deleted["snapshot"]["result"], "confirmed");
+    assert!(deleted["snapshot"]["curves"].as_array().unwrap().is_empty());
 }
 
 #[test]

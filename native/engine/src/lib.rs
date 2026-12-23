@@ -239,6 +239,8 @@ pub struct Change {
     pub value: i32,
     #[serde(default)]
     pub gains: Vec<i8>,
+    #[serde(default)]
+    pub name: Option<String>,
     /// Optional client request ID, kept separate from the session envelope's `id`.
     #[serde(default, rename = "opId")]
     pub op_id: u64,

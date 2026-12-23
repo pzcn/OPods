@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
+import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
@@ -170,100 +171,160 @@ class MasterTuning extends StatelessWidget {
   }
 }
 
-Future<void> openSoundSettings(BuildContext context, Devices d) => devicePage(
-  context,
-  d,
-  tr('均衡器与音效', 'EQ & sound effects'),
-  (ctx) {
-    final has = d.controls.containsKey;
-    final curves = d.curves;
-    final canCreate = _hasBands(d) && curves.length < 3;
+Future<void> openSoundSettings(
+  BuildContext context,
+  Devices d,
+) => devicePage(context, d, tr('均衡器与音效', 'EQ & sound effects'), (ctx) {
+  final has = d.controls.containsKey;
+  final curves = d.curves;
+  final canCreate = _hasBands(d) && curves.length < 3;
 
-    Widget level(
-      String key,
-      IconData icon, {
-      bool embedded = false,
-      String? minLabel,
-      String? maxLabel,
-    }) => DeviceLevelSlider(
-      d,
-      controlKey: key,
-      icon: icon,
-      embedded: embedded,
-      minLabel: minLabel,
-      maxLabel: maxLabel,
-    );
+  Widget level(
+    String key,
+    IconData icon, {
+    bool embedded = false,
+    String? minLabel,
+    String? maxLabel,
+  }) => DeviceLevelSlider(
+    d,
+    controlKey: key,
+    icon: icon,
+    embedded: embedded,
+    minLabel: minLabel,
+    maxLabel: maxLabel,
+  );
 
-    final equalizer = [
-      for (final (i, curve) in curves.indexed)
-        row(
-          ctx,
-          Icons.multitrack_audio_rounded,
-          (curve['name'] as String?)?.trim().isNotEmpty == true
-              ? (curve['name'] as String).trim()
-              : tr('自定义预设 ${i + 1}', 'Custom preset ${i + 1}'),
-          value: d.value('eq') == curve['id']
-              ? tr('当前预设', 'Current preset')
-              : null,
-          tap: () => editCurve(ctx, d, curve),
+  final session = d.session;
+  final creatingCurve = d.pendingOps.any(
+    (op) => op.key == 'curve' && op.value == -1,
+  );
+  final equalizer = [
+    for (final (i, curve) in curves.indexed)
+      Builder(
+        key: ValueKey('curve.row.${curve['id'] ?? i}'),
+        builder: (rowCtx) {
+          final id = curve['id'];
+          final curveId = id is int ? id : null;
+          final active = curveId != null && d.effectiveValue('eq') == curveId;
+          final busy =
+              curveId != null &&
+              d.pendingOps.any(
+                (op) =>
+                    (op.key == 'curve' || op.key == 'deleteCurve') &&
+                    op.value == curveId,
+              );
+          final canManage = curveId != null && d.canEdit('curve');
+          return row(
+            rowCtx,
+            Icons.multitrack_audio_rounded,
+            curveDisplayName(curve, i),
+            detail: active ? tr('当前预设', 'Current preset') : null,
+            tap: canManage ? () => editCurve(rowCtx, d, curve, index: i) : null,
+            end: busy
+                ? pendingIcon(rowCtx, size: 16)
+                : curveId == null
+                ? null
+                : p.PopupAnchor(
+                    bare: true,
+                    placement: p.PopupPlacement.belowPoint,
+                    targetBuilder: (open) => p.IconButton(
+                      key: ValueKey('curve.menu.$curveId'),
+                      tooltip: tr('更多操作', 'More actions'),
+                      icon: const Icon(Icons.more_vert_rounded),
+                      onPressed: canManage ? open : null,
+                    ),
+                    popupBuilder: (_) => p.PopupMenu(
+                      items: [
+                        if (!active && d.canEdit('eq'))
+                          p.PopupMenuItem(
+                            label: tr('启用预设', 'Apply preset'),
+                            onPressed: () {
+                              if (d.session == session &&
+                                  d.effectiveValue('eq') != curveId) {
+                                HapticFeedback.selectionClick();
+                                d.change('eq', curveId, expected: session);
+                              }
+                            },
+                          ),
+                        p.PopupMenuItem(
+                          label: tr('重命名', 'Rename'),
+                          onPressed: () =>
+                              renameCurveDialog(rowCtx, d, curve, index: i),
+                        ),
+                        p.PopupMenuItem(
+                          label: tr('编辑曲线', 'Edit curve'),
+                          onPressed: () =>
+                              editCurve(rowCtx, d, curve, index: i),
+                        ),
+                        p.PopupMenuItem(
+                          label: tr('删除', 'Delete'),
+                          danger: true,
+                          onPressed: () =>
+                              confirmDeleteCurve(rowCtx, d, curve, index: i),
+                        ),
+                      ],
+                    ),
+                  ),
+          );
+        },
+      ),
+    if (canCreate)
+      row(
+        ctx,
+        Icons.add_circle_outline_rounded,
+        tr('新建自定义曲线', 'Create custom EQ'),
+        tap: d.canEdit('curve') ? () => editCurve(ctx, d, null) : null,
+        end: creatingCurve ? pendingIcon(ctx, size: 16) : null,
+      ),
+    for (final key in const ['low', 'mid', 'high'])
+      if (has(key)) level(key, Icons.tune_rounded),
+  ];
+  final bassOn = d.effectiveValue('bass') == 1;
+  final effects = [
+    if (has('golden')) feature(ctx, d, 'golden'),
+    if (d.device['hearing'] is List)
+      row(
+        ctx,
+        Icons.hearing_rounded,
+        tr('黄金听感曲线', 'Golden Sound profile'),
+        tap: () => hearingSheet(ctx, d),
+      ),
+    if (has('bass'))
+      feature(
+        ctx,
+        d,
+        'bass',
+        detail: tr(
+          '动态增益低音，清晰且高保真地呈现深邃低音效果',
+          'Dynamically boost bass to deliver deep bass with clarity and fidelity',
         ),
-      if (canCreate)
-        row(
-          ctx,
-          Icons.add_circle_outline_rounded,
-          tr('新建自定义曲线', 'Create custom EQ'),
-          tap: () => editCurve(ctx, d, null),
-        ),
-      for (final key in const ['low', 'mid', 'high'])
-        if (has(key)) level(key, Icons.tune_rounded),
-    ];
-    final bassOn = d.effectiveValue('bass') == 1;
-    final effects = [
-      if (has('golden')) feature(ctx, d, 'golden'),
-      if (d.device['hearing'] is List)
-        row(
-          ctx,
-          Icons.hearing_rounded,
-          tr('黄金听感曲线', 'Golden Sound profile'),
-          tap: () => hearingSheet(ctx, d),
-        ),
-      if (has('bass'))
-        feature(
-          ctx,
-          d,
-          'bass',
-          detail: tr(
-            '动态增益低音，清晰且高保真地呈现深邃低音效果',
-            'Dynamically boost bass to deliver deep bass with clarity and fidelity',
-          ),
-        ),
-      if (has('boost') && (!has('bass') || bassOn))
-        level(
-          'boost',
-          Icons.graphic_eq_rounded,
-          embedded: has('bass'),
-          minLabel: tr('减弱', 'Weak'),
-          maxLabel: tr('增强', 'Strong'),
-        ),
-      for (final key in soundSwitchKeys)
-        if (key != 'bass' && key != 'golden' && has(key)) feature(ctx, d, key),
-      if (has('prompt')) level('prompt', Icons.volume_up_rounded),
-    ];
-    return [
-      if (equalizer.isNotEmpty) ...[
-        SectionHeader(tr('均衡器', 'Equalizer'), top: 0),
-        Panel(equalizer),
-      ],
-      if (effects.isNotEmpty) ...[
-        if (equalizer.isNotEmpty)
-          SectionHeader(tr('更多音效', 'More sound settings')),
-        Panel(effects),
-      ],
-      if (equalizer.isEmpty && effects.isEmpty)
-        hint(ctx, tr('暂无可用的音效设置', 'No sound settings available')),
-    ];
-  },
-);
+      ),
+    if (has('boost') && (!has('bass') || bassOn))
+      level(
+        'boost',
+        Icons.graphic_eq_rounded,
+        embedded: has('bass'),
+        minLabel: tr('减弱', 'Weak'),
+        maxLabel: tr('增强', 'Strong'),
+      ),
+    for (final key in soundSwitchKeys)
+      if (key != 'bass' && key != 'golden' && has(key)) feature(ctx, d, key),
+    if (has('prompt')) level('prompt', Icons.volume_up_rounded),
+  ];
+  return [
+    if (equalizer.isNotEmpty) ...[
+      SectionHeader(tr('均衡器', 'Equalizer'), top: 0),
+      Panel(equalizer),
+    ],
+    if (effects.isNotEmpty) ...[
+      if (equalizer.isNotEmpty)
+        SectionHeader(tr('更多音效', 'More sound settings')),
+      Panel(effects),
+    ],
+    if (equalizer.isEmpty && effects.isEmpty)
+      hint(ctx, tr('暂无可用的音效设置', 'No sound settings available')),
+  ];
+});
 
 /// Inline discrete slider for numeric earbud controls (BassWave™ level,
 /// alert sound volume, and three-band tuning). Commits on release to avoid

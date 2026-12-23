@@ -47,13 +47,26 @@ pub(super) struct QueuedChange {
     /// Stable MAC captured at submit time for `peer.*`, `forget.*`, and `priority`.
     pub(super) target_peer: Option<[u8; 6]>,
 }
+pub(super) enum CurveExpect {
+    Saved {
+        name: String,
+        gains: Vec<i8>,
+    },
+    Deleted {
+        name: String,
+        gains: Vec<i8>,
+        before_count: usize,
+        before_matching: usize,
+    },
+}
+
 struct Pending {
     id: u64,
     change: Change,
     target_peer: Option<[u8; 6]>,
     read: Query,
     stage: &'static str,
-    expected: Option<Vec<i8>>,
+    expected_curve: Option<CurveExpect>,
     removed_peer: Option<[u8; 6]>,
     recall_transparency: bool,
     pushed: bool,
@@ -658,12 +671,30 @@ impl Oplus {
         if let Some(addr) = p.removed_peer {
             return !self.state.peers.iter().any(|peer| peer.address == addr);
         }
-        if let Some(gains) = &p.expected {
-            return self
-                .state
-                .curves
-                .iter()
-                .any(|r| r.id == p.change.value as u8 && r.gains == *gains);
+        if let Some(expect) = &p.expected_curve {
+            return match expect {
+                CurveExpect::Saved { name, gains } => {
+                    p.change.value >= 0
+                        && self.state.curves.iter().any(|r| {
+                            r.id == p.change.value as u8 && r.name == *name && r.gains == *gains
+                        })
+                }
+                CurveExpect::Deleted {
+                    name,
+                    gains,
+                    before_count,
+                    before_matching,
+                } => {
+                    let after_matching = self
+                        .state
+                        .curves
+                        .iter()
+                        .filter(|r| r.name == *name && r.gains == *gains)
+                        .count();
+                    self.state.curves.len() + 1 == *before_count
+                        && after_matching < *before_matching
+                }
+            };
         }
         let key = &p.change.key;
         if key.starts_with("peer.") {

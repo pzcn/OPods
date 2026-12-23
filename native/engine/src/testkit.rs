@@ -223,27 +223,95 @@ impl Preview {
                         }
                         _ => result[0] = 1,
                     },
-                    0x418 => {
+                    0x418 if b.len() >= 6 => {
+                        let action = b[0];
                         let mut preset = b.clone();
+                        let active_eq = self
+                            .replies
+                            .get(&0x10f)
+                            .and_then(|v| v.first().copied())
+                            .unwrap_or(0);
+                        let mut next_eq = active_eq;
                         let list = self.replies.get_mut(&0x122).unwrap();
-                        if preset[0] == 1 {
-                            preset[3] = 4 + list[0];
-                            list[0] += 1;
-                            preset[0] = 1;
-                            result.push(preset[3]);
-                            list.extend(preset);
-                        } else {
+                        match action {
+                            1 => {
+                                if list[0] >= 3 {
+                                    result[0] = 2;
+                                } else {
+                                    preset[3] = 4 + list[0];
+                                    list[0] += 1;
+                                    preset[0] = 1;
+                                    next_eq = preset[3];
+                                    result.push(preset[3]);
+                                    list.extend(preset);
+                                }
+                            }
+                            2 => {
+                                let mut pos = 1;
+                                let mut found = false;
+                                while pos < list.len() {
+                                    let end = pos + 6 + list[pos + 4] as usize;
+                                    let next = end + 3 * list[end - 1] as usize;
+                                    if list[pos + 3] == preset[3] {
+                                        preset[0] = 1;
+                                        next_eq = preset[3];
+                                        list.splice(pos..next, preset);
+                                        found = true;
+                                        break;
+                                    }
+                                    pos = next;
+                                }
+                                if !found {
+                                    result[0] = 2;
+                                }
+                            }
+                            3 => {
+                                let target_id = preset[3];
+                                let mut pos = 1;
+                                let mut found = false;
+                                while pos < list.len() {
+                                    let end = pos + 6 + list[pos + 4] as usize;
+                                    let next = end + 3 * list[end - 1] as usize;
+                                    if list[pos + 3] == target_id {
+                                        list.drain(pos..next);
+                                        list[0] = list[0].saturating_sub(1);
+                                        found = true;
+                                        break;
+                                    }
+                                    pos = next;
+                                }
+                                if !found {
+                                    result[0] = 2;
+                                } else {
+                                    if active_eq == target_id {
+                                        next_eq = 0;
+                                    }
+                                    // Simulate OPPO firmware renumbering remaining custom presets.
+                                    let mut renum_pos = 1;
+                                    let mut next_id = 4u8;
+                                    while renum_pos < list.len() {
+                                        let old_id = list[renum_pos + 3];
+                                        if active_eq == old_id && active_eq != target_id {
+                                            next_eq = next_id;
+                                        }
+                                        list[renum_pos + 3] = next_id;
+                                        let end = renum_pos + 6 + list[renum_pos + 4] as usize;
+                                        renum_pos = end + 3 * list[end - 1] as usize;
+                                        next_id += 1;
+                                    }
+                                }
+                            }
+                            _ => result[0] = 1,
+                        }
+                        if result[0] == 0 {
+                            // Keep the `selected` flag byte consistent with active EQ.
                             let mut pos = 1;
                             while pos < list.len() {
+                                list[pos] = u8::from(list[pos + 3] == next_eq);
                                 let end = pos + 6 + list[pos + 4] as usize;
-                                let next = end + 3 * list[end - 1] as usize;
-                                if list[pos + 3] == preset[3] {
-                                    preset[0] = 1;
-                                    list.splice(pos..next, preset);
-                                    break;
-                                }
-                                pos = next;
+                                pos = end + 3 * list[end - 1] as usize;
                             }
+                            self.replies.insert(0x10f, vec![next_eq]);
                         }
                     }
                     _ => {}

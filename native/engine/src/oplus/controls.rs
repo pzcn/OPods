@@ -26,8 +26,43 @@ pub(super) fn task_name(key: &str) -> &'static str {
     }
 }
 
+pub(super) const MAX_CURVE_NAME_BYTES: usize = 32;
+
+fn clean_curve_name(raw: &str) -> Result<String, OpError> {
+    let name = raw.trim();
+    if name.is_empty()
+        || name.len() > MAX_CURVE_NAME_BYTES
+        || name.chars().any(char::is_control)
+    {
+        return Err(OpError::new("name"));
+    }
+    Ok(name.to_owned())
+}
+
+fn encode_curve_payload(
+    action: u8,
+    id: u8,
+    low: i8,
+    high: i8,
+    name: &str,
+    freq: &[u16],
+    gains: &[i8],
+) -> Vec<u8> {
+    let mut data = vec![action, low as u8, high as u8, id, name.len() as u8];
+    data.extend(name.as_bytes());
+    data.push(freq.len() as u8);
+    for (f, &g) in freq.iter().zip(gains) {
+        data.extend(f.to_le_bytes());
+        data.push(g as u8);
+    }
+    data
+}
+
 pub(super) fn is_coalesceable(c: &Change) -> bool {
-    !(is_task(&c.key) || c.key.starts_with("forget.") || (c.key == "curve" && c.value == -1))
+    !(is_task(&c.key)
+        || c.key.starts_with("forget.")
+        || c.key == "deleteCurve"
+        || (c.key == "curve" && c.value == -1))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -49,6 +84,15 @@ impl OpError {
             conflict_task: Some(task),
         }
     }
+}
+
+struct ResolvedCurve {
+    is_new: bool,
+    name: String,
+    freq: Vec<u16>,
+    lo: i8,
+    hi: i8,
+    gains: Vec<i8>,
 }
 
 impl Oplus {
@@ -80,6 +124,93 @@ impl Oplus {
         None
     }
 
+    fn default_curve_name(&self) -> String {
+        (1..=99)
+            .map(|n| format!("OPods {n}"))
+            .find(|cand| !self.state.curves.iter().any(|r| r.name == *cand))
+            .unwrap_or_else(|| format!("OPods {}", self.state.curves.len() + 1))
+    }
+
+    fn resolve_curve_save(&self, c: &Change) -> Result<ResolvedCurve, OpError> {
+        if self.state.bands.is_empty() {
+            return Err(OpError::new("unsupported"));
+        }
+        let is_new = c.value == -1;
+        let (name, freq, lo, hi, gains) = if is_new {
+            if self.state.curves.len() >= 3 {
+                return Err(OpError::new("full"));
+            }
+            let name = match c.name.as_deref() {
+                Some(raw) => clean_curve_name(raw)?,
+                None => self.default_curve_name(),
+            };
+            if self.state.curves.iter().any(|x| x.name == name) {
+                return Err(OpError::new("duplicateName"));
+            }
+            (name, self.state.bands.clone(), -6, 6, c.gains.clone())
+        } else {
+            let old = self
+                .state
+                .curves
+                .iter()
+                .find(|x| i32::from(x.id) == c.value)
+                .ok_or(OpError::new("unsupported"))?;
+            let name = match c.name.as_deref() {
+                Some(raw) => {
+                    let clean = clean_curve_name(raw)?;
+                    if self
+                        .state
+                        .curves
+                        .iter()
+                        .any(|x| x.id != old.id && x.name == clean)
+                    {
+                        return Err(OpError::new("duplicateName"));
+                    }
+                    clean
+                }
+                None => {
+                    if old.name.len() > 255 {
+                        return Err(OpError::new("name"));
+                    }
+                    old.name.clone()
+                }
+            };
+            let gains = if c.gains.is_empty() && c.name.is_some() {
+                old.gains.clone()
+            } else {
+                c.gains.clone()
+            };
+            (name, old.frequencies.clone(), old.low, old.high, gains)
+        };
+        if gains.len() != freq.len() || !gains.iter().all(|g| (lo..=hi).contains(g)) {
+            return Err(OpError::new("range"));
+        }
+        Ok(ResolvedCurve {
+            is_new,
+            name,
+            freq,
+            lo,
+            hi,
+            gains,
+        })
+    }
+
+    fn resolve_curve_delete(&self, c: &Change) -> Result<&Curve, OpError> {
+        if self.state.bands.is_empty() {
+            return Err(OpError::new("unsupported"));
+        }
+        let old = self
+            .state
+            .curves
+            .iter()
+            .find(|x| i32::from(x.id) == c.value)
+            .ok_or(OpError::new("unsupported"))?;
+        if old.name.len() > 255 || old.frequencies.len() != old.gains.len() {
+            return Err(OpError::new("unsupported"));
+        }
+        Ok(old)
+    }
+
     fn validate_options(&self, c: &Change) -> Result<(), OpError> {
         let _p = self.profile.as_deref().ok_or(OpError::new("unsupported"))?;
         if !self.state.ready {
@@ -96,6 +227,7 @@ impl Oplus {
                 .iter()
                 .any(|curve| i32::from(curve.id) == c.value);
         if key != "curve"
+            && key != "deleteCurve"
             && !allowed_custom_eq
             && !self
                 .state
@@ -107,26 +239,10 @@ impl Oplus {
         }
         match key {
             "curve" => {
-                if self.state.bands.is_empty() {
-                    return Err(OpError::new("unsupported"));
-                }
-                let (freq_len, lo, hi) = if c.value == -1 {
-                    if self.state.curves.len() >= 3 {
-                        return Err(OpError::new("full"));
-                    }
-                    (self.state.bands.len(), -6, 6)
-                } else {
-                    let old = self
-                        .state
-                        .curves
-                        .iter()
-                        .find(|x| i32::from(x.id) == c.value)
-                        .ok_or(OpError::new("unsupported"))?;
-                    (old.frequencies.len(), old.low, old.high)
-                };
-                if c.gains.len() != freq_len || !c.gains.iter().all(|g| (lo..=hi).contains(g)) {
-                    return Err(OpError::new("range"));
-                }
+                self.resolve_curve_save(c)?;
+            }
+            "deleteCurve" => {
+                self.resolve_curve_delete(c)?;
             }
             k if k.starts_with("peer.") => {
                 let i = k[5..]
@@ -297,13 +413,22 @@ impl Oplus {
             {
                 return false;
             }
-        } else if key.starts_with("forget.")
+        } else if (key.starts_with("forget.")
             && (self.pending.as_ref().is_some_and(|p| {
                 p.change.key.starts_with("forget.") && p.target_peer == target_peer
             }) || self
                 .pending_changes
                 .iter()
-                .any(|q| q.change.key.starts_with("forget.") && q.target_peer == target_peer))
+                .any(|q| q.change.key.starts_with("forget.") && q.target_peer == target_peer)))
+            || (key == "deleteCurve"
+                && (self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.change.key == "deleteCurve" && p.change.value == c.value)
+                    || self
+                        .pending_changes
+                        .iter()
+                        .any(|q| q.change.key == "deleteCurve" && q.change.value == c.value)))
         {
             return false;
         }
@@ -313,7 +438,12 @@ impl Oplus {
             let existing = (0..self.pending_changes.len()).rev().find(|&idx| {
                 let q = &self.pending_changes[idx];
                 if key == "curve" {
-                    q.change.key == "curve" && q.change.value == c.value
+                    q.change.key == "curve"
+                        && q.change.value == c.value
+                        && self
+                            .pending_changes
+                            .range(idx + 1..)
+                            .all(|later| later.change.key != "deleteCurve")
                 } else if key.starts_with("peer.") {
                     q.change.key.starts_with("peer.") && q.target_peer == target_peer
                 } else {
@@ -321,9 +451,19 @@ impl Oplus {
                 }
             });
             if let Some(idx) = existing {
+                let mut merged = c;
+                if merged.key == "curve" {
+                    let prev = &self.pending_changes[idx].change;
+                    if merged.name.is_none() {
+                        merged.name = prev.name.clone();
+                    }
+                    if merged.gains.is_empty() {
+                        merged.gains = prev.gains.clone();
+                    }
+                }
                 self.pending_changes[idx] = QueuedChange {
                     id,
-                    change: c,
+                    change: merged,
                     target_peer,
                 };
                 if self.pending.is_none() {
@@ -365,6 +505,7 @@ impl Oplus {
                 .iter()
                 .any(|curve| i32::from(curve.id) == c.value);
         if key != "curve"
+            && key != "deleteCurve"
             && !peer_bound
             && !allowed_custom_eq
             && !self
@@ -377,7 +518,7 @@ impl Oplus {
         }
         let v = c.value as u8;
         let previous_stop = self.stop;
-        let mut expected = None;
+        let mut expected_curve = None;
         let mut removed_peer = None;
         let mut target_peer = op.target_peer;
         let mut recall_transparency = false;
@@ -484,46 +625,46 @@ impl Oplus {
                 }
             }
             "curve" => {
-                if self.state.bands.is_empty() {
-                    return Err(OpError::new("unsupported"));
-                }
-                let new = c.value == -1;
-                let (name, freq, lo, hi) = if new {
-                    if self.state.curves.len() >= 3 {
-                        return Err(OpError::new("full"));
-                    }
-                    (
-                        format!("OPods {}", self.state.curves.len() + 1),
-                        self.state.bands.clone(),
-                        -6,
-                        6,
-                    )
-                } else {
-                    let old = self
-                        .state
-                        .curves
-                        .iter()
-                        .find(|x| i32::from(x.id) == c.value)
-                        .ok_or(OpError::new("unsupported"))?;
-                    (old.name.clone(), old.frequencies.clone(), old.low, old.high)
-                };
-                if c.gains.len() != freq.len() || !c.gains.iter().all(|g| (lo..=hi).contains(g)) {
-                    return Err(OpError::new("range"));
-                }
-                let mut data = vec![
-                    if new { 1 } else { 2 },
-                    lo as u8,
-                    hi as u8,
-                    if new { 0 } else { v },
-                    name.len() as u8,
-                ];
-                data.extend(name.as_bytes());
-                data.push(freq.len() as u8);
-                for (f, &g) in freq.iter().zip(&c.gains) {
-                    data.extend(f.to_le_bytes());
-                    data.push(g as u8)
-                }
-                expected = Some(c.gains.clone());
+                let resolved = self.resolve_curve_save(&c)?;
+                let data = encode_curve_payload(
+                    if resolved.is_new { 1 } else { 2 },
+                    if resolved.is_new { 0 } else { v },
+                    resolved.lo,
+                    resolved.hi,
+                    &resolved.name,
+                    &resolved.freq,
+                    &resolved.gains,
+                );
+                expected_curve = Some(CurveExpect::Saved {
+                    name: resolved.name,
+                    gains: resolved.gains,
+                });
+                (0x418, data, query(0x122))
+            }
+            "deleteCurve" => {
+                let old = self.resolve_curve_delete(&c)?.clone();
+                let before_count = self.state.curves.len();
+                let before_matching = self
+                    .state
+                    .curves
+                    .iter()
+                    .filter(|r| r.name == old.name && r.gains == old.gains)
+                    .count();
+                let data = encode_curve_payload(
+                    3,
+                    old.id,
+                    old.low,
+                    old.high,
+                    &old.name,
+                    &old.frequencies,
+                    &old.gains,
+                );
+                expected_curve = Some(CurveExpect::Deleted {
+                    name: old.name,
+                    gains: old.gains,
+                    before_count,
+                    before_matching,
+                });
                 (0x418, data, query(0x122))
             }
             k if k.starts_with("gesture.") => (
@@ -650,7 +791,7 @@ impl Oplus {
             target_peer,
             read,
             stage: "sent",
-            expected,
+            expected_curve,
             removed_peer,
             recall_transparency,
             pushed: false,
@@ -724,6 +865,7 @@ impl Oplus {
             }
         }
         let removed = p.removed_peer.is_some();
+        let refresh_eq = matches!(p.change.key.as_str(), "curve" | "deleteCurve");
         if p.pushed && self.matches_target() {
             let refresh_priority = removed && self.priority_supported;
             self.finish("confirmed");
@@ -733,6 +875,9 @@ impl Oplus {
                     data: vec![2],
                     log: false,
                 });
+            }
+            if refresh_eq {
+                self.enqueue_low(query(0x10f));
             }
             return;
         }
@@ -768,7 +913,7 @@ impl Oplus {
                     data: vec![2],
                     log: false,
                 });
-            } else if key == "curve" {
+            } else if matches!(key.as_str(), "curve" | "deleteCurve") {
                 self.enqueue_low(query(0x10f))
             }
         }

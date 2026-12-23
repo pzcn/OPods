@@ -598,7 +598,7 @@ impl Oplus {
             if curve.low < -12
                 || curve.high > 12
                 || curve.low >= curve.high
-                || curve.name.len() > 32
+                || curve.name.len() > 128
             {
                 return None;
             }
