@@ -266,7 +266,8 @@ class ControlPage extends StatelessWidget {
         ? row(context, icon, label, value: value, tap: open)
         : _disabledRow(context, icon, label);
 
-    Widget task(GuidedTask task, IconData icon, {String? detail}) => ready
+    Widget task(GuidedTask task, IconData icon, {String? detail}) =>
+        ready || d.canStopTask(task.name)
         ? taskRow(context, d, task, icon, detail: detail)
         : _disabledRow(context, icon, task.title);
 

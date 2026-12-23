@@ -264,4 +264,171 @@ void main() {
       expect(find.text(resultMessages['condition']!), findsNothing);
     },
   );
+
+  testWidgets(
+    'out-of-order coalesced op IDs and gesture-followed-by-setting never lose failure notices',
+    (t) async {
+      final d = Harness()..show();
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      // Coalesced ANC (id=4) finishes before earlier queued EQ (id=3) fails.
+      d.device = {
+        ...d.device,
+        'result': 'confirmed',
+        'lastOp': {
+          'id': 4,
+          'key': 'anc',
+          'value': 4,
+          'status': 'confirmed',
+          'reason': 'confirmed',
+        },
+        'opOutcomes': [
+          {
+            'id': 1,
+            'key': 'anc',
+            'value': 2,
+            'status': 'confirmed',
+            'reason': 'confirmed',
+          },
+          {
+            'id': 4,
+            'key': 'anc',
+            'value': 4,
+            'status': 'confirmed',
+            'reason': 'confirmed',
+          },
+        ],
+      };
+      d.emit();
+      await t.pumpAndSettle();
+
+      // Now id=3 (smaller ID than already-seen 4!) fails with rejected.
+      d.device = {
+        ...d.device,
+        'result': 'rejected',
+        'lastOp': {
+          'id': 3,
+          'key': 'eq',
+          'value': 1,
+          'status': 'failed',
+          'reason': 'rejected',
+        },
+        'opOutcomes': [
+          {
+            'id': 1,
+            'key': 'anc',
+            'value': 2,
+            'status': 'confirmed',
+            'reason': 'confirmed',
+          },
+          {
+            'id': 4,
+            'key': 'anc',
+            'value': 4,
+            'status': 'confirmed',
+            'reason': 'confirmed',
+          },
+          {
+            'id': 3,
+            'key': 'eq',
+            'value': 1,
+            'status': 'failed',
+            'reason': 'rejected',
+          },
+        ],
+      };
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text(resultMessages['rejected']!), findsOneWidget);
+
+      await t.pump(const Duration(seconds: 4));
+      await t.pumpAndSettle();
+
+      // Changing a gesture then immediately changing ANC must NOT lose the gesture's failure,
+      // even when the following ANC op already overwrote `device['result']` to `confirmed`.
+      d.change('gesture.1.1.2', 3);
+      d.change('anc', 2);
+      d.device = {
+        ...d.device,
+        'gestureResultId': 1,
+        'result': 'confirmed',
+        'lastOp': {
+          'id': 6,
+          'key': 'anc',
+          'value': 2,
+          'status': 'confirmed',
+          'reason': 'confirmed',
+        },
+        'opOutcomes': [
+          ...List<Data>.from(d.device['opOutcomes'] as List),
+          {
+            'id': 5,
+            'key': 'gesture.1.1.2',
+            'value': 3,
+            'status': 'failed',
+            'reason': 'rejected',
+          },
+          {
+            'id': 6,
+            'key': 'anc',
+            'value': 2,
+            'status': 'confirmed',
+            'reason': 'confirmed',
+          },
+        ],
+      };
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text('耳机拒绝了这项设置'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ring stop stays clickable on dashboard and control page even while controlsReady is false',
+    (t) async {
+      final d = Harness()..show();
+      d.controls['ring'] = {
+        'value': 1,
+        'options': [0, 1],
+      };
+      d.saveDashboard(['finder']);
+      d.device = {
+        ...d.device,
+        'controlsReady': false,
+        'activeTask': 'ring',
+      };
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      expect(d.controlsReady, isFalse);
+      expect(d.canStopTask('ring'), isTrue);
+
+      await t.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await t.pumpAndSettle();
+      d.calls.clear();
+      await t.tap(find.text('正在响铃'));
+      await t.pump();
+      expect(
+        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
+        [
+          {'key': 'ring', 'value': 0},
+        ],
+      );
+
+      await t.tap(find.text('控制'));
+      await t.pumpAndSettle();
+      await t.drag(find.byType(ListView).first, const Offset(0, -600));
+      await t.pumpAndSettle();
+      d.calls.clear();
+      await t.tap(find.text('停止'));
+      await t.pump();
+      expect(
+        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
+        [
+          {'key': 'ring', 'value': 0},
+        ],
+      );
+    },
+  );
 }

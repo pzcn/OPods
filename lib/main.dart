@@ -420,7 +420,7 @@ class _AppShellState extends State<AppShell>
   (int, String, int?, String)? _lastNotice;
   int _seenOpSession = -1;
   String _seenOpDevice = '';
-  int _seenOpId = 0;
+  final Set<int> _seenOpIds = <int>{};
 
   // The same snapshot feeds several tabs and detail routes. Present a new
   // result once, above the current route, without shifting its controls.
@@ -435,7 +435,7 @@ class _AppShellState extends State<AppShell>
     if (d.session != _seenOpSession || d.currentDeviceId != _seenOpDevice) {
       _seenOpSession = d.session;
       _seenOpDevice = d.currentDeviceId;
-      _seenOpId = 0;
+      _seenOpIds.clear();
     }
 
     final outcomes = d.opOutcomes;
@@ -443,13 +443,14 @@ class _AppShellState extends State<AppShell>
     int? latestFailedOpId;
     if (outcomes.isNotEmpty) {
       for (final outcome in outcomes) {
-        if (outcome.id <= _seenOpId) continue;
-        _seenOpId = outcome.id;
+        if (!_seenOpIds.add(outcome.id)) continue;
         final isGesture =
             outcome.key.startsWith('gesture.') ||
             outcome.key == 'cycle' ||
             outcome.key == 'cycleRight';
-        if (isGesture) continue;
+        if (isGesture && (message != null || outcome.status != 'failed')) {
+          continue;
+        }
         final text = d.messageForOutcome(outcome);
         if (text != null) {
           latestFailedOpId = outcome.id;
@@ -496,7 +497,11 @@ class _AppShellState extends State<AppShell>
         : (d.session, d.currentDeviceId, opId, issue);
     if (_lastNotice != notice) {
       _lastNotice = notice;
-      if (notice != null && !taskWindowOpen(d) && message == null) {
+      final showBanner =
+          notice != null &&
+          !taskWindowOpen(d) &&
+          (message == null || outcomeFailure != null);
+      if (showBanner) {
         scheduleMicrotask(() {
           if (!mounted || notice != _lastNotice || taskWindowOpen(d)) return;
           p.BannerHost.maybeOf(context)?.show(

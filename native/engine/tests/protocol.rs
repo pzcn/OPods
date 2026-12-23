@@ -2338,3 +2338,42 @@ fn previous_failure_survives_immediate_next_op_and_accumulates_in_op_outcomes() 
     assert_eq!(d.current().op_outcomes[1].reason, "confirmed");
     assert!(d.current().op_outcomes[1].id > d.current().op_outcomes[0].id);
 }
+
+#[test]
+fn rejected_task_start_releases_lock_immediately_for_all_tasks() {
+    for (key, cmd) in [
+        ("ring", 0x400),
+        ("fit", 0x405),
+        ("personal", 0x412),
+        ("postureCalibrate", 0x40d),
+        ("postureDetect", 0x421),
+    ] {
+        for (status, expected) in [(1, "unsupported"), (2, "condition"), (14, "wear"), (5, "rejected")] {
+            let mut d = task_driver(key);
+            if key == "postureDetect" {
+                d.state.controls.insert(
+                    key.into(),
+                    Control {
+                        options: (0..=6).collect(),
+                        ..Default::default()
+                    },
+                );
+            }
+            let start = only_frame(&d.update(change(key, 1), 100));
+            assert_eq!(start.cmd, cmd, "{key}");
+            assert_eq!(d.current().active_task.as_deref(), Some(key));
+
+            let rejected = d.update(Event::Received(&encode(cmd | 0x8000, start.seq, &[status])), 110);
+            assert!(rejected.frames.is_empty(), "{key}");
+            assert_eq!(d.current().result, expected, "{key} status={status}");
+            assert_eq!(d.current().active_task, None, "{key} must release task lock");
+            assert_eq!(d.current().busy, None, "{key}");
+
+            // Immediate retry must NOT fail with taskActive or wait 8-15s.
+            let retry = only_frame(&d.update(change(key, 1), 120));
+            assert_eq!(retry.cmd, cmd, "{key} immediate retry failed");
+            d.update(Event::Received(&encode(cmd | 0x8000, retry.seq, &[0])), 130);
+            assert_eq!(d.current().active_task.as_deref(), Some(key));
+        }
+    }
+}

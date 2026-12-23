@@ -898,8 +898,17 @@ class Devices extends ChangeNotifier {
   // Only a new readback for a locally requested change deserves a message.
   // Preview can complete a write without first publishing a busy snapshot.
   String? takeGestureFeedback() {
-    final code = device['result'] as String?;
-    final outcome = (session, _gestureResultId, code);
+    OpOutcome? latestGesture;
+    for (final op in opOutcomes.reversed) {
+      if (op.key.startsWith('gesture.') ||
+          op.key == 'cycle' ||
+          op.key == 'cycleRight') {
+        latestGesture = op;
+        break;
+      }
+    }
+    final code = latestGesture?.reason ?? device['result'] as String?;
+    final outcome = (session, _gestureResultId, device['result'] as String?);
     if (device['busy'] != null || _reportedGesture != outcome) {
       _reportedGesture = null;
     }
@@ -1326,10 +1335,9 @@ class Devices extends ChangeNotifier {
 
   void change(String key, int v, {List<int>? gains, int? expected}) {
     if (!canEdit(key) || (expected != null && expected != session)) return;
-    _pendingGesture =
-        key.startsWith('gesture.') || key == 'cycle' || key == 'cycleRight'
-        ? (session, _gestureResultId)
-        : null;
+    if (key.startsWith('gesture.') || key == 'cycle' || key == 'cycleRight') {
+      _pendingGesture = (session, _gestureResultId);
+    }
     _reportedGesture = null;
     request('change', {'key': key, 'value': v, 'gains': ?gains});
   }

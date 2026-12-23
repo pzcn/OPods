@@ -446,8 +446,11 @@ class _DashboardPageState extends State<DashboardPage> {
       offline: offlineCard,
       popupPlacement: popupPlacement,
     );
+    final canStopActive =
+        (spec.id == 'finder' && d.canStopTask('ring')) ||
+        (spec.id == 'fit' && d.canStopTask('fit'));
     final content = DisabledControls(
-      disabled: !d.controlsReady && spec.id != 'posture',
+      disabled: !d.controlsReady && spec.id != 'posture' && !canStopActive,
       child: raw,
     );
     if (!widget.editing) {
