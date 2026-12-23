@@ -16,15 +16,21 @@ enum ProbeStatus {
 }
 
 class ProbeItem {
-  static const _shortResponseCmds = {0x10d, 0x10c, 0x12a};
+  static const _shortResponseCmds = {0x10d, 0x10c, 0x11a, 0x124, 0x12a};
   static const _researchResponseCmds = {
     0x102,
     0x119,
+    0x11e,
     0x126,
     0x129,
+    0x12b,
+    0x12c,
     0x12e,
     0x131,
+    0x133,
+    0x134,
     0x135,
+    0x136,
   };
 
   ProbeItem.fromJson(Map<String, dynamic> data)

@@ -139,6 +139,15 @@ impl Oplus {
     pub(super) fn can_spatial(&self) -> bool {
         self.bit(47) && (self.has("spatial") || self.probe.enabled.contains("spatial"))
     }
+    pub(super) fn can_bass(&self) -> bool {
+        self.bit(38) && (self.has("bass") || self.probe.enabled.contains("boost"))
+    }
+    pub(super) fn can_bands(&self) -> bool {
+        self.bit(54) && (self.has("bands") || self.probe.enabled.contains("bands"))
+    }
+    pub(super) fn can_personal(&self) -> bool {
+        self.bit(26) && (self.has("personal") || self.probe.enabled.contains("personal"))
+    }
     fn reads(&self) -> Vec<Query> {
         let mut v = vec![query(0x106), query(0x10b)];
         if self.bit(4) {
@@ -194,7 +203,7 @@ impl Oplus {
             (10, 0x10f, !p.eq.is_empty()),
             (3, 0x108, !p.has("legacy")),
             (17, 0x114, true),
-            (19, 0x115, p.switches.contains(&11)),
+            (19, 0x115, self.switch_enabled(11, "golden")),
             (37, 0x123, true),
             (47, 0x12a, p.has("spatial")),
             (57, 0x130, true),

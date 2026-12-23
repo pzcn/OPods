@@ -73,7 +73,18 @@ impl Oplus {
             "spatial" => (0x422, vec![v], query(0x12a)),
             "prompt" => (0x427, vec![v], query(0x130)),
             "boost" | "low" | "mid" | "high" => {
-                let mut data = vec![251, 5, v];
+                let (lo, hi) = self
+                    .state
+                    .controls
+                    .get(key)
+                    .and_then(|s| {
+                        Some((
+                            *s.options.first()? as i8 as u8,
+                            *s.options.last()? as i8 as u8,
+                        ))
+                    })
+                    .unwrap_or(((-5i8) as u8, 5));
+                let mut data = vec![lo, hi, v];
                 if key != "boost" {
                     data.push(match key {
                         "low" => 1,
@@ -386,6 +397,8 @@ impl Oplus {
                 });
             } else if key == "curve" {
                 self.enqueue(query(0x10f))
+            } else if key == "bass" && self.can_bass() {
+                self.enqueue(query(0x124))
             }
         }
     }

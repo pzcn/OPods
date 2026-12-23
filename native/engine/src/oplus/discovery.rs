@@ -43,7 +43,7 @@ pub(super) fn posture_window_since(since: u32) -> [u8; 8] {
 impl Oplus {
     fn native_switch(&self, id: u8) -> bool {
         self.profile
-            .is_some_and(|p| p.switches.contains(&id) && (id != 22 || p.has("lost")))
+            .is_some_and(|p| p.switches.contains(&id) && (id != 22 || p.has("lost")) && id != 19)
             || (id == 53 && self.has_hold_volume())
             || (self.bit(40) && matches!(id, 34 | 35 | 36 | 60))
     }
@@ -79,6 +79,15 @@ impl Oplus {
         if !p.has("eq6") && !p.has("eq10") {
             add("eq", 34, false, 0x122, &[]);
         }
+        if !p.has("bass") {
+            add("boost", 38, false, 0x124, &[]);
+        }
+        if !p.has("bands") {
+            add("bands", 54, false, 0x12c, &[]);
+        }
+        if !p.has("personal") {
+            add("personal", 26, false, 0x11a, &[]);
+        }
         if !p.has("spatial") {
             add("spatial", 47, false, 0x12a, &[]);
         }
@@ -97,18 +106,24 @@ impl Oplus {
             }
             add(key, 7, false, 0x10d, &[1, id]);
         }
-        // Read-only research queries for ColorOS-linked earbud capabilities.
+        // Read-only capability probes across verified zero-payload protocol reads.
         add("vendorId", 0, true, 0x102, &[0xff, 0xff]);
         add("focusAudio", 21, true, 0x119, &[]);
         add("focusSwitch", 21, true, 0x10d, &[1, 0x0f]);
+        add("earScan", 30, true, 0x11e, &[]);
         add("postureCalibration", 40, true, 0x129, &[]);
         let history_window = posture_history_window();
         add("postureHistory", 40, true, 0x126, &history_window);
         add("postureSwitch22", 40, true, 0x10d, &[1, 0x22]);
         add("postureSwitch23", 40, true, 0x10d, &[1, 0x23]);
         add("postureSwitch24", 40, true, 0x10d, &[1, 0x24]);
+        add("postureSwitch3C", 40, true, 0x10d, &[1, 0x3c]);
+        add("gameSound", 49, true, 0x12b, &[]);
         add("aiSummary", 55, true, 0x12e, &[]);
         add("aiTranslate", 58, true, 0x131, &[]);
+        add("tapLevel", 61, true, 0x133, &[]);
+        add("leBroadcast", 64, true, 0x136, &[]);
+        add("headMotionType", 66, true, 0x134, &[]);
         add("voiceAssistant", 67, true, 0x135, &[]);
         reads
     }
@@ -125,6 +140,21 @@ impl Oplus {
         if !self.can_custom_eq() {
             self.state.bands.clear();
             self.state.curves.clear();
+        }
+        if !self.can_bass() {
+            self.state.controls.remove("boost");
+        }
+        if !self.can_bands() {
+            for key in ["low", "mid", "high"] {
+                self.state.controls.remove(key);
+            }
+        }
+        if !self.can_personal() {
+            self.state.controls.remove("personal");
+            self.state.controls.remove("personalSaved");
+        }
+        if !self.switch_enabled(11, "golden") {
+            self.state.hearing = None;
         }
         let restore_surround = !self.can_spatial()
             && self.state.controls.remove("spatial").is_some()
@@ -159,6 +189,13 @@ impl Oplus {
                 data: vec![1, 27],
                 log: false,
             });
+        }
+        if self.bit(19)
+            && self.switch_enabled(11, "golden")
+            && !previous.enabled.contains("golden")
+            && !p.switches.contains(&11)
+        {
+            self.enqueue(query(0x115));
         }
         for (_, _, read_only, q) in reads {
             if !read_only {
@@ -264,9 +301,23 @@ impl Oplus {
             Some((0, body)) if valid => {
                 // A priority reply can include a MAC; EQ records can include
                 // user-defined names. Expose only validated short numeric data.
-                if matches!(q.cmd, 0x10d | 0x10c | 0x12a) {
+                if matches!(q.cmd, 0x10d | 0x10c | 0x11a | 0x124 | 0x12a | 0x12c) {
                     item.response = hex(body);
-                } else if matches!(q.cmd, 0x102 | 0x119 | 0x126 | 0x129 | 0x12e | 0x131 | 0x135) {
+                } else if matches!(
+                    q.cmd,
+                    0x102
+                        | 0x119
+                        | 0x11e
+                        | 0x126
+                        | 0x129
+                        | 0x12b
+                        | 0x12e
+                        | 0x131
+                        | 0x133
+                        | 0x134
+                        | 0x135
+                        | 0x136
+                ) {
                     item.response = hex(&body[..body.len().min(64)]);
                 }
                 "ok"
@@ -287,10 +338,16 @@ fn valid_reply(device: &Oplus, q: &Query, b: &[u8], read_only: bool) -> bool {
         0x10c if (3..=6).contains(&b.len()) && b[..2] == q.data => {
             device.valid_cycle_mask(parse::read_mask(&b[2..]))
         }
+        0x11a => matches!(b, [0..=1]),
+        0x124 => parse::valid_band(b),
+        0x12c => parse::valid_bands(b),
         0x12a => matches!(b, [0..=2]),
+        0x12b => b.len() >= 2 && b.len() == 2 + b[1] as usize,
         0x132 => matches!(b, [2, 0] | [2, 0..=1, _, _, _, _, _, _]),
         0x122 => Oplus::decode_curves(b).is_some(),
-        0x102 | 0x119 | 0x126 | 0x129 | 0x12e | 0x131 | 0x135 => !b.is_empty(),
+        0x102 | 0x119 | 0x11e | 0x126 | 0x129 | 0x12e | 0x131 | 0x133 | 0x134 | 0x135 | 0x136 => {
+            !b.is_empty()
+        }
         _ => false,
     }
 }

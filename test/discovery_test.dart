@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opods/device.dart';
 import 'package:opods/main.dart';
+import 'package:opods/ui/control_details.dart';
 import 'package:opods/ui/dashboard.dart';
 import 'package:opods/ui/hidden_features.dart';
 
@@ -361,6 +362,165 @@ void main() {
         scrollable: observerScroll,
       );
       expect(find.text('翻译音频焦点'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'upgraded probes surface opt-in bass/personal/voiceCommand and decode readings',
+    (t) async {
+      final d = Harness()..show();
+      d.device['capabilities'] = [7, 26, 30, 38, 49, 61, 64, 66];
+      d.device['discovery'] = {
+        'scannedAt': 1723000000000,
+        'items': [
+          {
+            'key': 'boost',
+            'status': 'ok',
+            'bit': 38,
+            'cmd': 0x124,
+            'code': 0,
+            'response': 'FB 05 00',
+            'elapsedMs': 21,
+          },
+          {
+            'key': 'personal',
+            'status': 'ok',
+            'bit': 26,
+            'cmd': 0x11a,
+            'code': 0,
+            'response': '01',
+            'elapsedMs': 19,
+          },
+          {
+            'key': 'voiceCommand',
+            'status': 'ok',
+            'bit': 7,
+            'cmd': 0x10d,
+            'code': 0,
+            'request': '01 19',
+            'response': '01 19 00',
+            'elapsedMs': 24,
+          },
+          {
+            'key': 'gameSound',
+            'status': 'ok',
+            'bit': 49,
+            'cmd': 0x12b,
+            'code': 0,
+            'response': '00 01 03',
+            'elapsedMs': 22,
+            'readOnly': true,
+          },
+          {
+            'key': 'tapLevel',
+            'status': 'ok',
+            'bit': 61,
+            'cmd': 0x133,
+            'code': 0,
+            'response': '02',
+            'elapsedMs': 18,
+            'readOnly': true,
+          },
+          {
+            'key': 'leBroadcast',
+            'status': 'ok',
+            'bit': 64,
+            'cmd': 0x136,
+            'code': 0,
+            'response': '05',
+            'elapsedMs': 20,
+            'readOnly': true,
+          },
+        ],
+      };
+
+      String? exported;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(Devices.endpoint, (call) async {
+        if (call.method == 'exportDiscovery') {
+          exported = jsonDecode(call.arguments as String)['content'] as String;
+          return true;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(Devices.endpoint, null),
+      );
+
+      await open(t, d);
+      expect(find.text('BassWave 动态低音强度'), findsOneWidget);
+      expect(find.text('个性化降噪校准'), findsOneWidget);
+      expect(find.text('快捷语音指令'), findsOneWidget);
+
+      await scrollAndTap(t, find.text('BassWave 动态低音强度'));
+      expect(d.calls.last.$1, 'featureSelection');
+      expect(d.calls.last.$2, {'key': 'boost', 'enabled': true});
+
+      await scrollAndTap(t, find.text('游戏音效强化档位'));
+      expect(find.textContaining('解析  当前档位 0，支持类型 3'), findsOneWidget);
+
+      await scrollAndTap(t, find.text('导出检测报告'));
+      final parsed = jsonDecode(exported!) as Data;
+      final items = (parsed['items'] as List).cast<Data>();
+      expect(
+        items.firstWhere((i) => i['key'] == 'boost')['response'],
+        'FB 05 00',
+      );
+      expect(
+        items.firstWhere((i) => i['key'] == 'gameSound')['response'],
+        '00 01 03',
+      );
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'BassWave slider expands with bass switch, commits on release and fits narrow layout',
+    (t) async {
+      final d = Harness()
+        ..show()
+        ..setTextScale(enabled: true, scale: 1.35);
+      (d.device['controls'] as Data)
+        ..['bass'] = {
+          'value': 0,
+          'options': [0, 1],
+        }
+        ..['boost'] = {
+          'value': 0,
+          'options': [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5],
+        };
+
+      t.view.physicalSize = const Size(320, 690);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+      openSoundSettings(t.element(find.byType(DashboardPage)), d);
+      await t.pumpAndSettle();
+
+      expect(find.text('低音增强'), findsOneWidget);
+      expect(find.text('BassWave 动态低音'), findsOneWidget);
+      expect(find.byKey(const ValueKey('boost.slider')), findsNothing);
+
+      ((d.device['controls'] as Data)['bass'] as Data)['value'] = 1;
+      d.emit();
+      await t.pumpAndSettle();
+
+      final slider = find.byKey(const ValueKey('boost.slider'));
+      expect(slider, findsOneWidget);
+      expect(find.text('减弱 (-5)'), findsOneWidget);
+      expect(find.text('增强 (+5)'), findsOneWidget);
+
+      await t.drag(slider, const Offset(120, 0));
+      await t.pumpAndSettle();
+      final changes = d.calls
+          .where((c) => c.$1 == 'change' && c.$2['key'] == 'boost')
+          .toList();
+      expect(changes, hasLength(1));
+      expect(changes.single.$2['value'], greaterThan(0));
       expect(t.takeException(), isNull);
     },
   );

@@ -190,8 +190,17 @@ Future<void> openSoundSettings(BuildContext context, Devices d) => devicePage(
           tr('黄金听感曲线', 'Golden Sound profile'),
           tap: () => hearingSheet(ctx, d),
         ),
-      if (has('bass')) feature(ctx, d, 'bass'),
-      if (has('boost')) level('boost'),
+      if (has('bass'))
+        feature(
+          ctx,
+          d,
+          'bass',
+          detail: has('boost')
+              ? tr('BassWave 动态低音', 'BassWave dynamic bass')
+              : null,
+        ),
+      if (has('boost') && (!has('bass') || d.value('bass') == 1))
+        _BassLevelSlider(d),
       for (final key in soundSwitchKeys)
         if (key != 'bass' && key != 'golden' && has(key)) feature(ctx, d, key),
       if (has('prompt')) level('prompt'),
@@ -211,6 +220,118 @@ Future<void> openSoundSettings(BuildContext context, Devices d) => devicePage(
     ];
   },
 );
+
+class _BassLevelSlider extends StatefulWidget {
+  const _BassLevelSlider(this.d);
+  final Devices d;
+
+  @override
+  State<_BassLevelSlider> createState() => _BassLevelSliderState();
+}
+
+class _BassLevelSliderState extends State<_BassLevelSlider> {
+  int? _draft;
+  int? _session;
+
+  String _formatSigned(int value) => value > 0 ? '+$value' : '$value';
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.d;
+    final options = d.options('boost');
+    final current = d.value('boost');
+    if (options.length < 2 || current == null) {
+      return const SizedBox.shrink();
+    }
+    if (_session != d.session) {
+      _session = d.session;
+      _draft = null;
+    }
+    final low = options.first;
+    final high = options.last;
+    if (high <= low) return const SizedBox.shrink();
+    final shown = (_draft ?? current).clamp(low, high);
+    final editable = d.editable && d.device['busy'] == null;
+    final label = levelKeys.labelFor('boost')!;
+    final session = d.session;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              settingIcon(context, Icons.tune_rounded),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  label,
+                  style: context.txt(15.5, weight: FontWeight.w500),
+                ),
+              ),
+              Text(
+                _formatSigned(shown),
+                style: context.txt(
+                  14.5,
+                  weight: FontWeight.w600,
+                  color: context.colors.primary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Material(
+            type: MaterialType.transparency,
+            child: Slider(
+              key: const ValueKey('boost.slider'),
+              min: low.toDouble(),
+              max: high.toDouble(),
+              divisions: high - low,
+              value: shown.toDouble(),
+              label: _formatSigned(shown),
+              semanticFormatterCallback: (v) =>
+                  '$label ${_formatSigned(v.round())}',
+              onChanged: editable
+                  ? (value) {
+                      final next = value.round();
+                      if (next != _draft) {
+                        HapticFeedback.selectionClick();
+                        setState(() => _draft = next);
+                      }
+                    }
+                  : null,
+              onChangeEnd: editable
+                  ? (value) {
+                      final target = value.round();
+                      setState(() => _draft = null);
+                      if (d.session == session &&
+                          target != current &&
+                          d.options('boost').contains(target)) {
+                        d.change('boost', target, expected: session);
+                      }
+                    }
+                  : null,
+            ),
+          ),
+          Row(
+            children: [
+              Text(
+                '${tr('减弱', 'Weak')} (${_formatSigned(low)})',
+                style: context.txt(12, color: context.faint),
+              ),
+              const Spacer(),
+              Text(
+                '${tr('增强', 'Strong')} (${_formatSigned(high)})',
+                style: context.txt(12, color: context.faint),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 Future<void> openDeviceInfo(BuildContext context, Devices d) =>
     devicePage(context, d, tr('耳机信息', 'Earbud info'), (ctx) {

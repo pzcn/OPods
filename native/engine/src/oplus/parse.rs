@@ -31,10 +31,13 @@ pub(super) const SWITCHES: &[(u8, &str)] = &[
     (12, "personalized"),
     (13, "camera"),
     (17, "dual"),
+    (19, "soundRecord"),
+    (20, "voiceWake"),
     (21, "freeTalk"),
     (22, "lost"),
     (23, "eco"),
     (24, "hires"),
+    (25, "voiceCommand"),
     (26, "wind"),
     (27, "surround"),
     (28, "smartVolume"),
@@ -58,8 +61,30 @@ pub(super) const SWITCHES: &[(u8, &str)] = &[
     (58, "sleep"),
     (59, "nod"),
     (60, "postureTone"),
+    (61, "gmnVoiceAssist"),
     (62, "windPlus"),
 ];
+
+pub(super) fn valid_band(b: &[u8]) -> bool {
+    if b.len() != 3 {
+        return false;
+    }
+    let (lo, hi, n) = (b[0] as i8 as i32, b[1] as i8 as i32, b[2] as i8 as i32);
+    (-12..=12).contains(&lo) && (-12..=12).contains(&hi) && lo < hi && (lo..=hi).contains(&n)
+}
+
+pub(super) fn valid_bands(b: &[u8]) -> bool {
+    let Some((&count, rest)) = b.split_first() else {
+        return false;
+    };
+    if !(1..=3).contains(&count) || rest.len() != count as usize * 4 {
+        return false;
+    }
+    rest.as_chunks::<4>()
+        .0
+        .iter()
+        .all(|chunk| (1..=3).contains(&chunk[3]) && valid_band(&chunk[..3]))
+}
 impl Oplus {
     pub(super) fn push(&mut self, cmd: u16, p: &[u8], now: u64) {
         if cmd == 0x502 {
@@ -317,7 +342,7 @@ impl Oplus {
                 self.state.eq_modes = p.eq_modes();
                 self.state.control("eq", v, opts);
             }
-            0x115 if self.bit(19) && p.switches.contains(&11) => {
+            0x115 if self.bit(19) && self.switch_enabled(11, "golden") => {
                 if b == [0] {
                     self.state.hearing = None;
                     return true;
@@ -346,14 +371,14 @@ impl Oplus {
                 self.state.controls.remove("surround");
                 self.state.control("spatial", v, vec![0, 1, 2])
             }
-            0x11a if self.bit(26) && p.has("personal") => {
+            0x11a if self.can_personal() => {
                 self.state.control("personalSaved", v, vec![]);
                 if self.events.contains(&11) {
                     self.enable_task("personal")
                 }
             }
             0x124 if b.len() >= 3 && (self.bit(38) || self.bit(54)) => return self.band(b),
-            0x12c if self.bit(54) && b.len() == 1 + v as usize * 4 => {
+            0x12c if self.can_bands() && b.len() == 1 + v as usize * 4 => {
                 for band in b[1..].as_chunks::<4>().0 {
                     self.band(band);
                 }
@@ -378,16 +403,16 @@ impl Oplus {
     }
     fn band(&mut self, b: &[u8]) -> bool {
         let k = match b.get(3) {
-            None if self.has("bass") => "boost",
-            Some(1) if self.has("bands") => "low",
-            Some(2) if self.has("bands") => "mid",
-            Some(3) if self.has("bands") => "high",
+            None if self.can_bass() => "boost",
+            Some(1) if self.can_bands() => "low",
+            Some(2) if self.can_bands() => "mid",
+            Some(3) if self.can_bands() => "high",
             _ => return false,
         };
-        let (lo, hi, n) = (b[0] as i8 as i32, b[1] as i8 as i32, b[2] as i8 as i32);
-        if lo < -12 || hi > 12 || lo >= hi || n < lo || n > hi {
+        if !valid_band(&b[..3]) {
             return false;
         }
+        let (lo, hi, n) = (b[0] as i8 as i32, b[1] as i8 as i32, b[2] as i8 as i32);
         self.state.control(k, n, (lo..=hi).collect());
         true
     }

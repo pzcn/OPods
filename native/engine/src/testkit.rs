@@ -67,10 +67,17 @@ impl Preview {
             (0x122, vec![0]),
             (0x102, vec![0x9a, 0x07]),
             (0x119, vec![1, 1]),
+            (0x11a, vec![0]),
+            (0x11e, vec![0]),
+            (0x124, vec![(-5i8) as u8, 5, 0]),
             (0x129, vec![0]),
             (0x126, vec![0]),
+            (0x12b, vec![0, 1, 3]),
             (0x12e, vec![0]),
             (0x131, vec![0]),
+            (0x133, vec![1]),
+            (0x134, vec![1]),
+            (0x136, vec![0]),
             (0x105, b"\x021,2,101,2,2,101".to_vec()),
         ]);
         if !clip {
@@ -223,6 +230,9 @@ impl Preview {
                         }
                         _ => result[0] = 1,
                     },
+                    0x41b if b.len() == 3 => {
+                        self.replies.insert(0x124, b.clone());
+                    }
                     0x418 => {
                         let mut preset = b.clone();
                         let list = self.replies.get_mut(&0x122).unwrap();
@@ -255,7 +265,7 @@ impl Preview {
                 .filter(|id| {
                     matches!(
                         id,
-                        4 | 6 | 11 | 17 | 21 | 22 | 24 | 28 | 34 | 35 | 36 | 53 | 55 | 62
+                        4 | 6 | 11 | 17 | 21 | 22 | 24 | 25 | 28 | 29 | 34 | 35 | 36 | 53 | 55 | 62
                     )
                 })
                 .copied()
@@ -305,6 +315,10 @@ impl Preview {
         }
         if p.cmd == 0x405 && result[0] == 0 {
             response.extend(encode(0x204, 255, &[4, 1, 1, 2, 1]));
+        }
+        if p.cmd == 0x412 && result[0] == 0 && b == [1] && !self.ignore {
+            self.replies.insert(0x11a, vec![1]);
+            response.extend(encode(0x204, 255, &[11, 0]));
         }
         if p.cmd == 0x40d && result[0] == 0 && b == [6, 1] && !self.ignore {
             self.replies.insert(0x129, vec![1]);

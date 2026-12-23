@@ -11,9 +11,12 @@ import 'shared.dart';
 
 Map<int, String> get _knownCapabilityNames => {
   0: tr('固件版本', 'Firmware version'),
+  1: tr('电量查询', 'Battery status'),
+  2: tr('设备名称', 'Device name'),
   3: tr('手势配置', 'Gestures'),
   4: tr('佩戴状态', 'Wear status'),
   5: tr('查找耳机', 'Find earbuds'),
+  6: tr('固件控制', 'Firmware control'),
   7: tr('开关写入', 'Switch controls'),
   8: tr('降噪控制', 'Noise control'),
   9: tr('贴合度检测', 'Earbud fit test'),
@@ -22,14 +25,17 @@ Map<int, String> get _knownCapabilityNames => {
   19: tr('黄金听感', 'Golden Sound'),
   21: tr('专注音频', 'Focus audio'),
   22: tr('批量订阅', 'Batch subscriptions'),
+  25: tr('配置备份', 'Settings backup'),
   26: tr('个性化降噪', 'Personalized ANC'),
+  27: tr('生态互联', 'Ecosystem link'),
   29: tr('多设备列表', 'Connected devices'),
+  30: tr('耳道扫描', 'Ear canal scan'),
   33: tr('提示音风格', 'Prompt style'),
   34: tr('自定义 EQ', 'Custom EQ'),
   35: tr('主机能力声明', 'Host capabilities'),
   36: tr('自由对话时长', 'Conversation duration'),
   37: tr('编码列表', 'Audio codecs'),
-  38: tr('低音强度', 'Bass level'),
+  38: tr('BassWave 动态低音', 'BassWave dynamic bass'),
   39: tr('设备信息组', 'Device info group'),
   40: tr('颈椎姿态', 'Posture'),
   47: tr('空间音频', 'Spatial audio'),
@@ -44,6 +50,7 @@ Map<int, String> get _knownCapabilityNames => {
   64: tr('LE Audio 通道', 'LE Audio channel'),
   66: tr('头部体感', 'Head gestures'),
   67: tr('语音助手配置', 'Voice assistant config'),
+  68: tr('耳机身份', 'Earbud identity'),
 };
 
 String? discoverySummary(Discovery report) {
@@ -57,6 +64,9 @@ String? discoverySummary(Discovery report) {
 
 String _name(String key) => switch (key) {
   'eq' => tr('自定义均衡器', 'Custom EQ'),
+  'boost' => tr('BassWave 动态低音强度', 'BassWave bass level'),
+  'bands' => tr('三段独立调音', 'Three-band tuning'),
+  'personal' => tr('个性化降噪校准', 'Personalized ANC calibration'),
   'host' => multipointTitle,
   'spatial' => tr('空间音频', 'Spatial audio'),
   'cycleRight' => tr('右耳长按切换模式', 'Hold right to switch modes'),
@@ -66,13 +76,19 @@ String _name(String key) => switch (key) {
   'vendorId' => tr('厂商 ID 查询', 'Vendor ID query'),
   'focusAudio' => tr('专注音频文件', 'Focus audio files'),
   'focusSwitch' => tr('专注模式开关 (0x0F)', 'Focus switch (0x0F)'),
+  'earScan' => tr('耳道扫描结果', 'Ear canal scan result'),
   'postureCalibration' => tr('颈椎校准状态', 'Posture calibration'),
   'postureHistory' => tr('颈椎姿态记录', 'Posture history'),
   'postureSwitch22' => tr('颈椎健康开关 (0x22)', 'Posture switch (0x22)'),
   'postureSwitch23' => tr('颈椎健康开关 (0x23)', 'Posture switch (0x23)'),
   'postureSwitch24' => tr('颈椎健康开关 (0x24)', 'Posture switch (0x24)'),
+  'postureSwitch3C' => tr('颈椎提示音开关 (0x3C)', 'Posture tone switch (0x3C)'),
+  'gameSound' => tr('游戏音效强化档位', 'Game sound modes'),
   'aiSummary' => tr('AI 摘要模式', 'AI summary mode'),
   'aiTranslate' => tr('AI 翻译状态', 'AI translation status'),
+  'tapLevel' => tr('敲击力度设置', 'Tap sensitivity level'),
+  'leBroadcast' => tr('LE Audio 广播状态', 'LE Audio broadcast status'),
+  'headMotionType' => tr('头部体感映射', 'Head gesture mapping'),
   'voiceAssistant' => tr('语音助手配置', 'Voice assistant config'),
   'surround' => tr('环绕音效', 'Surround sound'),
   _ => switches.labelFor(key) ?? key,
@@ -80,6 +96,9 @@ String _name(String key) => switch (key) {
 
 IconData _icon(String key) => switch (key) {
   'eq' => Icons.equalizer_rounded,
+  'boost' => Icons.graphic_eq_rounded,
+  'bands' => Icons.tune_rounded,
+  'personal' => Icons.auto_awesome_outlined,
   'host' => Icons.devices_rounded,
   'spatial' => Icons.spatial_audio_rounded,
   'cycleRight' => Icons.sync_rounded,
@@ -89,13 +108,19 @@ IconData _icon(String key) => switch (key) {
   'vendorId' => Icons.badge_outlined,
   'focusAudio' => Icons.self_improvement_rounded,
   'focusSwitch' => Icons.self_improvement_rounded,
+  'earScan' => Icons.hearing_rounded,
   'postureCalibration' => Icons.accessibility_new_rounded,
   'postureHistory' => Icons.timeline_rounded,
   'postureSwitch22' => Icons.accessibility_new_rounded,
   'postureSwitch23' => Icons.accessibility_new_rounded,
   'postureSwitch24' => Icons.accessibility_new_rounded,
+  'postureSwitch3C' => Icons.volume_up_outlined,
+  'gameSound' => Icons.sports_esports_outlined,
   'aiSummary' => Icons.summarize_outlined,
   'aiTranslate' => Icons.translate_rounded,
+  'tapLevel' => Icons.touch_app_rounded,
+  'leBroadcast' => Icons.podcasts_rounded,
+  'headMotionType' => Icons.face_retouching_natural_rounded,
   'voiceAssistant' => Icons.record_voice_over_outlined,
   _ => switchIcon(key),
 };
@@ -470,9 +495,26 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
       title,
       detail:
           detail ??
-          (key == 'host'
-              ? tr('优先连接与移除设备', 'Connection priority and device removal')
-              : null),
+          switch (key) {
+            'host' => tr('优先连接与移除设备', 'Connection priority and device removal'),
+            'boost' => tr(
+              '在「均衡器与音效」中启用低音强度滑块（需配合低音增强）',
+              'Enable the bass intensity slider in EQ & sound effects (pair with Bass boost).',
+            ),
+            'personal' => tr(
+              '在「降噪控制」中启用个性化降噪校准入口',
+              'Enable personalized ANC calibration under Noise control.',
+            ),
+            'bands' => tr(
+              '在「均衡器与音效」中启用低 / 中 / 高频独立调节',
+              'Enable independent bass, mids and treble tuning in EQ & sound effects.',
+            ),
+            'voiceCommand' => tr(
+              '免唤醒词快捷语音口令（由耳机本地识别）',
+              'Wake-word-free local earbud voice commands.',
+            ),
+            _ => null,
+          },
       tap: d.canDiscover ? () => change(!enabled) : null,
       end: p.Switch(
         semanticLabel: title,
@@ -721,6 +763,7 @@ class _ReadingState extends State<_Reading> {
     final item = widget.item;
     final command = '0x${item.cmd.toRadixString(16).toUpperCase()}';
     final code = item.code;
+    final decoded = _decodedReading(item);
     final details = [
       'Bit ${item.bit}  ·  $command',
       if (code != null) tr('状态码  $code', 'Status code  $code'),
@@ -728,6 +771,7 @@ class _ReadingState extends State<_Reading> {
         tr('请求参数  ${item.request}', 'Request  ${item.request}'),
       if (item.response.isNotEmpty)
         tr('响应数据  ${item.response}', 'Response  ${item.response}'),
+      ?decoded,
       if (item.status == ProbeStatus.ok && item.response.isEmpty)
         tr('响应内容已隐去', 'Response data redacted'),
       if (code == 14) tr('请先佩戴耳机', 'Put on the earbuds first.'),
@@ -753,6 +797,50 @@ class _ReadingState extends State<_Reading> {
         color: context.faint,
       ),
     );
+  }
+}
+
+String? _decodedReading(ProbeItem item) {
+  if (item.status != ProbeStatus.ok || item.response.isEmpty) return null;
+  final bytes = [
+    for (final part in item.response.split(' '))
+      if (part.isNotEmpty) int.tryParse(part, radix: 16),
+  ];
+  if (bytes.any((b) => b == null)) return null;
+  final raw = bytes.cast<int>();
+  int i8(int b) => b >= 128 ? b - 256 : b;
+  switch (item.cmd) {
+    case 0x124 when raw.length == 3:
+      final lo = i8(raw[0]);
+      final hi = i8(raw[1]);
+      final cur = i8(raw[2]);
+      final hiText = hi > 0 ? '+$hi' : '$hi';
+      return tr(
+        '解析  范围 $lo ~ $hiText，当前 $cur',
+        'Decoded  range $lo..$hiText, current $cur',
+      );
+    case 0x11a when raw.length == 1:
+      return raw[0] == 1
+          ? tr('解析  已有校准记录', 'Decoded  calibrated')
+          : tr('解析  尚未校准', 'Decoded  not calibrated');
+    case 0x12b when raw.length >= 2:
+      final selected = raw[0];
+      final count = raw[1];
+      final types = raw.length >= 2 + count
+          ? raw.sublist(2, 2 + count)
+          : const <int>[];
+      return tr(
+        '解析  当前档位 $selected，支持类型 ${types.join(", ")}',
+        'Decoded  selected $selected, supported ${types.join(", ")}',
+      );
+    case 0x136 when raw.isNotEmpty:
+      final v = raw[0];
+      return tr(
+        '解析  状态位 ${v & 1}/${(v >> 1) & 1}/${(v >> 2) & 1}',
+        'Decoded  flags ${v & 1}/${(v >> 1) & 1}/${(v >> 2) & 1}',
+      );
+    default:
+      return null;
   }
 }
 

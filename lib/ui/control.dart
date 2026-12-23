@@ -294,9 +294,13 @@ class ControlPage extends StatelessWidget {
           'wear',
           'holdVolume',
           'nod',
+          'voiceCommand',
+          'voiceWake',
+          'gmnVoiceAssist',
           'answer',
           'voiceCall',
           'callMic',
+          'soundRecord',
           'camera',
           'sleep',
         ])

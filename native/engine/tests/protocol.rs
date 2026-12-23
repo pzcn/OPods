@@ -137,6 +137,10 @@ fn noise_driver(p: &Profile) -> Oplus {
 }
 
 fn driver_with_capabilities(p: &Profile, bits: &[usize]) -> Oplus {
+    driver_with_capabilities_and_events(p, bits, &[])
+}
+
+fn driver_with_capabilities_and_events(p: &Profile, bits: &[usize], events: &[u8]) -> Oplus {
     let id = u32::from_str_radix(p.id, 16).unwrap().to_le_bytes();
     let mut driver = Oplus::new(p.name);
     let mut batch = driver.update(Event::Poll, 0);
@@ -155,6 +159,11 @@ fn driver_with_capabilities(p: &Profile, bits: &[usize]) -> Oplus {
                 reply
             }
             0x103 => vec![0, id[0], id[1], id[2]],
+            0x200 if !events.is_empty() => {
+                let mut reply = vec![0, events.len() as u8];
+                reply.extend_from_slice(events);
+                reply
+            }
             0x106 => vec![0, 1, 1, 80],
             0x10c if packet.data == [1, 1] => vec![0, 1, 1, 1],
             0x10c => vec![0, 2, packet.data[1], 7],
@@ -1527,4 +1536,249 @@ fn posture_calibration_queued_start_ignores_an_old_terminal_push() {
         assert!(!d.current().posture.as_ref().unwrap().calibrating);
         assert_eq!(d.current().result, "timeout");
     }
+}
+
+#[test]
+fn opt_in_boost_bands_personal_and_new_switches_have_no_preset_whitelist() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities_and_events(x3, &[7, 19, 26, 38, 54], &[1, 2, 11]);
+
+    // Nothing is pre-enabled without user opt-in (including switch 0x13 soundRecord).
+    for key in [
+        "boost",
+        "bass",
+        "low",
+        "mid",
+        "high",
+        "personal",
+        "personalSaved",
+        "soundRecord",
+        "voiceWake",
+        "voiceCommand",
+        "gmnVoiceAssist",
+    ] {
+        assert_eq!(d.current().value(key), None, "unexpected preset key {key}");
+    }
+
+    let keys: Vec<String> = [
+        "boost",
+        "bands",
+        "personal",
+        "bass",
+        "soundRecord",
+        "voiceWake",
+        "voiceCommand",
+        "gmnVoiceAssist",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    let mut batch = d.update(Event::Discover(keys), 100);
+    for i in 1..=8 {
+        let q = only_frame(&batch);
+        let body: Vec<u8> = match (q.cmd, q.data.as_slice()) {
+            (0x124, []) => vec![0, (-6i8) as u8, 6, 0],
+            (0x12c, []) => vec![
+                0,
+                3,
+                (-5i8) as u8,
+                5,
+                1,
+                1,
+                (-5i8) as u8,
+                5,
+                0,
+                2,
+                (-5i8) as u8,
+                5,
+                (-1i8) as u8,
+                3,
+            ],
+            (0x11a, []) => vec![0, 1],
+            (0x10d, [1, id]) => vec![0, 1, *id, u8::from(*id == 25)],
+            _ => panic!("unexpected discovery probe: {q:?}"),
+        };
+        batch = d.update(
+            Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)),
+            100 + i,
+        );
+    }
+    assert!(batch.frames.is_empty());
+    let report = batch.snapshot.unwrap().discovery.unwrap();
+    assert!(!report.running);
+    let item = |key: &str| report.items.iter().find(|i| i.key == key).unwrap();
+    assert!(!item("boost").read_only);
+    assert_eq!(item("boost").status, "ok");
+    assert_eq!(item("boost").response, "FA 06 00");
+    assert_eq!(item("bands").status, "ok");
+    assert!(!item("bands").response.is_empty());
+    assert_eq!(item("personal").status, "ok");
+    assert_eq!(item("personal").response, "01");
+    assert_eq!(item("voiceCommand").status, "ok");
+    assert_eq!(item("voiceCommand").response, "01 19 01");
+    assert_eq!(item("soundRecord").status, "ok");
+    assert_eq!(d.current().value("boost"), None);
+    assert_eq!(d.current().value("personal"), None);
+    assert_eq!(d.current().value("voiceCommand"), None);
+
+    // Manually opt in and feed initial read responses.
+    let mut b = d.update(
+        enable(&[
+            "boost",
+            "bands",
+            "personal",
+            "bass",
+            "voiceCommand",
+            "soundRecord",
+        ]),
+        200,
+    );
+    for i in 1..=6 {
+        let q = only_frame(&b);
+        let body: Vec<u8> = match (q.cmd, q.data.as_slice()) {
+            (0x124, []) => vec![0, (-6i8) as u8, 6, 0],
+            (0x12c, []) => vec![
+                0,
+                3,
+                (-5i8) as u8,
+                5,
+                1,
+                1,
+                (-5i8) as u8,
+                5,
+                0,
+                2,
+                (-5i8) as u8,
+                5,
+                (-1i8) as u8,
+                3,
+            ],
+            (0x11a, []) => vec![0, 1],
+            (0x10d, [1, id]) => vec![0, 1, *id, u8::from(*id == 25)],
+            _ => panic!("unexpected opt-in read: {q:?}"),
+        };
+        b = d.update(
+            Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)),
+            200 + i,
+        );
+    }
+    assert!(b.frames.is_empty());
+    assert_eq!(d.current().value("boost"), Some(0));
+    assert_eq!(
+        d.current().controls["boost"].options,
+        (-6..=6).collect::<Vec<_>>()
+    );
+    assert_eq!(d.current().value("low"), Some(1));
+    assert_eq!(d.current().value("mid"), Some(0));
+    assert_eq!(d.current().value("high"), Some(-1));
+    assert_eq!(d.current().value("personalSaved"), Some(1));
+    assert_eq!(d.current().value("personal"), Some(0));
+    assert_eq!(d.current().value("bass"), Some(0));
+    assert_eq!(d.current().value("voiceCommand"), Some(1));
+    assert_eq!(d.current().value("soundRecord"), Some(0));
+
+    // Writing boost echoes the earbud's reported min/max (-6..+6 = 0xFA, 0x06), not hardcoded -5..+5.
+    let write = only_frame(&d.update(change("boost", 3), 300));
+    assert_eq!(
+        (write.cmd, write.data.as_slice()),
+        (0x41b, &[(-6i8) as u8, 6, 3][..])
+    );
+    let verify = only_frame(&d.update(Event::Received(&encode(0x841b, write.seq, &[0])), 310));
+    assert_eq!(verify.cmd, 0x124);
+    d.update(
+        Event::Received(&encode(0x8124, verify.seq, &[0, (-6i8) as u8, 6, 3])),
+        320,
+    );
+    assert_eq!(d.current().result, "confirmed");
+    assert_eq!(d.current().value("boost"), Some(3));
+
+    // Turning on bass switch (0x1D) confirms and queues a 0x124 refresh.
+    let bw = only_frame(&d.update(change("bass", 1), 330));
+    assert_eq!((bw.cmd, bw.data.as_slice()), (0x403, &[29, 1][..]));
+    let rb = only_frame(&d.update(Event::Received(&encode(0x8403, bw.seq, &[0])), 340));
+    assert_eq!((rb.cmd, rb.data.as_slice()), (0x10d, &[1, 29][..]));
+    let refresh = only_frame(&d.update(
+        Event::Received(&encode(0x810d, rb.seq, &[0, 1, 29, 1])),
+        350,
+    ));
+    assert_eq!(refresh.cmd, 0x124);
+    d.update(
+        Event::Received(&encode(0x8124, refresh.seq, &[0, (-6i8) as u8, 6, 3])),
+        360,
+    );
+    assert_eq!(d.current().value("bass"), Some(1));
+
+    // Removing all opt-ins withdraws controls and ignores late pushes.
+    assert!(d.update(enable(&[]), 400).frames.is_empty());
+    d.update(
+        Event::Received(&encode(0x508, 255, &[(-6i8) as u8, 6, 4])),
+        410,
+    );
+    d.update(Event::Received(&encode(0x503, 255, &[1, 25, 1])), 420);
+    for key in [
+        "boost",
+        "low",
+        "mid",
+        "high",
+        "personal",
+        "personalSaved",
+        "bass",
+        "voiceCommand",
+        "soundRecord",
+    ] {
+        assert_eq!(d.current().value(key), None, "{key} should stay withdrawn");
+    }
+}
+
+#[test]
+fn upgraded_read_only_capability_probes_validate_and_capture_hex() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[30, 40, 49, 61, 64, 66]);
+    let keys: Vec<String> = [
+        "earScan",
+        "postureSwitch3C",
+        "gameSound",
+        "tapLevel",
+        "leBroadcast",
+        "headMotionType",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    let mut batch = d.update(Event::Discover(keys), 100);
+    for i in 1..=6 {
+        let q = only_frame(&batch);
+        let body: Vec<u8> = match (q.cmd, q.data.as_slice()) {
+            (0x11e, []) => vec![0, 0x01],
+            (0x10d, [1, 0x3c]) => vec![0, 1, 0x3c, 0x01],
+            (0x12b, []) => vec![0, 0x00, 0x02, 0x01, 0x03],
+            (0x133, []) => vec![0, 0x02],
+            (0x136, []) => vec![0, 0x05],
+            (0x134, []) => vec![0, 0x01],
+            _ => panic!("unexpected upgraded probe: {q:?}"),
+        };
+        batch = d.update(
+            Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)),
+            100 + i,
+        );
+    }
+    assert!(batch.frames.is_empty());
+    let report = batch.snapshot.unwrap().discovery.unwrap();
+    let item = |key: &str| report.items.iter().find(|i| i.key == key).unwrap();
+    assert!(item("earScan").read_only && item("earScan").response == "01");
+    assert!(item("postureSwitch3C").read_only && item("postureSwitch3C").response == "01 3C 01");
+    assert!(item("gameSound").read_only && item("gameSound").response == "00 02 01 03");
+    assert!(item("tapLevel").read_only && item("tapLevel").response == "02");
+    assert!(item("leBroadcast").read_only && item("leBroadcast").response == "05");
+    assert!(item("headMotionType").read_only && item("headMotionType").response == "01");
+
+    // Truncated gameSound payload is rejected as unknown instead of ok.
+    let q = only_frame(&d.update(Event::Discover(vec!["gameSound".into()]), 200));
+    let done = d.update(
+        Event::Received(&encode(0x812b, q.seq, &[0, 0x00, 0x03, 0x01])),
+        210,
+    );
+    let gs = &done.snapshot.unwrap().discovery.unwrap().items[0];
+    assert_eq!(gs.status, "unknown");
+    assert!(gs.response.is_empty());
 }
