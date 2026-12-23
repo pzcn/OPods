@@ -259,6 +259,9 @@ void main() {
   ) async {
     final d = _connectedPosture('AA:BB:CC:DD:EE:01');
     await _openPosture(t, d);
+    await scrollAndTap(t, find.text('单项检测'));
+    await scrollAndTap(t, find.text('开始检测前屈'));
+    await t.tap(find.byKey(const ValueKey('taskAction')));
     void report(
       double angle, {
       int step = 2,
@@ -279,9 +282,16 @@ void main() {
     report(24);
     report(44, step: 1);
     report(55, code: 4);
+    await t.pump();
+    expect(find.textContaining('方向不对'), findsWidgets);
+    report(20);
+    await t.pump();
+    expect(find.textContaining('方向不对'), findsNothing);
     report(double.nan);
     report(181);
     report(65, active: false);
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
     await t.pumpAndSettle();
     expect(find.text('32.5°'), findsOneWidget);
     await scrollAndTap(t, find.text('保存记录'));
@@ -301,6 +311,7 @@ void main() {
       addTearDown(t.view.resetDevicePixelRatio);
       final d = _connectedPosture('AA:BB:CC:DD:EE:01');
       await _openPosture(t, d);
+      await scrollAndTap(t, find.text('单项检测'));
       for (final direction in mobilityDirections) {
         await scrollAndTap(t, find.text(direction.label));
         d.calls.clear();
@@ -373,6 +384,11 @@ void main() {
     expect(find.text('颈椎水平校准'), findsOneWidget);
     expect(d.calls.where((c) => c.$1 == 'change'), isEmpty);
     await t.tap(find.byKey(const ValueKey('taskAction')));
+    await t.pump();
+    expect(find.text('3 秒后开始校准'), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 2999));
+    expect(d.calls.where((c) => c.$1 == 'change'), isEmpty);
+    await t.pump(const Duration(milliseconds: 1));
     expect(d.calls.last.$2, {'key': 'postureCalibrate', 'value': 1});
     d.device['posture']['calibrating'] = true;
     d.emit();
@@ -619,6 +635,7 @@ void main() {
 
         final d = _connectedPosture('AA:BB:CC:DD:EE:01');
         await _openPosture(t, d);
+        await scrollAndTap(t, find.text('单项检测'));
         d.calls.clear();
         await scrollAndTap(t, find.text('开始检测前屈'));
         expect(d.calls, isEmpty);
@@ -639,6 +656,10 @@ void main() {
         await t.pump();
         await t.pump(const Duration(milliseconds: 550));
         expect(find.byKey(const ValueKey('taskWindow')), findsNothing);
+        await t.binding.handlePopRoute();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 550));
+        await t.pump();
         await t.binding.handlePopRoute();
         await t.pump();
         await t.pump(const Duration(milliseconds: 550));

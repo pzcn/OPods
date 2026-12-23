@@ -1491,6 +1491,185 @@ fn posture_works_across_x3_and_x4_including_tone_switch_and_timezone_sync() {
 }
 
 #[test]
+fn repeated_local_posture_rejection_reports_each_attempt() {
+    let mut d = worn_posture_driver();
+    let out = encode(0x204, 255, &[2, 2, 1, 7, 2, 5]);
+    d.update(Event::Received(&out), 90);
+    for now in [100, 110] {
+        let attempt = d.update(change("postureDetect", 2), now);
+        assert!(attempt.frames.is_empty());
+        assert!(!attempt.discovery_only);
+        assert_eq!(attempt.snapshot.unwrap().result, "wear");
+    }
+}
+
+#[test]
+fn posture_start_rejections_use_ack_status_and_allow_immediate_retry() {
+    for (key, cmd) in [("postureCalibrate", 0x40d), ("postureDetect", 0x421)] {
+        for (status, result) in [
+            (8, "postureMusicErr"),
+            (9, "postureCallErr"),
+            (10, "postureTwsErr"),
+            (11, "wear"),
+            (0xf4, "rejected"),
+        ] {
+            let mut d = worn_posture_driver();
+            let start = only_frame(&d.update(change(key, 1), 100));
+            assert_eq!(start.cmd, cmd);
+            let nack = encode(cmd | 0x8000, start.seq, &[status]);
+            assert!(d.update(Event::Received(&nack), 110).frames.is_empty());
+            assert_eq!(d.current().result, result);
+            assert_eq!(d.current().busy, None);
+            assert_eq!(d.current().value(key), Some(0));
+            let log = d.current().protocol_log.last().unwrap();
+            assert_eq!((log.cmd, log.event), (cmd | 0x8000, Some(status)));
+            let retry = only_frame(&d.update(change(key, 1), 120));
+            assert_eq!(retry.cmd, cmd);
+            // A successful status followed by an arbitrary body is still success.
+            d.update(
+                Event::Received(&encode(cmd | 0x8000, retry.seq, &[0, 8])),
+                130,
+            );
+            assert_eq!(d.current().value(key), Some(1));
+        }
+    }
+}
+
+#[test]
+fn declined_direction_switch_retains_the_previous_stop_target_and_deadline() {
+    for close in [false, true] {
+        let mut d = worn_posture_driver();
+        let first = only_frame(&d.update(change("postureDetect", 2), 100));
+        d.update(Event::Received(&encode(0x8421, first.seq, &[0])), 110);
+        let next = only_frame(&d.update(change("postureDetect", 4), 200));
+        if close {
+            d.update(change("postureDetect", 0), 205);
+        }
+        let denied = d.update(Event::Received(&encode(0x8421, next.seq, &[9])), 210);
+        let stop = if close {
+            only_frame(&denied)
+        } else {
+            assert_eq!(d.current().result, "postureCallErr");
+            assert_eq!(d.current().value("postureDetect"), Some(2));
+            only_frame(&d.update(Event::Poll, 60_100))
+        };
+        assert_eq!((stop.cmd, stop.data), (0x421, vec![0, 2]));
+    }
+}
+
+#[test]
+fn posture_calibration_push_uses_its_own_codes_and_retains_unknown_values() {
+    for (code, expected) in [
+        (2, "postureNotMoved"),
+        (3, "postureNotStationary"),
+        (4, "postureWrongDirection"),
+        (6, "postureMusicErr"),
+        (7, "postureCallErr"),
+        (8, "postureTwsErr"),
+        (9, "wear"),
+        (10, "postureCalibrationTimeout"),
+        (11, "postureCalibrationFailed"),
+        (0xfe, "postureCalibrationFailed"),
+    ] {
+        let mut d = worn_posture_driver();
+        let start = only_frame(&d.update(change("postureCalibrate", 1), 100));
+        d.update(Event::Received(&encode(0x50a, 255, &[1, code])), 110);
+        // A late ACK with the same numeric code must not reinterpret the push.
+        d.update(Event::Received(&encode(0x840d, start.seq, &[code])), 120);
+        assert_eq!(d.current().result, expected);
+        assert_eq!(
+            d.current().posture.as_ref().unwrap().calibration_code,
+            Some(code)
+        );
+        assert_eq!(d.current().busy, None);
+    }
+}
+
+#[test]
+fn posture_range_errors_preserve_diagnostics_without_nonfinite_angles() {
+    let mut d = worn_posture_driver();
+    let start = only_frame(&d.update(change("postureDetect", 2), 100));
+    d.update(Event::Received(&encode(0x8421, start.seq, &[0])), 110);
+    for (code, angle) in [
+        (2, f32::NAN),
+        (3, f32::INFINITY),
+        (4, 22.0),
+        (6, f32::NEG_INFINITY),
+        (77, 12.0),
+        (0, 31.5),
+    ] {
+        let mut push = vec![4, 2, code];
+        push.extend(angle.to_le_bytes());
+        d.update(Event::Received(&encode(0x50a, 255, &push)), 120);
+        let posture = d.current().posture.as_ref().unwrap();
+        let range = posture.live_range.as_ref().unwrap();
+        assert_eq!((range.step, range.code), (2, code));
+        assert_eq!(range.angle, if angle.is_finite() { angle } else { 0.0 });
+        assert_eq!(posture.active_step, Some(2));
+    }
+}
+
+#[test]
+fn six_posture_directions_refresh_expired_wear_once_without_a_second_tap() {
+    let mut d = worn_posture_driver();
+    for step in 1..=6 {
+        let now = 100 + (step as u64 - 1) * 12_000;
+        let mut command = only_frame(&d.update(change("postureDetect", step), now));
+        if step == 4 {
+            assert_eq!(command.cmd, 0x109);
+            assert_eq!(d.current().busy.as_deref(), Some("postureDetect"));
+            let reply = encode(0x8109, command.seq, &[0, 2, 1, 7, 2, 7]);
+            command = only_frame(&d.update(Event::Received(&reply), now + 5));
+        }
+        assert_eq!((command.cmd, command.data), (0x421, vec![1, step as u8]));
+        d.update(
+            Event::Received(&encode(0x8421, command.seq, &[0])),
+            now + 10,
+        );
+        let stop = only_frame(&d.update(change("postureDetect", 0), now + 8000));
+        d.update(Event::Received(&encode(0x8421, stop.seq, &[0])), now + 8010);
+    }
+}
+
+#[test]
+fn posture_wear_check_only_resumes_on_a_complete_worn_response() {
+    for (data, expected) in [
+        (&[0, 2, 1, 7, 2, 5][..], "wear"),
+        (&[0, 1, 1, 7], "checkWear"),
+        (&[0, 2, 1, 7, 1, 7], "checkWear"),
+        (&[0], "checkWear"),
+    ] {
+        let mut d = worn_posture_driver();
+        let read = only_frame(&d.update(change("postureCalibrate", 1), 30_050));
+        assert_eq!(read.cmd, 0x109);
+        let reply = d.update(Event::Received(&encode(0x8109, read.seq, data)), 30_060);
+        assert!(reply.frames.is_empty());
+        assert_eq!(d.current().busy, None);
+        assert_eq!(d.current().result, expected);
+        assert!(d.update(Event::Poll, 51_000).frames.is_empty());
+    }
+}
+
+#[test]
+fn cancelled_or_expired_wear_checks_cannot_start_a_posture_task() {
+    for event in [Event::Halt, change("postureCalibrate", 0), Event::Poll] {
+        let mut d = worn_posture_driver();
+        let read = only_frame(&d.update(change("postureCalibrate", 1), 30_050));
+        assert_eq!(read.cmd, 0x109);
+        let now = if matches!(event, Event::Poll) {
+            33_050
+        } else {
+            30_055
+        };
+        assert!(d.update(event, now).frames.is_empty());
+        assert_eq!(d.current().busy, None);
+        let late = encode(0x8109, read.seq, &[0, 2, 1, 7, 2, 7]);
+        assert!(d.update(Event::Received(&late), now + 5).frames.is_empty());
+        assert_eq!(d.current().value("postureCalibrate"), Some(0));
+    }
+}
+
+#[test]
 fn posture_calibration_live_angle_buckets_and_alerts_follow_wire_spec() {
     let mut d = worn_posture_driver();
 

@@ -45,6 +45,8 @@ struct Pending {
     removed_peer: Option<[u8; 6]>,
     recall_transparency: bool,
     pushed: bool,
+    // If a change of direction is declined, the old step still owns its deadline.
+    previous_stop: Option<(u64, &'static str)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -310,6 +312,16 @@ impl Oplus {
         self.pending = None;
         self.state.result = reason.to_owned();
     }
+    fn cancel_wear_check(&mut self) {
+        if self.pending.as_ref().is_some_and(|p| p.read.cmd == 0x109) {
+            // A queued read may be behind discovery. An in-flight read can
+            // finish normally, but no longer has permission to start a task.
+            if self.queue.front().is_some_and(|q| q.cmd == 0x109) {
+                self.queue.pop_front();
+            }
+            self.finish("accepted");
+        }
+    }
     fn matches_target(&self) -> bool {
         let Some(p) = self.pending.as_ref() else {
             return false;
@@ -392,6 +404,8 @@ impl Oplus {
                 self.complete_scan(scan, &waiting.q, None, now);
             } else if waiting.q.log {
                 self.log_protocol(now, cmd, None, &waiting.q.data, &[]);
+            } else if cmd == 0x109 && self.pending.is_some() {
+                self.finish("timeout");
             } else if self.pending.is_some() {
                 if matches!(cmd, 0x400 | 0x405 | 0x40d | 0x412 | 0x421) {
                     self.stop = self.stop.map(|(_, key)| (now, key));
@@ -406,6 +420,7 @@ impl Oplus {
         }
         if let Some((deadline, key)) = self.stop {
             if now >= deadline {
+                self.cancel_wear_check();
                 // A stop already on the wire has its own timeout and retry.
                 if let Some(waiting) = &self.waiting {
                     if self
@@ -552,6 +567,31 @@ impl Oplus {
             if q.cmd == 0x129 && self.posture_support == PostureSupport::Unknown {
                 self.posture_support = PostureSupport::Unsupported;
             }
+            if matches!(q.cmd, 0x40d | 0x421) && !p.data.is_empty() {
+                // 0x840D/0x8421 use the ACK status byte, independent of
+                // the error codes in 0x050A push subtypes.
+                self.log_protocol(now, p.cmd, Some(status), &q.data, &[]);
+                if let Some(start) = self.pending.as_ref().filter(|p| p.change.value > 0) {
+                    self.stop = start.previous_stop;
+                    if self.stop.is_none() {
+                        self.deferred_stop = None;
+                    } else if let Some(step) =
+                        self.state.posture.as_ref().and_then(|p| p.active_step)
+                    {
+                        self.posture_step = step;
+                    }
+                    self.finish(match status {
+                        1 => "unsupported",
+                        2 => "condition",
+                        8 => "postureMusicErr",
+                        9 => "postureCallErr",
+                        10 => "postureTwsErr",
+                        11 | 14 => "wear",
+                        _ => "rejected",
+                    });
+                    return;
+                }
+            }
             if self.pending.is_some() {
                 self.finish(match status {
                     _ if q.cmd == 0x108
@@ -596,6 +636,18 @@ impl Oplus {
             0x100 | 0x103 => self.fatal = Some("handshake"),
             0x200 => self.subscribe(body),
             0x400..=0x4ff => self.ack(&q, body, now),
+            0x109 if self.pending.as_ref().is_some_and(|p| p.read.cmd == q.cmd) => {
+                let change = self.pending.take().unwrap().change;
+                self.finish("checkWear");
+                // Only a complete two-bud response to this read can authorize
+                // resuming the same request. Never loop on malformed replies.
+                self.wear_seen = None;
+                if self.apply(q.cmd, body, now) && self.wear_seen == Some(now) {
+                    if let Err(reason) = self.set(change, now) {
+                        self.state.result = reason.into();
+                    }
+                }
+            }
             _ => {
                 let parsed =
                     (q.cmd != 0x10c || body.starts_with(&q.data)) && self.apply(q.cmd, body, now);
@@ -744,6 +796,7 @@ impl Driver for Oplus {
         let mut old = self.state.clone();
         self.expire(now);
         let mut report_requested = false;
+        let mut change_rejected = false;
         match event {
             Event::Poll => {
                 if self.state.ready && now.saturating_sub(self.last_refresh) >= 300_000 {
@@ -850,6 +903,13 @@ impl Driver for Oplus {
             {
                 // Page disposal can arrive before the start ACK. Keep the wire
                 // serialized and coalesce duplicate stops while one is pending.
+                if self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.change.key == change.key)
+                {
+                    self.cancel_wear_check();
+                }
                 if self.stop.is_some_and(|(_, key)| key == change.key)
                     && self.pending.as_ref().is_none_or(|p| p.change.value != 0)
                 {
@@ -858,12 +918,16 @@ impl Driver for Oplus {
             }
             Event::Change(change) => {
                 if let Err(reason) = self.set(change, now) {
-                    self.state.result = reason.into()
+                    // A retry can fail locally with the same reason. The UI
+                    // still needs a fresh response to finish this attempt.
+                    self.state.result = reason.into();
+                    change_rejected = true;
                 }
             }
             Event::Silence => self.state.find_phone = false,
             Event::DemoCase => {}
             Event::Halt => {
+                self.cancel_wear_check();
                 if let Some((_, key)) = self.stop.take() {
                     let q = self.stop_command(key);
                     out.frames
@@ -887,8 +951,11 @@ impl Driver for Oplus {
         .flatten()
         .min()
         .map(|t| t.saturating_sub(now).max(1));
-        if self.first || report_requested || old != self.state {
-            if !self.first && (report_requested || old.discovery != self.state.discovery) {
+        if self.first || change_rejected || report_requested || old != self.state {
+            if !self.first
+                && !change_rejected
+                && (report_requested || old.discovery != self.state.discovery)
+            {
                 // A single receive can contain both a query reply and a push.
                 old.discovery.clone_from(&self.state.discovery);
                 out.discovery_only = old == self.state;

@@ -85,13 +85,11 @@ Map<String, String> get resultMessages => {
     '活动方向不匹配，请按选定方向缓慢移动',
     'Direction did not match. Move slowly in the selected direction.',
   ),
-  'postureMusicErr': tr(
-    '请先暂停音频播放后再进行颈椎校准',
-    'Pause media playback before calibrating posture.',
-  ),
-  'postureCallErr': tr(
-    '通话期间无法进行颈椎校准',
-    'Posture calibration is unavailable during a call.',
+  'postureMusicErr': tr('请先暂停音频播放，再试一次', 'Pause media playback and try again.'),
+  'postureCallErr': tr('请结束通话后再试', 'Finish the call and try again.'),
+  'postureCalibrationTimeout': tr(
+    '校准超时，请保持头部静止后重试',
+    'Calibration timed out. Hold still and try again.',
   ),
   'postureTwsErr': tr('请确保左右耳机均已连接', 'Make sure both earbuds are connected.'),
   'postureDetecting': tr(

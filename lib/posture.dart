@@ -96,6 +96,41 @@ class PostureState {
   final int alertSeq;
   final String alertKind;
 
+  /// Motion samples are transient. Ignore delayed frames from another step.
+  String? get motionIssue {
+    final range = liveRange;
+    if (range == null || activeStep == null || range.step != activeStep) {
+      return null;
+    }
+    return switch (range.code) {
+      0 =>
+        liveAngle == null
+            ? tr('未读到有效角度，请重试', 'No valid angle. Try again.')
+            : null,
+      2 => tr(
+        '未检测到动作，请按箭头方向缓慢移动',
+        'No movement detected. Move slowly in the direction shown.',
+      ),
+      3 => tr(
+        '头部晃动较大，请放慢动作',
+        'Too much movement. Slow down and steady your head.',
+      ),
+      4 => tr(
+        '方向不对，请回正后按箭头方向移动',
+        'Wrong direction. Return to center and follow the arrow.',
+      ),
+      6 => tr('音频播放中，请先暂停播放', 'Pause media playback to continue.'),
+      7 => tr('请结束通话后再试', 'Finish the call and try again.'),
+      8 => tr('请确认左右耳机均已连接', 'Connect both earbuds to continue.'),
+      9 => tr('请戴好左右耳机', 'Put in both earbuds.'),
+      10 => tr('检测超时，请重新开始', 'Test timed out. Start again.'),
+      _ => tr(
+        '未读到有效角度（代码 ${range.code}）',
+        'No valid angle (code ${range.code}).',
+      ),
+    };
+  }
+
   /// A stopped measurement may still carry the last packet in the snapshot.
   double? get liveAngle {
     final range = liveRange;

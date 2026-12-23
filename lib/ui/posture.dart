@@ -1,11 +1,11 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
 import '../posture.dart';
+import 'mobility_page.dart';
+import 'mobility_results.dart';
 import 'posture_trend.dart';
 import 'shared.dart';
 import 'task_window.dart';
@@ -65,26 +65,13 @@ class PosturePage extends StatefulWidget {
 class _PosturePageState extends State<PosturePage> {
   late final _address = widget.d.postureAddress;
   int _windowDays = 1; // 1 = today (24h), 7 = last 7 days
-  int _selectedStep = 2; // 2 = Forward flexion by default
-  final Map<int, double> _sessionPeaks = {};
-  bool _savingMobility = false;
-
   Devices get d => widget.d;
   bool get _sameDevice =>
       _address?.toLowerCase() == d.postureAddress?.toLowerCase();
 
-  void _recordAngle(PostureState? posture) {
-    if (posture?.liveAngle case final angle?) {
-      final step = posture!.activeStep!;
-      _sessionPeaks[step] = math.max(_sessionPeaks[step] ?? 0, angle);
-      _selectedStep = step;
-    }
-  }
-
   @override
   void initState() {
     super.initState();
-    _recordAngle(d.postureState);
     d.addListener(_onChanged);
   }
 
@@ -96,7 +83,7 @@ class _PosturePageState extends State<PosturePage> {
       if (route != null && route.isActive) route.navigator?.removeRoute(route);
       return;
     }
-    setState(() => _recordAngle(d.postureState));
+    setState(() {});
   }
 
   @override
@@ -109,43 +96,14 @@ class _PosturePageState extends State<PosturePage> {
     super.dispose();
   }
 
-  void _feedback(String message) {
-    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _saveMobility() async {
-    if (!_sameDevice || _savingMobility || _sessionPeaks.isEmpty) return;
-    if (_address == null) {
-      _feedback(tr('演示模式下不写入本地数据库', 'Not saved in demo mode'));
-      return;
-    }
-    setState(() => _savingMobility = true);
-    final record = MobilityRecord(
-      time: DateTime.now().millisecondsSinceEpoch,
-      backward: _sessionPeaks[1],
-      forward: _sessionPeaks[2],
-      leftTilt: _sessionPeaks[3],
-      rightTilt: _sessionPeaks[4],
-      rotateLeft: _sessionPeaks[5],
-      rotateRight: _sessionPeaks[6],
+  Future<void> _openMobility({required bool guided}) async {
+    if (!_sameDevice || !d.editable) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MobilityPage(d: d, guided: guided),
+      ),
     );
-    final ok = await d.saveMobility(_address, record);
-    if (!mounted || !_sameDevice) return;
-    setState(() {
-      _savingMobility = false;
-      if (ok) {
-        _sessionPeaks.clear();
-        d.invalidatePostureHistory();
-      }
-    });
-    _feedback(
-      ok
-          ? tr('已保存本次颈椎活动度评估', 'Mobility assessment saved')
-          : tr('保存失败，请稍后重试', 'Could not save assessment'),
-    );
+    if (mounted && _sameDevice) setState(() {});
   }
 
   @override
@@ -246,14 +204,11 @@ class _PosturePageState extends State<PosturePage> {
                     weekly: _windowDays == 7,
                     emptyMessage: _emptyMessage(merged.unsyncedCount > 0),
                   ),
-                if (state != null &&
-                    d.controls.containsKey('postureDetect')) ...[
+                if ((state != null &&
+                        d.controls.containsKey('postureDetect')) ||
+                    persisted.mobility.isNotEmpty) ...[
                   SectionHeader(tr('颈椎活动度', 'Neck mobility')),
-                  _mobilityCard(context, state),
-                ],
-                if (persisted.mobility.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  _latestCheck(context, persisted.mobility.first),
+                  _mobility(context, state, persisted.mobility, busy),
                 ],
               ],
             );
@@ -280,6 +235,7 @@ class _PosturePageState extends State<PosturePage> {
                     : null,
                 tap: toggleCalibration,
                 end: p.TextButton(
+                  key: ValueKey(toggleCalibration != null),
                   onPressed: toggleCalibration,
                   child: Text(
                     calibrating
@@ -384,6 +340,7 @@ class _PosturePageState extends State<PosturePage> {
         ),
         const SizedBox(height: 12),
         p.FilledButton.icon(
+          key: ValueKey(toggle != null),
           onPressed: toggle,
           icon: Icon(
             active ? Icons.stop_rounded : Icons.my_location_rounded,
@@ -401,333 +358,131 @@ class _PosturePageState extends State<PosturePage> {
     );
   }
 
-  Widget _mobilityCard(BuildContext context, PostureState state) {
-    final c = context.colors;
-    final active = state.activeStep;
-    final direction =
-        mobilityDirectionFor(active ?? _selectedStep) ??
-        mobilityDirections.first;
-    final peak = _sessionPeaks[direction.step];
-    final angle = active == null ? peak : state.liveAngle;
-    final canStart = d.editable && !state.calibrating && !_savingMobility;
-    final waiting = d.device['busy'] == 'postureDetect';
-    final invalid =
-        active != null && state.liveRange?.step == active && angle == null;
-    final caption = invalid
-        ? tr('未读到有效角度，请重试', 'No valid angle. Try again.')
-        : state.calibrating
-        ? tr('校准完成后可检测', 'Wait for calibration to finish.')
-        : direction.hint;
+  Widget _mobility(
+    BuildContext context,
+    PostureState? state,
+    List<MobilityRecord> records,
+    bool busy,
+  ) {
+    final active = state?.activeStep;
+    final angle = state?.liveAngle;
+    final latest = records.firstOrNull;
+    final ready = d.editable && !busy;
     return Panel([
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final compact =
-              constraints.maxWidth <
-              MediaQuery.textScalerOf(context).scale(isEnglish ? 340 : 265);
-          final cols = compact ? 2 : 3;
-          final directions = compact
-              ? mobilityDirections
-              : [
-                  for (final index in [0, 2, 4, 1, 3, 5])
-                    mobilityDirections[index],
-                ];
-          return Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final dir in directions)
-                SizedBox(
-                  width: (constraints.maxWidth - (cols - 1) * 8) / cols,
-                  child: _directionButton(
-                    context,
-                    dir,
-                    dir.step == direction.step,
-                    waiting ||
-                            _savingMobility ||
-                            state.calibrating ||
-                            active != null
-                        ? null
-                        : () {
-                            if (dir.step == direction.step) return;
-                            setState(() => _selectedStep = dir.step);
-                          },
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
-      const SizedBox(height: 18),
-      Row(
-        children: [
-          _AngleDial(
-            direction: direction,
-            angle: angle,
-            active: active != null,
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(caption, style: context.txt(15, weight: FontWeight.w600)),
-                const SizedBox(height: 4),
-                Text(
-                  tr(
-                    '参考角度 ${direction.referenceDeg.round()}°',
-                    'Reference ${direction.referenceDeg.round()}°',
-                  ),
-                  style: context.txt(13, color: context.faint),
-                ),
-                if (direction.step == 2 && angle != null)
-                  Text(
-                    tr(
+      if (active != null)
+        row(
+          context,
+          Icons.rotate_left_rounded,
+          mobilityDirectionFor(active)?.label ?? tr('正在检测', 'Measuring'),
+          detail:
+              state?.motionIssue ??
+              (active == 2 && angle != null
+                  ? tr(
                       '估算负荷 ${cervicalLoadKg(angle).toStringAsFixed(1)} kg',
                       'Est. load ${cervicalLoadKg(angle).toStringAsFixed(1)} kg',
-                    ),
-                    style: context.txt(13, color: context.faint),
-                  ),
-              ],
-            ),
+                    )
+                  : null),
+          value: angle == null ? '—' : '${angle.toStringAsFixed(1)}°',
+          end: p.TextButton(
+            onPressed: () => d.stopTask('postureDetect'),
+            child: Text(tr('停止检测', 'Stop')),
           ),
-        ],
-      ),
-      const SizedBox(height: 16),
-      if (active != null || waiting)
-        p.FilledButton.icon(
-          onPressed: waiting ? null : () => d.stopTask('postureDetect'),
-          icon: const Icon(Icons.stop_circle_outlined, size: 18),
-          label: Text(waiting ? tr('正在切换…', 'Updating…') : tr('停止检测', 'Stop')),
         )
-      else
-        p.FilledButton.icon(
-          onPressed: canStart
-              ? () => openTaskWindow(
-                  context,
-                  d,
-                  GuidedTask.postureDetect,
-                  step: direction.step,
-                )
-              : null,
-          icon: const Icon(Icons.play_arrow_rounded, size: 20),
-          label: Text(tr('开始检测${direction.label}', 'Test ${direction.label}')),
+      else if (state != null && d.controls.containsKey('postureDetect')) ...[
+        row(
+          context,
+          Icons.radar_rounded,
+          tr('完整评估', 'Full assessment'),
+          detail: tr(
+            '依次检测六个方向，比较活动范围',
+            'Test all six directions and compare your range.',
+          ),
+          tap: ready ? () => _openMobility(guided: true) : null,
         ),
-      if (_sessionPeaks.isNotEmpty && active == null && !waiting) ...[
-        const SizedBox(height: 8),
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            p.TextButton(
-              onPressed: _savingMobility
-                  ? null
-                  : () => setState(_sessionPeaks.clear),
-              child: Text(
-                tr('重置本次检测', 'Reset check'),
-                style: context.txt(14, color: context.faint),
-              ),
-            ),
-            if (_address != null)
-              p.TextButton(
-                onPressed: _savingMobility ? null : _saveMobility,
-                child: Text(
-                  tr('保存记录', 'Save'),
-                  style: context.txt(14, color: c.primary),
-                ),
-              ),
-          ],
+        row(
+          context,
+          Icons.rotate_left_rounded,
+          tr('单项检测', 'Single direction'),
+          detail: tr(
+            '选择方向，查看实时角度和峰值',
+            'Select a direction to see live and peak angles.',
+          ),
+          tap: ready ? () => _openMobility(guided: false) : null,
         ),
       ],
-    ], inset: 16);
+      if (latest != null)
+        row(
+          context,
+          Icons.history_rounded,
+          tr('活动度记录', 'Mobility history'),
+          detail: _date(context, latest),
+          value: _count(latest),
+          tap: () => _history(context, records),
+        ),
+    ]);
   }
 
-  Widget _directionButton(
-    BuildContext context,
-    MobilityDirection dir,
-    bool selected,
-    VoidCallback? onTap,
-  ) {
-    final c = context.colors;
-    final color = selected ? c.primary : c.onSurface;
-    final peak = _sessionPeaks[dir.step];
-    return Semantics(
-      selected: selected,
-      button: true,
-      child: p.PressSurface(
-        fill: Color.alphaBlend(
-          selected
-              ? c.primary.withValues(alpha: .15)
-              : c.onSurface.withValues(alpha: .055),
-          context.card,
-        ),
-        shape: p.AppShape.all(14),
-        onPressed: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 46),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-            child: Center(
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 4,
-                children: [
-                  if (peak == null)
-                    Icon(
-                      switch (dir.step) {
-                        1 => Icons.arrow_upward_rounded,
-                        2 => Icons.arrow_downward_rounded,
-                        3 => Icons.north_west_rounded,
-                        4 => Icons.north_east_rounded,
-                        5 => Icons.rotate_left_rounded,
-                        _ => Icons.rotate_right_rounded,
-                      },
-                      size: 16,
-                      color: selected ? color : context.faint,
-                    ),
-                  Text(
-                    dir.label,
-                    style: context.txt(
-                      13,
-                      weight: FontWeight.w600,
-                      color: color,
-                    ),
-                  ),
-                  if (peak != null)
-                    Text(
-                      '${peak.round()}°',
-                      style: context.txt(13, color: color),
-                    ),
-                ],
+  String _date(BuildContext context, MobilityRecord r) {
+    final time = DateTime.fromMillisecondsSinceEpoch(r.time);
+    final loc = MaterialLocalizations.of(context);
+    return '${loc.formatShortDate(time)} ${loc.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
+  }
+
+  String _count(MobilityRecord r) {
+    final n = mobilityDirections
+        .where((dir) => r.angleForStep(dir.step) != null)
+        .length;
+    return tr('$n/6 个方向', '$n/6 directions');
+  }
+
+  void _history(BuildContext context, List<MobilityRecord> records) {
+    void details(BuildContext ctx, int index) {
+      Navigator.of(ctx).push(
+        MaterialPageRoute<void>(
+          builder: (_) => devicePageBody(
+            d,
+            tr('活动度详情', 'Mobility details'),
+            (context) => [
+              MobilityResults(
+                record: records[index],
+                previous: index + 1 < records.length
+                    ? records[index + 1]
+                    : null,
+                saved: true,
               ),
-            ),
+            ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _latestCheck(BuildContext context, MobilityRecord record) {
-    final t = DateTime.fromMillisecondsSinceEpoch(record.time);
-    final date = MaterialLocalizations.of(context).formatShortDate(t);
-    return Panel([
-      Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        runSpacing: 4,
-        spacing: 12,
-        children: [
-          Text(
-            tr('上次检测峰值', 'Last recorded peaks'),
-            style: context.txt(15, weight: FontWeight.w600),
-          ),
-          Text(date, style: context.txt(13, color: context.faint)),
-        ],
-      ),
-      const SizedBox(height: 8),
-      Wrap(
-        spacing: 18,
-        runSpacing: 6,
-        children: [
-          for (final dir in mobilityDirections)
-            if (record.angleForStep(dir.step) case final deg?)
-              Text('${dir.label} ${deg.round()}°', style: context.txt(14)),
-        ],
-      ),
-    ], inset: 16);
-  }
-}
-
-class _AngleDial extends StatelessWidget {
-  const _AngleDial({
-    required this.direction,
-    required this.angle,
-    required this.active,
-  });
-  final MobilityDirection direction;
-  final double? angle;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return SizedBox(
-      width: 110,
-      height: 94,
-      child: CustomPaint(
-        painter: _DialPainter(
-          angle,
-          direction.referenceDeg,
-          c.primary,
-          c.onSurface.withValues(alpha: .13),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(13, 22, 13, 4),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  angle == null ? '—' : '${angle!.toStringAsFixed(1)}°',
-                  style: context.txt(
-                    23,
-                    weight: FontWeight.w700,
-                    color: c.primary,
-                  ),
-                ),
-                Text(
-                  active ? tr('实时角度', 'Live angle') : tr('本次峰值', 'Peak'),
-                  style: context.txt(12, color: context.faint),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DialPainter extends CustomPainter {
-  const _DialPainter(this.angle, this.reference, this.color, this.track);
-  final double? angle;
-  final double reference;
-  final Color color, track;
-  @override
-  void paint(Canvas canvas, Size size) {
-    const start = math.pi * .8;
-    const sweep = math.pi * 1.4;
-    final center = Offset(size.width / 2, size.width / 2);
-    final rect = Rect.fromCircle(center: center, radius: size.width / 2 - 5);
-    final paint = Paint()
-      ..color = track
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 7
-      ..strokeCap = StrokeCap.round;
-    canvas.drawArc(rect, start, sweep, false, paint);
-    if (angle != null && angle! > 0) {
-      canvas.drawArc(
-        rect,
-        start,
-        sweep * (angle! / 90).clamp(0, 1),
-        false,
-        paint..color = color,
       );
     }
-    final mark = Offset.fromDirection(start + sweep * reference / 90);
-    canvas.drawLine(
-      center + mark * 43,
-      center + mark * 54,
-      paint
-        ..strokeWidth = 2
-        ..color = color,
+
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => devicePageBody(
+          d,
+          tr('活动度记录', 'Mobility history'),
+          (ctx) => [
+            MobilityResults(
+              record: records.first,
+              previous: records.elementAtOrNull(1),
+              saved: true,
+            ),
+            if (records.length > 1) ...[
+              SectionHeader(tr('更早记录', 'Earlier assessments')),
+              Panel([
+                for (final (i, r) in records.indexed.skip(1))
+                  row(
+                    ctx,
+                    Icons.history_rounded,
+                    _date(ctx, r),
+                    detail: _count(r),
+                    tap: () => details(ctx, i),
+                  ),
+              ]),
+            ],
+          ],
+        ),
+      ),
     );
   }
-
-  @override
-  bool shouldRepaint(_DialPainter old) =>
-      old.angle != angle ||
-      old.reference != reference ||
-      old.color != color ||
-      old.track != track;
 }

@@ -41,6 +41,7 @@ impl Oplus {
             return Err("unsupported");
         }
         let v = c.value as u8;
+        let previous_stop = self.stop;
         let mut expected = None;
         let mut removed_peer = None;
         let mut recall_transparency = false;
@@ -87,15 +88,19 @@ impl Oplus {
                     query(if key == "boost" { 0x124 } else { 0x12c }),
                 )
             }
+            // A six-direction check can outlast the wear cache. Keep the
+            // original intent pending and read both buds before arming a task.
+            "postureCalibrate" | "postureDetect"
+                if v > 0 && self.bit(4) && !self.fresh_wear(now) =>
+            {
+                (0x109, vec![], query(0x109))
+            }
             "ring" | "fit" | "personal" | "postureCalibrate" | "postureDetect" => {
                 if v > 0 {
                     if self.stop.is_some_and(|(_, task)| task != key) {
                         return Err("busy");
                     }
-                    if self
-                        .wear_seen
-                        .is_none_or(|at| now.saturating_sub(at) >= 30_000)
-                    {
+                    if !self.fresh_wear(now) {
                         self.enqueue(query(0x109));
                         return Err("checkWear");
                     }
@@ -272,6 +277,7 @@ impl Oplus {
             removed_peer,
             recall_transparency,
             pushed: false,
+            previous_stop,
         });
         self.queue.push_front(Query {
             cmd,
@@ -279,6 +285,11 @@ impl Oplus {
             log: false,
         });
         Ok(())
+    }
+
+    fn fresh_wear(&self, now: u64) -> bool {
+        self.wear_seen
+            .is_some_and(|at| now.saturating_sub(at) < 30_000)
     }
 
     pub(super) fn ack(&mut self, q: &Query, body: &[u8], now: u64) {

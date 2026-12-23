@@ -631,15 +631,18 @@ impl Oplus {
             0x01 if p.len() >= 2 => {
                 self.confirm_posture();
                 let code = p[1];
+                // The supplied 0x050A/01 reference has its own code table.
+                // Preserve the raw value even for unknown firmware variants.
                 let result = match code {
                     0 => "postureCalibrated",
                     2 => "postureNotMoved",
                     3 => "postureNotStationary",
                     4 => "postureWrongDirection",
-                    8 => "postureMusicErr",
-                    9 => "postureCallErr",
-                    10 => "postureTwsErr",
-                    11 => "wear",
+                    6 => "postureMusicErr",
+                    7 => "postureCallErr",
+                    8 => "postureTwsErr",
+                    9 => "wear",
+                    10 => "postureCalibrationTimeout",
                     _ => "postureCalibrationFailed",
                 };
                 if !self.task_result("postureCalibrate", result) {
@@ -656,15 +659,19 @@ impl Oplus {
             0x03 => self.apply_posture_buckets(p),
             0x04 if p.len() >= 7 => {
                 let angle = f32::from_le_bytes([p[3], p[4], p[5], p[6]]);
-                if angle.is_finite() {
-                    self.confirm_posture();
-                    let posture = self.state.posture.get_or_insert_with(PostureState::default);
-                    posture.live_range = Some(PostureRange {
-                        step: p[1],
-                        code: p[2],
-                        angle,
-                    });
+                if p[2] == 0 && !angle.is_finite() {
+                    return;
                 }
+                self.confirm_posture();
+                let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                // A nonzero code makes this a diagnostic sample. The angle
+                // field may contain NaN; keep the code and serialize a finite
+                // placeholder which consumers must ignore for code != 0.
+                posture.live_range = Some(PostureRange {
+                    step: p[1],
+                    code: p[2],
+                    angle: if angle.is_finite() { angle } else { 0.0 },
+                });
             }
             0x05 => {
                 self.confirm_posture();
