@@ -168,6 +168,118 @@ void main() {
   );
 
   testWidgets(
+    'switcher back gesture and back button fly the live model back to the dashboard',
+    (t) async {
+      saveHeadset();
+      await showDashboard(t);
+      final dashboardRect = t.getRect(texture);
+      final lobby = find.byKey(const ValueKey('deviceLobby'));
+
+      Future<Rect> openSwitcher() async {
+        await t.tap(find.byTooltip('切换耳机'));
+        await t.pumpAndSettle();
+        expect(lobby, findsOneWidget);
+        final thumbRect = t.getRect(find.byKey(const ValueKey('home.png')));
+        expect(thumbRect.width, lessThan(dashboardRect.width));
+        return thumbRect;
+      }
+
+      final thumbRect = await openSwitcher();
+
+      // Canceling a predictive back gesture leaves the switcher untouched.
+      await sendBackGesture('startBackGesture');
+      await t.pump();
+      await sendBackGesture('updateBackGestureProgress', progress: .55);
+      await t.pump();
+      await sendBackGesture('cancelBackGesture');
+      await t.pumpAndSettle();
+      expect(lobby, findsOneWidget);
+      expect(t.getRect(find.byKey(const ValueKey('home.png'))), thumbRect);
+
+      // Committing a predictive back gesture flies the live model smoothly back.
+      await sendBackGesture('startBackGesture');
+      await t.pump();
+      await sendBackGesture('updateBackGestureProgress', progress: .55);
+      await t.pump();
+      await sendBackGesture('commitBackGesture');
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 160));
+      final gestureFlight = t.getRect(find.byType(Texture));
+      expect(
+        gestureFlight.width,
+        inExclusiveRange(thumbRect.width, dashboardRect.width),
+      );
+      expect(
+        gestureFlight.center.dx,
+        inExclusiveRange(thumbRect.center.dx, dashboardRect.center.dx),
+      );
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pump();
+      expect(lobby, findsNothing);
+      expect(t.getRect(texture), dashboardRect);
+      expectLiveModel(t);
+
+      // The system back button runs the same Hero return flight.
+      await openSwitcher();
+      await t.binding.handlePopRoute();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 160));
+      final buttonFlight = t.getRect(find.byType(Texture));
+      expect(
+        buttonFlight.width,
+        inExclusiveRange(thumbRect.width, dashboardRect.width),
+      );
+      expect(
+        buttonFlight.center.dx,
+        inExclusiveRange(thumbRect.center.dx, dashboardRect.center.dx),
+      );
+      await t.pump(const Duration(milliseconds: 400));
+      await t.pump();
+      expect(lobby, findsNothing);
+      expect(t.getRect(texture), dashboardRect);
+      expectLiveModel(t);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'switcher back gesture flies static artwork when no live model is open',
+    (t) async {
+      saveHeadset();
+      available = false;
+      await showDashboard(t);
+      final still = find.byKey(const ValueKey('home.png'));
+      final dashboardRect = t.getRect(still);
+      final lobby = find.byKey(const ValueKey('deviceLobby'));
+
+      await t.tap(find.byTooltip('切换耳机'));
+      await t.pumpAndSettle();
+      expect(lobby, findsOneWidget);
+      final thumbRect = t.getRect(still);
+      expect(thumbRect.width, lessThan(dashboardRect.width));
+
+      await sendBackGesture('startBackGesture');
+      await t.pump();
+      await sendBackGesture('updateBackGestureProgress', progress: .5);
+      await t.pump();
+      await sendBackGesture('commitBackGesture');
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 160));
+      final midRect = t.getRect(still);
+      expect(
+        midRect.width,
+        inExclusiveRange(thumbRect.width, dashboardRect.width),
+      );
+      await t.pumpAndSettle();
+      expect(lobby, findsNothing);
+      expect(t.getRect(still), dashboardRect);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'the inline model spins, scrubs and moves to the center without a preview flash',
     (t) async {
       await showDashboard(t);

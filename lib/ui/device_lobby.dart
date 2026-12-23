@@ -17,11 +17,78 @@ Future<void> openDeviceLobby(
 }) async {
   if (ModalRoute.isCurrentOf(context) == false) return;
   await Navigator.of(context).push(
-    MaterialPageRoute<void>(
+    _DeviceLobbyRoute(
       settings: const RouteSettings(name: DeviceLobby.routeName),
+      reducedMotion: MediaQuery.disableAnimationsOf(context),
       builder: (_) => DeviceLobby(d: d, onEnter: onEnter),
     ),
   );
+}
+
+/// Cross-fades the switcher without Material's predictive-back shrink so
+/// system back gestures and taps both run the matching earbud Hero flight.
+class _DeviceLobbyRoute extends PageRoute<void> {
+  _DeviceLobbyRoute({
+    required this.builder,
+    required this.reducedMotion,
+    super.settings,
+  });
+
+  final WidgetBuilder builder;
+  final bool reducedMotion;
+  CurvedAnimation? _opacity;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  String? get barrierLabel => null;
+
+  @override
+  bool get maintainState => true;
+
+  @override
+  Duration get transitionDuration =>
+      reducedMotion ? Duration.zero : const Duration(milliseconds: 400);
+
+  @override
+  Duration get reverseTransitionDuration =>
+      reducedMotion ? Duration.zero : const Duration(milliseconds: 400);
+
+  @override
+  void install() {
+    super.install();
+    _opacity = CurvedAnimation(
+      parent: animation!,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeOutCubic.flipped,
+    );
+  }
+
+  @override
+  void dispose() {
+    _opacity?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => Semantics(
+    scopesRoute: true,
+    explicitChildNodes: true,
+    child: builder(context),
+  );
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => FadeTransition(opacity: _opacity!, child: child);
 }
 
 class DeviceLobby extends StatefulWidget {
@@ -85,15 +152,9 @@ class _DeviceLobbyState extends State<DeviceLobby> {
       return;
     }
     navigator.pushReplacement(
-      PageRouteBuilder<void>(
-        transitionDuration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 400),
-        pageBuilder: (context, _, _) => dashboard(context),
-        transitionsBuilder: (_, animation, _, child) => FadeTransition(
-          opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
-          child: child,
-        ),
+      _DeviceLobbyRoute(
+        reducedMotion: MediaQuery.disableAnimationsOf(context),
+        builder: dashboard,
       ),
     );
   }
@@ -284,7 +345,14 @@ class _DeviceLobbyState extends State<DeviceLobby> {
       return PopScope(
         canPop: !_editing,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && _editing) _toggleEdit();
+          if (didPop) {
+            if (!_leaving) {
+              _leaving = true;
+              d.setLobbyVisible(false);
+            }
+            return;
+          }
+          if (_editing) _toggleEdit();
         },
         child: Scaffold(
           key: const ValueKey('deviceLobby'),
@@ -529,7 +597,8 @@ class _DeviceRow extends StatelessWidget {
   }
 }
 
-/// Leave the model on its home pose when handing off to the list thumbnail.
+/// Leave the model on its home pose when handing off to the list thumbnail,
+/// and keep the live model in flight when returning to the same dashboard.
 class DeviceArtworkHero extends StatelessWidget {
   const DeviceArtworkHero({
     super.key,
@@ -549,10 +618,22 @@ class DeviceArtworkHero extends StatelessWidget {
     return Hero(
       tag: 'earbuds-${address!.toLowerCase()}',
       flightShuttleBuilder: preview
-          ? (_, animation, _, from, _) {
-              final source = (from.widget as Hero).child;
-              if (source is HeroModelStage && source.controller.hasModel) {
-                return source.returnFlight(animation);
+          ? (_, animation, direction, from, to) {
+              if (direction == HeroFlightDirection.push) {
+                final source = (from.widget as Hero).child;
+                if (source is HeroModelStage && source.controller.hasModel) {
+                  return source.returnFlight(animation);
+                }
+              } else {
+                final dest = (to.widget as Hero).child;
+                if (dest is HeroModelStage && dest.controller.hasModel) {
+                  return ProductVisual(
+                    controller: dest.controller,
+                    image: dest.image,
+                    fallback: dest.fallback,
+                    online: dest.online,
+                  );
+                }
               }
               return child;
             }
