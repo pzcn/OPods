@@ -45,7 +45,7 @@ Widget? quickControlPage(Devices d, String target) {
     if (_controlKey(d, target) != key) {
       return [hint(ctx, tr('此功能暂不可用', 'This feature is unavailable'))];
     }
-    if (key == 'anc') return [?noiseControlCard(ctx, d)];
+    if (key == 'anc') return [?noiseControlCard(ctx, d, d.displayControlKeys)];
     return [
       Panel([
         if (key == 'ring')

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../i18n.dart';
 import '../device.dart';
@@ -47,10 +48,11 @@ class _EndurancePageState extends State<EndurancePage> {
   }
 
   void _refresh() {
-    if (_address != widget.d.enduranceAddress) {
-      if (ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.of(context).pop();
-      }
+    if (!mounted) return;
+    if (_address?.toLowerCase() != widget.d.enduranceAddress?.toLowerCase()) {
+      // Selection can change while a device picker is covering this page.
+      final route = ModalRoute.of(context);
+      if (route != null && route.isActive) route.navigator?.removeRoute(route);
       return;
     }
     setState(() {
@@ -67,12 +69,19 @@ class _EndurancePageState extends State<EndurancePage> {
   @override
   Widget build(BuildContext context) {
     final d = widget.d;
-    final online = d.isCurrentDeviceOnline && !d.mock;
+    final online = d.controlsReady && !d.mock;
     return SettingsScaffold(
       title: tr('电量与续航', 'Battery life'),
       children: [
-        _summary(context, d, online),
-        SectionHeader(tr('电量变化', 'Battery history')),
+        if (online || d.mock) _summary(context, d),
+        SectionHeader(
+          online || d.mock
+              ? tr('电量变化', 'Battery history')
+              : tr(
+                  '${d.displayModel} · 本地电量记录',
+                  '${d.displayModel} · Saved battery history',
+                ),
+        ),
         DraggableSegments<int>(
           segments: [
             (0, online ? tr('本次', 'Current') : tr('最近一次', 'Latest')),
@@ -87,19 +96,22 @@ class _EndurancePageState extends State<EndurancePage> {
           future: _history,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
-              return Panel([
-                row(
-                  context,
-                  Icons.refresh_rounded,
-                  tr('重新读取电量记录', 'Reload battery history'),
-                  tap: () => setState(_load),
+              return Center(
+                child: p.TextButton.icon(
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text(tr('重新读取电量记录', 'Reload battery history')),
+                  onPressed: () => setState(_load),
                 ),
-              ]);
+              );
             }
             if (!snapshot.hasData) return const SizedBox.shrink();
             final now = DateTime.now().millisecondsSinceEpoch;
             final history = snapshot.requireData;
-            final session = online ? d.session : history.lastOrNull?.session;
+            // The last connection can have only a disconnect marker.
+            final latest = history.reversed
+                .where((s) => s.time <= now && s.fresh.contains(true))
+                .firstOrNull;
+            final session = online ? d.session : latest?.session;
             final start = now - _hours * Duration.millisecondsPerHour;
             final samples = history
                 .where(
@@ -112,20 +124,16 @@ class _EndurancePageState extends State<EndurancePage> {
             final onlyBox =
                 hasBox && !samples.any((s) => s.fresh[0] || s.fresh[1]);
             if (!samples.any((s) => s.fresh.contains(true))) {
-              return Panel([
-                Icon(Icons.show_chart_rounded, size: 32, color: context.faint),
-                const SizedBox(height: 10),
-                Text(
-                  online
-                      ? tr('这段时间暂无电量记录', 'No readings for this period')
-                      : tr(
-                          '连接耳机后开始记录电量',
-                          'Connect your earbuds to start recording',
-                        ),
-                  textAlign: TextAlign.center,
-                  style: context.txt(15, color: context.faint),
-                ),
-              ], inset: 22);
+              return unavailableContent(
+                context,
+                online || latest != null
+                    ? tr('这段时间暂无电量记录', 'No readings for this period')
+                    : tr(
+                        '连接耳机后开始记录电量',
+                        'Connect your earbuds to start recording',
+                      ),
+                icon: Icons.show_chart_rounded,
+              );
             }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -153,13 +161,11 @@ class _EndurancePageState extends State<EndurancePage> {
   }
 }
 
-Widget _summary(BuildContext context, Devices d, bool online) {
+Widget _summary(BuildContext context, Devices d) {
   final estimate = d.endurance;
   final charging = [for (var i = 0; i < 2; i++) d.part(i)['charging'] == true];
   final title = d.mock
       ? tr('模拟预览', 'Demo')
-      : !online
-      ? tr('耳机未连接', 'Earbuds disconnected')
       : estimate?.remaining != null
       ? playbackDuration(estimate!.remaining!)
       : charging.every((v) => v)
@@ -224,7 +230,7 @@ Widget _summary(BuildContext context, Devices d, bool online) {
         ),
       ),
     ),
-    if (online &&
+    if (!d.mock &&
         estimate?.remaining == null &&
         estimate?.active.contains(true) == true) ...[
       const SizedBox(height: 8),
@@ -236,7 +242,7 @@ Widget _summary(BuildContext context, Devices d, bool online) {
         style: context.txt(14, color: context.faint),
       ),
     ],
-    if (online) ...[
+    if (!d.mock) ...[
       const SizedBox(height: 14),
       ear(0),
       const SizedBox(height: 8),
@@ -377,7 +383,15 @@ class _PowerChartState extends State<_PowerChart> {
           children: [
             Text(
               [
-                _time(current.time, day: end - start >= 24 * 60 * _minute),
+                _time(
+                  current.time,
+                  day:
+                      end - start >= 24 * 60 * _minute ||
+                      !DateUtils.isSameDay(
+                        DateTime.fromMillisecondsSinceEpoch(current.time),
+                        DateTime.now(),
+                      ),
+                ),
                 ?caption,
               ].join(' · '),
               style: context.txt(14, color: context.faint),

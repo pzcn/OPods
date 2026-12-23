@@ -371,7 +371,7 @@ void main() {
       await _tap(tester, _card(_x3));
       expect(_lobby, findsNothing);
       expect(find.text('Enco X3'), findsOneWidget);
-      expect(find.text('尝试连接'), findsOneWidget);
+      expect(find.text('尝试连接'), findsNothing);
       expect(d.editable, isFalse);
       expect(selection.isCompleted, isFalse);
       previousStatus.complete(snapshot);
@@ -419,7 +419,7 @@ void main() {
     expect(_lobby, findsNothing);
     expect(find.text('正在连接'), findsNothing);
     expect(find.textContaining('控制连接未建立'), findsOneWidget);
-    expect(find.text('尝试连接'), findsOneWidget);
+    expect(find.text('尝试连接'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

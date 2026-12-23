@@ -6,6 +6,10 @@ import 'package:opods/main.dart';
 import 'package:opods/ui/endurance.dart';
 
 class _Source extends Devices {
+  _Source() {
+    device = {'verified': true, 'ready': true};
+  }
+
   final samples = <PowerSample>[];
   int reads = 0;
 
@@ -157,17 +161,33 @@ void main() {
       ..activeAddress = 'a'
       ..phase = 'connected';
     await _open(t, d, disconnect: true);
+    expect(find.text('耳机未连接'), findsNothing);
+    expect(find.text('最近一次'), findsOneWidget);
     expect(find.text('连接耳机后开始记录电量'), findsOneWidget);
     d.samples.addAll([
       _reading(20, 50, session: 1),
       _reading(15, 40),
       _reading(5, 40, mode: 'end'),
+      _reading(1, 36, session: 3, mode: 'end'),
     ]);
     d.update();
     await t.pumpAndSettle();
     expect(find.text('左耳 40%'), findsOneWidget);
     expect(find.text('虚线为预估'), findsNothing);
     expect(d.reads, 2);
+    final nav = Navigator.of(t.element(find.byType(EndurancePage)));
+    nav.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Device picker')),
+      ),
+    );
+    await t.pumpAndSettle();
+    d
+      ..activeAddress = 'b'
+      ..update();
+    await t.pumpAndSettle();
+    expect(find.text('Device picker'), findsOneWidget);
+    expect(find.byType(EndurancePage, skipOffstage: false), findsNothing);
     expect(t.takeException(), isNull);
   });
 }

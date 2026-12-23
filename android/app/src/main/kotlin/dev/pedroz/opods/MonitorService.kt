@@ -67,6 +67,7 @@ class MonitorService : Service() {
     private var silent = false
     private var presenceTarget: String? = null
     private var syncedMetaKey: String? = null
+    private var syncedControlKeys: ControlKeys? = null
     private var lastSavedCasePercent: Int? = null
     private var listening: ListeningObserver? = null
     private var power: PowerSession? = null
@@ -219,6 +220,7 @@ class MonitorService : Service() {
             hasConnected = false
             lowAlert = false
             syncedMetaKey = null
+            syncedControlKeys = null
             lastSavedCasePercent = null
             liveDisplay = null
             capsule = null
@@ -471,6 +473,13 @@ class MonitorService : Service() {
                         allowMissingColor = verified,
                         onUpdated = Live::publish,
                     )
+                }
+                val controls = ControlKeys.from(Live.snapshot)
+                if (controls != null && controls != syncedControlKeys) {
+                    endpoint?.address?.let { addr ->
+                        DeviceStore.updateControlKeys(this, addr, controls)
+                        syncedControlKeys = controls
+                    }
                 }
                 val casePercent = Live.snapshot.optJSONArray("parts")?.optJSONObject(2)
                     ?.optInt("percent", -1)?.takeIf { it in 1..100 }

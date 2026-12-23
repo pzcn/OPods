@@ -277,7 +277,7 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
         title: tr('隐藏功能', 'Hidden features'),
         children: [
           if (!online || !verified)
-            noticeBanner(
+            unavailableContent(
               context,
               !online
                   ? tr(
@@ -602,8 +602,6 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
           ],
         ),
       ],
-      if (d.problem != null)
-        Text(d.problem!, style: context.txt(14, color: colors.error)),
     ], inset: 18);
   }
 }
@@ -914,7 +912,7 @@ class _ProtocolObserverPage extends StatelessWidget {
         title: tr('协议联动观测', 'Protocol observer'),
         children: [
           if (!online)
-            noticeBanner(
+            unavailableContent(
               context,
               tr(
                 '连接耳机后可观测实时协议事件',

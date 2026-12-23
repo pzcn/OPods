@@ -229,6 +229,108 @@ void main() {
     },
   );
 
+  testWidgets(
+    'offline posture opens both history levels without dispatching commands',
+    (t) async {
+      t.view.physicalSize = const Size(390, 1100);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      const address = 'AA:BB:CC:DD:EE:01';
+      final d = _connectedPosture(address)
+        ..addDevice(address, 'Enco X3')
+        ..phase = 'idle'
+        ..activeAddress = null;
+      d.selectedSavedDevice!['controlKeys'] = [
+        'posture',
+        'postureDetect',
+        'postureCalibrate',
+        'postureMonitor',
+      ];
+      final now = DateTime.now();
+      d.history = PostureHistory(
+        buckets: [
+          PostureBucket(
+            utc: now.millisecondsSinceEpoch ~/ 1000,
+            normal: 60,
+            mild: 30,
+            bad: 10,
+            unknown: 0,
+          ),
+        ],
+        mobility: [
+          MobilityRecord(time: now.millisecondsSinceEpoch, forward: 53),
+          MobilityRecord(
+            time: now.subtract(const Duration(days: 1)).millisecondsSinceEpoch,
+            forward: 37,
+          ),
+        ],
+      );
+      await _openPosture(t, d);
+      d.calls.clear();
+      expect(find.text('40%'), findsOneWidget);
+      await t.tap(find.byIcon(Icons.sync_rounded), warnIfMissed: false);
+      await t.tap(find.text('完整评估'), warnIfMissed: false);
+      await t.tap(find.text('姿态校准'), warnIfMissed: false);
+      await t.pumpAndSettle();
+      expect(d.calls, isEmpty);
+      await t.tap(find.text('近 7 天'));
+      await t.pumpAndSettle();
+      expect(find.text('40%'), findsOneWidget);
+      await scrollAndTap(t, find.text('活动度记录'));
+      expect(find.text('53.0°'), findsOneWidget);
+      await scrollAndTap(t, find.text('1/6 个方向'));
+      expect(find.text('活动度详情'), findsOneWidget);
+      expect(find.text('37.0°'), findsOneWidget);
+      d.session++;
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text('37.0°'), findsOneWidget);
+      expect(d.calls, isEmpty);
+      expect(d.historyRequests.toSet(), {address});
+      await d.selectDevice('AA:BB:CC:DD:EE:02');
+      await t.pumpAndSettle();
+      expect(find.text('活动度详情', skipOffstage: false), findsNothing);
+      expect(find.text('活动度记录', skipOffstage: false), findsNothing);
+      expect(find.byType(PosturePage, skipOffstage: false), findsNothing);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets('leaving an empty offline history cannot stop a new session', (
+    t,
+  ) async {
+    const address = 'AA:BB:CC:DD:EE:01';
+    final d = _connectedPosture(address)
+      ..addDevice(address, 'Enco X3')
+      ..phase = 'idle'
+      ..activeAddress = null;
+    await _openPosture(t, d);
+    expect(find.text('连接耳机后可同步记录。'), findsOneWidget);
+    d.calls.clear();
+    d.phase = 'connected';
+    d.activeAddress = address;
+    d.session++;
+    d.controls['postureDetect']['value'] = 2;
+    d.device['posture']['activeStep'] = 2;
+    d.device['controlsReady'] = false;
+    d.emit();
+    await t.pumpAndSettle();
+    expect(find.text('停止检测'), findsNothing);
+    expect(find.text('完整评估'), findsOneWidget);
+    await t.tap(find.byIcon(Icons.sync_rounded), warnIfMissed: false);
+    await t.tap(find.text('完整评估'), warnIfMissed: false);
+    await t.pumpAndSettle();
+    expect(d.calls, isEmpty);
+    d.device['controlsReady'] = true;
+    d.emit();
+    await t.pumpAndSettle();
+    expect(find.text('停止检测'), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(d.calls.where((call) => call.$1 == 'change'), isEmpty);
+  });
+
   testWidgets('retry restores local history after the initial read fails', (
     t,
   ) async {

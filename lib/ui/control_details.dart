@@ -9,15 +9,13 @@ import 'task_window.dart';
 
 bool _hasBands(Devices d) => (d.device['bands'] as List?)?.isNotEmpty ?? false;
 
-bool hasSoundSettings(Devices d) {
-  final has = d.controls.containsKey;
-  return d.isCurrentDeviceOnline &&
-      (_hasBands(d) ||
-          d.curves.isNotEmpty ||
-          d.device['hearing'] is List ||
-          soundSwitchKeys.any(has) ||
-          levelKeys.keys.any(has));
-}
+bool hasSoundSettings(Set<String> keys) => [
+  'bands',
+  'curves',
+  'hearing',
+  ...soundSwitchKeys,
+  ...levelKeys.keys,
+].any(keys.contains);
 
 Widget spatialControlRow(BuildContext ctx, Devices d) => deviceChoiceRow(
   ctx,
@@ -29,9 +27,38 @@ Widget spatialControlRow(BuildContext ctx, Devices d) => deviceChoiceRow(
   inlineValue: true,
 );
 
-Widget? noiseControlCard(BuildContext ctx, Devices d) {
+Widget? noiseControlCard(BuildContext ctx, Devices d, Set<String> keys) {
+  final has = keys.contains;
+  if (!d.controlsReady) {
+    final rows = [
+      if (has('anc') ||
+          noiseSwitchKeys.any(has) ||
+          has('personal') ||
+          has('personalSaved'))
+        row(
+          ctx,
+          Icons.graphic_eq_rounded,
+          tr('降噪控制', 'Noise control'),
+          value: '—',
+        ),
+      for (final key in noiseSwitchKeys)
+        if (has(key))
+          row(ctx, switchIcon(key), switches.labelFor(key) ?? key, value: '—'),
+      if (has('personal') || (!has('personalized') && has('personalSaved')))
+        row(
+          ctx,
+          Icons.auto_awesome_outlined,
+          GuidedTask.personal.title,
+          value: '—',
+        ),
+    ];
+    return rows.isEmpty
+        ? null
+        : Panel([
+            DisabledControls(disabled: true, child: Column(children: rows)),
+          ]);
+  }
   final hasAnc = d.value('anc') != null;
-  final has = d.controls.containsKey;
   final saved = (d.value('personalSaved') ?? 0) > 0
       ? tr('已校准', 'Calibrated')
       : tr('未校准', 'Not calibrated');
@@ -212,42 +239,75 @@ Future<void> openSoundSettings(BuildContext context, Devices d) => devicePage(
   },
 );
 
-Future<void> openDeviceInfo(BuildContext context, Devices d) =>
-    devicePage(context, d, tr('耳机信息', 'Earbud info'), (ctx) {
-      final firmware = d.device['firmware'] as String?;
-      return [
-        Panel([
-          row(ctx, Icons.earbuds_outlined, tr('型号', 'Model'), value: d.model),
-          row(
-            ctx,
-            Icons.tag_rounded,
-            tr('产品 ID', 'Product ID'),
-            value: d.device['product'] as String? ?? '—',
-          ),
-          if (d.displayColor != null)
-            row(
-              ctx,
-              Icons.color_lens_outlined,
-              tr('耳机配色', 'Earbud color'),
-              value:
-                  (d.currentArtwork?['colorName'] as String?) ??
-                  tr('配色编号 ${d.displayColor}', 'Color ID ${d.displayColor}'),
-            ),
-          row(
-            ctx,
-            Icons.memory_rounded,
-            tr('固件版本', 'Firmware version'),
-            value: firmware == null || firmware.isEmpty
-                ? tr('未上报', 'Not reported')
-                : firmware,
-          ),
-          if (d.controls.containsKey('codec'))
-            row(
-              ctx,
-              Icons.audiotrack_outlined,
-              tr('音频编码', 'Audio codec'),
-              value: codecNames[d.value('codec')] ?? tr('未知', 'Unknown'),
-            ),
-        ]),
-      ];
-    });
+Future<void> openDeviceInfo(BuildContext context, Devices d) {
+  final id = d.currentDeviceId.toLowerCase();
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => ListenableBuilder(
+        listenable: d,
+        builder: (ctx, _) {
+          final firmware = d.isCurrentDeviceOnline
+              ? d.device['firmware'] as String?
+              : null;
+          return SettingsScaffold(
+            title: tr('耳机信息', 'Earbud info'),
+            children: [
+              if (id != d.currentDeviceId.toLowerCase())
+                unavailableContent(
+                  ctx,
+                  tr(
+                    '连接已变化，请返回后重新打开',
+                    'Connection changed. Go back and reopen this page.',
+                  ),
+                )
+              else
+                Panel([
+                  row(
+                    ctx,
+                    Icons.earbuds_outlined,
+                    tr('型号', 'Model'),
+                    value: d.displayModel,
+                  ),
+                  row(
+                    ctx,
+                    Icons.tag_rounded,
+                    tr('产品 ID', 'Product ID'),
+                    value: d.displayProduct ?? '—',
+                  ),
+                  if (d.displayColor != null)
+                    row(
+                      ctx,
+                      Icons.color_lens_outlined,
+                      tr('耳机配色', 'Earbud color'),
+                      value:
+                          (d.currentArtwork?['colorName'] as String?) ??
+                          tr(
+                            '配色编号 ${d.displayColor}',
+                            'Color ID ${d.displayColor}',
+                          ),
+                    ),
+                  if (d.isCurrentDeviceOnline)
+                    row(
+                      ctx,
+                      Icons.memory_rounded,
+                      tr('固件版本', 'Firmware version'),
+                      value: firmware == null || firmware.isEmpty
+                          ? tr('未上报', 'Not reported')
+                          : firmware,
+                    ),
+                  if (d.controls.containsKey('codec'))
+                    row(
+                      ctx,
+                      Icons.audiotrack_outlined,
+                      tr('音频编码', 'Audio codec'),
+                      value:
+                          codecNames[d.value('codec')] ?? tr('未知', 'Unknown'),
+                    ),
+                ]),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+}

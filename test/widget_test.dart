@@ -1278,7 +1278,7 @@ void main() {
       ..emit();
     await t.pumpAndSettle();
     expect(find.text('OnePlus Buds Pro 3'), findsOneWidget);
-    expect(find.text('尝试连接'), findsOneWidget);
+    expect(find.text('尝试连接'), findsNothing);
     expect(find.text('电量与佩戴'), findsNothing);
     expect(find.text('降噪控制'), findsOneWidget);
     expect(find.text('多设备连接'), findsOneWidget);

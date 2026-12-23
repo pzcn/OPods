@@ -16,6 +16,7 @@ import 'ui/prism_strings.dart';
 import 'ui/quick_control.dart';
 import 'ui/settings.dart';
 import 'ui/shared.dart';
+import 'ui/task_window.dart';
 import 'ui/theme.dart';
 
 void main() {
@@ -207,6 +208,9 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
           colorScheme: scheme,
           cardColor: cardColor,
           scaffoldBackgroundColor: scaffoldBg,
+          snackBarTheme: const SnackBarThemeData(
+            behavior: SnackBarBehavior.floating,
+          ),
           splashFactory: InkSparkle.splashFactory,
           // A rounded Material track insets discrete ticks by half its height.
           // Prism's fixed 2px inset leaves the end dots flush with the caps.
@@ -284,31 +288,37 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
               ),
               child: NotificationListener<ScrollNotification>(
                 onNotification: _motion.onScroll,
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: _motion.moving,
-                  builder: (_, moving, child) => p.LiquidGlassScope(
-                    enabled: glassQuality != null,
-                    quality: moving
-                        ? p.LiquidGlassQuality.standard
-                        : glassQuality ?? p.LiquidGlassQuality.standard,
-                    child: p.LiquidGlassHost(
-                      enabled: glassQuality != null,
-                      child: child!,
-                    ),
-                  ),
-                  child: p.ViewScope(
-                    size: mq.size,
-                    isMobile: true,
-                    child: Builder(
-                      builder: (ctx) => p.MeasureScope(
-                        measure: p.Measure.of(
-                          ctx,
-                          MediaQuery.textScalerOf(ctx).scale(16) / 16,
-                        ),
-                        child: AppearanceScope(
-                          filled: d.filledIcons,
-                          fontWeightScale: d.fontWeightScale,
-                          child: child!,
+                child: p.ViewScope(
+                  size: mq.size,
+                  isMobile: true,
+                  child: Builder(
+                    builder: (ctx) => p.MeasureScope(
+                      measure: p.Measure.of(
+                        ctx,
+                        MediaQuery.textScalerOf(ctx).scale(16) / 16,
+                      ),
+                      child: AppearanceScope(
+                        filled: d.filledIcons,
+                        fontWeightScale: d.fontWeightScale,
+                        // Keep notices opaque even over a moving glass header.
+                        child: p.BannerHost(
+                          stacked: false,
+                          topInset: 8,
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: _motion.moving,
+                            builder: (_, moving, child) => p.LiquidGlassScope(
+                              enabled: glassQuality != null,
+                              quality: moving
+                                  ? p.LiquidGlassQuality.standard
+                                  : glassQuality ??
+                                        p.LiquidGlassQuality.standard,
+                              child: p.LiquidGlassHost(
+                                enabled: glassQuality != null,
+                                child: child!,
+                              ),
+                            ),
+                            child: child!,
+                          ),
                         ),
                       ),
                     ),
@@ -401,11 +411,50 @@ class _AppShellState extends State<AppShell>
   @override
   void initState() {
     super.initState();
-    d.addListener(_gestureFeedback);
+    d.addListener(_deviceFeedback);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _deviceFeedback();
+    });
   }
 
-  void _gestureFeedback() {
+  (int, String, String)? _lastNotice;
+
+  // The same snapshot feeds several tabs and detail routes. Present a new
+  // result once, above the current route, without shifting its controls.
+  void _deviceFeedback() {
     final message = d.takeGestureFeedback();
+    final phaseError = phaseErrors.labelFor(d.phase);
+    final unrecognized =
+        d.isCurrentDeviceOnline &&
+        d.device['verified'] == false &&
+        d.device['controlsReady'] != false;
+    final code = d.device['result'];
+    final issue =
+        d.problem ??
+        phaseError ??
+        (unrecognized
+            ? tr(
+                '型号未匹配，仅显示已读到的状态。',
+                'Unknown model. Only reported settings are shown.',
+              )
+            : d.device['busy'] != null || code == 'accepted'
+            ? null
+            : d.issue);
+    final notice = issue == null ? null : (d.session, d.currentDeviceId, issue);
+    if (_lastNotice != notice) {
+      _lastNotice = notice;
+      if (notice != null && !taskWindowOpen(d) && message == null) {
+        scheduleMicrotask(() {
+          if (!mounted || notice != _lastNotice || taskWindowOpen(d)) return;
+          p.BannerHost.maybeOf(context)?.show(
+            notice.$3,
+            level: phaseError != null || d.problem != null
+                ? p.BannerLevel.error
+                : p.BannerLevel.info,
+          );
+        });
+      }
+    }
     if (message == null) return;
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
@@ -441,7 +490,7 @@ class _AppShellState extends State<AppShell>
 
   @override
   void dispose() {
-    d.removeListener(_gestureFeedback);
+    d.removeListener(_deviceFeedback);
     _tabs.dispose();
     super.dispose();
   }

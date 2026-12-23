@@ -58,7 +58,10 @@ object DeviceStore {
             if (item.optString("address").equals(address, ignoreCase = true)) {
                 val updated = JSONObject(item.toString())
                 if (name.isNotBlank()) updated.put("name", name)
-                if (!product.isNullOrBlank()) updated.put("product", product)
+                if (!product.isNullOrBlank()) {
+                    if (updated.optString("product") != product) updated.remove("controlKeys")
+                    updated.put("product", product)
+                }
                 if (color != null && color in 0..255) updated.put("color", color)
                 next.put(updated)
                 found = true
@@ -84,6 +87,13 @@ object DeviceStore {
     fun updateDeviceMeta(c: Context, address: String, model: String?, product: String?, color: Int? = null) {
         if (!hasDevice(c, address)) return
         upsertDevice(c, address, model.orEmpty(), product, color)
+    }
+
+    internal fun updateControlKeys(c: Context, address: String, keys: ControlKeys) {
+        val devices = savedDevices(c)
+        if (keys.update(devices, address)) {
+            c.prefs().edit().putString(KEY_DEVICES, devices.toString()).apply()
+        }
     }
 
     fun lastCaseBattery(c: Context, address: String): Int? {

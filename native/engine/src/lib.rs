@@ -144,6 +144,8 @@ pub struct Device {
     pub firmware_checked: bool,
     pub verified: bool,
     pub ready: bool,
+    /// Initial settings have drained. Battery readiness alone is insufficient.
+    pub controls_ready: bool,
     pub find_phone: bool,
     /// Number of drop reports in this session, independent of command results.
     pub drop_seq: u64,

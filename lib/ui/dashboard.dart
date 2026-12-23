@@ -261,7 +261,6 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     final visible = configuredDashboardIds(d);
-    final phaseError = phaseErrors.labelFor(d.phase);
     final hasDevice = d.hasCurrentDevice;
     final online = d.isCurrentDeviceOnline;
     final editing = widget.editing;
@@ -320,28 +319,6 @@ class _DashboardPageState extends State<DashboardPage> {
                         onPressed: () => d.request('silence'),
                         icon: const Icon(Icons.notifications_off_outlined),
                         label: Text(tr('停止手机响铃', 'Stop phone ringing')),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (!editing && (d.issue != null || phaseError != null)) ...[
-                    constrained(
-                      noticeBanner(
-                        context,
-                        d.issue ?? phaseError!,
-                        error: phaseError != null,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (!editing && online && d.device['verified'] != true) ...[
-                    constrained(
-                      noticeBanner(
-                        context,
-                        tr(
-                          '型号未匹配，仅显示已读到的状态。',
-                          'Unknown model. Only reported settings are shown.',
-                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -469,9 +446,10 @@ class _DashboardPageState extends State<DashboardPage> {
       offline: offlineCard,
       popupPlacement: popupPlacement,
     );
-    final content = offlineCard
-        ? Opacity(opacity: 0.56, child: AbsorbPointer(child: raw))
-        : raw;
+    final content = DisabledControls(
+      disabled: !d.controlsReady && spec.id != 'posture',
+      child: raw,
+    );
     if (!widget.editing) {
       return KeyedSubtree(key: ValueKey('card.${spec.id}'), child: content);
     }
@@ -758,23 +736,7 @@ class _HeroTopSection extends StatelessWidget {
                                 );
                               },
                             ),
-                            if (!working &&
-                                !online &&
-                                !d.mock &&
-                                d.selectedAddress != null) ...[
-                              const SizedBox(height: 10),
-                              Center(
-                                child: p.OutlinedButton.icon(
-                                  onPressed: () =>
-                                      d.selectDevice(d.selectedAddress!),
-                                  icon: const Icon(
-                                    Icons.bluetooth_connected_rounded,
-                                    size: 18,
-                                  ),
-                                  label: Text(tr('尝试连接', 'Connect')),
-                                ),
-                              ),
-                            ] else if (!working && needsColorPick) ...[
+                            if (!working && needsColorPick) ...[
                               const SizedBox(height: 10),
                               Center(
                                 child: p.OutlinedButton.icon(
@@ -2106,7 +2068,7 @@ class _PostureCard extends StatelessWidget {
                 ),
               ),
             ),
-      onTap: offline
+      onTap: offline && d.postureAddress == null
           ? null
           : () => Navigator.of(
               context,

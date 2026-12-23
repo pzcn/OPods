@@ -56,6 +56,9 @@ Widget taskRow(
   );
 }
 
+final _openTasks = Expando<bool>('active earbud task');
+bool taskWindowOpen(Devices d) => _openTasks[d] == true;
+
 Future<double?> openTaskWindow(
   BuildContext context,
   Devices d,
@@ -63,7 +66,9 @@ Future<double?> openTaskWindow(
   int? step,
   int? guidedIndex,
 }) async {
-  if (!d.editable || !d.controls.containsKey(task.name)) return null;
+  if (taskWindowOpen(d) || !d.editable || !d.controls.containsKey(task.name)) {
+    return null;
+  }
   // Active shortcuts must still silence the earbuds in one tap.
   if ((d.value(task.name) ?? 0) > 0) {
     d.stopTask(task.name);
@@ -71,19 +76,24 @@ Future<double?> openTaskWindow(
   }
   assert(task != GuidedTask.postureDetect || step != null);
   double? peak;
-  await p.showFloatingDialog<void>(
-    context: context,
-    child: _TaskWindow(
-      d: d,
-      task: task,
-      step: step,
-      guidedIndex: guidedIndex,
-      onPeak: (value) => peak = value,
-      session: d.session,
-      deviceId: d.currentDeviceId,
-    ),
-  );
-  return peak;
+  _openTasks[d] = true;
+  try {
+    await p.showFloatingDialog<void>(
+      context: context,
+      child: _TaskWindow(
+        d: d,
+        task: task,
+        step: step,
+        guidedIndex: guidedIndex,
+        onPeak: (value) => peak = value,
+        session: d.session,
+        deviceId: d.currentDeviceId,
+      ),
+    );
+    return peak;
+  } finally {
+    _openTasks[d] = null;
+  }
 }
 
 enum _Stage {

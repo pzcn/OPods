@@ -315,7 +315,6 @@ class DebugSettingsPage extends StatelessWidget {
                 },
               ),
           ]),
-          if (d.problem != null) hint(context, d.problem!),
           SectionHeader(tr('设备图片', 'Device images')),
           Panel([
             if (kDebugMode) _LocalModelPreview(d),

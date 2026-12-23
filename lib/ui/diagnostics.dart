@@ -153,7 +153,6 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
               ),
             ),
           ]),
-          if (d.problem != null) hint(context, d.problem!),
           SectionHeader(tr('系统权限', 'System permissions')),
           Panel([
             if (api >= 31)

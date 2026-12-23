@@ -1028,20 +1028,46 @@ Widget hint(BuildContext c, String s) => Padding(
   child: p.ListFooter(text: s, last: true),
 );
 
-Widget noticeBanner(
+class DisabledControls extends StatelessWidget {
+  const DisabledControls({
+    super.key,
+    required this.disabled,
+    required this.child,
+  });
+
+  final bool disabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!disabled) return child;
+    return Semantics(
+      enabled: false,
+      child: ExcludeFocus(
+        child: IgnorePointer(child: Opacity(opacity: .48, child: child)),
+      ),
+    );
+  }
+}
+
+/// A page with no usable content must still explain why after a toast expires.
+Widget unavailableContent(
   BuildContext context,
   String text, {
-  IconData icon = Icons.info_outline_rounded,
-  bool error = false,
+  IconData icon = Icons.link_off_rounded,
 }) {
-  return p.Card(
-    inert: true,
-    radius: 16,
-    isError: error,
-    child: p.ListRow(
-      leading: Icon(icon, size: 18),
-      title: Text(text),
-      horizontalTitleGap: 8,
+  return Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 40),
+    child: Column(
+      children: [
+        Icon(icon, color: context.faint, size: 32),
+        const SizedBox(height: 12),
+        Text(
+          text,
+          textAlign: TextAlign.center,
+          style: context.txt(15, color: context.faint),
+        ),
+      ],
     ),
   );
 }
@@ -1215,7 +1241,7 @@ Widget devicePageBody(
         if (initial != d.session ||
             d.currentDeviceId != deviceId ||
             !d.isCurrentDeviceOnline)
-          noticeBanner(
+          unavailableContent(
             ctx,
             tr(
               '连接已变化，请返回后重新打开',
@@ -1224,7 +1250,6 @@ Widget devicePageBody(
           )
         else
           ...content(ctx),
-        if (d.issue != null) hint(ctx, d.issue!),
       ],
     ),
   );
@@ -1259,7 +1284,6 @@ Future<T?> sheet<T>(
             )
           else
             ...content(ctx),
-          if (d.issue != null) hint(ctx, d.issue!),
         ],
       ),
     ),

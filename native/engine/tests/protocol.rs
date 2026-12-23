@@ -1491,6 +1491,31 @@ fn posture_works_across_x3_and_x4_including_tone_switch_and_timezone_sync() {
 }
 
 #[test]
+fn settings_become_editable_after_initial_reads_and_after_manual_refresh() {
+    let mut d = worn_posture_driver();
+    assert!(d.current().controls_ready);
+    let refresh = d.update(Event::Refresh, 100);
+    assert!(d.current().ready);
+    assert!(!refresh.snapshot.as_ref().unwrap().controls_ready);
+    let first = only_frame(&refresh);
+    assert_eq!(first.cmd, 0x106);
+    d.update(
+        Event::Received(&encode(0x8106, first.seq, &[0, 1, 1, 75])),
+        101,
+    );
+    assert!(!d.current().controls_ready);
+    for n in 1..=80 {
+        if d.current().controls_ready {
+            break;
+        }
+        d.update(Event::Poll, 101 + n * 1500);
+    }
+    assert!(d.current().controls_ready);
+    d.update(Event::Poll, 400_000);
+    assert!(d.current().controls_ready);
+}
+
+#[test]
 fn repeated_local_posture_rejection_reports_each_attempt() {
     let mut d = worn_posture_driver();
     let out = encode(0x204, 255, &[2, 2, 1, 7, 2, 5]);

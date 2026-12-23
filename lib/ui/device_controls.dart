@@ -221,7 +221,7 @@ class _EqualizerPageState extends State<EqualizerPage> {
             ),
       children: [
         if (!_sameSession)
-          noticeBanner(
+          unavailableContent(
             context,
             tr('连接已变化', 'Connection changed'),
             icon: Icons.link_off_rounded,
@@ -281,7 +281,6 @@ class _EqualizerPageState extends State<EqualizerPage> {
               ),
           ]),
         ],
-        if (widget.d.issue != null) hint(context, widget.d.issue!),
       ],
     ),
   );

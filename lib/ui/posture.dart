@@ -15,14 +15,16 @@ Widget postureOverview(
   Widget Function(String label, String? duration) builder,
 ) {
   Widget status(String label) => builder(label, null);
-  final state = d.postureState;
-  if (state == null) return status(tr('未连接', 'Disconnected'));
-  if (state.calibrating) return status(tr('正在校准', 'Calibrating'));
-  if (state.activeStep != null) {
+  final state = d.controlsReady ? d.postureState : null;
+  if (state == null && d.postureAddress == null) {
+    return status(tr('未连接', 'Disconnected'));
+  }
+  if (state?.calibrating == true) return status(tr('正在校准', 'Calibrating'));
+  if (state?.activeStep != null) {
     return status(tr('正在检测活动度', 'Measuring mobility'));
   }
-  if (state.calibrated == false) return status(tr('待校准', 'Not calibrated'));
-  final monitor = d.value('postureMonitor');
+  if (state?.calibrated == false) return status(tr('待校准', 'Not calibrated'));
+  final monitor = state == null ? null : d.value('postureMonitor');
   if (monitor == 0) return status(tr('监测已关闭', 'Tracking off'));
   return FutureBuilder<PostureHistory>(
     key: ValueKey((d.postureAddress, d.session)),
@@ -31,7 +33,7 @@ Widget postureOverview(
       final now = DateTime.now();
       final merged = mergePostureBuckets(
         snapshot.data?.buckets ?? const [],
-        state.buckets,
+        state?.buckets ?? const [],
       );
       final today = bucketsForLocalDay(merged.valid, now);
       final summary = PostureSummary.fromBuckets(
@@ -63,7 +65,9 @@ class PosturePage extends StatefulWidget {
 }
 
 class _PosturePageState extends State<PosturePage> {
-  late final _address = widget.d.postureAddress;
+  late final String? _address;
+  late final int _session;
+  final _historyRoutes = <MaterialPageRoute<void>>[];
   int _windowDays = 1; // 1 = today (24h), 7 = last 7 days
   Devices get d => widget.d;
   bool get _sameDevice =>
@@ -72,6 +76,8 @@ class _PosturePageState extends State<PosturePage> {
   @override
   void initState() {
     super.initState();
+    _address = d.postureAddress;
+    _session = d.session;
     d.addListener(_onChanged);
   }
 
@@ -79,6 +85,9 @@ class _PosturePageState extends State<PosturePage> {
     if (!mounted) return;
     if (!_sameDevice) {
       // The device picker can still be above us when the selection changes.
+      for (final page in _historyRoutes.reversed.toList()) {
+        if (page.isActive) page.navigator?.removeRoute(page);
+      }
       final route = ModalRoute.of(context);
       if (route != null && route.isActive) route.navigator?.removeRoute(route);
       return;
@@ -90,14 +99,17 @@ class _PosturePageState extends State<PosturePage> {
   void dispose() {
     d.removeListener(_onChanged);
     // The task window owns pending starts and cancels them on exit.
-    if (_sameDevice && (d.value('postureDetect') ?? 0) > 0) {
+    if (_sameDevice &&
+        d.session == _session &&
+        d.controlsReady &&
+        (d.value('postureDetect') ?? 0) > 0) {
       d.stopTask('postureDetect');
     }
     super.dispose();
   }
 
   Future<void> _openMobility({required bool guided}) async {
-    if (!_sameDevice || !d.editable) return;
+    if (!_sameDevice || !d.controlsReady || !d.editable) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => MobilityPage(d: d, guided: guided),
@@ -109,51 +121,50 @@ class _PosturePageState extends State<PosturePage> {
   @override
   Widget build(BuildContext context) {
     if (!_sameDevice) return const SizedBox.shrink();
-    final state = d.postureState;
+    final state = d.controlsReady ? d.postureState : null;
+    final controls = d.displayControlKeys;
     final calibrating = state?.calibrating == true;
     final detecting = state?.activeStep != null;
     final needsCalibration = state?.calibrated == false;
-    final canCalibrate = d.controls.containsKey('postureCalibrate');
+    final canCalibrate = controls.contains('postureCalibrate');
+    final canDetect = controls.contains('postureDetect');
     final busy = d.device['busy'] != null || detecting || calibrating;
-    final toggleCalibration = d.editable && !detecting
+    final toggleCalibration = state != null && d.editable && !detecting
         ? () => openTaskWindow(context, d, GuidedTask.postureCalibrate)
         : null;
-    final result = d.device['result'];
-    final showIssue =
-        d.problem != null ||
-        !const [
-          'accepted',
-          'postureCalibrated',
-          'postureDetecting',
-          'postureCalibrating',
-        ].contains(result);
     final now = DateTime.now();
+    Widget setting(String key) => DisabledControls(
+      disabled: state == null || busy,
+      child: state != null
+          ? feature(context, d, key)
+          : row(
+              context,
+              switchIcon(key),
+              switches.labelFor(key) ?? key,
+              value: '—',
+            ),
+    );
     return SettingsScaffold(
       title: tr('颈椎健康', 'Cervical health'),
       actions: [
-        if (state != null)
-          p.IconButton(
-            tooltip: tr('同步耳机记录', 'Sync earbud records'),
-            onPressed: d.editable && !busy
-                ? () => d.syncPosture(
-                    since: _windowDays == 7
-                        ? DateTime(
-                                now.year,
-                                now.month,
-                                now.day - 6,
-                              ).millisecondsSinceEpoch ~/
-                              1000
-                        : 0,
-                  )
-                : null,
-            icon: const Icon(Icons.sync_rounded),
-          ),
+        p.IconButton(
+          tooltip: tr('同步耳机记录', 'Sync earbud records'),
+          onPressed: state != null && d.editable && !busy
+              ? () => d.syncPosture(
+                  since: _windowDays == 7
+                      ? DateTime(
+                              now.year,
+                              now.month,
+                              now.day - 6,
+                            ).millisecondsSinceEpoch ~/
+                            1000
+                      : 0,
+                )
+              : null,
+          icon: const Icon(Icons.sync_rounded),
+        ),
       ],
       children: [
-        if (showIssue && d.issue != null) ...[
-          noticeBanner(context, d.issue!),
-          const SizedBox(height: 12),
-        ],
         if (canCalibrate && needsCalibration) ...[
           _calibration(context, calibrating, toggleCalibration),
           const SizedBox(height: 12),
@@ -176,18 +187,13 @@ class _PosturePageState extends State<PosturePage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (snapshot.hasError) ...[
-                  Panel([
-                    row(
-                      context,
-                      Icons.refresh_rounded,
-                      tr('重新读取本地记录', 'Reload local history'),
-                      detail: tr(
-                        '读取失败，当前仅显示耳机数据。',
-                        'History unavailable. Showing earbud data only.',
-                      ),
-                      tap: () => setState(d.invalidatePostureHistory),
+                  Center(
+                    child: p.TextButton.icon(
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: Text(tr('重新读取本地记录', 'Reload local history')),
+                      onPressed: () => setState(d.invalidatePostureHistory),
                     ),
-                  ]),
+                  ),
                   const SizedBox(height: 12),
                 ],
                 if (!snapshot.hasData &&
@@ -197,52 +203,60 @@ class _PosturePageState extends State<PosturePage> {
                     padding: EdgeInsets.all(20),
                     child: Center(child: CircularProgressIndicator()),
                   )
-                else
+                else if (!snapshot.hasError || merged.valid.isNotEmpty)
                   PostureTrend(
                     buckets: merged.valid,
                     now: now,
                     weekly: _windowDays == 7,
-                    emptyMessage: _emptyMessage(merged.unsyncedCount > 0),
+                    emptyMessage: _emptyMessage(
+                      state,
+                      merged.unsyncedCount > 0,
+                    ),
                   ),
-                if ((state != null &&
-                        d.controls.containsKey('postureDetect')) ||
-                    persisted.mobility.isNotEmpty) ...[
+                if (canDetect || persisted.mobility.isNotEmpty) ...[
                   SectionHeader(tr('颈椎活动度', 'Neck mobility')),
-                  _mobility(context, state, persisted.mobility, busy),
+                  _mobility(
+                    context,
+                    state,
+                    persisted.mobility,
+                    busy: busy,
+                    canDetect: canDetect,
+                  ),
                 ],
               ],
             );
           },
         ),
-        if (state != null &&
-            ((canCalibrate && !needsCalibration) ||
-                d.controls.containsKey('postureMonitor'))) ...[
+        if ((canCalibrate && !needsCalibration) ||
+            controls.contains('postureMonitor')) ...[
           SectionHeader(tr('姿态监测', 'Posture tracking')),
           Panel([
-            if (d.controls.containsKey('postureMonitor'))
-              _switch(context, 'postureMonitor', busy),
+            if (controls.contains('postureMonitor')) setting('postureMonitor'),
             if (canCalibrate && !needsCalibration)
-              row(
-                context,
-                Icons.straighten_rounded,
-                calibrating
-                    ? tr('正在校准姿态', 'Calibrating posture')
-                    : tr('姿态校准', 'Posture calibration'),
-                detail: calibrating
-                    ? tr('保持头部正直，请勿晃动', 'Keep your head upright and still.')
-                    : state.calibrated == true
-                    ? tr('已校准', 'Calibrated')
-                    : null,
-                tap: toggleCalibration,
-                end: p.TextButton(
-                  key: ValueKey(toggleCalibration != null),
-                  onPressed: toggleCalibration,
-                  child: Text(
-                    calibrating
-                        ? tr('停止校准', 'Stop')
-                        : state.calibrated == true
-                        ? tr('重新校准', 'Recalibrate')
-                        : tr('开始', 'Start'),
+              DisabledControls(
+                disabled: state == null,
+                child: row(
+                  context,
+                  Icons.straighten_rounded,
+                  calibrating
+                      ? tr('正在校准姿态', 'Calibrating posture')
+                      : tr('姿态校准', 'Posture calibration'),
+                  detail: calibrating
+                      ? tr('保持头部正直，请勿晃动', 'Keep your head upright and still.')
+                      : state?.calibrated == true
+                      ? tr('已校准', 'Calibrated')
+                      : null,
+                  tap: toggleCalibration,
+                  end: p.TextButton(
+                    key: ValueKey(toggleCalibration != null),
+                    onPressed: toggleCalibration,
+                    child: Text(
+                      calibrating
+                          ? tr('停止校准', 'Stop')
+                          : state?.calibrated == true
+                          ? tr('重新校准', 'Recalibrate')
+                          : tr('开始', 'Start'),
+                    ),
                   ),
                 ),
               ),
@@ -255,20 +269,27 @@ class _PosturePageState extends State<PosturePage> {
             'postureExercise',
             'postureTone',
           ])
-            if (d.controls.containsKey(key)) _switch(context, key, busy),
-          row(
-            context,
-            Icons.notifications_outlined,
-            tr('手机通知提醒', 'Phone alerts'),
-            detail: tr(
-              '在手机上显示耳机发出的姿态提醒',
-              'Show posture alerts from your earbuds on this phone.',
-            ),
-            tap: () => d.updateNotification(postureAlert: !d.postureAlert),
-            end: p.Switch(
-              semanticLabel: tr('手机通知提醒', 'Phone alerts'),
-              value: d.postureAlert,
-              onChanged: (v) => d.updateNotification(postureAlert: v),
+            if (controls.contains(key)) setting(key),
+          DisabledControls(
+            disabled: state == null,
+            child: row(
+              context,
+              Icons.notifications_outlined,
+              tr('手机通知提醒', 'Phone alerts'),
+              detail: tr(
+                '在手机上显示耳机发出的姿态提醒',
+                'Show posture alerts from your earbuds on this phone.',
+              ),
+              tap: state == null
+                  ? null
+                  : () => d.updateNotification(postureAlert: !d.postureAlert),
+              end: p.Switch(
+                semanticLabel: tr('手机通知提醒', 'Phone alerts'),
+                value: d.postureAlert,
+                onChanged: state == null
+                    ? null
+                    : (v) => d.updateNotification(postureAlert: v),
+              ),
             ),
           ),
         ]),
@@ -283,8 +304,8 @@ class _PosturePageState extends State<PosturePage> {
     );
   }
 
-  String _emptyMessage(bool unsynced) {
-    if (!d.isCurrentDeviceOnline) {
+  String _emptyMessage(PostureState? state, bool unsynced) {
+    if (state == null) {
       return tr('连接耳机后可同步记录。', 'Connect your earbuds to sync records.');
     }
     if (d.value('postureMonitor') == 0) {
@@ -303,13 +324,6 @@ class _PosturePageState extends State<PosturePage> {
       '佩戴双耳一段时间后，点右上角同步记录。',
       'Wear both earbuds for a while, then tap the sync button above.',
     );
-  }
-
-  Widget _switch(BuildContext context, String key, bool busy) {
-    final control = feature(context, d, key);
-    return busy
-        ? IgnorePointer(child: Opacity(opacity: .5, child: control))
-        : control;
   }
 
   Widget _calibration(BuildContext context, bool active, VoidCallback? toggle) {
@@ -361,13 +375,14 @@ class _PosturePageState extends State<PosturePage> {
   Widget _mobility(
     BuildContext context,
     PostureState? state,
-    List<MobilityRecord> records,
-    bool busy,
-  ) {
+    List<MobilityRecord> records, {
+    required bool busy,
+    required bool canDetect,
+  }) {
     final active = state?.activeStep;
     final angle = state?.liveAngle;
     final latest = records.firstOrNull;
-    final ready = d.editable && !busy;
+    final ready = state != null && d.editable && !busy;
     return Panel([
       if (active != null)
         row(
@@ -388,26 +403,32 @@ class _PosturePageState extends State<PosturePage> {
             child: Text(tr('停止检测', 'Stop')),
           ),
         )
-      else if (state != null && d.controls.containsKey('postureDetect')) ...[
-        row(
-          context,
-          Icons.radar_rounded,
-          tr('完整评估', 'Full assessment'),
-          detail: tr(
-            '依次检测六个方向，比较活动范围',
-            'Test all six directions and compare your range.',
+      else if (canDetect) ...[
+        DisabledControls(
+          disabled: !ready,
+          child: row(
+            context,
+            Icons.radar_rounded,
+            tr('完整评估', 'Full assessment'),
+            detail: tr(
+              '依次检测六个方向，比较活动范围',
+              'Test all six directions and compare your range.',
+            ),
+            tap: ready ? () => _openMobility(guided: true) : null,
           ),
-          tap: ready ? () => _openMobility(guided: true) : null,
         ),
-        row(
-          context,
-          Icons.rotate_left_rounded,
-          tr('单项检测', 'Single direction'),
-          detail: tr(
-            '选择方向，查看实时角度和峰值',
-            'Select a direction to see live and peak angles.',
+        DisabledControls(
+          disabled: !ready,
+          child: row(
+            context,
+            Icons.rotate_left_rounded,
+            tr('单项检测', 'Single direction'),
+            detail: tr(
+              '选择方向，查看实时角度和峰值',
+              'Select a direction to see live and peak angles.',
+            ),
+            tap: ready ? () => _openMobility(guided: false) : null,
           ),
-          tap: ready ? () => _openMobility(guided: false) : null,
         ),
       ],
       if (latest != null)
@@ -435,54 +456,44 @@ class _PosturePageState extends State<PosturePage> {
     return tr('$n/6 个方向', '$n/6 directions');
   }
 
-  void _history(BuildContext context, List<MobilityRecord> records) {
-    void details(BuildContext ctx, int index) {
-      Navigator.of(ctx).push(
-        MaterialPageRoute<void>(
-          builder: (_) => devicePageBody(
-            d,
-            tr('活动度详情', 'Mobility details'),
-            (context) => [
-              MobilityResults(
-                record: records[index],
-                previous: index + 1 < records.length
-                    ? records[index + 1]
-                    : null,
-                saved: true,
-              ),
-            ],
+  // Local records belong to the selected earbuds across reconnects. Keep
+  // device commands on the session-bound routes, and close these on a switch.
+  void _history(
+    BuildContext context,
+    List<MobilityRecord> records, [
+    int index = 0,
+  ]) {
+    if (!_sameDevice) return;
+    final route = MaterialPageRoute<void>(
+      builder: (ctx) => SettingsScaffold(
+        title: index == 0
+            ? tr('活动度记录', 'Mobility history')
+            : tr('活动度详情', 'Mobility details'),
+        children: [
+          MobilityResults(
+            record: records[index],
+            previous: records.elementAtOrNull(index + 1),
+            saved: true,
           ),
-        ),
-      );
-    }
-
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => devicePageBody(
-          d,
-          tr('活动度记录', 'Mobility history'),
-          (ctx) => [
-            MobilityResults(
-              record: records.first,
-              previous: records.elementAtOrNull(1),
-              saved: true,
-            ),
-            if (records.length > 1) ...[
-              SectionHeader(tr('更早记录', 'Earlier assessments')),
-              Panel([
-                for (final (i, r) in records.indexed.skip(1))
-                  row(
-                    ctx,
-                    Icons.history_rounded,
-                    _date(ctx, r),
-                    detail: _count(r),
-                    tap: () => details(ctx, i),
-                  ),
-              ]),
-            ],
+          if (index == 0 && records.length > 1) ...[
+            SectionHeader(tr('更早记录', 'Earlier assessments')),
+            Panel([
+              for (final (i, r) in records.indexed.skip(1))
+                row(
+                  ctx,
+                  Icons.history_rounded,
+                  _date(ctx, r),
+                  detail: _count(r),
+                  tap: () => _history(ctx, records, i),
+                ),
+            ]),
           ],
-        ),
+        ],
       ),
     );
+    _historyRoutes.add(route);
+    Navigator.of(context)
+        .push(route)
+        .whenComplete(() => _historyRoutes.remove(route));
   }
 }

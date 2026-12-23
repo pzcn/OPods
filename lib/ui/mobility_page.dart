@@ -140,7 +140,7 @@ class _MobilityPageState extends State<MobilityPage> {
               : tr('单项检测', 'Single test'),
           children: [
             if (!_sameDevice || state == null)
-              noticeBanner(
+              unavailableContent(
                 context,
                 tr(
                   '连接已变化，请返回后重新打开',

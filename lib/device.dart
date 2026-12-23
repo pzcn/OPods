@@ -235,6 +235,7 @@ class Devices extends ChangeNotifier {
   List<Data> _savedDevices = [];
   Map<String, List<String>> _dashboards = {};
   final _knownCards = <String, Set<String>>{};
+  final _knownControlKeys = <String, Set<String>>{};
   final _lastCasePercent = <String, int>{};
   bool _autoConnect = true;
   bool _floatingBar = true, _filledIcons = true;
@@ -449,6 +450,41 @@ class Devices extends ChangeNotifier {
 
   bool get hasGestureControls => _hasGestures(controls);
 
+  // An earbud can already be reporting power while the initial queue of
+  // settings is still being read. Older snapshots omit the completion flag.
+  bool get controlsReady =>
+      isCurrentDeviceOnline &&
+      device['verified'] == true &&
+      device['ready'] != false &&
+      device['controlsReady'] != false;
+
+  static Set<String> _controlKeys(Data snapshot) => {
+    for (final name in (snapshot['controls'] as Data? ?? const {}).keys)
+      if (!name.startsWith('peer.') && !name.startsWith('forget.')) name,
+    if (snapshot['posture'] is Map) 'posture',
+    if (snapshot['hearing'] is List) 'hearing',
+    for (final name in ['curves', 'bands', 'peers'])
+      if ((snapshot[name] as List?)?.isNotEmpty == true) name,
+  };
+
+  // A cached name is only a layout hint. Keep values, write options and
+  // addresses on the live connection, even when switching between two buds.
+  Set<String>? get _savedControlKeys =>
+      _knownControlKeys[currentDeviceId.toLowerCase()] ??
+      (selectedSavedDevice?['controlKeys'] as List?)
+          ?.whereType<String>()
+          .toSet();
+
+  Set<String> get displayControlKeys {
+    if (controlsReady) return _controlKeys(device);
+    return {
+      ...?_savedControlKeys,
+      if (isCurrentDeviceOnline) ..._controlKeys(device),
+    };
+  }
+
+  bool get hasControlLayout => controlsReady || _savedControlKeys != null;
+
   // Derive the card list from the same profile and live controls as the
   // control page. A saved layout describes order, never device support.
   static Set<String> _cardsFor(Data snapshot) {
@@ -476,12 +512,14 @@ class Devices extends ChangeNotifier {
   }
 
   Set<String> get supportedDashboardCards {
-    if (isCurrentDeviceOnline) return _cardsFor(device);
+    if (isCurrentDeviceOnline && device['controlsReady'] != false) {
+      return _cardsFor(device);
+    }
     return _knownCards[currentDeviceId.toLowerCase()] ?? const <String>{};
   }
 
   bool get hasDashboardCapabilities =>
-      isCurrentDeviceOnline ||
+      (isCurrentDeviceOnline && device['controlsReady'] != false) ||
       _knownCards.containsKey(currentDeviceId.toLowerCase());
 
   List<String> get dashboard {
@@ -609,10 +647,7 @@ class Devices extends ChangeNotifier {
       const ['connecting', 'identifying', 'reconnecting'].contains(phase);
   bool get active => online || working;
   bool get clip => device['product'] == '06E010';
-  bool get editable =>
-      isCurrentDeviceOnline &&
-      device['verified'] == true &&
-      device['busy'] == null;
+  bool get editable => controlsReady && device['busy'] == null;
   String get model =>
       (device['model'] as String?)?.replaceFirst('OPPO ', '') ??
       tr('我的耳机', 'My earbuds');
@@ -769,8 +804,13 @@ class Devices extends ChangeNotifier {
           if (percent != null) _lastCasePercent[source.toLowerCase()] = percent;
         }
         if (phase == 'connected' && activeAddress != null) {
-          if (device['verified'] == true) {
+          if (device['verified'] == true &&
+              device['ready'] != false &&
+              device['controlsReady'] != false) {
             _knownCards[activeAddress!.toLowerCase()] = _cardsFor(device);
+            _knownControlKeys[activeAddress!.toLowerCase()] = _controlKeys(
+              device,
+            );
           }
           final liveModel = device['model'] as String?;
           final liveProduct = device['product'] as String?;
@@ -1208,6 +1248,7 @@ class Devices extends ChangeNotifier {
     }
     _dashboards.remove(address);
     _knownCards.remove(address.toLowerCase());
+    _knownControlKeys.remove(address.toLowerCase());
     _lastCasePercent.remove(address.toLowerCase());
     if (_postureHistoryKey?.$1?.toLowerCase() == address.toLowerCase()) {
       invalidatePostureHistory();

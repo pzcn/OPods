@@ -498,6 +498,11 @@ impl Oplus {
         if let Some(stop) = self.deferred_stop.take() {
             self.stop_task(stop, now);
         }
+        // Finish the initial settings read before starting optional probes.
+        // Ordinary writes and periodic battery polls must not reset this flag.
+        if self.state.ready && self.queue.is_empty() {
+            self.state.controls_ready = true;
+        }
         // A user command (including its readback) always precedes the next scan.
         let (q, discovery) = if let Some(q) = self.queue.pop_front() {
             (q, None)
@@ -809,6 +814,7 @@ impl Driver for Oplus {
             }
             Event::Refresh => {
                 self.state.result.clear();
+                self.state.controls_ready = false;
                 self.refresh(now)
             }
             Event::Configure(probe) => self.configure(probe),
