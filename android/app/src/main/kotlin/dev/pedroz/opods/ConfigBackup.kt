@@ -20,7 +20,7 @@ internal object BackupCodec {
     private const val MAX_BYTES = 64 * 1024
     private val switches = setOf(
         "autoConnect", "fast", "dynamic", "pureBlack", "textScaleEnabled", "floatingBar", "filledIcons",
-        "low", "fallAlert", "live", "notifTitleAnc", "notifBuds", "notifCase", "notifWear", "notifAnc",
+        "low", "fallAlert", "postureAlert", "live", "notifTitleAnc", "notifBuds", "notifCase", "notifWear", "notifAnc",
         "notifCodec", "notifProgress", "playbackEffects", "musicReactive",
     )
     private val choices = mapOf(

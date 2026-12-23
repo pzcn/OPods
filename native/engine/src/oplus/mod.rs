@@ -13,6 +13,7 @@ mod parse;
 struct Query {
     cmd: u16,
     data: Vec<u8>,
+    log: bool,
 }
 fn query(cmd: u16) -> Query {
     Query {
@@ -21,6 +22,14 @@ fn query(cmd: u16) -> Query {
             0x10c => vec![1, 1],
             _ => vec![],
         },
+        log: false,
+    }
+}
+fn logged_query(cmd: u16, data: Vec<u8>) -> Query {
+    Query {
+        cmd,
+        data,
+        log: true,
     }
 }
 struct Waiting {
@@ -64,12 +73,18 @@ pub struct Oplus {
     wait_for_push: Option<u64>,
     priority_supported: bool,
     priority_mac: Option<[u8; 6]>,
+    tz_offset: i32,
+    posture_step: u8,
+    deferred_posture_stop: Option<Change>,
 }
 impl Oplus {
     pub fn new(name: &str) -> Self {
         Self::with_probe(name, Probe::default())
     }
     pub fn with_probe(name: &str, probe: Probe) -> Self {
+        Self::with_probe_and_tz(name, probe, 0)
+    }
+    pub fn with_probe_and_tz(name: &str, probe: Probe, tz_offset: i32) -> Self {
         Self {
             name: name.into(),
             profile: None,
@@ -99,6 +114,9 @@ impl Oplus {
             wait_for_push: None,
             priority_supported: false,
             priority_mac: None,
+            tz_offset,
+            posture_step: 2,
+            deferred_posture_stop: None,
         }
     }
     pub(super) fn bit(&self, n: usize) -> bool {
@@ -146,7 +164,31 @@ impl Oplus {
                 data.push(53);
                 data[0] += 1;
             }
-            v.push(Query { cmd: 0x10d, data })
+            v.push(Query {
+                cmd: 0x10d,
+                data,
+                log: false,
+            })
+        }
+        if self.bit(40) {
+            // Core posture switches shared by V1 (X3) and V2 (X4) firmwares.
+            v.push(Query {
+                cmd: 0x10d,
+                data: vec![3, 0x22, 0x23, 0x24],
+                log: false,
+            });
+            // Optional earbud-tone reminder switch (V2 / X4); isolated so V1 ignores cleanly.
+            v.push(Query {
+                cmd: 0x10d,
+                data: vec![1, 0x3c],
+                log: false,
+            });
+            v.push(query(0x129));
+            v.push(Query {
+                cmd: 0x126,
+                data: discovery::posture_window_since(0).to_vec(),
+                log: false,
+            });
         }
         for (bit, cmd, allow) in [
             (10, 0x10f, !p.eq.is_empty()),
@@ -170,6 +212,7 @@ impl Oplus {
             v.push(Query {
                 cmd: 0x132,
                 data: vec![2],
+                log: false,
             });
         }
         v.extend(
@@ -241,14 +284,33 @@ impl Oplus {
             || (p.recall_transparency && v == 6)
             || (key == "anc" && p.change.value == 5 && matches!(v, 3 | 4 | 7 | 8))
     }
-    fn stop_command(key: &str) -> Query {
-        Query {
-            cmd: match key {
-                "ring" => 0x400,
-                "fit" => 0x405,
-                _ => 0x412,
+    fn stop_command(&self, key: &str) -> Query {
+        match key {
+            "ring" => Query {
+                cmd: 0x400,
+                data: vec![0],
+                log: false,
             },
-            data: vec![if key == "personal" { 3 } else { 0 }],
+            "fit" => Query {
+                cmd: 0x405,
+                data: vec![0],
+                log: false,
+            },
+            "postureCalibrate" => Query {
+                cmd: 0x40d,
+                data: vec![6, 0],
+                log: false,
+            },
+            "postureDetect" => Query {
+                cmd: 0x421,
+                data: vec![0, self.posture_step.clamp(1, 6)],
+                log: false,
+            },
+            _ => Query {
+                cmd: 0x412,
+                data: vec![if key == "personal" { 3 } else { 0 }],
+                log: false,
+            },
         }
     }
     fn expire(&mut self, now: u64) {
@@ -263,10 +325,10 @@ impl Oplus {
             }
             if let Some(scan) = waiting.discovery {
                 self.complete_scan(scan, &waiting.q, None, now);
-            } else if Self::is_observer_query(&waiting.q) {
+            } else if waiting.q.log {
                 self.log_protocol(now, cmd, None, &waiting.q.data, &[]);
             } else if self.pending.is_some() {
-                if matches!(cmd, 0x400 | 0x405 | 0x412) {
+                if matches!(cmd, 0x400 | 0x405 | 0x40d | 0x412 | 0x421) {
                     self.stop = self.stop.map(|(_, key)| (now, key));
                 }
                 if self.pending.as_ref().is_some_and(|p| p.pushed) && self.matches_target() {
@@ -280,14 +342,49 @@ impl Oplus {
         if let Some((deadline, key)) = self.stop {
             if now >= deadline {
                 self.stop = None;
-                self.queue.push_front(Self::stop_command(key));
+                self.queue.push_front(self.stop_command(key));
                 if let Some(c) = self.state.controls.get_mut(key) {
                     c.value = 0;
                 }
-                if key != "ring" && self.state.result == "testing" {
+                if key == "postureCalibrate" {
+                    if let Some(posture) = self.state.posture.as_mut() {
+                        posture.calibrating = false;
+                    }
+                    if self.state.result == "postureCalibrating" {
+                        self.state.result = "timeout".into();
+                    }
+                } else if key == "postureDetect" {
+                    self.deferred_posture_stop = None;
+                    if let Some(posture) = self.state.posture.as_mut() {
+                        posture.active_step = None;
+                    }
+                    if self.state.result == "postureDetecting" {
+                        self.state.result = "accepted".into();
+                    }
+                } else if key != "ring" && self.state.result == "testing" {
                     self.state.result = "timeout".into()
                 }
             }
+        }
+    }
+    fn stop_posture_detection(&mut self, change: Change, now: u64) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.change.key == "postureDetect")
+        {
+            // With the wire idle, a pending start was queued behind discovery.
+            // Drop it before it can start a new measurement on a closed page.
+            self.queue.retain(|q| q.cmd != 0x421);
+            self.finish("accepted");
+        }
+        let Some(step) = self.state.posture.as_ref().and_then(|p| p.active_step) else {
+            self.stop = None;
+            return;
+        };
+        self.posture_step = step;
+        if let Err(reason) = self.set(change, now) {
+            self.state.result = reason.into();
         }
     }
     fn pump(&mut self, now: u64, out: &mut Batch) {
@@ -302,6 +399,9 @@ impl Oplus {
         }
         if self.waiting.is_some() || self.fatal.is_some() {
             return;
+        }
+        if let Some(stop) = self.deferred_posture_stop.take() {
+            self.stop_posture_detection(stop, now);
         }
         // A user command (including its readback) always precedes the next scan.
         let (q, discovery) = if let Some(q) = self.queue.pop_front() {
@@ -349,11 +449,13 @@ impl Oplus {
             self.complete_scan(scan, &q, Some(&p.data), now);
             return;
         }
-        if Self::is_observer_query(&q) {
+        if q.log {
             let status = p.data.first().copied();
             let payload = if p.data.len() > 1 { &p.data[1..] } else { &[] };
             self.log_protocol(now, p.cmd, status, &q.data, payload);
-            return;
+            if q.cmd == 0x102 {
+                return;
+            }
         }
         if q.cmd == 0x105 {
             self.state.firmware_checked = true;
@@ -404,6 +506,11 @@ impl Oplus {
                 if let Some(m) = self.profile {
                     self.state.verified = true;
                     self.state.model = m.name.into();
+                    if self.bit(40) {
+                        self.state.posture.get_or_insert_with(PostureState::default);
+                        self.state.control("postureCalibrate", 0, vec![0, 1]);
+                        self.state.control("postureDetect", 0, (0..=6).collect());
+                    }
                 }
                 self.enqueue(query(0x200));
                 self.refresh(now);
@@ -448,19 +555,20 @@ impl Oplus {
         if self.bit(22) {
             let mut data = vec![self.events.len() as u8];
             data.extend(&self.events);
-            self.queue.push_front(Query { cmd: 0x205, data })
+            self.queue.push_front(Query {
+                cmd: 0x205,
+                data,
+                log: false,
+            })
         } else {
             for &ev in self.events.iter().rev() {
                 self.queue.push_front(Query {
                     cmd: 0x201,
                     data: vec![ev],
+                    log: false,
                 })
             }
         }
-    }
-    fn is_observer_query(q: &Query) -> bool {
-        matches!(q.cmd, 0x102 | 0x126 | 0x129)
-            || (q.cmd == 0x10d && q.data.as_slice() == [3, 0x22, 0x23, 0x24])
     }
     pub(super) fn log_protocol(
         &mut self,
@@ -495,6 +603,9 @@ impl Oplus {
                     .as_secs() as u32;
                 let mut b = vec![0];
                 b.extend(t.to_le_bytes());
+                if self.has("tz") {
+                    b.extend(self.tz_offset.to_le_bytes());
+                }
                 self.log_protocol(now, p.cmd, None, &p.data, &b[1..]);
                 Some(b)
             }
@@ -570,33 +681,47 @@ impl Driver for Oplus {
             Event::Discover(keys) => report_requested = self.discover(&keys),
             Event::QueryVendor { oppo } => {
                 if self.state.ready && self.profile.is_some() {
-                    self.enqueue(Query {
-                        cmd: 0x102,
-                        data: if oppo {
+                    self.enqueue(logged_query(
+                        0x102,
+                        if oppo {
                             vec![0x9a, 0x07]
                         } else {
                             vec![0xff, 0xff]
                         },
-                    });
+                    ));
                 }
             }
             Event::QueryPosture { history } => {
                 if self.state.ready && self.profile.is_some() && self.bit(40) {
                     if history {
-                        self.enqueue(Query {
-                            cmd: 0x126,
-                            data: discovery::posture_history_window().to_vec(),
-                        });
+                        self.enqueue(logged_query(
+                            0x126,
+                            discovery::posture_history_window().to_vec(),
+                        ));
                     } else {
-                        self.enqueue(Query {
-                            cmd: 0x10d,
-                            data: vec![3, 0x22, 0x23, 0x24],
-                        });
-                        self.enqueue(Query {
-                            cmd: 0x129,
-                            data: vec![],
-                        });
+                        self.enqueue(logged_query(0x10d, vec![3, 0x22, 0x23, 0x24]));
+                        self.enqueue(logged_query(0x129, vec![]));
                     }
+                }
+            }
+            Event::SyncPosture { since } => {
+                if self.state.ready && self.profile.is_some() && self.bit(40) {
+                    self.enqueue(Query {
+                        cmd: 0x10d,
+                        data: vec![3, 0x22, 0x23, 0x24],
+                        log: false,
+                    });
+                    self.enqueue(Query {
+                        cmd: 0x10d,
+                        data: vec![1, 0x3c],
+                        log: false,
+                    });
+                    self.enqueue(query(0x129));
+                    self.enqueue(Query {
+                        cmd: 0x126,
+                        data: discovery::posture_window_since(since).to_vec(),
+                        log: false,
+                    });
                 }
             }
             Event::ClearProtocolLog => self.state.protocol_log.clear(),
@@ -631,6 +756,17 @@ impl Driver for Oplus {
                     }
                 }
             }
+            Event::Change(change)
+                if change.key == "postureDetect" && change.value == 0 && self.bit(40) =>
+            {
+                // Page disposal can arrive before the start ACK. Keep the wire
+                // serialized and coalesce duplicate stops while one is pending.
+                if matches!(self.stop, Some((_, "postureDetect")))
+                    && self.pending.as_ref().is_none_or(|p| p.change.value != 0)
+                {
+                    self.deferred_posture_stop = Some(change);
+                }
+            }
             Event::Change(change) => {
                 if let Err(reason) = self.set(change, now) {
                     self.state.result = reason.into()
@@ -640,7 +776,7 @@ impl Driver for Oplus {
             Event::DemoCase => {}
             Event::Halt => {
                 if let Some((_, key)) = self.stop.take() {
-                    let q = Self::stop_command(key);
+                    let q = self.stop_command(key);
                     out.frames
                         .push(wire::encode(q.cmd, self.seq % 0xbf + 1, &q.data));
                 }

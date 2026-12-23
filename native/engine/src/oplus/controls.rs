@@ -20,7 +20,7 @@ impl Oplus {
         }
         let key = c.key.as_str();
         if let Some((_, task)) = self.stop {
-            if key != task || c.value != 0 {
+            if key != task || (c.value != 0 && key != "postureDetect") {
                 return Err("busy");
             }
         }
@@ -87,9 +87,9 @@ impl Oplus {
                     query(if key == "boost" { 0x124 } else { 0x12c }),
                 )
             }
-            "ring" | "fit" | "personal" => {
-                if v == 1 {
-                    if self.stop.is_some() {
+            "ring" | "fit" | "personal" | "postureCalibrate" | "postureDetect" => {
+                if v > 0 {
+                    if self.stop.is_some_and(|(_, task)| task != key) {
                         return Err("busy");
                     }
                     if self
@@ -109,24 +109,34 @@ impl Oplus {
                     }
                 }
                 // Arm the stop deadline before the write, including when its ACK gets lost.
-                if v == 1 {
-                    let task = match key {
-                        "ring" => "ring",
-                        "fit" => "fit",
-                        _ => "personal",
+                if v > 0 {
+                    let (task, timeout) = match key {
+                        "ring" => ("ring", 8_000),
+                        "fit" => ("fit", 15_000),
+                        "postureCalibrate" => ("postureCalibrate", 20_000),
+                        "postureDetect" => ("postureDetect", 60_000),
+                        _ => ("personal", 15_000),
                     };
-                    self.stop = Some((now + if key == "ring" { 8000 } else { 15000 }, task));
+                    if key == "postureDetect" {
+                        self.posture_step = v;
+                    }
+                    self.stop = Some((now + timeout, task));
                 }
-                let cmd = match key {
-                    "ring" => 0x400,
-                    "fit" => 0x405,
-                    _ => 0x412,
-                };
-                (
-                    cmd,
-                    vec![if key == "personal" && v == 0 { 3 } else { v }],
-                    query(0),
-                )
+                match key {
+                    "ring" => (0x400, vec![v], query(0)),
+                    "fit" => (0x405, vec![v], query(0)),
+                    "postureCalibrate" => (0x40d, vec![6, v], query(0)),
+                    "postureDetect" => {
+                        let step = if v == 0 {
+                            self.posture_step.clamp(1, 6)
+                        } else {
+                            v
+                        };
+                        let action = u8::from(v > 0);
+                        (0x421, vec![action, step], query(0))
+                    }
+                    _ => (0x412, vec![if v == 0 { 3 } else { v }], query(0)),
+                }
             }
             "curve" => {
                 if self.state.bands.is_empty() {
@@ -223,6 +233,7 @@ impl Oplus {
                     Query {
                         cmd: 0x132,
                         data: vec![2],
+                        log: false,
                     },
                 )
             }
@@ -247,6 +258,7 @@ impl Oplus {
                     Query {
                         cmd: 0x10d,
                         data: vec![1, id],
+                        log: false,
                     },
                 )
             }
@@ -261,7 +273,11 @@ impl Oplus {
             recall_transparency,
             pushed: false,
         });
-        self.queue.push_front(Query { cmd, data });
+        self.queue.push_front(Query {
+            cmd,
+            data,
+            log: false,
+        });
         Ok(())
     }
 
@@ -275,9 +291,16 @@ impl Oplus {
             let task = match key.as_str() {
                 "ring" => "ring",
                 "fit" => "fit",
+                "postureCalibrate" => "postureCalibrate",
+                "postureDetect" => "postureDetect",
                 _ => "personal",
             };
-            self.state.control(task, value, vec![0, 1]);
+            let opts = if task == "postureDetect" {
+                (0..=6).collect()
+            } else {
+                vec![0, 1]
+            };
+            self.state.control(task, value, opts);
             if value == 0 {
                 self.stop = None;
             }
@@ -285,10 +308,27 @@ impl Oplus {
                 self.state.controls.remove("fitLeft");
                 self.state.controls.remove("fitRight");
             }
-            self.finish(if value == 1 && task != "ring" {
-                "testing"
-            } else {
-                "accepted"
+            if task == "postureCalibrate" {
+                let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                posture.calibrating = value == 1;
+                if value == 1 {
+                    posture.calibration_code = None;
+                }
+            }
+            if task == "postureDetect" {
+                let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                if value == 0 {
+                    posture.active_step = None;
+                } else {
+                    posture.active_step = Some(value as u8);
+                    posture.live_range = None;
+                }
+            }
+            self.finish(match task {
+                "postureCalibrate" if value == 1 => "postureCalibrating",
+                "postureDetect" if value > 0 => "postureDetecting",
+                _ if value == 1 && task != "ring" => "testing",
+                _ => "accepted",
             });
             return;
         }
@@ -309,6 +349,7 @@ impl Oplus {
                 self.enqueue(Query {
                     cmd: 0x132,
                     data: vec![2],
+                    log: false,
                 });
             }
             return;
@@ -334,12 +375,14 @@ impl Oplus {
                     self.enqueue(Query {
                         cmd: 0x132,
                         data: vec![2],
+                        log: false,
                     });
                 }
             } else if removed && self.priority_supported {
                 self.enqueue(Query {
                     cmd: 0x132,
                     data: vec![2],
+                    log: false,
                 });
             } else if key == "curve" {
                 self.enqueue(query(0x10f))

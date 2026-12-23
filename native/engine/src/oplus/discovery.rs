@@ -17,11 +17,23 @@ pub(super) fn hex(bytes: &[u8]) -> String {
 
 /// Last 24 hours as two little-endian Unix-second timestamps for 0x0126.
 pub(super) fn posture_history_window() -> [u8; 8] {
+    posture_window_since(0)
+}
+
+/// Time window `[start, now]` as two little-endian Unix-second timestamps for 0x0126.
+/// When `since == 0`, defaults to the last 24 hours (clamped to 30 days max otherwise).
+pub(super) fn posture_window_since(since: u32) -> [u8; 8] {
     let end = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as u32;
-    let start = end.saturating_sub(24 * 60 * 60);
+    let default_start = end.saturating_sub(24 * 60 * 60);
+    let min_start = end.saturating_sub(30 * 24 * 60 * 60);
+    let start = if since == 0 {
+        default_start
+    } else {
+        since.clamp(min_start, end)
+    };
     let mut out = [0u8; 8];
     out[..4].copy_from_slice(&start.to_le_bytes());
     out[4..].copy_from_slice(&end.to_le_bytes());
@@ -33,6 +45,7 @@ impl Oplus {
         self.profile
             .is_some_and(|p| p.switches.contains(&id) && (id != 22 || p.has("lost")))
             || (id == 53 && self.has_hold_volume())
+            || (self.bit(40) && matches!(id, 34 | 35 | 36 | 60))
     }
 
     pub(super) fn switch_enabled(&self, id: u8, key: &str) -> bool {
@@ -58,6 +71,7 @@ impl Oplus {
                     Query {
                         cmd,
                         data: data.to_vec(),
+                        log: false,
                     },
                 ));
             }
@@ -75,7 +89,10 @@ impl Oplus {
             add("cycleRight", 8, false, 0x10c, &[2, 2]);
         }
         for &(id, key) in parse::SWITCHES {
-            if self.native_switch(id) || (id == 27 && p.has("spatial") && self.bit(47)) {
+            if matches!(id, 34 | 35 | 36 | 60)
+                || self.native_switch(id)
+                || (id == 27 && p.has("spatial") && self.bit(47))
+            {
                 continue;
             }
             add(key, 7, false, 0x10d, &[1, id]);
@@ -140,6 +157,7 @@ impl Oplus {
             self.enqueue(Query {
                 cmd: 0x10d,
                 data: vec![1, 27],
+                log: false,
             });
         }
         for (_, _, read_only, q) in reads {

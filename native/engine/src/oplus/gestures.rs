@@ -143,6 +143,7 @@ impl Oplus {
         Query {
             cmd: 0x10c,
             data: vec![2, first + u8::from(right)],
+            log: false,
         }
     }
 

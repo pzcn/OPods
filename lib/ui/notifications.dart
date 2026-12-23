@@ -217,6 +217,21 @@ class NotificationSettingsPage extends StatelessWidget {
             ),
             row(
               context,
+              Icons.accessibility_new_rounded,
+              tr('颈椎健康提醒', 'Cervical posture alerts'),
+              tap: () => d.updateNotification(postureAlert: !d.postureAlert),
+              end: p.Switch(
+                semanticLabel: tr('颈椎健康提醒', 'Cervical posture alerts'),
+                value: d.postureAlert,
+                onChanged: (v) => d.updateNotification(postureAlert: v),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: p.Divider(height: 1),
+            ),
+            row(
+              context,
               Icons.notifications_outlined,
               tr('系统通知设置', 'System notifications'),
               tap: () => d.settings('notices'),

@@ -12,6 +12,7 @@ data class NotifConfig(
     val lowThreshold: Int = 15,
     val lowAlert: Boolean = true,
     val fallAlert: Boolean = true,
+    val postureAlert: Boolean = true,
 )
 
 internal data class CardContent(

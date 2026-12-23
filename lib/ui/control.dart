@@ -7,6 +7,7 @@ import 'control_details.dart';
 import 'device_controls.dart';
 import 'device_lobby.dart';
 import 'endurance.dart';
+import 'posture.dart';
 import 'shared.dart';
 
 class ControlPage extends StatelessWidget {
@@ -300,6 +301,16 @@ class ControlPage extends StatelessWidget {
           'sleep',
         ])
           if (has(key)) feature(context, d, key),
+        if (d.hasPosture)
+          row(
+            context,
+            Icons.accessibility_new_rounded,
+            tr('颈椎健康', 'Cervical health'),
+            value: postureSummaryLabel(d),
+            tap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute<void>(builder: (_) => PosturePage(d: d))),
+          ),
         if (has('fit'))
           taskRow(
             context,

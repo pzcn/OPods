@@ -100,6 +100,10 @@ const switches = <String, (String, String)>{
   'hearingAid': ('听力优化', 'Hearing enhancement'),
   'voiceCall': ('语音接听 / 拒接', 'Voice call controls'),
   'windPlus': ('抗风噪优化', 'Enhanced wind reduction'),
+  'postureMonitor': ('实时姿态监测', 'Continuous posture tracking'),
+  'postureFatigue': ('低头疲劳提醒', 'Head-down fatigue alert'),
+  'postureExercise': ('颈椎活动提醒', 'Neck stretch reminder'),
+  'postureTone': ('耳机提示音提醒', 'Earbud reminder tone'),
 };
 
 const noiseSwitchKeys = <String>[
@@ -298,6 +302,10 @@ IconData switchIcon(String key) =>
       'hearingAid': Icons.hearing_rounded,
       'voiceCall': Icons.record_voice_over_rounded,
       'windPlus': Icons.air_rounded,
+      'postureMonitor': Icons.accessibility_new_rounded,
+      'postureFatigue': Icons.notifications_active_outlined,
+      'postureExercise': Icons.self_improvement_rounded,
+      'postureTone': Icons.volume_up_outlined,
     }[key] ??
     Icons.tune_rounded;
 

@@ -57,6 +57,7 @@ object Live {
     var outputs = emptySet<String>()
     private var endurance: JSONObject? = null
     private var powerRevision = 0L
+    private var postureRevision = 0L
     fun expireEndurance() {
         if (expireMinutes(endurance, SystemClock.elapsedRealtime())) publish()
     }
@@ -66,6 +67,11 @@ object Live {
         powerRevision++
         sink?.success(JSONObject().put("id", session).put("powerRevision", powerRevision)
             .put("endurance", endurance).toString())
+    }
+
+    fun bumpPostureRevision() {
+        postureRevision++
+        sink?.success(JSONObject().put("id", session).put("postureRevision", postureRevision).toString())
     }
     val playing get() = SessionPolicy.playing(address, status, outputs)
     val preview get() = status == "preview"
@@ -83,6 +89,7 @@ object Live {
             .put("address", address ?: JSONObject.NULL)
             .put("playing", playing)
             .put("powerRevision", powerRevision)
+            .put("postureRevision", postureRevision)
             .put("endurance", endurance)
             .put("artwork", artwork)
             .put("notifActionLabels", JSONObject(QuickActions.available(snapshot).mapValues { it.value.label }))
@@ -403,6 +410,23 @@ class MainActivity : FlutterActivity() {
                             }
                             return@setMethodCallHandler
                         }
+                        "postureHistory" -> {
+                            val address = j.getString("address")
+                            require(DeviceStore.hasDevice(this, address))
+                            PostureLog.history(this, address) { rows ->
+                                if (rows == null) result.error("history", tr("无法读取颈椎健康记录", "Unable to load posture history"), null)
+                                else result.success(rows)
+                            }
+                            return@setMethodCallHandler
+                        }
+                        "saveMobility" -> {
+                            val address = j.getString("address")
+                            require(DeviceStore.hasDevice(this, address))
+                            PostureLog.saveMobility(this, address, j) { ok ->
+                                result.success(ok)
+                            }
+                            return@setMethodCallHandler
+                        }
                         "openGitHub" -> {
                             val url = Uri.parse(j.getString("url"))
                             require(url.scheme == "https" && url.authority == "github.com")
@@ -501,7 +525,7 @@ class MainActivity : FlutterActivity() {
                             }
                             CompanionBridge.syncPresence(this)
                         }
-                        "change", "refresh", "case", "silence", "vendorProbe", "postureProbe", "clearLog" -> {
+                        "change", "refresh", "case", "silence", "vendorProbe", "postureProbe", "syncPosture", "clearLog" -> {
                             // Device state arrives on opods/events. No settings or cache scan here.
                             Live.action(j.put("op", call.method))
                             result.success(null)
@@ -548,6 +572,7 @@ class MainActivity : FlutterActivity() {
                                 editor.putInt("lowThreshold", j.getInt("lowThreshold").coerceIn(10, 30))
                             }
                             if (j.has("fallAlert")) editor.putBoolean("fallAlert", j.getBoolean("fallAlert"))
+                            if (j.has("postureAlert")) editor.putBoolean("postureAlert", j.getBoolean("postureAlert"))
                             editor.apply()
                             Live.service?.render()
                         }
@@ -728,6 +753,7 @@ class MainActivity : FlutterActivity() {
         out.put("notifActions", JSONArray(notif.actions))
         out.put("lowThreshold", notif.lowThreshold)
         out.put("fallAlert", notif.fallAlert)
+        out.put("postureAlert", notif.postureAlert)
         out.put("companionSupported", CompanionBridge.supported)
         out.put("autoConnect", prefs().getBoolean("autoConnect", true))
         out.put("activeAddress", Live.address ?: JSONObject.NULL)

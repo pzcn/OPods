@@ -15,6 +15,7 @@ object Cards {
     const val SESSION = 81
     private const val LOW = 82
     private const val FALL = 83
+    private const val POSTURE = 84
     internal const val MAIN = "earphones"
     private const val WARN = "low"
     private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -61,6 +62,7 @@ object Cards {
             lowThreshold = p.getInt("lowThreshold", 15).coerceIn(10, 30),
             lowAlert = p.getBoolean("low", true),
             fallAlert = p.getBoolean("fallAlert", true),
+            postureAlert = p.getBoolean("postureAlert", true),
         )
     }
 
@@ -142,6 +144,29 @@ object Cards {
             nm.notify(FALL, Notification.Builder(c, WARN).setSmallIcon(R.drawable.ic_live_alert)
                 .setContentTitle(tr("请检查耳机", "Check your earbuds")).setContentText(tr("$model · 可能有耳机掉落", "$model · An earbud may have fallen out"))
                 .setAutoCancel(true).setContentIntent(open(c)).build())
+        } catch (_: SecurityException) {}
+    }
+
+    internal fun notifyPosture(c: Context, kind: String) {
+        val nm = manager(c)
+        if (!nm.areNotificationsEnabled() || !config(c).postureAlert) return
+        val (title, body) = when (kind) {
+            "exercise" -> tr("该活动颈椎了", "Time to stretch your neck") to
+                tr("$model · 轻轻转动一下肩颈，缓解颈椎压力", "$model · Take a short break to stretch your neck")
+            else -> tr("低头时间较长", "Head down for a while") to
+                tr("$model · 抬头活动一下颈椎，放松肩颈", "$model · Lift your head and relax your neck")
+        }
+        try {
+            nm.notify(
+                POSTURE,
+                Notification.Builder(c, WARN)
+                    .setSmallIcon(R.drawable.ic_live_alert)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setAutoCancel(true)
+                    .setContentIntent(open(c))
+                    .build(),
+            )
         } catch (_: SecurityException) {}
     }
 

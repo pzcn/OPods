@@ -12,6 +12,7 @@ import android.media.RingtoneManager
 import android.app.NotificationManager
 import org.json.JSONObject
 import java.io.IOException
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
@@ -314,7 +315,8 @@ class MonitorService : Service() {
                         command(
                             JSONObject()
                                 .put("op", "open")
-                                .put("name", pairedName),
+                                .put("name", pairedName)
+                                .put("tzOffset", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000),
                         )
                         if (ticket == attempt) {
                             loop.postDelayed({
@@ -403,6 +405,8 @@ class MonitorService : Service() {
         val ticket = attempt
         val sock = radio ?: return
         val previousDrop = Live.snapshot.dropSeq
+        val previousPostureAlert = Live.snapshot.optJSONObject("posture")?.optLong("alertSeq", 0L) ?: 0L
+        val previousBucketsKey = Live.snapshot.optJSONObject("posture")?.optJSONArray("buckets")?.toString()
         val batch = Live.send(input, data)
         if (batch.has("error")) return failed()
         loop.removeCallbacks(wake)
@@ -434,6 +438,17 @@ class MonitorService : Service() {
                 }
                 // A drop belongs to the incoming packet, not to a later notification redraw.
                 if (Live.snapshot.dropSeq > previousDrop) Cards.notifyDrop(this)
+                Live.snapshot.optJSONObject("posture")?.let { posture ->
+                    if (posture.optLong("alertSeq", 0L) > previousPostureAlert) {
+                        Cards.notifyPosture(this, posture.optString("alertKind"))
+                    }
+                    val buckets = posture.optJSONArray("buckets")
+                    if (buckets != null && buckets.length() > 0 && buckets.toString() != previousBucketsKey) {
+                        endpoint?.address?.let { addr ->
+                            PostureLog.saveBuckets(this, addr, buckets)
+                        }
+                    }
+                }
                 val product = Live.snapshot.optString("product")
                 val color = if (!Live.snapshot.isNull("color")) Live.snapshot.optInt("color", -1).takeIf { it in 0..255 } else null
                 val verified = Live.snapshot.optBoolean("verified")

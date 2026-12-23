@@ -133,6 +133,7 @@ object DeviceStore {
         dashboards.remove(address)
         Diagnostics.clear(c, address)
         PowerLog.remove(c, address)
+        PostureLog.remove(c, address)
         val editor = c.prefs().edit()
             .remove(FeatureDiscovery.storageKey(address))
             .putString(KEY_DEVICES, next.toString())

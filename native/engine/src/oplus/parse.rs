@@ -40,6 +40,9 @@ pub(super) const SWITCHES: &[(u8, &str)] = &[
     (28, "smartVolume"),
     (29, "bass"),
     (33, "gameEq"),
+    (34, "postureMonitor"),
+    (35, "postureFatigue"),
+    (36, "postureExercise"),
     (38, "phone"),
     (39, "gameAudio"),
     (40, "gaming"),
@@ -54,6 +57,7 @@ pub(super) const SWITCHES: &[(u8, &str)] = &[
     (57, "voiceCall"),
     (58, "sleep"),
     (59, "nod"),
+    (60, "postureTone"),
     (62, "windPlus"),
 ];
 impl Oplus {
@@ -75,6 +79,11 @@ impl Oplus {
                 0x504 => 0x10f,
                 0x506 => 0x122,
                 0x508 => 0x124,
+                0x50a => {
+                    self.log_protocol(now, cmd, None, &[], p);
+                    self.apply_posture_push(p);
+                    return;
+                }
                 0x510 => 0x12a,
                 0x500..=0x5ff => {
                     self.log_protocol(now, cmd, None, &[], p);
@@ -351,6 +360,16 @@ impl Oplus {
             }
             0x108 if self.bit(3) => return self.gestures(b),
             0x112 if self.bit(29) => return self.hosts(b),
+            0x126 if self.bit(40) => {
+                if b.len() >= 14 && b[0] == 0x03 {
+                    self.apply_posture_buckets(b);
+                }
+                return true;
+            }
+            0x129 if self.bit(40) => {
+                let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                posture.calibrated = Some(b[0] != 0);
+            }
             0x132 if self.can_host() => return self.priority_info(b),
             0x122 if self.can_custom_eq() => return self.custom(b),
             _ => return false,
@@ -523,6 +542,117 @@ impl Oplus {
             return None;
         }
         Some(curves)
+    }
+
+    pub(super) fn apply_posture_buckets(&mut self, p: &[u8]) {
+        if !self.bit(40) || p.len() < 2 || p[0] != 0x03 {
+            return;
+        }
+        let count = usize::from(p[1]);
+        let posture = self.state.posture.get_or_insert_with(PostureState::default);
+        for i in 0..count {
+            let off = 2 + i * 12;
+            let Some(rec) = p.get(off..off + 12) else {
+                break;
+            };
+            let bucket = PostureBucket {
+                utc: u32::from_le_bytes([rec[0], rec[1], rec[2], rec[3]]),
+                normal: u16::from_le_bytes([rec[4], rec[5]]),
+                mild: u16::from_le_bytes([rec[6], rec[7]]),
+                bad: u16::from_le_bytes([rec[8], rec[9]]),
+                unknown: u16::from_le_bytes([rec[10], rec[11]]),
+            };
+            if let Some(existing) = posture.buckets.iter_mut().find(|b| b.utc == bucket.utc) {
+                *existing = bucket;
+            } else {
+                posture.buckets.push(bucket);
+            }
+        }
+        posture.buckets.sort_by_key(|b| b.utc);
+        if posture.buckets.len() > 168 {
+            let drain = posture.buckets.len() - 168;
+            posture.buckets.drain(..drain);
+        }
+    }
+
+    pub(super) fn apply_posture_push(&mut self, p: &[u8]) {
+        if !self.bit(40) || p.is_empty() {
+            return;
+        }
+        match p[0] {
+            0x01 if p.len() >= 2 => {
+                let code = p[1];
+                let starting = self.pending.as_ref().is_some_and(|pending| {
+                    pending.change.key == "postureCalibrate" && pending.change.value == 1
+                });
+                if starting
+                    && !self.waiting.as_ref().is_some_and(|waiting| {
+                        waiting.discovery.is_none()
+                            && waiting.q.cmd == 0x40d
+                            && waiting.q.data == [6, 1]
+                    })
+                {
+                    // A start queued behind discovery has not reached the earbuds.
+                    // An earlier task's terminal push cannot complete that start.
+                    return;
+                }
+                if self.stop.is_some_and(|(_, k)| k == "postureCalibrate") {
+                    self.stop = None;
+                }
+                self.state.control("postureCalibrate", 0, vec![0, 1]);
+                let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                posture.calibrating = false;
+                posture.calibration_code = Some(code);
+                if code == 0 {
+                    posture.calibrated = Some(true);
+                    self.enqueue(query(0x129));
+                }
+                let result = match code {
+                    0 => "postureCalibrated",
+                    2 => "postureNotMoved",
+                    3 => "postureNotStationary",
+                    4 => "postureWrongDirection",
+                    8 => "postureMusicErr",
+                    9 => "postureCallErr",
+                    10 => "postureTwsErr",
+                    11 => "wear",
+                    _ => "postureCalibrationFailed",
+                };
+                if starting {
+                    // The terminal push also confirms that the start was received.
+                    // Retire its ACK wait so a late/lost ACK cannot undo this result.
+                    self.waiting = None;
+                    self.finish(result);
+                } else {
+                    self.state.result = result.into();
+                }
+            }
+            0x03 => self.apply_posture_buckets(p),
+            0x04 if p.len() >= 7 => {
+                let angle = f32::from_le_bytes([p[3], p[4], p[5], p[6]]);
+                if angle.is_finite() {
+                    let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                    posture.live_range = Some(PostureRange {
+                        step: p[1],
+                        code: p[2],
+                        angle,
+                    });
+                }
+            }
+            0x05 => {
+                let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                posture.alert_seq += 1;
+                posture.alert_kind = "fatigue".into();
+                self.state.result = "postureFatigueAlert".into();
+            }
+            0x06 => {
+                let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                posture.alert_seq += 1;
+                posture.alert_kind = "exercise".into();
+                self.state.result = "postureExerciseAlert".into();
+            }
+            _ => {}
+        }
     }
 }
 

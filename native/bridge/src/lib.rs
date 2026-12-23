@@ -34,7 +34,15 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
                 .get("probe")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
-            *guard = Some((id, Box::new(Oplus::with_probe(name, probe))));
+            let tz_offset = req
+                .get("tzOffset")
+                .and_then(|v| v.as_i64())
+                .map(|v| v.clamp(-50_400, 50_400) as i32)
+                .unwrap_or(0);
+            *guard = Some((
+                id,
+                Box::new(Oplus::with_probe_and_tz(name, probe, tz_offset)),
+            ));
             Event::Poll
         }
         "preview" => {
@@ -61,6 +69,9 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
         },
         "postureProbe" => Event::QueryPosture {
             history: req["history"].as_bool().unwrap_or(false),
+        },
+        "syncPosture" => Event::SyncPosture {
+            since: req["since"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
         },
         "clearLog" => Event::ClearProtocolLog,
         "close" => {
@@ -175,8 +186,10 @@ fn changes_session_and_discards_late_events() {
     assert_eq!(configured["snapshot"]["controls"]["freeTalk"]["value"], 0);
     let probed = exchange(102, r#"{"v":1,"op":"vendorProbe","oppo":true}"#, &[], 7).unwrap();
     let probed: Value = serde_json::from_str(&probed).unwrap();
-    assert_eq!(probed["snapshot"]["protocolLog"][0]["cmd"], 0x8102);
-    assert_eq!(probed["snapshot"]["protocolLog"][0]["request"], "9A 07");
+    let vendor_logs = probed["snapshot"]["protocolLog"].as_array().unwrap();
+    assert!(vendor_logs
+        .iter()
+        .any(|e| e["cmd"] == 0x8102 && e["request"] == "9A 07"));
     let posture = exchange(
         102,
         r#"{"v":1,"op":"postureProbe","history":false}"#,
@@ -190,7 +203,13 @@ fn changes_session_and_discards_late_events() {
         .iter()
         .any(|e| e["cmd"] == 0x810d && e["request"] == "03 22 23 24"));
     assert!(logs.iter().any(|e| e["cmd"] == 0x8129));
-    let cleared = exchange(102, r#"{"v":1,"op":"clearLog"}"#, &[], 9).unwrap();
+    let synced = exchange(102, r#"{"v":1,"op":"syncPosture","since":0}"#, &[], 9).unwrap();
+    let synced: Value = serde_json::from_str(&synced).unwrap();
+    assert!(!synced["snapshot"]["posture"]["buckets"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let cleared = exchange(102, r#"{"v":1,"op":"clearLog"}"#, &[], 10).unwrap();
     let cleared: Value = serde_json::from_str(&cleared).unwrap();
     assert!(cleared["snapshot"]["protocolLog"].is_null());
     assert!(exchange(102, r#"{"v":2,"op":"open"}"#, &[], 6).is_none());

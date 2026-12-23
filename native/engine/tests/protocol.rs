@@ -1213,3 +1213,318 @@ fn posture_observer_queries_switches_calibration_history_and_logs_50a() {
     assert_eq!(log[4].cmd, 0x50a);
     assert_eq!(log[4].data.split(' ').count(), 38);
 }
+
+fn worn_posture_driver() -> Oplus {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[0, 4, 7, 40]);
+    // Report both buds worn so posture tasks are permitted.
+    d.update(
+        Event::Received(&encode(0x204, 255, &[2, 2, 1, 7, 2, 7])),
+        50,
+    );
+    d
+}
+
+#[test]
+fn posture_stop_before_start_ack_is_sent_once_for_the_requested_step() {
+    let mut d = worn_posture_driver();
+    let start = only_frame(&d.update(change("postureDetect", 5), 100));
+    assert_eq!(start.data, [1, 5]);
+    assert!(d.update(change("postureDetect", 0), 101).frames.is_empty());
+    let stop = only_frame(&d.update(Event::Received(&encode(0x8421, start.seq, &[0])), 102));
+    assert_eq!(stop.cmd, 0x421);
+    assert_eq!(stop.data, [0, 5]);
+    assert!(d.update(change("postureDetect", 0), 103).frames.is_empty());
+    let done = d.update(Event::Received(&encode(0x8421, stop.seq, &[0])), 104);
+    assert!(done.frames.is_empty());
+    assert_eq!(d.current().busy, None);
+    assert_eq!(d.current().value("postureDetect"), Some(0));
+    assert_eq!(d.current().posture.as_ref().unwrap().active_step, None);
+    assert!(d.update(Event::Poll, 60_101).frames.is_empty());
+}
+
+#[test]
+fn posture_stop_does_not_duplicate_the_failsafe_if_the_start_ack_is_lost() {
+    let mut d = worn_posture_driver();
+    let start = only_frame(&d.update(change("postureDetect", 3), 100));
+    assert!(d.update(change("postureDetect", 0), 101).frames.is_empty());
+    let stop = only_frame(&d.update(Event::Poll, 3_100));
+    assert_eq!(stop.cmd, 0x421);
+    assert_eq!(stop.data, [0, 3]);
+    d.update(Event::Received(&encode(0x8421, start.seq, &[0])), 3_101);
+    assert_eq!(d.current().posture.as_ref().unwrap().active_step, None);
+    let next = only_frame(&d.update(Event::Received(&encode(0x8421, stop.seq, &[0])), 3_102));
+    assert_ne!(next.cmd, 0x421);
+}
+
+#[test]
+fn posture_cancel_during_discovery_drops_the_unsent_start() {
+    let mut d = worn_posture_driver();
+    let scan = only_frame(&d.update(Event::Discover(vec!["postureCalibration".into()]), 100));
+    assert_eq!(scan.cmd, 0x129);
+    assert!(d.update(change("postureDetect", 2), 110).frames.is_empty());
+    assert!(d.update(change("postureDetect", 0), 120).frames.is_empty());
+    let done = d.update(Event::Received(&encode(0x8129, scan.seq, &[0, 1])), 130);
+    assert!(done.frames.is_empty());
+    assert_eq!(d.current().busy, None);
+    assert_eq!(d.current().value("postureDetect"), Some(0));
+    assert!(d.update(Event::Poll, 60_111).frames.is_empty());
+}
+
+#[test]
+fn posture_works_across_x3_and_x4_including_tone_switch_and_timezone_sync() {
+    // Enco X3 (V1): supports 0x22/0x23/0x24, rejects 0x3C, expects 5-byte UTC 0x8500.
+    let mut x3 = Oplus::with_probe_and_tz("OPPO Enco X3", Probe::default(), 28_800);
+    let mut batch = x3.update(Event::Poll, 0);
+    let mut now = 1u64;
+    for _ in 0..30 {
+        let Some(frame) = batch.frames.first() else {
+            break;
+        };
+        let q = Stream::default().feed(frame).remove(0);
+        let body: Vec<u8> = match (q.cmd, q.data.as_slice()) {
+            (0x100, _) => vec![0, 0xff, 0, 0, 0, 0, 1], // bits 0..7 + bit 40
+            (0x103, _) => vec![0, 0x10, 0x74, 0x06],
+            (0x106, _) => vec![0, 1, 1, 85],
+            (0x109, _) => vec![0, 2, 1, 7, 2, 7],
+            (0x10d, [3, 0x22, 0x23, 0x24]) => vec![0, 3, 0x22, 1, 0x23, 0, 0x24, 1],
+            (0x10d, [1, 0x3c]) => vec![1], // V1 firmware does not expose 0x3C.
+            (0x129, _) => vec![0, 0],
+            _ => vec![0],
+        };
+        batch = x3.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)), now);
+        now += 1;
+    }
+    assert!(x3.current().ready);
+    assert_eq!(x3.current().value("postureMonitor"), Some(1));
+    assert_eq!(x3.current().value("postureFatigue"), Some(0));
+    assert_eq!(x3.current().value("postureExercise"), Some(1));
+    assert_eq!(x3.current().value("postureTone"), None);
+    assert_eq!(
+        x3.current().posture.as_ref().unwrap().calibrated,
+        Some(false)
+    );
+    let x3_sync = only_frame(&x3.update(Event::Received(&encode(0x500, 9, &[])), 50));
+    assert_eq!(x3_sync.cmd, 0x8500);
+    assert_eq!(x3_sync.data.len(), 5);
+
+    // Enco X4 (V2): supports all 4 switches including 0x3C, expects 9-byte UTC + tz 0x8500.
+    let mut x4 = Oplus::with_probe_and_tz("OPPO Enco X4", Probe::default(), 28_800);
+    let mut batch = x4.update(Event::Poll, 0);
+    now = 1;
+    for _ in 0..30 {
+        let Some(frame) = batch.frames.first() else {
+            break;
+        };
+        let q = Stream::default().feed(frame).remove(0);
+        let body: Vec<u8> = match (q.cmd, q.data.as_slice()) {
+            (0x100, _) => vec![0, 0xff, 0, 0, 0, 0, 1],
+            (0x103, _) => vec![0, 0x10, 0xec, 0x06],
+            (0x106, _) => vec![0, 1, 1, 90],
+            (0x109, _) => vec![0, 2, 1, 7, 2, 7],
+            (0x10d, [3, 0x22, 0x23, 0x24]) => vec![0, 3, 0x22, 1, 0x23, 1, 0x24, 1],
+            (0x10d, [1, 0x3c]) => vec![0, 1, 0x3c, 1],
+            (0x129, _) => vec![0, 1],
+            _ => vec![0],
+        };
+        batch = x4.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)), now);
+        now += 1;
+    }
+    assert!(x4.current().ready);
+    assert_eq!(x4.current().value("postureTone"), Some(1));
+    assert_eq!(
+        x4.current().posture.as_ref().unwrap().calibrated,
+        Some(true)
+    );
+    let x4_sync = only_frame(&x4.update(Event::Received(&encode(0x500, 11, &[])), 50));
+    assert_eq!(x4_sync.cmd, 0x8500);
+    assert_eq!(x4_sync.data.len(), 9);
+    assert_eq!(
+        i32::from_le_bytes(x4_sync.data[5..9].try_into().unwrap()),
+        28_800
+    );
+
+    // Toggle 0x3C via standard 0x403 + readback confirmation.
+    let write = only_frame(&x4.update(change("postureTone", 0), 60));
+    assert_eq!(write.cmd, 0x403);
+    assert_eq!(write.data, [0x3c, 0]);
+    let readback = only_frame(&x4.update(Event::Received(&encode(0x8403, write.seq, &[0])), 65));
+    assert_eq!(readback.cmd, 0x10d);
+    assert_eq!(readback.data, [1, 0x3c]);
+    x4.update(
+        Event::Received(&encode(0x810d, readback.seq, &[0, 1, 0x3c, 0])),
+        70,
+    );
+    assert_eq!(x4.current().result, "confirmed");
+    assert_eq!(x4.current().value("postureTone"), Some(0));
+}
+
+#[test]
+fn posture_calibration_live_angle_buckets_and_alerts_follow_wire_spec() {
+    let mut d = worn_posture_driver();
+
+    // Calibration start sends 0x040D [0x06, 0x01].
+    let cal = only_frame(&d.update(change("postureCalibrate", 1), 100));
+    assert_eq!(cal.cmd, 0x40d);
+    assert_eq!(cal.data, [6, 1]);
+    d.update(Event::Received(&encode(0x840d, cal.seq, &[0])), 105);
+    assert!(d.current().posture.as_ref().unwrap().calibrating);
+    assert_eq!(d.current().result, "postureCalibrating");
+
+    // Non-zero push code surfaces specific error and clears calibrating state.
+    d.update(Event::Received(&encode(0x50a, 255, &[0x01, 0x03])), 110);
+    assert!(!d.current().posture.as_ref().unwrap().calibrating);
+    assert_eq!(d.current().result, "postureNotStationary");
+
+    // Successful calibration push (0x01 0x00) marks calibrated and triggers 0x0129 readback.
+    let cal2 = only_frame(&d.update(change("postureCalibrate", 1), 120));
+    d.update(Event::Received(&encode(0x840d, cal2.seq, &[0])), 125);
+    let verify = only_frame(&d.update(Event::Received(&encode(0x50a, 255, &[0x01, 0x00])), 130));
+    assert_eq!(verify.cmd, 0x129);
+    d.update(Event::Received(&encode(0x8129, verify.seq, &[0, 1])), 135);
+    assert_eq!(d.current().posture.as_ref().unwrap().calibrated, Some(true));
+    assert_eq!(d.current().result, "postureCalibrated");
+
+    // Live range detection sends 0x0421 [action=1, step=2 (Forward)].
+    let det = only_frame(&d.update(change("postureDetect", 2), 200));
+    assert_eq!(det.cmd, 0x421);
+    assert_eq!(det.data, [1, 2]);
+    d.update(Event::Received(&encode(0x8421, det.seq, &[0])), 205);
+    assert_eq!(d.current().posture.as_ref().unwrap().active_step, Some(2));
+
+    let mut angle_push = vec![0x04, 0x02, 0x00];
+    angle_push.extend(34.5f32.to_le_bytes());
+    angle_push.push(0x00);
+    d.update(Event::Received(&encode(0x50a, 255, &angle_push)), 210);
+    let range = d
+        .current()
+        .posture
+        .as_ref()
+        .unwrap()
+        .live_range
+        .as_ref()
+        .unwrap();
+    assert_eq!((range.step, range.code), (2, 0));
+    assert!((range.angle - 34.5).abs() < 1e-4);
+
+    // Halt cleanly stops active range detection with [0, active_step].
+    let halt = only_frame(&d.update(Event::Halt, 220));
+    assert_eq!(halt.cmd, 0x421);
+    assert_eq!(halt.data, [0, 2]);
+
+    // Real X3 bucket payload decodes unknown == 3600s and deduplicates by UTC.
+    let mut bucket = vec![0x03, 0x02];
+    bucket.extend(1_735_000_000u32.to_le_bytes());
+    bucket.extend(1800u16.to_le_bytes());
+    bucket.extend(600u16.to_le_bytes());
+    bucket.extend(300u16.to_le_bytes());
+    bucket.extend(900u16.to_le_bytes());
+    bucket.extend(5u32.to_le_bytes());
+    bucket.extend([0u8; 6]);
+    bucket.extend(3600u16.to_le_bytes());
+    d.update(Event::Received(&encode(0x50a, 255, &bucket)), 230);
+    let buckets = &d.current().posture.as_ref().unwrap().buckets;
+    assert_eq!(buckets.len(), 2);
+    assert_eq!(buckets[0].utc, 5);
+    assert_eq!(buckets[0].unknown, 3600);
+    assert_eq!(
+        (
+            buckets[1].utc,
+            buckets[1].normal,
+            buckets[1].mild,
+            buckets[1].bad,
+            buckets[1].unknown
+        ),
+        (1_735_000_000, 1800, 600, 300, 900)
+    );
+
+    // Fatigue (0x05) and exercise (0x06) alerts increment alert_seq cleanly.
+    d.update(Event::Received(&encode(0x50a, 255, &[0x05])), 240);
+    assert_eq!(d.current().posture.as_ref().unwrap().alert_seq, 1);
+    assert_eq!(d.current().posture.as_ref().unwrap().alert_kind, "fatigue");
+    d.update(Event::Received(&encode(0x50a, 255, &[0x06])), 250);
+    assert_eq!(d.current().posture.as_ref().unwrap().alert_seq, 2);
+    assert_eq!(d.current().posture.as_ref().unwrap().alert_kind, "exercise");
+}
+
+#[test]
+fn posture_calibration_terminal_push_survives_late_or_missing_start_ack() {
+    for (code, expected) in [(0, "postureCalibrated"), (3, "postureNotStationary")] {
+        for late_ack in [false, true] {
+            let mut d = worn_posture_driver();
+            let start = only_frame(&d.update(change("postureCalibrate", 1), 100));
+            let terminal = d.update(Event::Received(&encode(0x50a, 255, &[1, code])), 110);
+            assert_eq!(d.current().busy, None);
+            assert_eq!(d.current().value("postureCalibrate"), Some(0));
+            let posture = d.current().posture.as_ref().unwrap();
+            assert!(!posture.calibrating);
+            assert_eq!(posture.calibration_code, Some(code));
+            assert_eq!(d.current().result, expected);
+
+            if code == 0 {
+                // A terminal result frees the wire immediately for verification.
+                let verify = only_frame(&terminal);
+                assert_eq!(verify.cmd, 0x129);
+                d.update(Event::Received(&encode(0x8129, verify.seq, &[0, 1])), 120);
+            } else {
+                assert!(terminal.frames.is_empty());
+            }
+            if late_ack {
+                d.update(Event::Received(&encode(0x840d, start.seq, &[0])), 130);
+            }
+            // Neither the write deadline nor the task deadline can undo a terminal result.
+            assert!(d.update(Event::Poll, 3_100).frames.is_empty());
+            assert!(d.update(Event::Poll, 20_101).frames.is_empty());
+            let posture = d.current().posture.as_ref().unwrap();
+            assert!(!posture.calibrating);
+            assert_eq!(posture.calibration_code, Some(code));
+            assert_eq!(d.current().value("postureCalibrate"), Some(0));
+            assert_eq!(d.current().result, expected);
+        }
+    }
+}
+
+#[test]
+fn posture_calibration_late_ack_cannot_finish_a_retry() {
+    let mut d = worn_posture_driver();
+    let first = only_frame(&d.update(change("postureCalibrate", 1), 100));
+    d.update(Event::Received(&encode(0x50a, 255, &[1, 3])), 110);
+    let retry = only_frame(&d.update(change("postureCalibrate", 1), 120));
+    assert_ne!(first.seq, retry.seq);
+    d.update(Event::Received(&encode(0x840d, first.seq, &[0])), 125);
+    assert_eq!(d.current().busy.as_deref(), Some("postureCalibrate"));
+    assert!(!d.current().posture.as_ref().unwrap().calibrating);
+    d.update(Event::Received(&encode(0x840d, retry.seq, &[0])), 130);
+    assert_eq!(d.current().busy, None);
+    assert!(d.current().posture.as_ref().unwrap().calibrating);
+    assert_eq!(d.current().posture.as_ref().unwrap().calibration_code, None);
+    assert_eq!(d.current().result, "postureCalibrating");
+}
+
+#[test]
+fn posture_calibration_queued_start_ignores_an_old_terminal_push() {
+    for code in [0, 3] {
+        let mut d = worn_posture_driver();
+        let scan = only_frame(&d.update(Event::Discover(vec!["postureCalibration".into()]), 100));
+        assert_eq!(scan.cmd, 0x129);
+        assert!(d
+            .update(change("postureCalibrate", 1), 110)
+            .frames
+            .is_empty());
+        let old = d.update(Event::Received(&encode(0x50a, 255, &[1, code])), 120);
+        assert!(old.frames.is_empty());
+        assert_eq!(d.current().busy.as_deref(), Some("postureCalibrate"));
+        assert_eq!(d.current().posture.as_ref().unwrap().calibration_code, None);
+        assert!(d.current().result.is_empty());
+
+        let start = only_frame(&d.update(Event::Received(&encode(0x8129, scan.seq, &[0, 0])), 130));
+        assert_eq!((start.cmd, start.data.as_slice()), (0x40d, &[6, 1][..]));
+        d.update(Event::Received(&encode(0x840d, start.seq, &[0])), 140);
+        assert!(d.current().posture.as_ref().unwrap().calibrating);
+        // The queued task still owns its stop deadline after the unrelated push.
+        let stop = only_frame(&d.update(Event::Poll, 20_111));
+        assert_eq!((stop.cmd, stop.data.as_slice()), (0x40d, &[6, 0][..]));
+        assert!(!d.current().posture.as_ref().unwrap().calibrating);
+        assert_eq!(d.current().result, "timeout");
+    }
+}

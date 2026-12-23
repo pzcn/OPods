@@ -14,6 +14,7 @@ import '../i18n.dart';
 import 'device_controls.dart';
 import 'device_lobby.dart';
 import 'model_preview.dart';
+import 'posture.dart';
 import 'shared.dart';
 
 class DashboardCardSpec {
@@ -75,6 +76,10 @@ const dashboardCatalog = <DashboardCardSpec>[
     '贴合度检测',
     'Fit test',
   ), Icons.check_circle_outline_rounded),
+  DashboardCardSpec('posture', (
+    '颈椎健康',
+    'Cervical health',
+  ), Icons.accessibility_new_rounded),
   DashboardCardSpec('gestures', (
     '耳机手势',
     'Earbud gestures',
@@ -505,6 +510,7 @@ class _DashboardPageState extends State<DashboardPage> {
       ),
       'finder' => _FinderCard(d: d, offline: offline),
       'fit' => _FitCard(d: d, offline: offline),
+      'posture' => _PostureCard(d: d, offline: offline),
       'gestures' => _GesturesCard(d: d, offline: offline),
       _ => const SizedBox.shrink(),
     };
@@ -2060,6 +2066,30 @@ class _GesturesCard extends StatelessWidget {
                 ),
       trailing: const p.DisclosureIndicator(),
       onTap: offline ? null : () => openGestureSettings(context, d),
+    );
+  }
+}
+
+class _PostureCard extends StatelessWidget {
+  const _PostureCard({required this.d, this.offline = false});
+
+  final Devices d;
+  final bool offline;
+
+  @override
+  Widget build(BuildContext context) {
+    final monitoring = !offline && d.value('postureMonitor') == 1;
+    return _CompactTileCard(
+      icon: Icons.accessibility_new_rounded,
+      title: tr('颈椎健康', 'Cervical health'),
+      subtitle: offline ? tr('未连接', 'Disconnected') : postureSummaryLabel(d),
+      active: monitoring,
+      trailing: const p.DisclosureIndicator(),
+      onTap: offline
+          ? null
+          : () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute<void>(builder: (_) => PosturePage(d: d))),
     );
   }
 }

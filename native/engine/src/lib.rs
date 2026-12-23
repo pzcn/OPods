@@ -96,6 +96,43 @@ pub struct ProtocolEvent {
     pub data: String,
 }
 
+#[derive(Default, Clone, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostureBucket {
+    pub utc: u32,
+    pub normal: u16,
+    pub mild: u16,
+    pub bad: u16,
+    pub unknown: u16,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostureRange {
+    pub step: u8,
+    pub code: u8,
+    pub angle: f32,
+}
+
+#[derive(Default, Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostureState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibrated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibration_code: Option<u8>,
+    pub calibrating: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_step: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live_range: Option<PostureRange>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub buckets: Vec<PostureBucket>,
+    pub alert_seq: u64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub alert_kind: String,
+}
+
 #[derive(Default, Clone, PartialEq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -124,6 +161,8 @@ pub struct Device {
     pub raw_gestures: Vec<[u8; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub discovery: Option<Discovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub posture: Option<PostureState>,
     pub peers: Vec<Peer>,
     pub curves: Vec<Curve>,
     pub bands: Vec<u16>,
@@ -165,6 +204,7 @@ pub enum Event<'a> {
     Discover(Vec<String>),
     QueryVendor { oppo: bool },
     QueryPosture { history: bool },
+    SyncPosture { since: u32 },
     ClearProtocolLog,
     Received(&'a [u8]),
     FastPair(&'a [u8]),

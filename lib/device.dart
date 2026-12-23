@@ -9,6 +9,7 @@ import 'i18n.dart';
 import 'discovery.dart';
 import 'endurance.dart';
 import 'live_options.dart';
+import 'posture.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -63,6 +64,48 @@ Map<String, String> get resultMessages => {
   'dropped': tr('耳机可能已掉落，请及时查看', 'An earbud may have fallen out'),
   'full': tr('自定义预设已满', 'No space for more presets'),
   'range': tr('增益超出耳机支持的范围', 'Gain is outside the supported range'),
+  'postureCalibrating': tr(
+    '正在校准，请佩戴双耳并保持头部正直静止',
+    'Calibrating. Keep both earbuds in and hold your head upright and still.',
+  ),
+  'postureCalibrated': tr('颈椎姿态校准完成', 'Posture calibration complete'),
+  'postureCalibrationFailed': tr(
+    '姿态校准未完成，请佩戴双耳并保持头部静止重试',
+    'Posture calibration failed. Keep both earbuds in and hold still.',
+  ),
+  'postureNotMoved': tr(
+    '未检测到头部动作，请按提示缓慢活动颈部',
+    'No movement detected. Move your head slowly as guided.',
+  ),
+  'postureNotStationary': tr(
+    '头部晃动较大，请保持静止后再试',
+    'Hold your head still and try again.',
+  ),
+  'postureWrongDirection': tr(
+    '活动方向不匹配，请按选定方向缓慢移动',
+    'Direction did not match. Move slowly in the selected direction.',
+  ),
+  'postureMusicErr': tr(
+    '请先暂停音频播放后再进行颈椎校准',
+    'Pause media playback before calibrating posture.',
+  ),
+  'postureCallErr': tr(
+    '通话期间无法进行颈椎校准',
+    'Posture calibration is unavailable during a call.',
+  ),
+  'postureTwsErr': tr('请确保左右耳机均已连接', 'Make sure both earbuds are connected.'),
+  'postureDetecting': tr(
+    '正在实时检测颈椎角度，请缓慢移动头部',
+    'Measuring neck angle. Move your head slowly.',
+  ),
+  'postureFatigueAlert': tr(
+    '低头时间较长，抬头放松一下颈椎吧',
+    'Head down for a while. Lift your head and relax.',
+  ),
+  'postureExerciseAlert': tr(
+    '该活动颈椎了，轻轻转动肩颈缓解疲劳',
+    'Time to stretch your neck and shoulders.',
+  ),
 };
 
 List<({int argb, String name})> get themePresets => [
@@ -96,6 +139,7 @@ class Devices extends ChangeNotifier {
     'game',
     'codec',
     'wear',
+    'posture',
     'gestures',
     'lost',
     'wind',
@@ -228,14 +272,44 @@ class Devices extends ChangeNotifier {
   bool _lowAlert = true;
   int _lowThreshold = 15;
   bool _fallAlert = true;
+  bool _postureAlert = true;
   bool _playing = false;
   EnduranceEstimate? _endurance;
   int _powerRevision = 0;
+  int _postureRevision = 0;
   int get powerRevision => _powerRevision;
+  int get postureRevision => _postureRevision;
   String? get enduranceAddress =>
       mock ? null : selectedAddress ?? activeAddress;
+  String? get postureAddress => mock ? null : selectedAddress ?? activeAddress;
   EnduranceEstimate? get endurance =>
       !mock && isCurrentDeviceOnline ? _endurance : null;
+
+  Future<PostureHistory> postureHistory(String address) async {
+    final raw = await endpoint.invokeMethod<String>(
+      'postureHistory',
+      jsonEncode({'address': address}),
+    );
+    if (raw == null) return const PostureHistory();
+    final decoded = jsonDecode(raw);
+    return decoded is Map<String, dynamic>
+        ? PostureHistory.fromJson(decoded)
+        : const PostureHistory();
+  }
+
+  Future<bool> saveMobility(String address, MobilityRecord record) async {
+    try {
+      return await endpoint.invokeMethod<bool>(
+            'saveMobility',
+            jsonEncode({'address': address, ...record.toJson()}),
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   Future<List<PowerSample>> powerHistory(String address) async {
     final raw = await endpoint.invokeMethod<String>(
@@ -378,6 +452,7 @@ class Devices extends ChangeNotifier {
         'sound',
       if (hasValue('spatial')) 'spatial',
       if (controls.containsKey('ring')) 'finder',
+      if (snapshot['posture'] is Map) 'posture',
       if (_hasGestures(controls)) 'gestures',
     };
   }
@@ -457,6 +532,16 @@ class Devices extends ChangeNotifier {
   bool get lowAlert => _lowAlert;
   int get lowThreshold => _lowThreshold;
   bool get fallAlert => _fallAlert;
+  bool get postureAlert => _postureAlert;
+  PostureState? get postureState {
+    if (!isCurrentDeviceOnline) return null;
+    final raw = device['posture'];
+    return raw is Map
+        ? PostureState.fromJson(Map<String, dynamic>.from(raw))
+        : null;
+  }
+
+  bool get hasPosture => postureState != null;
   Discovery get discovery => Discovery.fromJson(
     isCurrentDeviceOnline ? device['discovery'] as Data? : null,
   );
@@ -607,6 +692,16 @@ class Devices extends ChangeNotifier {
           if (_lobbyChoice == null && event.containsKey('selectedDevice')) {
             _selectedAddress = event['selectedDevice'] as String?;
           }
+          if (_alive) notifyListeners();
+          return;
+        }
+        final postureOnly =
+            !event.containsKey('phase') && event.containsKey('postureRevision');
+        if (postureOnly && event['id'] != session) return;
+        if (event['postureRevision'] != null || session != event['id']) {
+          _postureRevision = event['postureRevision'] as int? ?? 0;
+        }
+        if (postureOnly) {
           if (_alive) notifyListeners();
           return;
         }
@@ -837,6 +932,9 @@ class Devices extends ChangeNotifier {
         final threshold = env['lowThreshold'];
         if (threshold is int) _lowThreshold = threshold.clamp(10, 30);
         if (env['fallAlert'] is bool) _fallAlert = env['fallAlert'] as bool;
+        if (env['postureAlert'] is bool) {
+          _postureAlert = env['postureAlert'] as bool;
+        }
         if (env['playing'] is bool) _playing = env['playing'] as bool;
         if (env['artwork'] is Map) _mergeArtwork(env['artwork']);
         problem = null;
@@ -1005,6 +1103,17 @@ class Devices extends ChangeNotifier {
   Future<void> queryPosture({required bool history}) async {
     if (!editable) return;
     await request('postureProbe', {'history': history});
+  }
+
+  Future<void> syncPosture({int since = 0}) async {
+    if (!editable) return;
+    await request('syncPosture', {'since': since});
+  }
+
+  void stopPostureDetection() {
+    // The driver serializes cancellation behind an in-flight start.
+    if (!isCurrentDeviceOnline || device['verified'] != true) return;
+    request('change', {'key': 'postureDetect', 'value': 0});
   }
 
   Future<void> refreshSdp() async {
@@ -1306,6 +1415,7 @@ class Devices extends ChangeNotifier {
     bool? low,
     int? lowThreshold,
     bool? fallAlert,
+    bool? postureAlert,
   }) {
     final payload = <String, dynamic>{};
     if (live != null) {
@@ -1364,6 +1474,10 @@ class Devices extends ChangeNotifier {
       _fallAlert = fallAlert;
       payload['fallAlert'] = fallAlert;
     }
+    if (postureAlert != null) {
+      _postureAlert = postureAlert;
+      payload['postureAlert'] = postureAlert;
+    }
     if (payload.isEmpty) return;
     if (_alive) notifyListeners();
     request('notification', payload);
@@ -1408,6 +1522,7 @@ class Devices extends ChangeNotifier {
       low: true,
       lowThreshold: 15,
       fallAlert: true,
+      postureAlert: true,
     );
   }
 

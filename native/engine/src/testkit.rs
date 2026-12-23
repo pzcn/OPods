@@ -103,7 +103,7 @@ impl Preview {
         Self {
             inner: Oplus::with_probe(name, probe),
             replies,
-            switches: HashMap::from([(4, 1), (17, 1), (24, 1), (22, 1)]),
+            switches: HashMap::from([(4, 1), (17, 1), (24, 1), (22, 1), (34, 1), (35, 1), (36, 1)]),
             reject: None,
             ignore: false,
             silent: false,
@@ -172,7 +172,7 @@ impl Preview {
                             0x427 => 0x130,
                             _ => 0x108,
                         };
-                        self.replies.insert(cmd, b);
+                        self.replies.insert(cmd, b.clone());
                     }
                     0x429 if !b.is_empty() => match b[0] {
                         1 | 2 if b.len() == 7 => {
@@ -224,7 +224,7 @@ impl Preview {
                         _ => result[0] = 1,
                     },
                     0x418 => {
-                        let mut preset = b;
+                        let mut preset = b.clone();
                         let list = self.replies.get_mut(&0x122).unwrap();
                         if preset[0] == 1 {
                             preset[3] = 4 + list[0];
@@ -305,6 +305,43 @@ impl Preview {
         }
         if p.cmd == 0x405 && result[0] == 0 {
             response.extend(encode(0x204, 255, &[4, 1, 1, 2, 1]));
+        }
+        if p.cmd == 0x40d && result[0] == 0 && b == [6, 1] && !self.ignore {
+            self.replies.insert(0x129, vec![1]);
+            response.extend(encode(0x50a, 255, &[0x01, 0x00]));
+        }
+        if p.cmd == 0x421 && result[0] == 0 && b.len() == 2 && b[0] == 1 && !self.ignore {
+            let angle: f32 = match b[1] {
+                1 => 42.5,
+                2 => 48.0,
+                3 => 39.5,
+                4 => 41.0,
+                5 => 64.0,
+                _ => 62.5,
+            };
+            let mut push = vec![0x04, b[1], 0x00];
+            push.extend(angle.to_le_bytes());
+            push.push(0x00);
+            response.extend(encode(0x50a, 255, &push));
+        }
+        if p.cmd == 0x126 && result[0] == 0 && b.len() == 8 && !self.scanning() {
+            let end = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
+            let hour = end - (end % 3600);
+            let mut push = vec![0x03, 0x04];
+            for (offset, normal, mild, bad, unknown) in [
+                (3u32, 2400u16, 480u16, 120u16, 600u16),
+                (2, 2100, 720, 300, 480),
+                (1, 2700, 540, 60, 300),
+                (0, 1800, 360, 120, 1320),
+            ] {
+                let utc = hour.saturating_sub(offset * 3600);
+                push.extend(utc.to_le_bytes());
+                push.extend(normal.to_le_bytes());
+                push.extend(mild.to_le_bytes());
+                push.extend(bad.to_le_bytes());
+                push.extend(unknown.to_le_bytes());
+            }
+            response.extend(encode(0x50a, 255, &push));
         }
         response
     }
