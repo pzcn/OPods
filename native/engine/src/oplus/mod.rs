@@ -47,6 +47,13 @@ struct Pending {
     pushed: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PostureSupport {
+    Unknown,
+    Confirmed,
+    Unsupported,
+}
+
 pub struct Oplus {
     name: String,
     profile: Option<&'static Profile>,
@@ -75,6 +82,7 @@ pub struct Oplus {
     priority_mac: Option<[u8; 6]>,
     tz_offset: i32,
     posture_step: u8,
+    posture_support: PostureSupport,
     deferred_posture_stop: Option<Change>,
 }
 impl Oplus {
@@ -116,7 +124,43 @@ impl Oplus {
             priority_mac: None,
             tz_offset,
             posture_step: 2,
+            posture_support: PostureSupport::Unknown,
             deferred_posture_stop: None,
+        }
+    }
+    pub(super) fn confirm_posture(&mut self) {
+        if !self.bit(40) {
+            return;
+        }
+        let first = self.posture_support != PostureSupport::Confirmed;
+        self.posture_support = PostureSupport::Confirmed;
+        self.state.posture.get_or_insert_with(PostureState::default);
+        if !self.state.controls.contains_key("postureCalibrate") {
+            self.state.control("postureCalibrate", 0, vec![0, 1]);
+        }
+        if !self.state.controls.contains_key("postureDetect") {
+            self.state.control("postureDetect", 0, (0..=6).collect());
+        }
+        if first {
+            // Optional earbud-tone reminder switch (V2 / X4); isolated so V1 ignores cleanly.
+            self.enqueue(Query {
+                cmd: 0x10d,
+                data: vec![1, 0x3c],
+                log: false,
+            });
+            if self
+                .state
+                .posture
+                .as_ref()
+                .is_some_and(|p| p.calibrated.is_none())
+            {
+                self.enqueue(query(0x129));
+            }
+            self.enqueue(Query {
+                cmd: 0x126,
+                data: discovery::posture_window_since(0).to_vec(),
+                log: false,
+            });
         }
     }
     pub(super) fn bit(&self, n: usize) -> bool {
@@ -179,26 +223,6 @@ impl Oplus {
                 log: false,
             })
         }
-        if self.bit(40) {
-            // Core posture switches shared by V1 (X3) and V2 (X4) firmwares.
-            v.push(Query {
-                cmd: 0x10d,
-                data: vec![3, 0x22, 0x23, 0x24],
-                log: false,
-            });
-            // Optional earbud-tone reminder switch (V2 / X4); isolated so V1 ignores cleanly.
-            v.push(Query {
-                cmd: 0x10d,
-                data: vec![1, 0x3c],
-                log: false,
-            });
-            v.push(query(0x129));
-            v.push(Query {
-                cmd: 0x126,
-                data: discovery::posture_window_since(0).to_vec(),
-                log: false,
-            });
-        }
         for (bit, cmd, allow) in [
             (10, 0x10f, !p.eq.is_empty()),
             (3, 0x108, !p.has("legacy")),
@@ -230,6 +254,39 @@ impl Oplus {
                 .filter(|(_, _, read_only, _)| !read_only)
                 .map(|(_, _, _, q)| q),
         );
+        // Probe posture at the tail of refresh so models that declare Bit 40
+        // without posture firmware (e.g. Clip2) never delay core controls.
+        if self.bit(40) {
+            match self.posture_support {
+                PostureSupport::Unknown => {
+                    v.push(Query {
+                        cmd: 0x10d,
+                        data: vec![3, 0x22, 0x23, 0x24],
+                        log: false,
+                    });
+                    v.push(query(0x129));
+                }
+                PostureSupport::Confirmed => {
+                    v.push(Query {
+                        cmd: 0x10d,
+                        data: vec![3, 0x22, 0x23, 0x24],
+                        log: false,
+                    });
+                    v.push(Query {
+                        cmd: 0x10d,
+                        data: vec![1, 0x3c],
+                        log: false,
+                    });
+                    v.push(query(0x129));
+                    v.push(Query {
+                        cmd: 0x126,
+                        data: discovery::posture_window_since(0).to_vec(),
+                        log: false,
+                    });
+                }
+                PostureSupport::Unsupported => {}
+            }
+        }
         v
     }
     fn enqueue(&mut self, q: Query) {
@@ -328,6 +385,14 @@ impl Oplus {
             let cmd = waiting.q.cmd;
             if cmd == 0x105 {
                 self.state.firmware_checked = true;
+            }
+            if cmd == 0x129
+                && waiting.discovery.is_none()
+                && !waiting.q.log
+                && self.posture_support == PostureSupport::Unknown
+            {
+                // Firmware declared Bit 40 but does not answer posture queries.
+                self.posture_support = PostureSupport::Unsupported;
             }
             if matches!(cmd, 0x100 | 0x103) {
                 self.fatal = Some("handshake")
@@ -478,6 +543,9 @@ impl Oplus {
             if matches!(q.cmd, 0x100 | 0x103) {
                 self.fatal = Some("handshake")
             }
+            if q.cmd == 0x129 && self.posture_support == PostureSupport::Unknown {
+                self.posture_support = PostureSupport::Unsupported;
+            }
             if self.pending.is_some() {
                 self.finish(match status {
                     _ if q.cmd == 0x108
@@ -515,11 +583,6 @@ impl Oplus {
                 if let Some(m) = self.profile {
                     self.state.verified = true;
                     self.state.model = m.name.into();
-                    if self.bit(40) {
-                        self.state.posture.get_or_insert_with(PostureState::default);
-                        self.state.control("postureCalibrate", 0, vec![0, 1]);
-                        self.state.control("postureDetect", 0, (0..=6).collect());
-                    }
                 }
                 self.enqueue(query(0x200));
                 self.refresh(now);
@@ -530,6 +593,9 @@ impl Oplus {
             _ => {
                 let parsed =
                     (q.cmd != 0x10c || body.starts_with(&q.data)) && self.apply(q.cmd, body, now);
+                if q.cmd == 0x129 && !parsed && self.posture_support == PostureSupport::Unknown {
+                    self.posture_support = PostureSupport::Unsupported;
+                }
                 if self.pending.as_ref().is_some_and(|v| v.read.cmd == q.cmd) {
                     let matches = self.matches_target();
                     self.finish(if !parsed {
@@ -631,7 +697,8 @@ impl Oplus {
                 Some(vec![1])
             }
             0x204 if p.data.first() == Some(&0xf2) => {
-                self.log_protocol(now, p.cmd, Some(0xf2), &[], &p.data[1..]);
+                // Connected-device push carries peer MAC addresses and host
+                // names. Acknowledge it on the wire without logging raw bytes.
                 Some(vec![0, 0xf2])
             }
             _ => None,
@@ -714,7 +781,11 @@ impl Driver for Oplus {
                 }
             }
             Event::SyncPosture { since } => {
-                if self.state.ready && self.profile.is_some() && self.bit(40) {
+                if self.state.ready
+                    && self.profile.is_some()
+                    && self.bit(40)
+                    && self.posture_support == PostureSupport::Confirmed
+                {
                     self.enqueue(Query {
                         cmd: 0x10d,
                         data: vec![3, 0x22, 0x23, 0x24],

@@ -6,6 +6,7 @@ import 'package:prism_ui/prism_ui.dart' as p;
 import '../i18n.dart';
 import '../device.dart';
 import '../turntable.dart';
+import 'capabilities.dart';
 import 'hidden_features.dart';
 import 'onboarding.dart';
 import 'shared.dart';
@@ -224,6 +225,18 @@ class DebugSettingsPage extends StatelessWidget {
                   builder: (_) => HiddenFeaturesPage(d: d),
                 ),
               ),
+            ),
+            row(
+              context,
+              Icons.memory_rounded,
+              tr('功能位与固件能力', 'Capability bits & abilities'),
+              detail:
+                  capabilitiesSummary(d) ??
+                  tr(
+                    '查看 0x0100 功能位、生效开关与事件通道',
+                    'Inspect 0x0100 bits, active switches and channels',
+                  ),
+              tap: () => openCapabilitiesPage(context, d),
             ),
             row(
               context,

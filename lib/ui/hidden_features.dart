@@ -7,51 +7,21 @@ import 'package:prism_ui/prism_ui.dart' as p;
 import '../i18n.dart';
 import '../device.dart';
 import '../discovery.dart';
+import 'capabilities.dart';
 import 'shared.dart';
 
-Map<int, String> get _knownCapabilityNames => {
-  0: tr('固件版本', 'Firmware version'),
-  1: tr('电量查询', 'Battery status'),
-  2: tr('设备名称', 'Device name'),
-  3: tr('手势配置', 'Gestures'),
-  4: tr('佩戴状态', 'Wear status'),
-  5: tr('查找耳机', 'Find earbuds'),
-  6: tr('固件控制', 'Firmware control'),
-  7: tr('开关写入', 'Switch controls'),
-  8: tr('降噪控制', 'Noise control'),
-  9: tr('贴合度检测', 'Earbud fit test'),
-  10: tr('EQ 预设', 'EQ presets'),
-  17: tr('当前编码', 'Current codec'),
-  19: tr('黄金听感', 'Golden Sound'),
-  21: tr('专注音频', 'Focus audio'),
-  22: tr('批量订阅', 'Batch subscriptions'),
-  25: tr('配置备份', 'Settings backup'),
-  26: tr('个性化降噪', 'Personalized ANC'),
-  27: tr('生态互联', 'Ecosystem link'),
-  29: tr('多设备列表', 'Connected devices'),
-  30: tr('耳道扫描', 'Ear canal scan'),
-  33: tr('提示音风格', 'Prompt style'),
-  34: tr('自定义 EQ', 'Custom EQ'),
-  35: tr('主机能力声明', 'Host capabilities'),
-  36: tr('自由对话时长', 'Conversation duration'),
-  37: tr('编码列表', 'Audio codecs'),
-  38: tr('BassWave 动态低音', 'BassWave dynamic bass'),
-  39: tr('设备信息组', 'Device info group'),
-  40: tr('颈椎姿态', 'Posture'),
-  47: tr('空间音频', 'Spatial audio'),
-  49: tr('游戏音效模式', 'Game sound'),
-  51: 'LE Audio',
-  54: tr('三段调音', 'Three-band tuning'),
-  55: tr('AI 摘要', 'AI summary'),
-  57: tr('提示音量', 'Prompt volume'),
-  58: tr('AI 翻译', 'AI translation'),
-  59: tr('多设备主机', 'Multipoint host'),
-  61: tr('敲击灵敏度', 'Tap sensitivity'),
-  64: tr('LE Audio 通道', 'LE Audio channel'),
-  66: tr('头部体感', 'Head gestures'),
-  67: tr('语音助手配置', 'Voice assistant config'),
-  68: tr('耳机身份', 'Earbud identity'),
-};
+void openCapabilitiesPage(BuildContext context, Devices d) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => CapabilitiesPage(
+        d: d,
+        probeName: _name,
+        probeStatusLabel: (status) => status.label,
+        probeDecoded: _decodedReading,
+      ),
+    ),
+  );
+}
 
 String? discoverySummary(Discovery report) {
   if (report.running) return tr('检测中', 'Checking…');
@@ -314,6 +284,21 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
             )
           else ...[
             _summary(context, report),
+            const SizedBox(height: 12),
+            Panel([
+              row(
+                context,
+                Icons.memory_rounded,
+                tr('功能位与固件能力', 'Capability bits & abilities'),
+                detail:
+                    capabilitiesSummary(d) ??
+                    tr(
+                      '查看 0x0100 功能位、生效开关与实测状态',
+                      'Inspect 0x0100 bits, active controls and probe status',
+                    ),
+                tap: () => openCapabilitiesPage(context, d),
+              ),
+            ]),
             if (report.running && report.done > 0) ...[
               SectionHeader(tr('已完成', 'Completed')),
               Panel([
@@ -440,12 +425,14 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
           if (online && !report.running) ...[
             const SizedBox(height: 12),
             Panel([
-              row(
-                context,
-                Icons.memory_rounded,
-                tr('固件能力详情', 'Firmware capabilities'),
-                tap: () => _openCapabilities(context, d),
-              ),
+              if (!verified)
+                row(
+                  context,
+                  Icons.memory_rounded,
+                  tr('功能位与固件能力', 'Capability bits & abilities'),
+                  detail: capabilitiesSummary(d),
+                  tap: () => openCapabilitiesPage(context, d),
+                ),
               row(
                 context,
                 Icons.sensors_rounded,
@@ -648,43 +635,6 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
   }
 }
 
-void _openCapabilities(BuildContext context, Devices d) {
-  final bits = d.capabilities.toList()..sort();
-  final names = _knownCapabilityNames;
-  final model = d.displayModel;
-  Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (context) => SettingsScaffold(
-        extendBodyBehindAppBar: false,
-        title: tr('固件能力详情', 'Firmware capabilities'),
-        children: [
-          SectionHeader(model, top: 0),
-          if (bits.isEmpty)
-            hint(context, tr('耳机尚未上报能力位', 'No capability data reported'))
-          else ...[
-            Panel([
-              for (final bit in bits)
-                row(
-                  context,
-                  Icons.memory_rounded,
-                  names[bit] ?? tr('未知能力', 'Unknown capability'),
-                  value: 'Bit $bit',
-                ),
-            ]),
-            hint(
-              context,
-              tr(
-                '来自 0x100 的能力声明。具体功能以检测结果为准。',
-                'Reported by 0x100. Check the test report for individual results.',
-              ),
-            ),
-          ],
-        ],
-      ),
-    ),
-  );
-}
-
 class _ResultsPage extends StatelessWidget {
   const _ResultsPage({
     required this.d,
@@ -844,23 +794,6 @@ String? _decodedReading(ProbeItem item) {
   }
 }
 
-String _eventLabel(int id) => switch (id) {
-  0x01 => tr('电量', 'Battery'),
-  0x02 => tr('佩戴', 'Wear'),
-  0x03 => tr('降噪', 'Noise control'),
-  0x04 => tr('贴合度', 'Fit test'),
-  0x05 => tr('游戏模式', 'Game mode'),
-  0x06 => tr('多设备', 'Multipoint'),
-  0x08 => tr('通话/状态', 'Status'),
-  0x09 => tr('频响/历史数据流', 'Data stream'),
-  0x0A => tr('专注模式', 'Focus mode'),
-  0x0B => tr('个性化降噪', 'Personalized ANC'),
-  0xF1 => tr('手势触发', 'Gesture event'),
-  0xF2 => tr('心跳/保活', 'Keep-alive'),
-  0xF9 => tr('翻译音频焦点', 'Translate audio focus'),
-  _ => tr('未知事件', 'Unknown event'),
-};
-
 String _logTitle(ProtocolLogEntry entry) => switch (entry.cmd) {
   0x8102 => tr('厂商 ID 回复 (0x8102)', 'Vendor ID reply (0x8102)'),
   0x0102 => tr('厂商 ID 超时 (0x0102)', 'Vendor ID timeout (0x0102)'),
@@ -878,55 +811,12 @@ String _logTitle(ProtocolLogEntry entry) => switch (entry.cmd) {
   0x051C => tr('应用能力询问 (0x051C)', 'App capability query (0x051C)'),
   0x051D => tr('状态询问 (0x051D)', 'Status inquiry (0x051D)'),
   0x0204 when entry.event != null =>
-    '${_eventLabel(entry.event!)} (0x0204 · ${entry.eventHex})',
+    '${eventLabel(entry.event!)} (0x0204 · ${entry.eventHex})',
   _ => tr('协议事件 (${entry.cmdHex})', 'Protocol event (${entry.cmdHex})'),
 };
 
 const _observerReplyCmds = {0x8102, 0x810D, 0x8126, 0x8129};
 const _observerTimeoutCmds = {0x0102, 0x010D, 0x0126, 0x0129};
-
-bool _isVendorUuid(String uuid) =>
-    !uuid.endsWith('-0000-1000-8000-00805F9B34FB');
-
-String _sdpUuidLabel(String uuid) => switch (uuid) {
-  '0000079A-D102-11E1-9B23-00025B00A5A5' => tr(
-    'Oplus 主控制通道 (079A)',
-    'Oplus control channel (079A)',
-  ),
-  '0000079B-D102-11E1-9B23-00025B00A5A5' => tr(
-    'Oplus 录音通道 (079B)',
-    'Oplus sound record (079B)',
-  ),
-  '0000079F-D102-11E1-9B24-00025B00A5A5' => tr(
-    '欢律 AI 翻译通道 (079F)',
-    'HeyMelody AI translate (079F)',
-  ),
-  '00001107-D102-11E1-9B23-00025B00A5A5' => tr(
-    'Oplus 旧控制通道 (1107)',
-    'Legacy Oplus control (1107)',
-  ),
-  'DF21FE2C-2515-4FDB-8886-F12C4D67927C' => tr(
-    'Google Fast Pair 消息流',
-    'Google Fast Pair stream',
-  ),
-  '00001101-0000-1000-8000-00805F9B34FB' => tr(
-    '标准串口 SPP (1101)',
-    'Serial Port Profile (1101)',
-  ),
-  '0000110B-0000-1000-8000-00805F9B34FB' => tr('A2DP 音频接收', 'A2DP Sink'),
-  '0000110C-0000-1000-8000-00805F9B34FB' => tr('AVRCP 远程控制目标', 'AVRCP Target'),
-  '0000110E-0000-1000-8000-00805F9B34FB' => tr(
-    'AVRCP 远程控制',
-    'AVRCP Controller',
-  ),
-  '0000111E-0000-1000-8000-00805F9B34FB' => tr('HFP 免提通话', 'Hands-Free (HFP)'),
-  '00001108-0000-1000-8000-00805F9B34FB' => tr('HSP 耳机通话', 'Headset (HSP)'),
-  '00001200-0000-1000-8000-00805F9B34FB' => tr('PnP 设备信息', 'PnP Information'),
-  _ =>
-    _isVendorUuid(uuid)
-        ? tr('厂商自定义通道', 'Vendor service')
-        : tr('标准蓝牙服务', 'Bluetooth service'),
-};
 
 String _gestureTupleTitle(List<int> row) {
   final side = switch (row[0]) {
@@ -1164,12 +1054,12 @@ class _ProtocolObserverPage extends StatelessWidget {
                 for (final uuid in sdpUuids)
                   row(
                     context,
-                    _isVendorUuid(uuid)
+                    isVendorSdpUuid(uuid)
                         ? Icons.bluetooth_connected_rounded
                         : Icons.bluetooth_rounded,
-                    _sdpUuidLabel(uuid),
+                    sdpUuidLabel(uuid),
                     detail: uuid,
-                    color: _isVendorUuid(uuid)
+                    color: isVendorSdpUuid(uuid)
                         ? context.colors.primary
                         : context.faint,
                   ),
@@ -1185,7 +1075,7 @@ class _ProtocolObserverPage extends StatelessWidget {
                     id == 0x0A || id == 0xF1 || id == 0xF9
                         ? Icons.check_circle_outline_rounded
                         : Icons.radio_button_checked_rounded,
-                    _eventLabel(id),
+                    eventLabel(id),
                     value: '0x${_hexByte(id)}',
                     color: id == 0x0A || id == 0xF1 || id == 0xF9
                         ? context.colors.primary

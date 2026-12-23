@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opods/device.dart';
@@ -521,6 +522,144 @@ void main() {
           .toList();
       expect(changes, hasLength(1));
       expect(changes.single.$2['value'], greaterThan(0));
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'capabilities viewer shows reported bits, active abilities, 71-bit matrix and redacted summary',
+    (t) async {
+      final d = Harness()
+        ..show()
+        ..setTextScale(enabled: true, scale: 1.35);
+      d.activeAddress = '80:14:AF:DA:86:34';
+      d.device['model'] = 'OPPO Enco Clip2';
+      d.device['product'] = '06E010';
+      d.device['firmware'] = '134.134.018';
+      d.device['capabilities'] = [0, 1, 7, 10, 40, 47, 56, 57, 68];
+      d.device['supportedEvents'] = [1, 2, 0xf1, 0xf2, 0xf4];
+      d.device['sdpUuids'] = ['0000079a-d102-11e1-9b23-00025b00a5a5'];
+      d.device['peers'] = [
+        {'name': 'Secret Phone', 'connected': true},
+      ];
+      (d.device['controls'] as Data)
+        ..['wear'] = {
+          'value': 1,
+          'options': [0, 1],
+        }
+        ..['voiceCommand'] = {
+          'value': 0,
+          'options': [0, 1],
+        }
+        ..['prompt'] = {
+          'value': 6,
+          'options': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        };
+      d.device['discovery'] = {
+        'scannedAt': 1723000000000,
+        'enabled': ['voiceCommand'],
+        'items': [
+          {
+            'key': 'spatial',
+            'status': 'ok',
+            'bit': 47,
+            'cmd': 0x12a,
+            'code': 0,
+            'response': '00',
+            'elapsedMs': 41,
+          },
+          {
+            'key': 'postureCalibration',
+            'status': 'timeout',
+            'bit': 40,
+            'cmd': 0x129,
+            'elapsedMs': 1402,
+            'readOnly': true,
+          },
+          {
+            'key': 'voiceCommand',
+            'status': 'ok',
+            'bit': 7,
+            'cmd': 0x10d,
+            'code': 0,
+            'request': '01 19',
+            'response': '01 19 00',
+            'elapsedMs': 37,
+          },
+        ],
+      };
+
+      String? copied;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      await open(t, d, narrow: true);
+      await scrollAndTap(t, find.text('功能位与固件能力'));
+
+      final scroll = find.byType(Scrollable).last;
+      Future<void> bringIntoView(Finder target, {double delta = 220}) async {
+        await t.scrollUntilVisible(target, delta, scrollable: scroll);
+        await t.ensureVisible(target);
+        await t.pumpAndSettle();
+      }
+
+      expect(find.text('功能位与固件能力'), findsOneWidget);
+      expect(find.text('已上报 (9)'), findsOneWidget);
+      expect(find.text('全部 71 位'), findsOneWidget);
+
+      await bringIntoView(find.text('颈椎健康姿态'));
+      expect(find.text('Bit 40'), findsOneWidget);
+      expect(find.textContaining('实测无响应'), findsOneWidget);
+      await t.tap(find.text('颈椎健康姿态'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('0x0126 · 0x0129'), findsOneWidget);
+      expect(find.textContaining('颈椎校准状态：无响应 (1402 ms)'), findsOneWidget);
+
+      await bringIntoView(find.text('空间音频'));
+      expect(find.text('Bit 47'), findsOneWidget);
+      expect(find.textContaining('实测可用'), findsOneWidget);
+      await bringIntoView(find.text('批量聚合查询'));
+      expect(find.text('Bit 56'), findsOneWidget);
+
+      await bringIntoView(find.text('复制能力摘要'), delta: -250);
+      await t.tap(find.text('复制能力摘要'));
+      await t.pumpAndSettle();
+      expect(copied, isNotNull);
+      expect(copied, contains('OPPO Enco Clip2 (06E010)'));
+      expect(copied, contains('Bit 40 · 颈椎健康姿态'));
+      expect(copied, isNot(contains('80:14')));
+      expect(copied, isNot(contains('Secret Phone')));
+
+      await bringIntoView(find.textContaining('已生效 ('));
+      await t.tap(find.textContaining('已生效 ('));
+      await t.pumpAndSettle();
+      await bringIntoView(find.text('提示音量'));
+      expect(find.text('6 / 10'), findsOneWidget);
+      await bringIntoView(find.text('快捷语音指令'));
+      expect(find.textContaining('隐藏功能手动开启 · voiceCommand'), findsOneWidget);
+
+      await bringIntoView(find.text('全部 71 位'), delta: -250);
+      await t.tap(find.text('全部 71 位'));
+      await t.pumpAndSettle();
+      await bringIntoView(find.text('BassWave 动态低音'));
+      expect(find.text('Bit 38'), findsOneWidget);
+      expect(find.textContaining('未上报'), findsWidgets);
+
+      await bringIntoView(find.textContaining('事件与通道'), delta: -350);
+      await t.tap(find.textContaining('事件与通道'));
+      await t.pumpAndSettle();
+      await bringIntoView(find.text('已配对设备列表（已脱敏）'));
+      expect(find.text('固件遥测日志（已忽略）'), findsOneWidget);
+      await bringIntoView(find.text('Oplus 主控制通道 (079A)'));
       expect(t.takeException(), isNull);
     },
   );

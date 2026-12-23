@@ -2901,7 +2901,7 @@ void main() {
       expect(find.text('已添加 1 项'), findsOneWidget);
       await scrollAndTap(t, find.text('隐藏功能'));
       expect(d.sent.where((op) => op == 'discover'), hasLength(1));
-      await scrollAndTap(t, find.text('固件能力详情'));
+      await scrollAndTap(t, find.text('功能位与固件能力'));
       expect(find.text('Bit 34'), findsOneWidget);
       expect(find.text('Bit 59'), findsOneWidget);
       expect(t.takeException(), isNull);

@@ -1782,3 +1782,193 @@ fn upgraded_read_only_capability_probes_validate_and_capture_hex() {
     assert_eq!(gs.status, "unknown");
     assert!(gs.response.is_empty());
 }
+
+#[test]
+fn protocol_log_redacts_peer_device_pushes_and_ignores_telemetry_spam() {
+    let clip = resolve("06E010", "OPPO Enco Clip2").unwrap();
+    let mut d = driver_with_capabilities(clip, &[0, 1, 7, 29]);
+
+    // Real Clip2 0x0204 event 0xF2 payload carrying paired MACs and UTF-8 host names.
+    let mut f2 = vec![
+        0xf2, 0x02, 0x80, 0x14, 0xaf, 0xda, 0x86, 0x34, 0x06, 0x00, 0x05,
+    ];
+    f2.extend_from_slice(b"Phone");
+    f2.extend_from_slice(&[0xe6, 0x7d, 0xc3, 0x5c, 0x46, 0x78, 0x02, 0x00, 0x02]);
+    f2.extend_from_slice(b"PC");
+    let ack = only_frame(&d.update(Event::Received(&encode(0x204, 7, &f2)), 100));
+    assert_eq!(
+        (ack.cmd, ack.seq, ack.data.as_slice()),
+        (0x8204, 7, &[0, 0xf2][..])
+    );
+    assert!(
+        d.current().protocol_log.is_empty(),
+        "0xF2 carries peer MACs and host names and must never be logged"
+    );
+
+    // Unsolicited diagnostic JSON (0xF4), related-device info (0x0D), and public
+    // handheld MAC event (0x0F) must also stay out of protocol_log.
+    let mut f4 = vec![0xf4];
+    f4.extend_from_slice(br#"{"cmd":"tws_open_fail","success_cnt":36}"#);
+    d.update(Event::Received(&encode(0x204, 255, &f4)), 110);
+    d.update(
+        Event::Received(&encode(
+            0x204,
+            255,
+            &[0x0d, 0x10, 0x00, 0x04, b'T', b'e', b's', b't'],
+        )),
+        120,
+    );
+    d.update(
+        Event::Received(&encode(
+            0x204,
+            255,
+            &[0x0f, 0x04, 0x00, 0x01, 1, 2, 3, 4, 5, 6],
+        )),
+        130,
+    );
+    assert!(d.current().protocol_log.is_empty());
+
+    // Safe linkage events such as 0xF1 still get recorded cleanly.
+    d.update(
+        Event::Received(&encode(0x204, 255, &[0xf1, 0x01, 0x01, 0x03, 0x12])),
+        140,
+    );
+    assert_eq!(d.current().protocol_log.len(), 1);
+    assert_eq!(d.current().protocol_log[0].event, Some(0xf1));
+}
+
+#[test]
+fn bit_40_without_posture_firmware_hides_ui_and_stops_retrying_after_first_probe() {
+    // Reproduces real OPPO Enco Clip2 (06E010) behavior: Bit 40 is set in 0x100,
+    // 0x10D [3, 0x22, 0x23, 0x24] returns empty, and 0x129 times out.
+    let mut d = Oplus::new("OPPO Enco Clip2");
+    let mut batch = d.update(Event::Poll, 0);
+    let mut now = 1u64;
+    let mut seen_cmds = Vec::new();
+    let mut eq_before_posture = false;
+
+    for _ in 0..30 {
+        let Some(frame) = batch.frames.first() else {
+            break;
+        };
+        let q = Stream::default().feed(frame).remove(0);
+        seen_cmds.push((q.cmd, q.data.clone()));
+        if q.cmd == 0x10f && !seen_cmds.iter().any(|(c, _)| *c == 0x129) {
+            eq_before_posture = true;
+        }
+        if q.cmd == 0x129 {
+            // Simulate firmware ignoring 0x129 until timeout.
+            now += 1_500;
+            batch = d.update(Event::Poll, now);
+            continue;
+        }
+        let body: Vec<u8> = match (q.cmd, q.data.as_slice()) {
+            (0x100, _) => vec![0, 0xff, 0x04, 0, 0, 0, 1], // bits 0..7, 10, 40
+            (0x103, _) => vec![0, 0x10, 0xe0, 0x06],
+            (0x106, _) => vec![0, 1, 1, 95],
+            (0x109, _) => vec![0, 2, 1, 7, 2, 7],
+            (0x10f, _) => vec![0, 0],
+            (0x10d, [3, 0x22, 0x23, 0x24]) => vec![0], // Clip2 empty reply
+            _ => vec![0],
+        };
+        batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)), now);
+        now += 10;
+    }
+
+    assert!(d.current().ready);
+    assert!(
+        eq_before_posture,
+        "core controls must load before the tail posture probe"
+    );
+    assert!(
+        d.current().posture.is_none(),
+        "false-positive Bit 40 must not expose posture state"
+    );
+    assert_eq!(d.current().value("postureCalibrate"), None);
+    assert_eq!(d.current().value("postureDetect"), None);
+    assert!(
+        !seen_cmds.iter().any(|(c, _)| *c == 0x126),
+        "0x126 history must never be sent before posture is confirmed"
+    );
+    assert!(
+        !seen_cmds
+            .iter()
+            .any(|(c, data)| *c == 0x10d && data.as_slice() == [1, 0x3c]),
+        "0x3C tone switch must never be sent before posture is confirmed"
+    );
+
+    // Subsequent Refresh must issue zero posture queries and zero timeouts.
+    let mut refresh_cmds = Vec::new();
+    batch = d.update(Event::Refresh, now + 100);
+    now += 110;
+    for _ in 0..30 {
+        let Some(frame) = batch.frames.first() else {
+            break;
+        };
+        let q = Stream::default().feed(frame).remove(0);
+        refresh_cmds.push((q.cmd, q.data.clone()));
+        let body: Vec<u8> = match q.cmd {
+            0x106 => vec![0, 1, 1, 94],
+            0x10f => vec![0, 0],
+            _ => vec![0],
+        };
+        batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)), now);
+        now += 10;
+    }
+    assert!(
+        !refresh_cmds.iter().any(|(c, data)| {
+            matches!(*c, 0x129 | 0x126)
+                || (*c == 0x10d && matches!(data.as_slice(), [3, 0x22, 0x23, 0x24] | [1, 0x3c]))
+        }),
+        "refresh should skip posture after unsupported circuit breaker trips: {refresh_cmds:?}"
+    );
+}
+
+#[test]
+fn bit_40_confirms_via_calibration_reply_without_duplicate_129() {
+    let mut d = Oplus::new("OPPO Enco X3");
+    let mut batch = d.update(Event::Poll, 0);
+    let mut now = 1u64;
+    let mut count_129 = 0usize;
+    let mut saw_126 = false;
+    let mut saw_3c = false;
+
+    for _ in 0..30 {
+        let Some(frame) = batch.frames.first() else {
+            break;
+        };
+        let q = Stream::default().feed(frame).remove(0);
+        if q.cmd == 0x129 {
+            count_129 += 1;
+        }
+        if q.cmd == 0x126 {
+            saw_126 = true;
+        }
+        if q.cmd == 0x10d && q.data == [1, 0x3c] {
+            saw_3c = true;
+        }
+        let body: Vec<u8> = match (q.cmd, q.data.as_slice()) {
+            (0x100, _) => vec![0, 0xff, 0, 0, 0, 0, 1],
+            (0x103, _) => vec![0, 0x10, 0x74, 0x06],
+            (0x106, _) => vec![0, 1, 1, 88],
+            (0x109, _) => vec![0, 2, 1, 7, 2, 7],
+            (0x10d, [3, 0x22, 0x23, 0x24]) => vec![0],
+            (0x129, _) => vec![0, 0],
+            _ => vec![0],
+        };
+        batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)), now);
+        now += 10;
+    }
+
+    assert_eq!(count_129, 1, "0x129 must not be sent twice on confirmation");
+    assert!(
+        saw_126 && saw_3c,
+        "follow-up posture reads must run once confirmed"
+    );
+    assert_eq!(
+        d.current().posture.as_ref().and_then(|p| p.calibrated),
+        Some(false)
+    );
+    assert_eq!(d.current().value("postureCalibrate"), Some(0));
+    assert_eq!(d.current().value("postureDetect"), Some(0));
+}
