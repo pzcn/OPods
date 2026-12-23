@@ -285,6 +285,26 @@ class Devices extends ChangeNotifier {
   EnduranceEstimate? get endurance =>
       !mock && isCurrentDeviceOnline ? _endurance : null;
 
+  // Share one read between the dashboard, controls, and the detail page.
+  (String?, int, int)? _postureHistoryKey;
+  Future<PostureHistory>? _postureHistory;
+
+  void invalidatePostureHistory() {
+    _postureHistory = null;
+  }
+
+  Future<PostureHistory> currentPostureHistory() {
+    final address = postureAddress;
+    final key = (address, session, postureRevision);
+    if (_postureHistoryKey != key) {
+      _postureHistoryKey = key;
+      invalidatePostureHistory();
+    }
+    return _postureHistory ??= address == null
+        ? Future.value(const PostureHistory())
+        : postureHistory(address);
+  }
+
   Future<PostureHistory> postureHistory(String address) async {
     final raw = await endpoint.invokeMethod<String>(
       'postureHistory',
@@ -1191,6 +1211,9 @@ class Devices extends ChangeNotifier {
     _dashboards.remove(address);
     _knownCards.remove(address.toLowerCase());
     _lastCasePercent.remove(address.toLowerCase());
+    if (_postureHistoryKey?.$1?.toLowerCase() == address.toLowerCase()) {
+      invalidatePostureHistory();
+    }
     if (_selectedAddress?.toLowerCase() == address.toLowerCase()) {
       _selectedAddress = _savedDevices.isNotEmpty
           ? _savedDevices.first['address'] as String?

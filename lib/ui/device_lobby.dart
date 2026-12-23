@@ -124,8 +124,8 @@ class _DeviceLobbyState extends State<DeviceLobby> {
       context,
       title: tr('移除「$name」？', 'Remove “$name”?'),
       message: tr(
-        '将删除这副耳机在 $appName 中的仪表盘设置、电量和诊断记录，并解除后台连接授权。系统蓝牙配对会保留。',
-        'This removes the dashboard, battery history, diagnostics and background access for these earbuds in $appName. Bluetooth pairing is kept.',
+        '将删除这副耳机在 $appName 中的仪表盘设置、电量记录、颈椎健康记录和诊断记录，并解除后台连接授权。系统蓝牙配对会保留。',
+        'This removes the dashboard, battery and posture history, diagnostics and background access for these earbuds in $appName. Bluetooth pairing is kept.',
       ),
       action: tr('移除', 'Remove'),
       destructive: true,

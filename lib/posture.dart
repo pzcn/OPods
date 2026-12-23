@@ -95,6 +95,21 @@ class PostureState {
   final List<PostureBucket> buckets;
   final int alertSeq;
   final String alertKind;
+
+  /// A stopped measurement may still carry the last packet in the snapshot.
+  double? get liveAngle {
+    final range = liveRange;
+    if (range == null ||
+        range.step != activeStep ||
+        range.code != 0 ||
+        range.step < 1 ||
+        range.step > 6 ||
+        !range.angle.isFinite ||
+        range.angle.abs() > 180) {
+      return null;
+    }
+    return range.angle.abs();
+  }
 }
 
 class MobilityRecord {
@@ -316,6 +331,26 @@ List<PostureBucket> bucketsForLocalDay(
         b.localTime.day == day.day)
       b,
 ];
+
+/// Group by local calendar dates, even when daylight saving changes the
+/// length of a day. A repeated clock hour contributes to the same column.
+List<PostureSummary> postureIntervals(
+  List<PostureBucket> buckets,
+  DateTime now, {
+  required bool weekly,
+}) {
+  final today = DateTime.utc(now.year, now.month, now.day);
+  final groups = List.generate(weekly ? 7 : 24, (_) => <PostureBucket>[]);
+  for (final b in buckets) {
+    if (!b.validTimestamp || b.localTime.isAfter(now)) continue;
+    final time = b.localTime;
+    final date = DateTime.utc(time.year, time.month, time.day);
+    final age = today.difference(date).inDays;
+    if (age < 0 || age > (weekly ? 6 : 0)) continue;
+    groups[weekly ? 6 - age : time.hour].add(b);
+  }
+  return groups.map(PostureSummary.fromBuckets).toList();
+}
 
 /// Standard biomechanical reference estimate for cervical spine load vs forward tilt.
 double cervicalLoadKg(double degrees) {

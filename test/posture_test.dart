@@ -7,13 +7,16 @@ import 'package:opods/ui/posture.dart';
 import 'widget_test.dart' show Harness, scrollAndTap;
 
 class _PostureHarness extends Harness {
+  bool failRead = false;
+  PostureHistory history = const PostureHistory();
   final historyRequests = <String>[];
   final savedMobility = <(String, MobilityRecord)>[];
 
   @override
   Future<PostureHistory> postureHistory(String address) async {
     historyRequests.add(address);
-    return const PostureHistory();
+    if (failRead) throw StateError('read failed');
+    return history;
   }
 
   @override
@@ -33,7 +36,7 @@ _PostureHarness _connectedPosture(String address) {
     'value': 0,
     'options': [0, 1, 2, 3, 4, 5, 6],
   };
-  d.device['posture'] = {
+  d.device['posture'] = <String, dynamic>{
     'calibrated': true,
     'calibrating': false,
     'buckets': const [],
@@ -104,6 +107,211 @@ void main() {
     expect(cervicalLoadKg(30), closeTo(18.0, 0.01));
     expect(cervicalLoadKg(45), closeTo(22.0, 0.01));
     expect(cervicalLoadKg(60), closeTo(27.0, 0.01));
+  });
+
+  test(
+    'timeline uses local calendar days and drops future or unsynced data',
+    () {
+      final now = DateTime(2026, 1, 3, 9, 30);
+      PostureBucket sample(DateTime time) => PostureBucket(
+        utc: time.millisecondsSinceEpoch ~/ 1000,
+        normal: 120,
+        mild: 45,
+        bad: 15,
+        unknown: 3420,
+      );
+      final buckets = [
+        sample(DateTime(2026, 1, 3, 10)),
+        sample(DateTime(2026, 1, 3, 9)),
+        sample(DateTime(2026, 1, 3)),
+        sample(DateTime(2026, 1, 2, 23)),
+        sample(DateTime(2025, 12, 28)),
+        sample(DateTime(2025, 12, 27, 23)),
+        sample(DateTime.fromMillisecondsSinceEpoch(0)),
+      ];
+      final day = postureIntervals(buckets, now, weekly: false);
+      expect(day.length, 24);
+      expect(day[0].monitoredSecs, 180);
+      expect(day[9].headDownSecs, 60);
+      expect(day.where((s) => s.monitoredSecs > 0), hasLength(2));
+      final week = postureIntervals(buckets, now, weekly: true);
+      expect(week.map((s) => s.monitoredSecs), [180, 0, 0, 0, 0, 180, 360]);
+    },
+  );
+
+  testWidgets('weekly selection, reset and sync use the same seven dates', (
+    t,
+  ) async {
+    final d = _connectedPosture('AA:BB:CC:DD:EE:01');
+    final now = DateTime.now();
+    final start =
+        DateTime(now.year, now.month, now.day - 6).millisecondsSinceEpoch ~/
+        1000;
+    d.history = PostureHistory(
+      buckets: [
+        PostureBucket(utc: start, normal: 0, mild: 0, bad: 300, unknown: 0),
+      ],
+    );
+    d.device['posture']['buckets'] = [
+      {'utc': now.millisecondsSinceEpoch ~/ 1000, 'normal': 300},
+    ];
+    await _openPosture(t, d);
+    expect(find.text('0%'), findsOneWidget);
+    await t.tap(find.text('近 7 天'));
+    await t.pumpAndSettle();
+    expect(find.text('50%'), findsOneWidget);
+    final chart = t.getRect(find.byKey(const ValueKey('postureTimeline')));
+    await t.tapAt(chart.centerLeft + Offset(chart.width / 14, 0));
+    await t.pumpAndSettle();
+    expect(find.text('100%'), findsOneWidget);
+    await t.tap(find.text('查看全部'));
+    await t.pumpAndSettle();
+    expect(find.text('50%'), findsOneWidget);
+    await t.tap(find.byIcon(Icons.sync_rounded));
+    await t.pumpAndSettle();
+    expect(d.calls.last.$1, 'syncPosture');
+    expect(d.calls.last.$2, {'since': start});
+    await t.tap(find.text('今日'));
+    await t.pumpAndSettle();
+    expect(find.text('0%'), findsOneWidget);
+    expect(d.historyRequests, hasLength(1));
+  });
+
+  testWidgets(
+    'control and detail share local history and prefer live updates',
+    (t) async {
+      t.view.physicalSize = const Size(408, 900);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      const address = 'AA:BB:CC:DD:EE:01';
+      final d = _connectedPosture(address)..addDevice(address, 'Enco X3');
+      final now = DateTime.now();
+      final midnight =
+          DateTime(now.year, now.month, now.day).millisecondsSinceEpoch ~/ 1000;
+      d.history = PostureHistory(
+        buckets: [
+          PostureBucket(
+            utc: midnight,
+            normal: 0,
+            mild: 60,
+            bad: 60,
+            unknown: 0,
+          ),
+        ],
+      );
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+      await t.tap(find.text('控制'));
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.text('颈椎健康'),
+        200,
+        scrollable: find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .first,
+      );
+      await t.pumpAndSettle();
+      expect(find.text('今日低头 100%'), findsOneWidget);
+      d.device['posture']['buckets'] = [
+        {'utc': midnight, 'normal': 90, 'bad': 30},
+      ];
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text('今日低头 25%'), findsOneWidget);
+      await scrollAndTap(t, find.text('颈椎健康'));
+      await t.pumpAndSettle();
+      expect(find.text('25%'), findsOneWidget);
+      expect(d.historyRequests, hasLength(1));
+    },
+  );
+
+  testWidgets('retry restores local history after the initial read fails', (
+    t,
+  ) async {
+    final d = _connectedPosture('AA:BB:CC:DD:EE:01')..failRead = true;
+    await _openPosture(t, d);
+    expect(find.text('重新读取本地记录'), findsOneWidget);
+    d.failRead = false;
+    d.history = PostureHistory(
+      buckets: [
+        PostureBucket(
+          utc: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          normal: 60,
+          mild: 30,
+          bad: 10,
+          unknown: 0,
+        ),
+      ],
+    );
+    await t.tap(find.text('重新读取本地记录'));
+    await t.pumpAndSettle();
+    expect(find.text('重新读取本地记录'), findsNothing);
+    expect(find.text('40%'), findsOneWidget);
+    expect(d.historyRequests, hasLength(2));
+  });
+
+  testWidgets('only valid active readings contribute to the saved peak', (
+    t,
+  ) async {
+    final d = _connectedPosture('AA:BB:CC:DD:EE:01');
+    await _openPosture(t, d);
+    void report(
+      double angle, {
+      int step = 2,
+      int code = 0,
+      bool active = true,
+    }) {
+      d.device['controls']['postureDetect']['value'] = active ? 2 : 0;
+      d.device['posture']['activeStep'] = active ? 2 : null;
+      d.device['posture']['liveRange'] = {
+        'step': step,
+        'code': code,
+        'angle': angle,
+      };
+      d.emit();
+    }
+
+    report(-32.5);
+    report(24);
+    report(44, step: 1);
+    report(55, code: 4);
+    report(double.nan);
+    report(181);
+    report(65, active: false);
+    await t.pumpAndSettle();
+    expect(find.text('32.5°'), findsOneWidget);
+    await scrollAndTap(t, find.text('保存记录'));
+    await t.pumpAndSettle();
+    expect(d.savedMobility.single.$2.forward, 32.5);
+    expect(d.savedMobility.single.$2.backward, isNull);
+    expect(find.text('保存记录'), findsNothing);
+    expect(find.text('32.5°'), findsNothing);
+  });
+
+  testWidgets('recalibration keeps stop and completion feedback in view', (
+    t,
+  ) async {
+    final d = _connectedPosture('AA:BB:CC:DD:EE:01');
+    d.device['controls']['postureCalibrate'] = {
+      'value': 0,
+      'options': [0, 1],
+    };
+    await _openPosture(t, d);
+    await scrollAndTap(t, find.text('重新校准'));
+    expect(d.calls.last.$2, {'key': 'postureCalibrate', 'value': 1});
+    d.device['posture']['calibrating'] = true;
+    d.emit();
+    await t.pumpAndSettle();
+    expect(find.text('停止校准').hitTestable(), findsOneWidget);
+    d.device['posture']['calibrating'] = false;
+    d.device['posture']['calibrationCode'] = 0;
+    d.device['result'] = 'postureCalibrated';
+    d.emit();
+    await t.pumpAndSettle();
+    expect(find.text('颈椎姿态校准完成'), findsOneWidget);
   });
 
   testWidgets(

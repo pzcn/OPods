@@ -2077,19 +2077,39 @@ class _PostureCard extends StatelessWidget {
   final bool offline;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => postureOverview(d, (label, duration) {
     final monitoring = !offline && d.value('postureMonitor') == 1;
     return _CompactTileCard(
       icon: Icons.accessibility_new_rounded,
       title: tr('颈椎健康', 'Cervical health'),
-      subtitle: offline ? tr('未连接', 'Disconnected') : postureSummaryLabel(d),
+      subtitle: label,
       active: monitoring,
-      trailing: const p.DisclosureIndicator(),
+      trailing: duration == null
+          ? const p.DisclosureIndicator()
+          : ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 68),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      tr('监测时长', 'Tracked'),
+                      style: context.txt(11, color: context.faint),
+                    ),
+                    Text(
+                      duration,
+                      style: context.txt(13, weight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ),
+            ),
       onTap: offline
           ? null
           : () => Navigator.of(
               context,
             ).push(MaterialPageRoute<void>(builder: (_) => PosturePage(d: d))),
     );
-  }
+  });
 }

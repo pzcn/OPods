@@ -6,23 +6,50 @@ import 'package:prism_ui/prism_ui.dart' as p;
 import '../device.dart';
 import '../i18n.dart';
 import '../posture.dart';
+import 'posture_trend.dart';
 import 'shared.dart';
 
-String postureSummaryLabel(Devices d) {
+Widget postureOverview(
+  Devices d,
+  Widget Function(String label, String? duration) builder,
+) {
+  Widget status(String label) => builder(label, null);
   final state = d.postureState;
-  if (state == null) return tr('未连接', 'Disconnected');
-  if (state.calibrating) return tr('正在校准', 'Calibrating');
-  if (state.calibrated == false) return tr('未校准', 'Not calibrated');
-  if (d.value('postureMonitor') == 0) return tr('监测已关闭', 'Tracking off');
-  final today = bucketsForLocalDay(state.buckets, DateTime.now());
-  final summary = PostureSummary.fromBuckets(today);
-  if (summary.monitoredSecs > 0) {
-    final pct = (summary.headDownRatio * 100).round();
-    return tr('今日低头 $pct%', 'Head down $pct%');
+  if (state == null) return status(tr('未连接', 'Disconnected'));
+  if (state.calibrating) return status(tr('正在校准', 'Calibrating'));
+  if (state.activeStep != null) {
+    return status(tr('正在检测活动度', 'Measuring mobility'));
   }
-  return d.value('postureMonitor') == 1
-      ? tr('监测已开启', 'Tracking on')
-      : tr('已就绪', 'Ready');
+  if (state.calibrated == false) return status(tr('待校准', 'Not calibrated'));
+  final monitor = d.value('postureMonitor');
+  if (monitor == 0) return status(tr('监测已关闭', 'Tracking off'));
+  return FutureBuilder<PostureHistory>(
+    key: ValueKey((d.postureAddress, d.session)),
+    future: d.currentPostureHistory(),
+    builder: (context, snapshot) {
+      final now = DateTime.now();
+      final merged = mergePostureBuckets(
+        snapshot.data?.buckets ?? const [],
+        state.buckets,
+      );
+      final today = bucketsForLocalDay(merged.valid, now);
+      final summary = PostureSummary.fromBuckets(
+        today.where((b) => !b.localTime.isAfter(now)),
+      );
+      if (summary.monitoredSecs == 0) {
+        return status(
+          monitor == 1
+              ? tr('监测已开启', 'Tracking on')
+              : tr('今日暂无记录', 'No records today'),
+        );
+      }
+      final pct = (summary.headDownRatio * 100).round();
+      return builder(
+        tr('今日低头 $pct%', 'Head down $pct% today'),
+        formatPostureDuration(summary.monitoredSecs),
+      );
+    },
+  );
 }
 
 class PosturePage extends StatefulWidget {
@@ -37,8 +64,7 @@ class PosturePage extends StatefulWidget {
 class _PosturePageState extends State<PosturePage> {
   late final _address = widget.d.postureAddress;
   int? _startingSession;
-  late int _revision;
-  late Future<PostureHistory> _history;
+  bool _wasCalibrating = false;
   int _windowDays = 1; // 1 = today (24h), 7 = last 7 days
   int _selectedStep = 2; // 2 = Forward flexion by default
   final Map<int, double> _sessionPeaks = {};
@@ -51,17 +77,20 @@ class _PosturePageState extends State<PosturePage> {
       d.device['busy'] == 'postureDetect' ||
       (d.value('postureDetect') ?? 0) > 0;
 
-  void _loadHistory() {
-    _revision = d.postureRevision;
-    _history = _address == null
-        ? Future.value(const PostureHistory())
-        : d.postureHistory(_address);
+  void _recordAngle(PostureState? posture) {
+    if (posture?.liveAngle case final angle?) {
+      final step = posture!.activeStep!;
+      _sessionPeaks[step] = math.max(_sessionPeaks[step] ?? 0, angle);
+      _selectedStep = step;
+    }
   }
 
   @override
   void initState() {
     super.initState();
-    _loadHistory();
+    final posture = d.postureState;
+    _wasCalibrating = posture?.calibrating == true;
+    _recordAngle(posture);
     d.addListener(_onChanged);
   }
 
@@ -74,18 +103,17 @@ class _PosturePageState extends State<PosturePage> {
       return;
     }
     if (_detectingOrBusy) _startingSession = null;
-    final range = d.postureState?.liveRange;
-    if (range != null &&
-        range.code == 0 &&
-        range.step >= 1 &&
-        range.step <= 6) {
-      final absAngle = range.angle.abs();
-      final prev = _sessionPeaks[range.step] ?? 0.0;
-      if (absAngle > prev) _sessionPeaks[range.step] = absAngle;
+    final posture = d.postureState;
+    if (_wasCalibrating &&
+        posture?.calibrating == false &&
+        posture?.calibrationCode != null) {
+      final message = d.issue;
+      if (message != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _feedback(message));
+      }
     }
-    setState(() {
-      if (_revision != d.postureRevision) _loadHistory();
-    });
+    _wasCalibrating = posture?.calibrating == true;
+    setState(() => _recordAngle(posture));
   }
 
   void _startDetection(int step) {
@@ -131,7 +159,10 @@ class _PosturePageState extends State<PosturePage> {
     if (!mounted || !_sameDevice) return;
     setState(() {
       _savingMobility = false;
-      if (ok) _loadHistory();
+      if (ok) {
+        _sessionPeaks.clear();
+        d.invalidatePostureHistory();
+      }
     });
     _feedback(
       ok
@@ -143,788 +174,577 @@ class _PosturePageState extends State<PosturePage> {
   @override
   Widget build(BuildContext context) {
     if (!_sameDevice) return const SizedBox.shrink();
-    final online = d.isCurrentDeviceOnline;
     final state = d.postureState;
+    final calibrating = state?.calibrating == true;
+    final detecting = state?.activeStep != null;
+    final needsCalibration = state?.calibrated == false;
+    final canCalibrate = d.controls.containsKey('postureCalibrate');
+    final busy = d.device['busy'] != null || detecting || calibrating;
+    final toggleCalibration = d.editable && !detecting
+        ? () => d.change('postureCalibrate', calibrating ? 0 : 1)
+        : null;
+    final result = d.device['result'];
+    final showIssue =
+        d.problem != null ||
+        !const [
+          'accepted',
+          'postureCalibrated',
+          'postureDetecting',
+          'postureCalibrating',
+        ].contains(result);
     final now = DateTime.now();
-
     return SettingsScaffold(
       title: tr('颈椎健康', 'Cervical health'),
       actions: [
-        if (online && state != null)
+        if (state != null)
           p.IconButton(
             tooltip: tr('同步耳机记录', 'Sync earbud records'),
-            onPressed: d.editable ? () => d.syncPosture() : null,
+            onPressed: d.editable && !busy
+                ? () => d.syncPosture(
+                    since: _windowDays == 7
+                        ? DateTime(
+                                now.year,
+                                now.month,
+                                now.day - 6,
+                              ).millisecondsSinceEpoch ~/
+                              1000
+                        : 0,
+                  )
+                : null,
             icon: const Icon(Icons.sync_rounded),
           ),
       ],
       children: [
-        if (d.issue != null) ...[
+        if (showIssue && d.issue != null) ...[
           noticeBanner(context, d.issue!),
           const SizedBox(height: 12),
         ],
-        if (online && state?.calibrated == false && !state!.calibrating) ...[
-          Panel([
-            Row(
-              children: [
-                settingIcon(context, Icons.straighten_rounded),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        tr('尚未进行姿态校准', 'Posture not calibrated yet'),
-                        style: context.txt(15, weight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        tr(
-                          '佩戴双耳并保持头部正直完成校准后，耳机才能准确统计低头时长。',
-                          'Wear both earbuds and hold your head upright to calibrate before tracking.',
-                        ),
-                        style: context.txt(12.5, color: context.faint),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: p.FilledButton.icon(
-                onPressed:
-                    d.editable && d.controls.containsKey('postureCalibrate')
-                    ? () => d.change('postureCalibrate', 1)
-                    : null,
-                icon: const Icon(Icons.my_location_rounded, size: 18),
-                label: Text(tr('开始姿态校准', 'Calibrate posture')),
-              ),
-            ),
-          ], inset: 16),
+        if (canCalibrate && needsCalibration) ...[
+          _calibration(context, calibrating, toggleCalibration),
           const SizedBox(height: 12),
         ],
+        DraggableSegments<int>(
+          segments: [(1, tr('今日', 'Today')), (7, tr('近 7 天', '7 days'))],
+          value: _windowDays,
+          onChanged: (days) => setState(() => _windowDays = days),
+        ),
+        const SizedBox(height: 12),
         FutureBuilder<PostureHistory>(
-          future: _history,
+          future: d.currentPostureHistory(),
           builder: (context, snapshot) {
             final persisted = snapshot.data ?? const PostureHistory();
             final merged = mergePostureBuckets(
               persisted.buckets,
               state?.buckets ?? const [],
             );
-            final todayBuckets = bucketsForLocalDay(merged.valid, now);
-            final weekCutoff = DateTime(
-              now.year,
-              now.month,
-              now.day,
-            ).subtract(const Duration(days: 6));
-            final weekBuckets = [
-              for (final b in merged.valid)
-                if (!b.localTime.isBefore(weekCutoff)) b,
-            ];
-            final activeSummary = PostureSummary.fromBuckets(
-              _windowDays == 1 ? todayBuckets : weekBuckets,
-            );
-
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _overviewCard(
-                  context,
-                  activeSummary,
-                  online: online,
-                  unsyncedCount: merged.unsyncedCount,
-                ),
-                SectionHeader(tr('姿态趋势', 'Posture trend')),
-                DraggableSegments<int>(
-                  segments: [
-                    (1, tr('今日', 'Today')),
-                    (7, tr('近 7 天', '7 days')),
-                  ],
-                  value: _windowDays,
-                  onChanged: (days) => setState(() => _windowDays = days),
-                ),
-                const SizedBox(height: 12),
-                Panel([
-                  _PostureTrendChart(
-                    buckets: _windowDays == 1 ? todayBuckets : weekBuckets,
-                    days: _windowDays,
-                    now: now,
-                  ),
-                ], inset: 16),
-                if (online && state != null) ...[
-                  SectionHeader(tr('颈椎活动度检测', 'Neck mobility check')),
-                  _mobilityCard(context, state, persisted.mobility),
+                if (snapshot.hasError) ...[
+                  Panel([
+                    row(
+                      context,
+                      Icons.refresh_rounded,
+                      tr('重新读取本地记录', 'Reload local history'),
+                      detail: tr(
+                        '读取失败，当前仅显示耳机数据。',
+                        'History unavailable. Showing earbud data only.',
+                      ),
+                      tap: () => setState(d.invalidatePostureHistory),
+                    ),
+                  ]),
+                  const SizedBox(height: 12),
                 ],
-                SectionHeader(tr('校准与提醒开关', 'Calibration & switches')),
-                _switchesPanel(context, online, state),
-                hint(
-                  context,
-                  tr(
-                    '所有颈椎姿态统计和活动度评估均保存在本机，无需登录或安装第三方健康应用，支持 Enco X3、Enco X4 等具备姿态传感器的机型。',
-                    'All posture stats and mobility checks stay local on your phone with no account required, working across Enco X3, Enco X4, and other posture-capable earbuds.',
+                if (!snapshot.hasData &&
+                    !snapshot.hasError &&
+                    merged.valid.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else
+                  PostureTrend(
+                    buckets: merged.valid,
+                    now: now,
+                    weekly: _windowDays == 7,
+                    emptyMessage: _emptyMessage(merged.unsyncedCount > 0),
                   ),
-                ),
+                if (state != null &&
+                    d.controls.containsKey('postureDetect')) ...[
+                  SectionHeader(tr('颈椎活动度', 'Neck mobility')),
+                  _mobilityCard(context, state),
+                ],
+                if (persisted.mobility.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _latestCheck(context, persisted.mobility.first),
+                ],
               ],
             );
           },
         ),
-      ],
-    );
-  }
-
-  Widget _overviewCard(
-    BuildContext context,
-    PostureSummary summary, {
-    required bool online,
-    required int unsyncedCount,
-  }) {
-    final c = context.colors;
-    final goodColor = context.dark
-        ? const Color(0xFF5AD69A)
-        : const Color(0xFF15803D);
-    final mildColor = context.dark
-        ? const Color(0xFFF6B94D)
-        : const Color(0xFFD97706);
-    final badColor = context.dark
-        ? const Color(0xFFFF7A7A)
-        : const Color(0xFFDC2626);
-
-    final (gradeText, gradeColor) = switch (summary.grade) {
-      PostureGrade.good => (tr('姿态良好', 'Good posture'), goodColor),
-      PostureGrade.mild => (tr('轻度低头偏多', 'Mild head-down'), mildColor),
-      PostureGrade.bad => (tr('低头负担较重', 'Heavy strain'), badColor),
-      PostureGrade.none => (
-        online
-            ? tr('等待监测数据', 'Waiting for data')
-            : tr('暂无本地记录', 'No local records'),
-        context.faint,
-      ),
-    };
-
-    final pct = (summary.headDownRatio * 100).round();
-
-    Widget metric(String label, String value, {Color? accent}) => Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: context.txt(12, color: context.faint)),
-          const SizedBox(height: 2),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              style: context.txt(
-                16,
-                weight: FontWeight.w700,
-                color: accent ?? c.onSurface,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    return Panel([
-      Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 6,
-        children: [
-          Text(
-            _windowDays == 1
-                ? tr('${d.displayModel} · 今日概览', '${d.displayModel} · Today')
-                : tr(
-                    '${d.displayModel} · 近 7 天汇总',
-                    '${d.displayModel} · 7-day summary',
+        if (state != null &&
+            ((canCalibrate && !needsCalibration) ||
+                d.controls.containsKey('postureMonitor'))) ...[
+          SectionHeader(tr('姿态监测', 'Posture tracking')),
+          Panel([
+            if (d.controls.containsKey('postureMonitor'))
+              _switch(context, 'postureMonitor', busy),
+            if (canCalibrate && !needsCalibration)
+              row(
+                context,
+                Icons.straighten_rounded,
+                calibrating
+                    ? tr('正在校准姿态', 'Calibrating posture')
+                    : tr('姿态校准', 'Posture calibration'),
+                detail: calibrating
+                    ? tr('保持头部正直，请勿晃动', 'Keep your head upright and still.')
+                    : state.calibrated == true
+                    ? tr('已校准', 'Calibrated')
+                    : null,
+                tap: toggleCalibration,
+                end: p.TextButton(
+                  onPressed: toggleCalibration,
+                  child: Text(
+                    calibrating
+                        ? tr('停止校准', 'Stop')
+                        : state.calibrated == true
+                        ? tr('重新校准', 'Recalibrate')
+                        : tr('开始', 'Start'),
                   ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.txt(13.5, color: context.faint),
-          ),
-          p.TonalChip(
-            label: gradeText,
-            color: gradeColor.withValues(alpha: 0.14),
-            foregroundColor: gradeColor,
-          ),
+                ),
+              ),
+          ]),
         ],
-      ),
-      const SizedBox(height: 10),
-      Wrap(
-        crossAxisAlignment: WrapCrossAlignment.end,
-        spacing: 8,
-        runSpacing: 2,
-        children: [
-          Text(
-            summary.monitoredSecs > 0 ? '$pct%' : '—',
-            style: context.txt(30, weight: FontWeight.w800),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
-              tr('低头时长占比', 'Head-down ratio'),
-              style: context.txt(13.5, color: context.faint),
+        SectionHeader(tr('提醒设置', 'Reminders')),
+        Panel([
+          for (final key in [
+            'postureFatigue',
+            'postureExercise',
+            'postureTone',
+          ])
+            if (d.controls.containsKey(key)) _switch(context, key, busy),
+          row(
+            context,
+            Icons.notifications_outlined,
+            tr('手机通知提醒', 'Phone alerts'),
+            detail: tr(
+              '在手机上显示耳机发出的姿态提醒',
+              'Show posture alerts from your earbuds on this phone.',
+            ),
+            tap: () => d.updateNotification(postureAlert: !d.postureAlert),
+            end: p.Switch(
+              semanticLabel: tr('手机通知提醒', 'Phone alerts'),
+              value: d.postureAlert,
+              onChanged: (v) => d.updateNotification(postureAlert: v),
             ),
           ),
-        ],
-      ),
-      const SizedBox(height: 12),
-      _PostureRatioBar(
-        normal: summary.normalSecs,
-        mild: summary.mildSecs,
-        bad: summary.badSecs,
-        goodColor: goodColor,
-        mildColor: mildColor,
-        badColor: badColor,
-      ),
-      const SizedBox(height: 14),
-      Row(
-        children: [
-          metric(
-            tr('良好', 'Good'),
-            formatPostureDuration(summary.normalSecs),
-            accent: goodColor,
-          ),
-          metric(
-            tr('轻度低头', 'Mild'),
-            formatPostureDuration(summary.mildSecs),
-            accent: mildColor,
-          ),
-          metric(
-            tr('重度低头', 'Heavy'),
-            formatPostureDuration(summary.badSecs),
-            accent: badColor,
-          ),
-        ],
-      ),
-      if (unsyncedCount > 0 && summary.monitoredSecs == 0) ...[
-        const SizedBox(height: 10),
-        Text(
+        ]),
+        hint(
+          context,
           tr(
-            '耳机上报了 $unsyncedCount 条未对时前的占位桶（佩戴并开启监测后会自动按当前时间累计）。',
-            'Received $unsyncedCount pre-sync placeholder bucket(s). Enable tracking while worn to record new hours.',
+            '姿态和活动度记录仅保存在本机，移除耳机时一并删除。',
+            'Records stay on this phone and are deleted when you remove these earbuds.',
           ),
-          style: context.txt(12, color: context.faint),
         ),
       ],
-    ], inset: 18);
+    );
   }
 
-  Widget _mobilityCard(
-    BuildContext context,
-    PostureState state,
-    List<MobilityRecord> saved,
-  ) {
-    final c = context.colors;
-    final activeStep = state.activeStep;
-    final detecting = activeStep != null && activeStep > 0;
-    final direction =
-        mobilityDirectionFor(detecting ? activeStep : _selectedStep) ??
-        mobilityDirections.first;
-    final liveRange = state.liveRange;
-    final liveAngle = (liveRange != null && liveRange.step == direction.step)
-        ? liveRange.angle.abs()
-        : null;
-    final peak = _sessionPeaks[direction.step];
-    final shownAngle = liveAngle ?? peak;
-    final showLoad = direction.step == 2 && shownAngle != null;
+  String _emptyMessage(bool unsynced) {
+    if (!d.isCurrentDeviceOnline) {
+      return tr('连接耳机后可同步记录。', 'Connect your earbuds to sync records.');
+    }
+    if (d.value('postureMonitor') == 0) {
+      return tr(
+        '在下方开启实时姿态监测后，佩戴耳机即可开始记录。',
+        'Turn on tracking below and wear your earbuds to start recording.',
+      );
+    }
+    if (unsynced) {
+      return tr(
+        '耳机时间尚未同步。请保持连接，稍后再同步记录。',
+        'Waiting for the earbud clock to sync. Stay connected and try again later.',
+      );
+    }
+    return tr(
+      '佩戴双耳一段时间后，点右上角同步记录。',
+      'Wear both earbuds for a while, then tap the sync button above.',
+    );
+  }
 
-    return Panel([
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final dir in mobilityDirections)
-            p.PressSurface(
-              fill:
-                  (_selectedStep == dir.step && !detecting) ||
-                      activeStep == dir.step
-                  ? c.primaryContainer
-                  : c.surfaceContainerHighest,
-              shape: p.AppShape.all(12),
-              onPressed: () {
-                setState(() => _selectedStep = dir.step);
-                if (detecting) _startDetection(dir.step);
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      dir.label,
-                      style: context.txt(
-                        13,
-                        weight: FontWeight.w600,
-                        color:
-                            (_selectedStep == dir.step && !detecting) ||
-                                activeStep == dir.step
-                            ? c.onPrimaryContainer
-                            : c.onSurface,
-                      ),
-                    ),
-                    if (_sessionPeaks[dir.step] case final rec?) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        '${rec.round()}°',
-                        style: context.txt(
-                          11.5,
-                          weight: FontWeight.w700,
-                          color: c.primary,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
+  Widget _switch(BuildContext context, String key, bool busy) {
+    final control = feature(context, d, key);
+    return busy
+        ? IgnorePointer(child: Opacity(opacity: .5, child: control))
+        : control;
+  }
+
+  Widget _calibration(BuildContext context, bool active, VoidCallback? toggle) {
+    final c = context.colors;
+    return Panel(
+      [
+        Row(
+          children: [
+            Icon(Icons.center_focus_strong_rounded, color: c.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                active
+                    ? tr('正在校准姿态', 'Calibrating posture')
+                    : tr('尚未进行姿态校准', 'Posture not calibrated yet'),
+                style: context.txt(16, weight: FontWeight.w600),
               ),
             ),
-        ],
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          tr(
+            '佩戴双耳，头部保持正直，校准期间请勿晃动。',
+            'Wear both earbuds and keep your head upright and still.',
+          ),
+          style: context.txt(14, color: context.faint),
+        ),
+        const SizedBox(height: 12),
+        p.FilledButton.icon(
+          onPressed: toggle,
+          icon: Icon(
+            active ? Icons.stop_rounded : Icons.my_location_rounded,
+            size: 18,
+          ),
+          label: Text(
+            active
+                ? tr('停止校准', 'Stop calibration')
+                : tr('开始姿态校准', 'Calibrate posture'),
+          ),
+        ),
+      ],
+      inset: 16,
+      color: Color.alphaBlend(c.primary.withValues(alpha: .055), context.card),
+    );
+  }
+
+  Widget _mobilityCard(BuildContext context, PostureState state) {
+    final c = context.colors;
+    final active = state.activeStep;
+    final direction =
+        mobilityDirectionFor(active ?? _selectedStep) ??
+        mobilityDirections.first;
+    final peak = _sessionPeaks[direction.step];
+    final angle = active == null ? peak : state.liveAngle;
+    final canStart = d.editable && !state.calibrating && !_savingMobility;
+    final waiting = d.device['busy'] == 'postureDetect';
+    final invalid =
+        active != null && state.liveRange?.step == active && angle == null;
+    final caption = invalid
+        ? tr('未读到有效角度，请重试', 'No valid angle. Try again.')
+        : state.calibrating
+        ? tr('校准完成后可检测', 'Wait for calibration to finish.')
+        : direction.hint;
+    return Panel([
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final compact =
+              constraints.maxWidth <
+              MediaQuery.textScalerOf(context).scale(isEnglish ? 340 : 265);
+          final cols = compact ? 2 : 3;
+          final directions = compact
+              ? mobilityDirections
+              : [
+                  for (final index in [0, 2, 4, 1, 3, 5])
+                    mobilityDirections[index],
+                ];
+          return Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final dir in directions)
+                SizedBox(
+                  width: (constraints.maxWidth - (cols - 1) * 8) / cols,
+                  child: _directionButton(
+                    context,
+                    dir,
+                    dir.step == direction.step,
+                    waiting ||
+                            _savingMobility ||
+                            state.calibrating ||
+                            (active != null && !canStart)
+                        ? null
+                        : () {
+                            if (dir.step == direction.step) return;
+                            setState(() => _selectedStep = dir.step);
+                            if (active != null) _startDetection(dir.step);
+                          },
+                  ),
+                ),
+            ],
+          );
+        },
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: 18),
       Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          _AngleDial(
+            direction: direction,
+            angle: angle,
+            active: active != null,
+          ),
+          const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(caption, style: context.txt(15, weight: FontWeight.w600)),
+                const SizedBox(height: 4),
                 Text(
-                  '${direction.label} · ${direction.hint}',
-                  style: context.txt(13.5, color: context.faint),
+                  tr(
+                    '参考角度 ${direction.referenceDeg.round()}°',
+                    'Reference ${direction.referenceDeg.round()}°',
+                  ),
+                  style: context.txt(13, color: context.faint),
                 ),
-                const SizedBox(height: 6),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      shownAngle == null
-                          ? '—'
-                          : '${shownAngle.toStringAsFixed(1)}°',
-                      style: context.txt(32, weight: FontWeight.w800),
-                    ),
-                    const SizedBox(width: 10),
-                    Flexible(
-                      child: Text(
-                        tr(
-                          '参考 ${direction.referenceDeg.round()}°',
-                          'Ref ${direction.referenceDeg.round()}°',
-                        ),
-                        style: context.txt(13, color: context.faint),
-                      ),
-                    ),
-                  ],
-                ),
-                if (showLoad) ...[
-                  const SizedBox(height: 4),
+                if (direction.step == 2 && angle != null)
                   Text(
                     tr(
-                      '估算颈椎承重约 ${cervicalLoadKg(shownAngle).toStringAsFixed(1)} kg（生物力学参考值）',
-                      'Estimated neck load ~${cervicalLoadKg(shownAngle).toStringAsFixed(1)} kg (reference)',
+                      '估算负荷 ${cervicalLoadKg(angle).toStringAsFixed(1)} kg',
+                      'Est. load ${cervicalLoadKg(angle).toStringAsFixed(1)} kg',
                     ),
-                    style: context.txt(12.5, color: context.faint),
+                    style: context.txt(13, color: context.faint),
                   ),
-                ],
               ],
             ),
           ),
         ],
       ),
-      const SizedBox(height: 14),
-      Row(
-        children: [
-          Expanded(
-            child: detecting
-                ? p.OutlinedButton.icon(
-                    onPressed: d.editable ? d.stopPostureDetection : null,
-                    icon: const Icon(Icons.stop_circle_outlined, size: 18),
-                    label: Text(tr('停止检测', 'Stop')),
-                  )
-                : p.FilledButton.icon(
-                    onPressed:
-                        d.editable && d.controls.containsKey('postureDetect')
-                        ? () => _startDetection(_selectedStep)
-                        : null,
-                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                    label: Text(
-                      tr('开始检测${direction.label}', 'Test ${direction.label}'),
-                    ),
-                  ),
-          ),
-          if (_sessionPeaks.isNotEmpty) ...[
-            const SizedBox(width: 10),
-            p.OutlinedButton(
-              onPressed: _savingMobility ? null : _saveMobility,
-              child: Text(tr('保存记录', 'Save')),
-            ),
-          ],
-        ],
-      ),
-      if (saved.isNotEmpty) ...[
-        const SizedBox(height: 14),
-        Divider(height: 1, thickness: 0.6, color: context.hair),
-        const SizedBox(height: 10),
-        Text(
-          tr('最近一次活动度记录', 'Latest saved mobility check'),
-          style: context.txt(
-            12.5,
-            weight: FontWeight.w600,
-            color: context.faint,
-          ),
+      const SizedBox(height: 16),
+      if (active != null || waiting)
+        p.FilledButton.icon(
+          onPressed: waiting ? null : d.stopPostureDetection,
+          icon: const Icon(Icons.stop_circle_outlined, size: 18),
+          label: Text(waiting ? tr('正在切换…', 'Updating…') : tr('停止检测', 'Stop')),
+        )
+      else
+        p.FilledButton.icon(
+          onPressed: canStart ? () => _startDetection(direction.step) : null,
+          icon: const Icon(Icons.play_arrow_rounded, size: 20),
+          label: Text(tr('开始检测${direction.label}', 'Test ${direction.label}')),
         ),
-        const SizedBox(height: 6),
+      if (_sessionPeaks.isNotEmpty && active == null && !waiting) ...[
+        const SizedBox(height: 8),
         Wrap(
-          spacing: 10,
-          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            for (final dir in mobilityDirections)
-              if (saved.first.angleForStep(dir.step) case final deg?)
-                Text(
-                  '${dir.label} ${deg.round()}°',
-                  style: context.txt(13, weight: FontWeight.w600),
+            p.TextButton(
+              onPressed: _savingMobility
+                  ? null
+                  : () => setState(_sessionPeaks.clear),
+              child: Text(
+                tr('重置本次检测', 'Reset check'),
+                style: context.txt(14, color: context.faint),
+              ),
+            ),
+            if (_address != null)
+              p.TextButton(
+                onPressed: _savingMobility ? null : _saveMobility,
+                child: Text(
+                  tr('保存记录', 'Save'),
+                  style: context.txt(14, color: c.primary),
                 ),
+              ),
           ],
         ),
       ],
     ], inset: 16);
   }
 
-  Widget _switchesPanel(
+  Widget _directionButton(
     BuildContext context,
-    bool online,
-    PostureState? state,
+    MobilityDirection dir,
+    bool selected,
+    VoidCallback? onTap,
   ) {
-    final has = d.controls.containsKey;
-    final calLabel = state?.calibrating == true
-        ? tr('正在校准，请保持头部静止…', 'Calibrating, hold head still…')
-        : state?.calibrated == true
-        ? tr('已校准 · 点击可重新校准', 'Calibrated · Tap to recalibrate')
-        : state?.calibrated == false
-        ? tr('未校准 · 佩戴双耳后点击校准', 'Not calibrated · Wear both earbuds')
-        : tr('佩戴双耳并保持头部正直', 'Wear both earbuds and sit upright');
+    final c = context.colors;
+    final color = selected ? c.primary : c.onSurface;
+    final peak = _sessionPeaks[dir.step];
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: p.PressSurface(
+        fill: Color.alphaBlend(
+          selected
+              ? c.primary.withValues(alpha: .15)
+              : c.onSurface.withValues(alpha: .055),
+          context.card,
+        ),
+        shape: p.AppShape.all(14),
+        onPressed: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 46),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+            child: Center(
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                children: [
+                  if (peak == null)
+                    Icon(
+                      switch (dir.step) {
+                        1 => Icons.arrow_upward_rounded,
+                        2 => Icons.arrow_downward_rounded,
+                        3 => Icons.north_west_rounded,
+                        4 => Icons.north_east_rounded,
+                        5 => Icons.rotate_left_rounded,
+                        _ => Icons.rotate_right_rounded,
+                      },
+                      size: 16,
+                      color: selected ? color : context.faint,
+                    ),
+                  Text(
+                    dir.label,
+                    style: context.txt(
+                      13,
+                      weight: FontWeight.w600,
+                      color: color,
+                    ),
+                  ),
+                  if (peak != null)
+                    Text(
+                      '${peak.round()}°',
+                      style: context.txt(13, color: color),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
+  Widget _latestCheck(BuildContext context, MobilityRecord record) {
+    final t = DateTime.fromMillisecondsSinceEpoch(record.time);
+    final date = MaterialLocalizations.of(context).formatShortDate(t);
     return Panel([
-      if (online && has('postureCalibrate'))
-        taskRow(
-          context,
-          d,
-          'postureCalibrate',
-          tr('颈椎姿态校准', 'Posture calibration'),
-          Icons.straighten_rounded,
-          detail: calLabel,
-        ),
-      if (online && has('postureMonitor'))
-        feature(context, d, 'postureMonitor'),
-      if (online && has('postureFatigue'))
-        feature(context, d, 'postureFatigue'),
-      if (online && has('postureExercise'))
-        feature(context, d, 'postureExercise'),
-      if (online && has('postureTone')) feature(context, d, 'postureTone'),
-      row(
-        context,
-        Icons.notifications_outlined,
-        tr('手机通知提醒', 'Phone notification alerts'),
-        detail: tr(
-          '收到耳机低头疲劳或活动提醒时在手机弹出通知',
-          'Show a local phone alert when earbuds report neck fatigue',
-        ),
-        tap: () => d.updateNotification(postureAlert: !d.postureAlert),
-        end: p.Switch(
-          semanticLabel: tr('手机通知提醒', 'Phone notification alerts'),
-          value: d.postureAlert,
-          onChanged: (v) => d.updateNotification(postureAlert: v),
-        ),
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        runSpacing: 4,
+        spacing: 12,
+        children: [
+          Text(
+            tr('上次检测峰值', 'Last recorded peaks'),
+            style: context.txt(15, weight: FontWeight.w600),
+          ),
+          Text(date, style: context.txt(13, color: context.faint)),
+        ],
       ),
-    ]);
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 18,
+        runSpacing: 6,
+        children: [
+          for (final dir in mobilityDirections)
+            if (record.angleForStep(dir.step) case final deg?)
+              Text('${dir.label} ${deg.round()}°', style: context.txt(14)),
+        ],
+      ),
+    ], inset: 16);
   }
 }
 
-class _PostureRatioBar extends StatelessWidget {
-  const _PostureRatioBar({
-    required this.normal,
-    required this.mild,
-    required this.bad,
-    required this.goodColor,
-    required this.mildColor,
-    required this.badColor,
+class _AngleDial extends StatelessWidget {
+  const _AngleDial({
+    required this.direction,
+    required this.angle,
+    required this.active,
   });
-
-  final int normal;
-  final int mild;
-  final int bad;
-  final Color goodColor;
-  final Color mildColor;
-  final Color badColor;
+  final MobilityDirection direction;
+  final double? angle;
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
-    final total = normal + mild + bad;
-    if (total <= 0) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          height: 10,
-          color: context.colors.surfaceContainerHighest,
+    final c = context.colors;
+    return SizedBox(
+      width: 110,
+      height: 94,
+      child: CustomPaint(
+        painter: _DialPainter(
+          angle,
+          direction.referenceDeg,
+          c.primary,
+          c.onSurface.withValues(alpha: .13),
         ),
-      );
-    }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: SizedBox(
-        height: 10,
-        child: Row(
-          children: [
-            if (normal > 0)
-              Expanded(
-                flex: normal,
-                child: ColoredBox(color: goodColor),
-              ),
-            if (mild > 0)
-              Expanded(
-                flex: mild,
-                child: ColoredBox(color: mildColor),
-              ),
-            if (bad > 0)
-              Expanded(
-                flex: bad,
-                child: ColoredBox(color: badColor),
-              ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(13, 22, 13, 4),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  angle == null ? '—' : '${angle!.toStringAsFixed(1)}°',
+                  style: context.txt(
+                    23,
+                    weight: FontWeight.w700,
+                    color: c.primary,
+                  ),
+                ),
+                Text(
+                  active ? tr('实时角度', 'Live angle') : tr('本次峰值', 'Peak'),
+                  style: context.txt(12, color: context.faint),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _BarSlot {
-  const _BarSlot(this.label, this.normal, this.mild, this.bad);
-  final String label;
-  final int normal;
-  final int mild;
-  final int bad;
-  int get total => normal + mild + bad;
-}
-
-class _PostureTrendChart extends StatelessWidget {
-  const _PostureTrendChart({
-    required this.buckets,
-    required this.days,
-    required this.now,
-  });
-
-  final List<PostureBucket> buckets;
-  final int days;
-  final DateTime now;
-
-  List<_BarSlot> _slots() {
-    if (days == 1) {
-      final byHour = List<List<int>>.generate(24, (_) => [0, 0, 0]);
-      for (final b in buckets) {
-        final h = b.localTime.hour.clamp(0, 23);
-        byHour[h][0] += b.normal;
-        byHour[h][1] += b.mild;
-        byHour[h][2] += b.bad;
-      }
-      return [
-        for (var h = 0; h < 24; h++)
-          _BarSlot(
-            h % 6 == 0 ? '${h.toString().padLeft(2, '0')}:00' : '',
-            byHour[h][0],
-            byHour[h][1],
-            byHour[h][2],
-          ),
-      ];
-    }
-    final startDay = DateTime(
-      now.year,
-      now.month,
-      now.day,
-    ).subtract(const Duration(days: 6));
-    final byDay = List<List<int>>.generate(7, (_) => [0, 0, 0]);
-    for (final b in buckets) {
-      final t = b.localTime;
-      final d = DateTime(t.year, t.month, t.day);
-      final idx = d.difference(startDay).inDays;
-      if (idx >= 0 && idx < 7) {
-        byDay[idx][0] += b.normal;
-        byDay[idx][1] += b.mild;
-        byDay[idx][2] += b.bad;
-      }
-    }
-    return [
-      for (var i = 0; i < 7; i++)
-        () {
-          final day = startDay.add(Duration(days: i));
-          return _BarSlot(
-            '${day.month}/${day.day}',
-            byDay[i][0],
-            byDay[i][1],
-            byDay[i][2],
-          );
-        }(),
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final slots = _slots();
-    final peak = slots.fold<int>(0, (m, s) => math.max(m, s.total));
-    if (peak == 0) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 20),
-        child: Column(
-          children: [
-            Icon(Icons.bar_chart_rounded, size: 32, color: context.faint),
-            const SizedBox(height: 8),
-            Text(
-              tr('这段时间暂无姿态记录', 'No posture records for this period'),
-              textAlign: TextAlign.center,
-              style: context.txt(14, color: context.faint),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final goodColor = context.dark
-        ? const Color(0xFF5AD69A)
-        : const Color(0xFF15803D);
-    final mildColor = context.dark
-        ? const Color(0xFFF6B94D)
-        : const Color(0xFFD97706);
-    final badColor = context.dark
-        ? const Color(0xFFFF7A7A)
-        : const Color(0xFFDC2626);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: 130,
-          child: CustomPaint(
-            painter: _StackedBarsPainter(
-              slots: slots,
-              maxValue: peak.toDouble(),
-              goodColor: goodColor,
-              mildColor: mildColor,
-              badColor: badColor,
-              gridColor: context.hair,
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            for (final slot in slots)
-              if (slot.label.isNotEmpty)
-                Text(slot.label, style: context.txt(11, color: context.faint)),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 14,
-          runSpacing: 4,
-          children: [
-            _legendDot(context, goodColor, tr('良好', 'Good')),
-            _legendDot(context, mildColor, tr('轻度低头', 'Mild')),
-            _legendDot(context, badColor, tr('重度低头', 'Heavy')),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _legendDot(BuildContext context, Color color, String label) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-      ),
-      const SizedBox(width: 5),
-      Text(label, style: context.txt(12, color: context.faint)),
-    ],
-  );
-}
-
-class _StackedBarsPainter extends CustomPainter {
-  const _StackedBarsPainter({
-    required this.slots,
-    required this.maxValue,
-    required this.goodColor,
-    required this.mildColor,
-    required this.badColor,
-    required this.gridColor,
-  });
-
-  final List<_BarSlot> slots;
-  final double maxValue;
-  final Color goodColor;
-  final Color mildColor;
-  final Color badColor;
-  final Color gridColor;
-
+class _DialPainter extends CustomPainter {
+  const _DialPainter(this.angle, this.reference, this.color, this.track);
+  final double? angle;
+  final double reference;
+  final Color color, track;
   @override
   void paint(Canvas canvas, Size size) {
-    final gridPaint = Paint()
-      ..color = gridColor
-      ..strokeWidth = 0.7;
-    for (final frac in const [0.0, 0.5, 1.0]) {
-      final y = size.height * (1.0 - frac);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-    }
-    if (slots.isEmpty || maxValue <= 0) return;
-
-    final slotWidth = size.width / slots.length;
-    final barWidth = (slotWidth * 0.58).clamp(4.0, 22.0);
-    final goodPaint = Paint()..color = goodColor;
-    final mildPaint = Paint()..color = mildColor;
-    final badPaint = Paint()..color = badColor;
-
-    for (var i = 0; i < slots.length; i++) {
-      final s = slots[i];
-      if (s.total <= 0) continue;
-      final cx = slotWidth * (i + 0.5);
-      final left = cx - barWidth / 2;
-      final totalH = (s.total / maxValue) * (size.height - 4);
-      final r = Radius.circular(math.min(4.0, barWidth / 2));
-
-      canvas.save();
-      canvas.clipRRect(
-        RRect.fromRectAndCorners(
-          Rect.fromLTWH(left, size.height - totalH, barWidth, totalH),
-          topLeft: r,
-          topRight: r,
-        ),
+    const start = math.pi * .8;
+    const sweep = math.pi * 1.4;
+    final center = Offset(size.width / 2, size.width / 2);
+    final rect = Rect.fromCircle(center: center, radius: size.width / 2 - 5);
+    final paint = Paint()
+      ..color = track
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 7
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(rect, start, sweep, false, paint);
+    if (angle != null && angle! > 0) {
+      canvas.drawArc(
+        rect,
+        start,
+        sweep * (angle! / 90).clamp(0, 1),
+        false,
+        paint..color = color,
       );
-
-      var y = size.height;
-      for (final (secs, paint) in [
-        (s.normal, goodPaint),
-        (s.mild, mildPaint),
-        (s.bad, badPaint),
-      ]) {
-        if (secs <= 0) continue;
-        final h = (secs / maxValue) * (size.height - 4);
-        canvas.drawRect(Rect.fromLTWH(left, y - h, barWidth, h), paint);
-        y -= h;
-      }
-      canvas.restore();
     }
+    final mark = Offset.fromDirection(start + sweep * reference / 90);
+    canvas.drawLine(
+      center + mark * 43,
+      center + mark * 54,
+      paint
+        ..strokeWidth = 2
+        ..color = color,
+    );
   }
 
   @override
-  bool shouldRepaint(covariant _StackedBarsPainter old) =>
-      old.slots != slots ||
-      old.maxValue != maxValue ||
-      old.goodColor != goodColor ||
-      old.mildColor != mildColor ||
-      old.badColor != badColor;
+  bool shouldRepaint(_DialPainter old) =>
+      old.angle != angle ||
+      old.reference != reference ||
+      old.color != color ||
+      old.track != track;
 }

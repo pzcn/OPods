@@ -27,6 +27,42 @@ Future<Harness> openControls(
 }
 
 void main() {
+  testWidgets('posture summary excludes unknown time and other days', (
+    t,
+  ) async {
+    final d = await openControls(t, {
+      'postureMonitor': {
+        'value': 1,
+        'options': [0, 1],
+      },
+    });
+    expect(find.text('颈椎健康'), findsNothing);
+    final now = DateTime.now();
+    final yesterday = DateTime(now.year, now.month, now.day - 1, 12);
+    d.device['posture'] = {
+      'calibrated': true,
+      'buckets': [
+        {'utc': yesterday.millisecondsSinceEpoch ~/ 1000, 'bad': 3600},
+        {
+          'utc': now.millisecondsSinceEpoch ~/ 1000,
+          'normal': 240,
+          'mild': 45,
+          'bad': 15,
+          'unknown': 3300,
+        },
+      ],
+    };
+    d.emit();
+    await t.pumpAndSettle();
+    expect(find.text('今日低头 20%'), findsOneWidget);
+    expect(find.text('已监测 5 分钟'), findsOneWidget);
+    d.controls['postureMonitor']['value'] = 0;
+    d.emit();
+    await t.pumpAndSettle();
+    expect(find.text('监测已关闭'), findsOneWidget);
+    expect(find.text('已监测 5 分钟'), findsNothing);
+  });
+
   testWidgets('master tuning follows the reported EQ slot and custom curves', (
     t,
   ) async {

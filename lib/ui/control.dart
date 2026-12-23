@@ -51,6 +51,21 @@ class ControlPage extends StatelessWidget {
     );
   }
 
+  Widget _postureRow(BuildContext context) =>
+      postureOverview(d, (label, duration) {
+        return row(
+          context,
+          Icons.accessibility_new_rounded,
+          tr('颈椎健康', 'Cervical health'),
+          detail: duration == null
+              ? null
+              : tr('已监测 $duration', 'Tracked $duration'),
+          value: label,
+          tap: () => Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (_) => PosturePage(d: d))),
+        );
+      });
+
   Widget _deviceHeader(BuildContext context) => Panel([
     Semantics(
       label: tr('耳机信息', 'Earbud info'),
@@ -301,16 +316,7 @@ class ControlPage extends StatelessWidget {
           'sleep',
         ])
           if (has(key)) feature(context, d, key),
-        if (d.hasPosture)
-          row(
-            context,
-            Icons.accessibility_new_rounded,
-            tr('颈椎健康', 'Cervical health'),
-            value: postureSummaryLabel(d),
-            tap: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute<void>(builder: (_) => PosturePage(d: d))),
-          ),
+        if (d.hasPosture) _postureRow(context),
         if (has('fit'))
           taskRow(
             context,
