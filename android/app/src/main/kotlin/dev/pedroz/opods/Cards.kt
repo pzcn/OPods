@@ -22,7 +22,7 @@ object Cards {
     private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java)!!
     private val connected get() = Live.status == "connected"
     private val model get() = NativeLanguage.model(Live.snapshot.optString("model")).ifBlank { "OPods" }
-    private val noiseMode get() = if (connected) QuickActions.noiseAction(Live.snapshot)?.source else null
+    private val ancAction get() = if (connected) QuickActions.available(Live.snapshot)["anc"] else null
     private fun partObj(index: Int) = if (connected) {
         Live.snapshot.optJSONArray("parts")?.optJSONObject(index)
     } else null
@@ -194,9 +194,18 @@ object Cards {
         widget.setTextViewText(R.id.model, if (connected) model else "OPods")
         widget.setTextViewText(R.id.power, status(c))
         widget.setOnClickPendingIntent(R.id.open, open(c))
-        val mode = noiseMode
-        widget.setTextViewText(R.id.adjust, if (mode == null) "" else CardLogic.noise(mode) + tr("  ·  点按切换", "  ·  Tap to switch"))
-        widget.setOnClickPendingIntent(R.id.adjust, if (mode != null) pending(c, "cycle") else open(c))
+        val anc = ancAction
+        val mode = anc?.source
+        val ancPending = connected && "anc" in QuickActions.pendingKeys(Live.snapshot)
+        widget.setTextViewText(
+            R.id.adjust,
+            when {
+                mode == null -> ""
+                ancPending -> CardLogic.noise(mode) + tr("  ·  切换中…", "  ·  Switching…")
+                else -> CardLogic.noise(mode) + tr("  ·  点按切换", "  ·  Tap to switch")
+            },
+        )
+        widget.setOnClickPendingIntent(R.id.adjust, if (mode != null && !ancPending) pending(c, "cycle") else open(c))
         AppWidgetManager.getInstance(c).updateAppWidget(ComponentName(c, BatteryWidget::class.java), widget)
         EarbudTile.refreshAll()
     }

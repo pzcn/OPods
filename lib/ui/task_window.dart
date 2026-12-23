@@ -267,7 +267,7 @@ class _TaskWindowState extends State<_TaskWindow> with WidgetsBindingObserver {
       }
       if (_stage == _Stage.preparing && !_canPrepare) _cancelPreparation();
       if (_enabling &&
-          d.device['busy'] == null &&
+          !d.isPending('postureMonitor') &&
           (d.value('postureMonitor') == 1 ||
               d.problem != null ||
               d.device['result'] != 'postureCalibrated')) {
@@ -294,7 +294,7 @@ class _TaskWindowState extends State<_TaskWindow> with WidgetsBindingObserver {
         }
         return;
       }
-      if (d.device['busy'] == key) return;
+      if (d.isPending(key)) return;
       // A settings or local-history notification is not a command response.
       final result = d.device['result'] as String?;
       if (_stage == _Stage.starting &&
@@ -343,7 +343,7 @@ class _TaskWindowState extends State<_TaskWindow> with WidgetsBindingObserver {
     if (_calibrated) {
       if (!_offerMonitor) {
         _close();
-      } else if (!_enabling && d.editable) {
+      } else if (!_enabling && d.canEdit('postureMonitor')) {
         setState(() {
           _enabling = true;
           _error = null;

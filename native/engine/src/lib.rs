@@ -133,6 +133,29 @@ pub struct PostureState {
     pub alert_kind: String,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingOp {
+    pub id: u64,
+    pub key: String,
+    pub value: i32,
+    /// Lifecycle stage: "queued", "sent", or "verifying".
+    pub stage: &'static str,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpOutcome {
+    pub id: u64,
+    pub key: String,
+    pub value: i32,
+    /// Outcome category: "confirmed", "accepted", "failed", or "cancelled".
+    pub status: &'static str,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict_task: Option<String>,
+}
+
 #[derive(Default, Clone, PartialEq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -170,6 +193,15 @@ pub struct Device {
     pub bands: Vec<u16>,
     /// Per-side factory hearing values, no user name, record ID or scan blob.
     pub hearing: Option<[[i8; 6]; 2]>,
+    /// Active exclusive earbud task ("ring", "fit", "personal", "postureCalibrate", "postureDetect").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_task: Option<String>,
+    /// Active and queued user operations owned by the unified command scheduler.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending_ops: Vec<PendingOp>,
+    /// Latest completed, failed, or cancelled operation outcome with its request ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_op: Option<OpOutcome>,
     pub busy: Option<String>,
     pub result: String,
     /// Local to this connection, including in-memory preview writes.
@@ -198,6 +230,8 @@ pub struct Change {
     pub value: i32,
     #[serde(default)]
     pub gains: Vec<i8>,
+    #[serde(default)]
+    pub id: u64,
 }
 pub enum Event<'a> {
     Poll,

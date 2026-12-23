@@ -1744,12 +1744,15 @@ class _SwitchTileCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final on = !offline && d.value(controlKey) == 1;
+    final on = !offline && d.effectiveValue(controlKey) == 1;
+    final pending = !offline && d.isPending(controlKey);
     final label = switches.labelFor(controlKey) ?? controlKey;
     final writable = !offline && d.options(controlKey).isNotEmpty;
-    final enabled = !offline && d.editable && writable;
+    final enabled = !offline && d.canEdit(controlKey) && writable;
     final subtitle = offline
         ? tr('未连接', 'Disconnected')
+        : pending
+        ? tr('处理中…', 'Updating…')
         : writable
         ? null
         : tr('只读', 'Read only');
@@ -1804,9 +1807,9 @@ class _SoundQuickCard extends StatelessWidget {
   final p.PopupPlacement popupPlacement;
 
   List<p.PopupMenuItem> _menuItems(List<int> eqOptions, List<Data> curves) {
-    final current = d.value('eq');
+    final current = d.effectiveValue('eq');
     final session = d.session;
-    final canChange = d.editable;
+    final canChange = d.canEdit('eq');
     final hasBoth = eqOptions.isNotEmpty && curves.isNotEmpty;
     return [
       for (final (i, v) in eqOptions.indexed)
@@ -1818,7 +1821,7 @@ class _SoundQuickCard extends StatelessWidget {
               : null,
           onPressed: canChange
               ? () {
-                  if (d.value('eq') != v) {
+                  if (d.effectiveValue('eq') != v) {
                     HapticFeedback.selectionClick();
                     d.change('eq', v, expected: session);
                   }
@@ -1838,7 +1841,7 @@ class _SoundQuickCard extends StatelessWidget {
             onPressed: canChange
                 ? () {
                     final id = curve['id'] as int;
-                    if (d.value('eq') != id) {
+                    if (d.effectiveValue('eq') != id) {
                       HapticFeedback.selectionClick();
                       d.change('eq', id, expected: session);
                     }
@@ -1853,7 +1856,8 @@ class _SoundQuickCard extends StatelessWidget {
     final eqOptions = offline ? const <int>[] : d.options('eq');
     final curves = offline ? const <Data>[] : d.curves;
     final hasChoices = !offline && (eqOptions.isNotEmpty || curves.isNotEmpty);
-    final current = offline ? null : d.value('eq');
+    final current = offline ? null : d.effectiveValue('eq');
+    final pending = !offline && d.isPending('eq');
     final subtitle = offline
         ? tr('未连接', 'Disconnected')
         : activeEqLabel(d) ??
@@ -1867,14 +1871,16 @@ class _SoundQuickCard extends StatelessWidget {
       subtitle: subtitle,
       animateSubtitle: true,
       active: !offline && current != null,
-      trailing: Icon(Icons.unfold_more_rounded, size: 18, color: context.faint),
+      trailing: pending
+          ? pendingIcon(context, size: 18)
+          : Icon(Icons.unfold_more_rounded, size: 18, color: context.faint),
       onTap: onTap,
     );
 
     if (!hasChoices) return card(null);
     return p.PopupAnchor(
       placement: popupPlacement,
-      targetBuilder: (open) => card(d.editable ? open : null),
+      targetBuilder: (open) => card(d.canEdit('eq') ? open : null),
       popupBuilder: (_) => p.PopupMenu(items: _menuItems(eqOptions, curves)),
     );
   }
@@ -1892,9 +1898,9 @@ class _SpatialCard extends StatelessWidget {
   final p.PopupPlacement popupPlacement;
 
   List<p.PopupMenuItem> _menuItems(List<int> options) {
-    final current = d.value('spatial');
+    final current = d.effectiveValue('spatial');
     final session = d.session;
-    final canChange = d.editable;
+    final canChange = d.canEdit('spatial');
     return [
       for (final v in options)
         p.PopupMenuItem(
@@ -1902,7 +1908,7 @@ class _SpatialCard extends StatelessWidget {
           checked: current == v,
           onPressed: canChange
               ? () {
-                  if (d.value('spatial') != v) {
+                  if (d.effectiveValue('spatial') != v) {
                     HapticFeedback.selectionClick();
                     d.change('spatial', v, expected: session);
                   }
@@ -1914,7 +1920,8 @@ class _SpatialCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final value = offline ? 0 : (d.value('spatial') ?? 0);
+    final value = offline ? 0 : (d.effectiveValue('spatial') ?? 0);
+    final pending = !offline && d.isPending('spatial');
     final options = offline ? const <int>[] : d.options('spatial');
     final canOpen = !offline && options.isNotEmpty;
 
@@ -1926,14 +1933,16 @@ class _SpatialCard extends StatelessWidget {
           : (spatialNames.labelFor(value) ?? tr('已连接', 'Connected')),
       animateSubtitle: true,
       active: !offline && value > 0,
-      trailing: Icon(Icons.unfold_more_rounded, size: 18, color: context.faint),
+      trailing: pending
+          ? pendingIcon(context, size: 18)
+          : Icon(Icons.unfold_more_rounded, size: 18, color: context.faint),
       onTap: onTap,
     );
 
     if (!canOpen) return card(null);
     return p.PopupAnchor(
       placement: popupPlacement,
-      targetBuilder: (open) => card(d.editable ? open : null),
+      targetBuilder: (open) => card(d.canEdit('spatial') ? open : null),
       popupBuilder: (_) => p.PopupMenu(items: _menuItems(options)),
     );
   }

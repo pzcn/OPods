@@ -23,12 +23,93 @@ String savedEarbudName(Data item) {
 List<PowerSample> _decodeHistory(String text) =>
     (jsonDecode(text) as List).cast<Data>().map(PowerSample.fromJson).toList();
 
+const exclusiveTaskKeys = <String>{
+  'ring',
+  'fit',
+  'personal',
+  'postureCalibrate',
+  'postureDetect',
+};
+
+String taskDisplayName(String key) => switch (key) {
+  'ring' => tr('查找耳机', 'Find earbuds'),
+  'fit' => tr('耳塞贴合度检测', 'Ear tip fit test'),
+  'personal' => tr('个性化降噪校准', 'Personalized ANC calibration'),
+  'postureCalibrate' => tr('颈椎水平校准', 'Posture calibration'),
+  'postureDetect' => tr('颈椎活动度检测', 'Neck mobility test'),
+  _ => key,
+};
+
+class PendingOp {
+  const PendingOp({
+    required this.id,
+    required this.key,
+    required this.value,
+    required this.stage,
+  });
+
+  final int id;
+  final String key;
+  final int value;
+  final String stage;
+
+  static PendingOp? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final key = raw['key'] as String?;
+    final value = raw['value'] as int?;
+    if (key == null || key.isEmpty || value == null) return null;
+    return PendingOp(
+      id: (raw['id'] as num?)?.toInt() ?? 0,
+      key: key,
+      value: value,
+      stage: raw['stage'] as String? ?? 'queued',
+    );
+  }
+}
+
+class OpOutcome {
+  const OpOutcome({
+    required this.id,
+    required this.key,
+    required this.value,
+    required this.status,
+    required this.reason,
+    this.conflictTask,
+  });
+
+  final int id;
+  final String key;
+  final int value;
+  final String status;
+  final String reason;
+  final String? conflictTask;
+
+  static OpOutcome? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final key = raw['key'] as String?;
+    final status = raw['status'] as String?;
+    final reason = raw['reason'] as String?;
+    if (key == null || status == null || reason == null) return null;
+    final conflict = raw['conflictTask'] as String?;
+    return OpOutcome(
+      id: (raw['id'] as num?)?.toInt() ?? 0,
+      key: key,
+      value: (raw['value'] as num?)?.toInt() ?? 0,
+      status: status,
+      reason: reason,
+      conflictTask: conflict == null || conflict.isEmpty ? null : conflict,
+    );
+  }
+}
+
 Map<String, String> get resultMessages => {
   'unsupported': tr(
     '耳机未确认支持此项操作',
     'The earbuds did not confirm support for this action',
   ),
   'busy': tr('耳机正在同步，请稍后重试', 'Syncing earbuds. Try again shortly.'),
+  'notReady': tr('耳机正在初始化，请稍后重试', 'Initializing earbuds. Try again shortly.'),
+  'taskActive': tr('请先结束当前检测任务', 'Finish the current task first'),
   'condition': tr(
     '当前条件不允许修改，请检查佩戴和播放状态',
     'Check whether the earbuds are in place and audio is playing.',
@@ -647,7 +728,78 @@ class Devices extends ChangeNotifier {
       const ['connecting', 'identifying', 'reconnecting'].contains(phase);
   bool get active => online || working;
   bool get clip => device['product'] == '06E010';
-  bool get editable => controlsReady && device['busy'] == null;
+  List<PendingOp> get pendingOps {
+    if (!isCurrentDeviceOnline) return const [];
+    final raw = device['pendingOps'];
+    if (raw is List) {
+      final list = <PendingOp>[];
+      for (final item in raw) {
+        final parsed = PendingOp.fromJson(item);
+        if (parsed != null) list.add(parsed);
+      }
+      if (list.isNotEmpty) return list;
+    }
+    final legacyBusy = device['busy'];
+    if (legacyBusy is String && legacyBusy.isNotEmpty) {
+      return [
+        PendingOp(
+          id: 0,
+          key: legacyBusy,
+          value: value(legacyBusy) ?? 0,
+          stage: 'sent',
+        ),
+      ];
+    }
+    return const [];
+  }
+
+  OpOutcome? get lastOp =>
+      isCurrentDeviceOnline ? OpOutcome.fromJson(device['lastOp']) : null;
+
+  String? get activeTask {
+    if (!isCurrentDeviceOnline) return null;
+    final explicit = device['activeTask'];
+    if (explicit is String && explicit.isNotEmpty) return explicit;
+    for (final key in exclusiveTaskKeys) {
+      if ((value(key) ?? 0) > 0) return key;
+    }
+    for (final op in pendingOps) {
+      if (exclusiveTaskKeys.contains(op.key) && (op.value > 0 || op.id == 0)) {
+        return op.key;
+      }
+    }
+    return null;
+  }
+
+  bool isPending(String key) => pendingOps.any((op) => op.key == key);
+
+  int? pendingValue(String key) {
+    int? target;
+    for (final op in pendingOps) {
+      if (op.key == key && op.id != 0) {
+        target = op.value;
+      }
+    }
+    return target;
+  }
+
+  int? effectiveValue(String key) => exclusiveTaskKeys.contains(key)
+      ? value(key)
+      : (pendingValue(key) ?? value(key));
+
+  bool get editable => controlsReady && activeTask == null;
+
+  bool canEdit(String key) {
+    if (!controlsReady) return false;
+    final task = activeTask;
+    if (exclusiveTaskKeys.contains(key)) {
+      return (task == null || task == key) && !isPending(key);
+    }
+    if (key.startsWith('forget.') || key == 'curve') {
+      return task == null && !isPending(key);
+    }
+    return task == null;
+  }
   String get model =>
       (device['model'] as String?)?.replaceFirst('OPPO ', '') ??
       tr('我的耳机', 'My earbuds');
@@ -692,12 +844,27 @@ class Devices extends ChangeNotifier {
   int get _gestureResultId => device['gestureResultId'] as int? ?? 0;
   (int, int)? _pendingGesture;
   (int, int, String?)? _reportedGesture;
-  String? get issue =>
-      problem ??
-      (!isCurrentDeviceOnline ||
-              _reportedGesture == (session, _gestureResultId, device['result'])
-          ? null
-          : resultMessages[device['result']]);
+  String? get issue {
+    if (problem != null) return problem;
+    if (!isCurrentDeviceOnline ||
+        _reportedGesture == (session, _gestureResultId, device['result'])) {
+      return null;
+    }
+    final outcome = lastOp;
+    final result = device['result'] as String?;
+    if (outcome != null && outcome.reason == result) {
+      if (outcome.status == 'confirmed' ||
+          outcome.status == 'accepted' ||
+          outcome.status == 'cancelled') {
+        return null;
+      }
+      if (outcome.reason == 'taskActive' && outcome.conflictTask != null) {
+        final name = taskDisplayName(outcome.conflictTask!);
+        return tr('请先结束「$name」', 'Finish “$name” first');
+      }
+    }
+    return resultMessages[result];
+  }
 
   // Only a new readback for a locally requested change deserves a message.
   // Preview can complete a write without first publishing a busy snapshot.
@@ -1129,7 +1296,7 @@ class Devices extends ChangeNotifier {
   }
 
   void change(String key, int v, {List<int>? gains, int? expected}) {
-    if (!editable || (expected != null && expected != session)) return;
+    if (!canEdit(key) || (expected != null && expected != session)) return;
     _pendingGesture =
         key.startsWith('gesture.') || key == 'cycle' || key == 'cycleRight'
         ? (session, _gestureResultId)

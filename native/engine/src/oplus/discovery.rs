@@ -155,7 +155,7 @@ impl Oplus {
             }
         }
         if restore_surround {
-            self.enqueue(Query {
+            self.enqueue_normal(Query {
                 cmd: 0x10d,
                 data: vec![1, 27],
                 log: false,
@@ -163,7 +163,7 @@ impl Oplus {
         }
         for (_, _, read_only, q) in reads {
             if !read_only {
-                self.enqueue(q);
+                self.enqueue_normal(q);
             }
         }
     }
@@ -215,7 +215,11 @@ impl Oplus {
     }
 
     pub(super) fn next_scan(&mut self, now: u64) -> Option<(Query, InFlight)> {
-        if self.pending.is_some() || self.stop.is_some() {
+        if self.pending.is_some()
+            || self.stop.is_some()
+            || !self.pending_changes.is_empty()
+            || !self.urgent_stops.is_empty()
+        {
             return None;
         }
         let report = self.state.discovery.as_mut()?;
@@ -310,7 +314,7 @@ mod tests {
 
         for response in [None, Some(&[1][..]), Some(b"\x00\x011,2,101")] {
             let mut d = Oplus::new("OPPO Enco X3");
-            d.queue = VecDeque::from([query(0x105)]);
+            d.normal_reads = VecDeque::from([query(0x105)]);
             let start = d.update(Event::Poll, 0);
             assert!(!d.state.firmware_checked);
             if let Some(body) = response {

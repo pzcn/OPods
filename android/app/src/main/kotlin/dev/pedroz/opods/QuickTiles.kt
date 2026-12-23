@@ -25,6 +25,9 @@ internal data class TileReading(
     val compactTitle get() = if (state == Tile.STATE_ACTIVE &&
         (action?.key == "anc" || action?.key == "spatial")) detail else title
 
+    fun isPending(snapshot: JSONObject): Boolean =
+        action?.key?.let { it in QuickActions.pendingKeys(snapshot) } == true
+
     fun command(currentSession: Long, connected: Boolean, snapshot: JSONObject): JSONObject? {
         if (action == null || !connected || session != currentSession) return null
         return QuickActions.command(snapshot, listOf(id), action.token)
@@ -113,7 +116,7 @@ internal abstract class EarbudTile(private val id: String) : TileService() {
     override fun onClick() {
         val reading = shown ?: return
         if (reading.session != Live.session || Live.status != "connected") return refreshAll()
-        if (!Live.snapshot.isNull("busy") || reading.state == Tile.STATE_UNAVAILABLE) return
+        if (reading.state == Tile.STATE_UNAVAILABLE || reading.isPending(Live.snapshot)) return
         val apply = Runnable {
             val command = reading.command(Live.session, Live.status == "connected", Live.snapshot)
             if (command == null) refreshAll() else Live.service?.command(command)

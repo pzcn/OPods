@@ -38,9 +38,17 @@ struct Waiting {
     deadline: u64,
     discovery: Option<discovery::InFlight>,
 }
+pub(super) struct QueuedChange {
+    pub(super) id: u64,
+    pub(super) change: Change,
+    pub(super) enqueued_at: u64,
+}
 struct Pending {
+    id: u64,
     change: Change,
+    enqueued_at: u64,
     read: Query,
+    stage: &'static str,
     expected: Option<Vec<i8>>,
     removed_peer: Option<[u8; 6]>,
     recall_transparency: bool,
@@ -64,10 +72,23 @@ pub struct Oplus {
     stream: wire::Stream,
     fast: wire::FastPair,
     pub state: Device,
-    queue: VecDeque<Query>,
+    /// Lane 0a: immediate protocol failsafe frames (wear-triggered stops, task timeouts).
+    urgent_frames: VecDeque<Query>,
+    /// Lane 0b: user-requested task stops (highest user priority).
+    urgent_stops: VecDeque<QueuedChange>,
+    /// Lane 1a: wire frames belonging to the active user transaction (write + readback).
+    tx_queue: VecDeque<Query>,
+    /// Lane 1b: queued user operations waiting for the active transaction / wire slot.
+    pending_changes: VecDeque<QueuedChange>,
+    /// Lane 2: bootstrap, manual refresh, SyncPosture, and explicit diagnostic reads.
+    normal_reads: VecDeque<Query>,
+    /// Lane 3a: periodic polls, push-triggered auto reads, post-write refreshes, recovery reads.
+    low_reads: VecDeque<Query>,
+    /// Lane 3b: background capability discovery scans.
     scans: VecDeque<(usize, Query)>,
     waiting: Option<Waiting>,
     pending: Option<Pending>,
+    next_op_id: u64,
     keys: Vec<[u8; 4]>,
     cycles: [Option<u32>; 2],
     events: Vec<u8>,
@@ -80,12 +101,12 @@ pub struct Oplus {
     fast_part: [bool; 3],
     readings: Vec<PowerReading>,
     wait_for_push: Option<u64>,
+    wait_for_push_started: u64,
     priority_supported: bool,
     priority_mac: Option<[u8; 6]>,
     tz_offset: i32,
     posture_step: u8,
     posture_support: PostureSupport,
-    deferred_stop: Option<Change>,
 }
 impl Oplus {
     pub fn new(name: &str) -> Self {
@@ -106,10 +127,16 @@ impl Oplus {
                 model: name.to_owned(),
                 ..Default::default()
             },
-            queue: VecDeque::from([query(0x100)]),
+            urgent_frames: VecDeque::new(),
+            urgent_stops: VecDeque::new(),
+            tx_queue: VecDeque::new(),
+            pending_changes: VecDeque::new(),
+            normal_reads: VecDeque::from([query(0x100)]),
+            low_reads: VecDeque::new(),
             scans: VecDeque::new(),
             waiting: None,
             pending: None,
+            next_op_id: 1,
             keys: vec![],
             cycles: [None; 2],
             events: vec![],
@@ -122,12 +149,12 @@ impl Oplus {
             fast_part: [false; 3],
             readings: vec![],
             wait_for_push: None,
+            wait_for_push_started: 0,
             priority_supported: false,
             priority_mac: None,
             tz_offset,
             posture_step: 2,
             posture_support: PostureSupport::Unknown,
-            deferred_stop: None,
         }
     }
     pub(super) fn confirm_posture(&mut self) {
@@ -145,7 +172,7 @@ impl Oplus {
         }
         if first {
             // Optional earbud-tone reminder switch (V2 / X4); isolated so V1 ignores cleanly.
-            self.enqueue(Query {
+            self.enqueue_low(Query {
                 cmd: 0x10d,
                 data: vec![1, 0x3c],
                 log: false,
@@ -156,9 +183,9 @@ impl Oplus {
                 .as_ref()
                 .is_some_and(|p| p.calibrated.is_none())
             {
-                self.enqueue(query(0x129));
+                self.enqueue_low(query(0x129));
             }
-            self.enqueue(Query {
+            self.enqueue_low(Query {
                 cmd: 0x126,
                 data: discovery::posture_window_since(0).to_vec(),
                 log: false,
@@ -282,45 +309,178 @@ impl Oplus {
         }
         v
     }
-    fn enqueue(&mut self, q: Query) {
+    fn alloc_op_id(&mut self, requested: u64) -> u64 {
+        if requested != 0 {
+            self.next_op_id = self.next_op_id.max(requested.saturating_add(1));
+            requested
+        } else {
+            let id = self.next_op_id;
+            self.next_op_id = self.next_op_id.saturating_add(1);
+            id
+        }
+    }
+    fn enqueue_urgent(&mut self, q: Query) {
         if !self
-            .queue
+            .urgent_frames
             .iter()
             .any(|r| r.cmd == q.cmd && r.data == q.data)
         {
-            self.queue.push_back(q);
+            self.urgent_frames.push_back(q);
         }
     }
-    fn refresh(&mut self, now: u64) {
+    fn enqueue_normal(&mut self, q: Query) {
+        self.low_reads
+            .retain(|r| !(r.cmd == q.cmd && r.data == q.data));
+        if !self
+            .normal_reads
+            .iter()
+            .any(|r| r.cmd == q.cmd && r.data == q.data)
+        {
+            self.normal_reads.push_back(q);
+        }
+    }
+    fn enqueue_low(&mut self, q: Query) {
+        if self
+            .normal_reads
+            .iter()
+            .any(|r| r.cmd == q.cmd && r.data == q.data)
+            || self
+                .low_reads
+                .iter()
+                .any(|r| r.cmd == q.cmd && r.data == q.data)
+        {
+            return;
+        }
+        self.low_reads.push_back(q);
+    }
+    fn refresh_normal(&mut self, now: u64) {
         if self.state.product.is_empty() {
             return;
         }
         self.last_refresh = now;
         for q in self.reads() {
-            self.enqueue(q)
+            self.enqueue_normal(q);
         }
     }
-    fn finish(&mut self, reason: &str) {
-        if self.pending.as_ref().is_some_and(|p| {
-            p.change.key.starts_with("gesture.")
-                || matches!(p.change.key.as_str(), "cycle" | "cycleRight")
-        }) {
-            self.state.gesture_result_id += 1;
+    fn refresh_low(&mut self, now: u64) {
+        if self.state.product.is_empty() {
+            return;
         }
+        self.last_refresh = now;
+        for q in self.reads() {
+            self.enqueue_low(q);
+        }
+    }
+    fn outcome_status(reason: &str) -> &'static str {
+        match reason {
+            "confirmed" => "confirmed",
+            "accepted" | "testing" | "postureCalibrating" | "postureDetecting" | "fitDone"
+            | "calibrated" | "postureCalibrated" => "accepted",
+            "cancelled" => "cancelled",
+            _ => "failed",
+        }
+    }
+    fn record_outcome(
+        &mut self,
+        id: u64,
+        key: String,
+        value: i32,
+        status: &'static str,
+        reason: &str,
+        conflict_task: Option<&'static str>,
+    ) {
+        self.state.last_op = Some(OpOutcome {
+            id,
+            key,
+            value,
+            status,
+            reason: reason.to_owned(),
+            conflict_task: conflict_task.map(str::to_owned),
+        });
+    }
+    fn record_failure(
+        &mut self,
+        id: u64,
+        key: String,
+        value: i32,
+        err: controls::OpError,
+    ) {
+        self.state.result = err.reason.to_owned();
+        self.record_outcome(id, key, value, "failed", err.reason, err.conflict_task);
+    }
+    fn finish(&mut self, reason: &str) {
         self.wait_for_push = None;
-        self.state.busy = None;
-        self.pending = None;
         self.state.result = reason.to_owned();
+        if let Some(p) = self.pending.take() {
+            if p.change.key.starts_with("gesture.")
+                || matches!(p.change.key.as_str(), "cycle" | "cycleRight")
+            {
+                self.state.gesture_result_id += 1;
+            }
+            self.record_outcome(
+                p.id,
+                p.change.key,
+                p.change.value,
+                Self::outcome_status(reason),
+                reason,
+                None,
+            );
+        }
     }
     fn cancel_wear_check(&mut self) {
         if self.pending.as_ref().is_some_and(|p| p.read.cmd == 0x109) {
-            // A queued read may be behind discovery. An in-flight read can
+            // A queued read may be behind an in-flight packet. An in-flight read can
             // finish normally, but no longer has permission to start a task.
-            if self.queue.front().is_some_and(|q| q.cmd == 0x109) {
-                self.queue.pop_front();
+            if self.tx_queue.front().is_some_and(|q| q.cmd == 0x109) {
+                self.tx_queue.pop_front();
             }
-            self.finish("accepted");
+            if let Some(p) = self.pending.take() {
+                self.wait_for_push = None;
+                self.state.result = "accepted".to_owned();
+                self.record_outcome(
+                    p.id,
+                    p.change.key,
+                    p.change.value,
+                    "cancelled",
+                    "cancelled",
+                    None,
+                );
+            }
         }
+    }
+    fn sync_op_state(&mut self) {
+        self.state.active_task = self.stop.map(|(_, task)| task.to_owned());
+        let mut ops = Vec::with_capacity(
+            usize::from(self.pending.is_some())
+                + self.urgent_stops.len()
+                + self.pending_changes.len(),
+        );
+        if let Some(p) = &self.pending {
+            ops.push(PendingOp {
+                id: p.id,
+                key: p.change.key.clone(),
+                value: p.change.value,
+                stage: p.stage,
+            });
+        }
+        for u in &self.urgent_stops {
+            ops.push(PendingOp {
+                id: u.id,
+                key: u.change.key.clone(),
+                value: u.change.value,
+                stage: "queued",
+            });
+        }
+        for q in &self.pending_changes {
+            ops.push(PendingOp {
+                id: q.id,
+                key: q.change.key.clone(),
+                value: q.change.value,
+                stage: "queued",
+            });
+        }
+        self.state.busy = ops.first().map(|op| op.key.clone());
+        self.state.pending_ops = ops;
     }
     fn matches_target(&self) -> bool {
         let Some(p) = self.pending.as_ref() else {
@@ -414,7 +574,7 @@ impl Oplus {
                     self.finish("confirmed")
                 } else {
                     self.finish("timeout");
-                    self.refresh(now);
+                    self.refresh_low(now);
                 }
             }
         }
@@ -433,8 +593,8 @@ impl Oplus {
                     }
                 }
                 self.stop = None;
-                self.deferred_stop = None;
-                self.queue.push_front(self.stop_command(key));
+                self.urgent_stops.retain(|u| u.change.key != key);
+                self.enqueue_urgent(self.stop_command(key));
                 if let Some(c) = self.state.controls.get_mut(key) {
                     c.value = 0;
                 }
@@ -458,19 +618,18 @@ impl Oplus {
             }
         }
     }
-    fn stop_task(&mut self, change: Change, now: u64) {
-        let key = change.key.as_str();
+    fn stop_task(&mut self, stop: QueuedChange, now: u64) {
+        let key = stop.change.key.clone();
         if self.stop.is_none_or(|(_, task)| task != key) {
             return;
         }
         if self.pending.as_ref().is_some_and(|p| p.change.key == key) {
-            // With the wire idle, a pending start was queued behind discovery.
-            // Never start a task after its window was closed.
-            let cmd = self.stop_command(key).cmd;
-            self.queue.retain(|q| q.cmd != cmd);
+            // Never send an unsent task start after its window was closed.
+            let cmd = self.stop_command(&key).cmd;
+            self.tx_queue.retain(|q| q.cmd != cmd);
             self.finish("accepted");
         }
-        let Some(value) = self.state.value(key).filter(|&v| v > 0) else {
+        let Some(value) = self.state.value(&key).filter(|&v| v > 0) else {
             self.stop = None;
             return;
         };
@@ -478,39 +637,30 @@ impl Oplus {
             // A cancelled direction change must stop the previous step.
             self.posture_step = value as u8;
         }
-        if let Err(reason) = self.set(change, now) {
-            self.state.result = reason.into();
+        let id = stop.id;
+        let value = stop.change.value;
+        if let Err(err) = self.start_change(stop, now) {
+            self.record_failure(id, key, value, err);
         }
     }
-    fn pump(&mut self, now: u64, out: &mut Batch) {
-        if let Some(until) = self.wait_for_push {
-            if now < until {
-                return;
+    fn effective_wait_push_deadline(&self, now: u64) -> Option<u64> {
+        self.wait_for_push.map(|until| {
+            if !self.urgent_frames.is_empty() || !self.urgent_stops.is_empty() {
+                now
+            } else if !self.pending_changes.is_empty() {
+                until.min(self.wait_for_push_started.saturating_add(250))
+            } else {
+                until
             }
-            self.wait_for_push = None;
-            if let Some(p) = &self.pending {
-                self.queue.push_front(p.read.clone())
-            }
-        }
-        if self.waiting.is_some() || self.fatal.is_some() {
-            return;
-        }
-        if let Some(stop) = self.deferred_stop.take() {
-            self.stop_task(stop, now);
-        }
-        // Finish the initial settings read before starting optional probes.
-        // Ordinary writes and periodic battery polls must not reset this flag.
-        if self.state.ready && self.queue.is_empty() {
-            self.state.controls_ready = true;
-        }
-        // A user command (including its readback) always precedes the next scan.
-        let (q, discovery) = if let Some(q) = self.queue.pop_front() {
-            (q, None)
-        } else if let Some((q, scan)) = self.next_scan(now) {
-            (q, Some(scan))
-        } else {
-            return;
-        };
+        })
+    }
+    fn send_wire(
+        &mut self,
+        q: Query,
+        discovery: Option<discovery::InFlight>,
+        now: u64,
+        out: &mut Batch,
+    ) {
         self.seq = self.seq % 0xbf + 1;
         let seq = match q.cmd {
             0x106 => 0xf0,
@@ -529,6 +679,81 @@ impl Oplus {
             deadline: now + wait,
             discovery,
         });
+    }
+    fn pump(&mut self, now: u64, out: &mut Batch) {
+        if let Some(effective_until) = self.effective_wait_push_deadline(now) {
+            if now < effective_until {
+                return;
+            }
+            self.wait_for_push = None;
+            if let Some(p) = self.pending.as_mut() {
+                p.stage = "verifying";
+                self.tx_queue.push_front(p.read.clone());
+            }
+        }
+        if self.waiting.is_some() || self.fatal.is_some() {
+            return;
+        }
+        // Lane 0a: immediate protocol failsafe stops.
+        if let Some(q) = self.urgent_frames.pop_front() {
+            self.send_wire(q, None, now, out);
+            return;
+        }
+        // Lane 1a: active user transaction's write or confirmation readback.
+        if let Some(q) = self.tx_queue.pop_front() {
+            self.send_wire(q, None, now, out);
+            return;
+        }
+        // Lane 0b: urgent user task stops.
+        while self.pending.is_none() {
+            let Some(stop) = self.urgent_stops.pop_front() else {
+                break;
+            };
+            self.stop_task(stop, now);
+            if let Some(q) = self.tx_queue.pop_front() {
+                self.send_wire(q, None, now, out);
+                return;
+            }
+        }
+        // Lane 1b: queued user operations preempt ordinary/background reads.
+        while self.pending.is_none() {
+            let Some(next) = self.pending_changes.pop_front() else {
+                break;
+            };
+            let id = next.id;
+            let key = next.change.key.clone();
+            let value = next.change.value;
+            match self.start_change(next, now) {
+                Ok(()) => {
+                    if let Some(q) = self.tx_queue.pop_front() {
+                        self.send_wire(q, None, now, out);
+                        return;
+                    }
+                }
+                Err(err) => {
+                    self.record_failure(id, key, value, err);
+                }
+            }
+        }
+        // Lane 2: bootstrap, manual refresh, SyncPosture, and explicit probes.
+        if let Some(q) = self.normal_reads.pop_front() {
+            self.send_wire(q, None, now, out);
+            return;
+        }
+        // Finish the initial/manual settings read before starting background probes.
+        // Ordinary writes and periodic polls must not reset this flag.
+        if self.state.ready && self.pending.is_none() && self.urgent_frames.is_empty() {
+            self.state.controls_ready = true;
+        }
+        // Lane 3a: periodic polls, push auto-reads, post-write refreshes, recovery reads.
+        if let Some(q) = self.low_reads.pop_front() {
+            self.send_wire(q, None, now, out);
+            return;
+        }
+        // Lane 3b: background capability discovery scans.
+        if let Some((q, scan)) = self.next_scan(now) {
+            self.send_wire(q, Some(scan), now, out);
+        }
     }
     fn response(&mut self, p: Packet, now: u64) {
         let Some(w) = &self.waiting else { return };
@@ -579,7 +804,8 @@ impl Oplus {
                 if let Some(start) = self.pending.as_ref().filter(|p| p.change.value > 0) {
                     self.stop = start.previous_stop;
                     if self.stop.is_none() {
-                        self.deferred_stop = None;
+                        let key = start.change.key.clone();
+                        self.urgent_stops.retain(|u| u.change.key != key);
                     } else if let Some(step) =
                         self.state.posture.as_ref().and_then(|p| p.active_step)
                     {
@@ -613,7 +839,7 @@ impl Oplus {
                     2 => "condition",
                     _ => "rejected",
                 });
-                self.refresh(now);
+                self.refresh_low(now);
             }
             return;
         };
@@ -625,7 +851,7 @@ impl Oplus {
                     .map(|n| n as u16)
                     .collect();
                 self.state.firmware_checked = !self.bit(0);
-                self.enqueue(query(0x103))
+                self.enqueue_normal(query(0x103))
             }
             0x103 if body.len() >= 3 => {
                 let id = catalog::product(u32::from_le_bytes([body[0], body[1], body[2], 0]));
@@ -635,22 +861,35 @@ impl Oplus {
                     self.state.verified = true;
                     self.state.model = m.name.into();
                 }
-                self.enqueue(query(0x200));
-                self.refresh(now);
+                self.enqueue_normal(query(0x200));
+                self.refresh_normal(now);
             }
             0x100 | 0x103 => self.fatal = Some("handshake"),
             0x200 => self.subscribe(body),
             0x400..=0x4ff => self.ack(&q, body, now),
             0x109 if self.pending.as_ref().is_some_and(|p| p.read.cmd == q.cmd) => {
-                let change = self.pending.take().unwrap().change;
-                self.finish("checkWear");
+                let pending = self.pending.take().unwrap();
+                let id = pending.id;
+                let key = pending.change.key.clone();
+                let value = pending.change.value;
+                self.wait_for_push = None;
                 // Only a complete two-bud response to this read can authorize
                 // resuming the same request. Never loop on malformed replies.
                 self.wear_seen = None;
                 if self.apply(q.cmd, body, now) && self.wear_seen == Some(now) {
-                    if let Err(reason) = self.set(change, now) {
-                        self.state.result = reason.into();
+                    if let Err(err) = self.start_change(
+                        QueuedChange {
+                            id,
+                            change: pending.change,
+                            enqueued_at: pending.enqueued_at,
+                        },
+                        now,
+                    ) {
+                        self.record_failure(id, key, value, err);
                     }
+                } else {
+                    self.state.result = "checkWear".into();
+                    self.record_outcome(id, key, value, "failed", "checkWear", None);
                 }
             }
             _ => {
@@ -693,14 +932,14 @@ impl Oplus {
         if self.bit(22) {
             let mut data = vec![self.events.len() as u8];
             data.extend(&self.events);
-            self.queue.push_front(Query {
+            self.normal_reads.push_front(Query {
                 cmd: 0x205,
                 data,
                 log: false,
             })
         } else {
             for &ev in self.events.iter().rev() {
-                self.queue.push_front(Query {
+                self.normal_reads.push_front(Query {
                     cmd: 0x201,
                     data: vec![ev],
                     log: false,
@@ -806,22 +1045,22 @@ impl Driver for Oplus {
             Event::Poll => {
                 if self.state.ready && now.saturating_sub(self.last_refresh) >= 300_000 {
                     self.last_refresh = now;
-                    self.enqueue(query(0x106));
+                    self.enqueue_low(query(0x106));
                     if self.bit(4) {
-                        self.enqueue(query(0x109))
+                        self.enqueue_low(query(0x109))
                     }
                 }
             }
             Event::Refresh => {
                 self.state.result.clear();
                 self.state.controls_ready = false;
-                self.refresh(now)
+                self.refresh_normal(now)
             }
             Event::Configure(probe) => self.configure(probe),
             Event::Discover(keys) => report_requested = self.discover(&keys),
             Event::QueryVendor { oppo } => {
                 if self.state.ready && self.profile.is_some() {
-                    self.enqueue(logged_query(
+                    self.enqueue_normal(logged_query(
                         0x102,
                         if oppo {
                             vec![0x9a, 0x07]
@@ -834,13 +1073,13 @@ impl Driver for Oplus {
             Event::QueryPosture { history } => {
                 if self.state.ready && self.profile.is_some() && self.bit(40) {
                     if history {
-                        self.enqueue(logged_query(
+                        self.enqueue_normal(logged_query(
                             0x126,
                             discovery::posture_history_window().to_vec(),
                         ));
                     } else {
-                        self.enqueue(logged_query(0x10d, vec![3, 0x22, 0x23, 0x24]));
-                        self.enqueue(logged_query(0x129, vec![]));
+                        self.enqueue_normal(logged_query(0x10d, vec![3, 0x22, 0x23, 0x24]));
+                        self.enqueue_normal(logged_query(0x129, vec![]));
                     }
                 }
             }
@@ -850,18 +1089,18 @@ impl Driver for Oplus {
                     && self.bit(40)
                     && self.posture_support == PostureSupport::Confirmed
                 {
-                    self.enqueue(Query {
+                    self.enqueue_normal(Query {
                         cmd: 0x10d,
                         data: vec![3, 0x22, 0x23, 0x24],
                         log: false,
                     });
-                    self.enqueue(Query {
+                    self.enqueue_normal(Query {
                         cmd: 0x10d,
                         data: vec![1, 0x3c],
                         log: false,
                     });
-                    self.enqueue(query(0x129));
-                    self.enqueue(Query {
+                    self.enqueue_normal(query(0x129));
+                    self.enqueue_normal(Query {
                         cmd: 0x126,
                         data: discovery::posture_window_since(since).to_vec(),
                         log: false,
@@ -900,54 +1139,38 @@ impl Driver for Oplus {
                     }
                 }
             }
-            Event::Change(change)
-                if change.value == 0
-                    && matches!(
-                        change.key.as_str(),
-                        "ring" | "fit" | "personal" | "postureCalibrate" | "postureDetect"
-                    ) =>
-            {
-                // Page disposal can arrive before the start ACK. Keep the wire
-                // serialized and coalesce duplicate stops while one is pending.
-                if self
-                    .pending
-                    .as_ref()
-                    .is_some_and(|p| p.change.key == change.key)
-                {
-                    self.cancel_wear_check();
-                }
-                if self.stop.is_some_and(|(_, key)| key == change.key)
-                    && self.pending.as_ref().is_none_or(|p| p.change.value != 0)
-                {
-                    self.deferred_stop = Some(change);
-                }
-            }
             Event::Change(change) => {
-                if let Err(reason) = self.set(change, now) {
-                    // A retry can fail locally with the same reason. The UI
-                    // still needs a fresh response to finish this attempt.
-                    self.state.result = reason.into();
-                    change_rejected = true;
-                }
+                change_rejected = self.submit_change(change, now);
             }
             Event::Silence => self.state.find_phone = false,
             Event::DemoCase => {}
             Event::Halt => {
                 self.cancel_wear_check();
+                self.urgent_frames.clear();
+                self.urgent_stops.clear();
+                self.tx_queue.clear();
+                self.pending_changes.clear();
+                self.normal_reads.clear();
+                self.low_reads.clear();
+                self.scans.clear();
+                self.pending = None;
+                self.wait_for_push = None;
                 if let Some((_, key)) = self.stop.take() {
                     let q = self.stop_command(key);
                     out.frames
                         .push(wire::encode(q.cmd, self.seq % 0xbf + 1, &q.data));
                 }
+                self.sync_op_state();
                 return out;
             }
         }
         self.pump(now, &mut out);
+        self.sync_op_state();
         out.power = std::mem::take(&mut self.readings);
         out.error = self.fatal;
         out.wake_ms = [
             self.waiting.as_ref().map(|w| w.deadline),
-            self.wait_for_push,
+            self.effective_wait_push_deadline(now),
             self.stop.map(|x| x.0),
             self.state
                 .ready

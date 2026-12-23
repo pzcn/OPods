@@ -417,7 +417,7 @@ class _AppShellState extends State<AppShell>
     });
   }
 
-  (int, String, String)? _lastNotice;
+  (int, String, int?, String)? _lastNotice;
 
   // The same snapshot feeds several tabs and detail routes. Present a new
   // result once, above the current route, without shifting its controls.
@@ -429,6 +429,9 @@ class _AppShellState extends State<AppShell>
         d.device['verified'] == false &&
         d.device['controlsReady'] != false;
     final code = d.device['result'];
+    final outcome = d.lastOp;
+    final hasOutcomeFailure =
+        outcome != null && outcome.status == 'failed' && outcome.reason == code;
     final issue =
         d.problem ??
         phaseError ??
@@ -437,17 +440,28 @@ class _AppShellState extends State<AppShell>
                 '型号未匹配，仅显示已读到的状态。',
                 'Unknown model. Only reported settings are shown.',
               )
+            : hasOutcomeFailure
+            ? d.issue
+            : outcome != null &&
+                  (outcome.status == 'confirmed' ||
+                      outcome.status == 'accepted' ||
+                      outcome.status == 'cancelled') &&
+                  outcome.reason == code
+            ? null
             : d.device['busy'] != null || code == 'accepted'
             ? null
             : d.issue);
-    final notice = issue == null ? null : (d.session, d.currentDeviceId, issue);
+    final opId = hasOutcomeFailure ? outcome.id : null;
+    final notice = issue == null
+        ? null
+        : (d.session, d.currentDeviceId, opId, issue);
     if (_lastNotice != notice) {
       _lastNotice = notice;
       if (notice != null && !taskWindowOpen(d) && message == null) {
         scheduleMicrotask(() {
           if (!mounted || notice != _lastNotice || taskWindowOpen(d)) return;
           p.BannerHost.maybeOf(context)?.show(
-            notice.$3,
+            notice.$4,
             level: phaseError != null || d.problem != null
                 ? p.BannerLevel.error
                 : p.BannerLevel.info,
@@ -500,7 +514,10 @@ class _AppShellState extends State<AppShell>
     final dockInset = !d.floatingBar ? 0.0 : p.NavigationDock.insetOf(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final showEditFab = _tab == 0 && _editingDashboard && !_draggingCard;
-    final command = d.device['busy'];
+    final activeOp = d.pendingOps.firstOrNull;
+    final Object? command = activeOp == null
+        ? null
+        : (activeOp.id != 0 ? activeOp.id : activeOp.key);
 
     return PopScope(
       canPop: !_editingDashboard,

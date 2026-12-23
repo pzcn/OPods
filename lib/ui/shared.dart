@@ -223,7 +223,7 @@ String eqLabel(Devices d, int slot, int index) {
 }
 
 String? activeEqLabel(Devices d) {
-  final current = d.value('eq');
+  final current = d.effectiveValue('eq');
   if (current != null) {
     for (final (i, v) in d.options('eq').indexed) {
       if (v == current) return eqLabel(d, v, i);
@@ -779,44 +779,71 @@ bool _stackChoiceValue(BuildContext context, IconData? icon) => icon != null
     : MediaQuery.sizeOf(context).width < (isEnglish ? 430 : 350) ||
           MediaQuery.textScalerOf(context).scale(14) > 17;
 
-Widget _choiceEnd(BuildContext context, String? value, {bool locked = false}) =>
-    Padding(
-      padding: const EdgeInsetsDirectional.only(end: 15),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 8,
-        children: [
-          if (value != null)
-            Flexible(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 160),
-                child: DefaultTextStyle(
-                  style: _settingValueStyle(context),
-                  child: p.PopupValueText(
-                    value,
-                    alignment: AlignmentDirectional.centerEnd,
-                  ),
-                ),
-              ),
-            ),
-          if (locked)
-            Icon(
-              Icons.lock_outline_rounded,
-              size: 18,
-              color: context.faint,
-              semanticLabel: tr('只读', 'Read only'),
-            )
-          else
-            const GlyphIcon(Glyphs.picker, size: 18),
-        ],
+Widget pendingBadge(BuildContext context, {bool compact = false}) =>
+    Semantics(
+      label: tr('处理中', 'Updating'),
+      child: p.TonalChip(
+        label: tr('处理中…', 'Updating…'),
+        color: context.colors.primary.withValues(alpha: context.dark ? .2 : .1),
+        foregroundColor: context.colors.primary,
       ),
     );
+
+Widget pendingIcon(BuildContext context, {double size = 18}) => SizedBox.square(
+  dimension: size,
+  child: Icon(
+    Icons.sync_rounded,
+    size: size,
+    color: context.colors.primary,
+    semanticLabel: tr('处理中', 'Updating'),
+  ),
+);
+
+Widget _choiceEnd(
+  BuildContext context,
+  String? value, {
+  bool locked = false,
+  bool pending = false,
+}) => Padding(
+  padding: const EdgeInsetsDirectional.only(end: 15),
+  child: Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 8,
+    children: [
+      if (value != null)
+        Flexible(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 160),
+            child: DefaultTextStyle(
+              style: _settingValueStyle(context),
+              child: p.PopupValueText(
+                value,
+                alignment: AlignmentDirectional.centerEnd,
+              ),
+            ),
+          ),
+        ),
+      if (locked)
+        Icon(
+          Icons.lock_outline_rounded,
+          size: 18,
+          color: context.faint,
+          semanticLabel: tr('只读', 'Read only'),
+        )
+      else if (pending)
+        pendingIcon(context, size: 18)
+      else
+        const GlyphIcon(Glyphs.picker, size: 18),
+    ],
+  ),
+);
 
 Widget _staticGestureRow(
   BuildContext context,
   String title,
   String value, {
   required bool locked,
+  bool pending = false,
 }) {
   final stacked = _stackChoiceValue(context, null);
   return row(
@@ -824,7 +851,12 @@ Widget _staticGestureRow(
     null,
     title,
     detail: stacked ? value : null,
-    end: _choiceEnd(context, stacked ? null : value, locked: locked),
+    end: _choiceEnd(
+      context,
+      stacked ? null : value,
+      locked: locked,
+      pending: pending,
+    ),
   );
 }
 
@@ -838,6 +870,7 @@ Widget popupRow(
   WidgetBuilder popupBuilder, {
   bool wideMenu = false,
   bool inlineValue = false,
+  bool pending = false,
 }) {
   final stacked = !inlineValue && _stackChoiceValue(context, icon);
   p.PopupOpen? openMenu;
@@ -864,7 +897,11 @@ Widget popupRow(
             foregroundColor: context.faint,
             textStyle: _settingValueStyle(context),
           ),
-          child: _choiceEnd(context, stacked || inlineValue ? null : value),
+          child: _choiceEnd(
+            context,
+            stacked || inlineValue ? null : value,
+            pending: pending,
+          ),
         );
       },
       popupBuilder: popupBuilder,
@@ -881,13 +918,20 @@ Widget choiceRow<T extends Object>(
   ValueChanged<T>? onChanged, {
   String? fallback,
   bool inlineValue = false,
+  bool pending = false,
 }) {
   final current = labels[value] ?? fallback ?? '—';
   // The current firmware value may be outside the writable choices.
   final fixed = !labels.keys.any((key) => key != value);
   if (onChanged == null || fixed) {
     if (icon == null) {
-      return _staticGestureRow(context, title, current, locked: fixed);
+      return _staticGestureRow(
+        context,
+        title,
+        current,
+        locked: fixed,
+        pending: pending,
+      );
     }
     return row(
       context,
@@ -895,6 +939,7 @@ Widget choiceRow<T extends Object>(
       title,
       detail: inlineValue ? null : current,
       value: inlineValue ? current : null,
+      end: pending ? pendingIcon(context, size: 16) : null,
     );
   }
   return popupRow(
@@ -917,6 +962,7 @@ Widget choiceRow<T extends Object>(
       ],
     ),
     inlineValue: inlineValue,
+    pending: pending,
   );
 }
 
@@ -1400,29 +1446,37 @@ Future<bool?> confirmAction(
 
 Widget feature(BuildContext c, Devices d, String key, {String? detail}) {
   final session = d.session;
-  final value = d.value(key) == 1;
+  final value = d.effectiveValue(key) == 1;
+  final pending = d.isPending(key);
   final label = switches.labelFor(key) ?? key;
   final readOnly = d.options(key).isEmpty;
-  final enabled = d.editable && !readOnly;
+  final enabled = d.canEdit(key) && !readOnly;
   final resolvedDetail = switch ((detail, readOnly)) {
     (final text?, true) => tr('$text · 只读', '$text · Read only'),
     (final text?, false) => text,
     (null, true) => tr('只读', 'Read only'),
     (null, false) => null,
   };
+  final toggle = p.Switch(
+    semanticLabel: label,
+    value: value,
+    onChanged: enabled
+        ? (v) => d.change(key, v ? 1 : 0, expected: session)
+        : null,
+  );
   return row(
     c,
     switchIcon(key),
     label,
     detail: resolvedDetail,
     tap: enabled ? () => d.change(key, value ? 0 : 1, expected: session) : null,
-    end: p.Switch(
-      semanticLabel: label,
-      value: value,
-      onChanged: enabled
-          ? (v) => d.change(key, v ? 1 : 0, expected: session)
-          : null,
-    ),
+    end: pending
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [pendingIcon(c, size: 16), toggle],
+          )
+        : toggle,
   );
 }
 
@@ -1437,23 +1491,25 @@ Widget deviceChoiceRow(
   bool inlineValue = false,
 }) {
   final session = d.session;
-  final current = d.value(key);
+  final current = d.effectiveValue(key);
   final options = d.options(key);
+  final canEdit = d.canEdit(key);
   return choiceRow<int>(
     context,
     icon,
     label,
     current,
     {for (final v in options) v: names[v] ?? tr('选项 $v', 'Option $v')},
-    !d.editable
+    !canEdit
         ? null
         : (next) {
-            if (d.value(key) != next && d.options(key).contains(next)) {
+            if (d.effectiveValue(key) != next && d.options(key).contains(next)) {
               d.change(key, next, expected: session);
             }
           },
     fallback: names[current] ?? fallback ?? current?.toString(),
     inlineValue: inlineValue,
+    pending: d.isPending(key),
   );
 }
 
@@ -1508,13 +1564,11 @@ class _CycleModeControlState extends State<CycleModeControl> {
   Widget build(BuildContext context) {
     final d = widget.d;
     final key = widget.controlKey;
-    final mask = d.value(key) ?? 0;
+    final mask = d.effectiveValue(key) ?? 0;
     final options = d.options(key);
     final readOnly = options.length <= 1;
-    final canEdit =
-        !readOnly && d.isCurrentDeviceOnline && d.device['verified'] == true;
-    final busy = canEdit && d.device['busy'] != null;
-    final interactive = d.editable && !readOnly;
+    final pending = d.isPending(key);
+    final interactive = d.canEdit(key) && !readOnly;
     final supportedMask = options.fold<int>(mask, (acc, v) => acc | v);
     final items = <(int, String)>[
       for (final item in cycleModeBits)
@@ -1551,7 +1605,7 @@ class _CycleModeControlState extends State<CycleModeControl> {
         label: label,
         checked: checked,
         enabled: interactive && (allowed || atMinimum),
-        inert: busy,
+        inert: false,
         onPressed: onPressed,
       );
     }
@@ -1564,6 +1618,7 @@ class _CycleModeControlState extends State<CycleModeControl> {
           minHeight: 54,
           minVerticalPadding: 10,
           leading: settingIcon(context, Icons.loop_rounded),
+          trailing: pending ? pendingBadge(context, compact: true) : null,
           title: Text(
             widget.title,
             style: context.txt(16, weight: FontWeight.w600),
@@ -1769,16 +1824,28 @@ Widget soundControlTitle(
   IconData icon,
   String title, {
   bool compact = false,
-}) => Row(
-  spacing: compact ? 8 : 16,
+  bool pending = false,
+}) => Stack(
+  alignment: AlignmentDirectional.centerEnd,
   children: [
-    if (compact)
-      Icon(icon, size: 19, color: context.colors.primary)
-    else
-      settingIcon(context, icon),
-    Expanded(
-      child: Text(title, style: context.txt(16, weight: FontWeight.w600)),
+    Row(
+      spacing: compact ? 8 : 16,
+      children: [
+        if (compact)
+          Icon(icon, size: 19, color: context.colors.primary)
+        else
+          settingIcon(context, icon),
+        Expanded(
+          child: Text(title, style: context.txt(16, weight: FontWeight.w600)),
+        ),
+      ],
     ),
+    if (pending)
+      IgnorePointer(
+        child: compact
+            ? pendingIcon(context, size: 16)
+            : pendingBadge(context, compact: false),
+      ),
   ],
 );
 
@@ -1856,7 +1923,9 @@ class _NoiseControlBodyState extends State<NoiseControlBody> {
   Widget build(BuildContext context) {
     final d = widget.d;
     final modes = d.options('anc');
-    final current = d.value('anc');
+    final current = d.effectiveValue('anc');
+    final canEdit = d.canEdit('anc');
+    final pending = d.isPending('anc');
     // The four-way control has less room for a full mode name.
     final transparency = tr(
       '通透',
@@ -1970,6 +2039,7 @@ class _NoiseControlBodyState extends State<NoiseControlBody> {
           Icons.graphic_eq_rounded,
           tr('降噪控制', 'Noise control'),
           compact: widget.compactHeading,
+          pending: pending,
         ),
         const SizedBox(height: 12),
         if (primarySegments.length >= 2)
@@ -1977,7 +2047,7 @@ class _NoiseControlBodyState extends State<NoiseControlBody> {
             key: const ValueKey('noisePrimarySegments'),
             segments: primarySegments,
             value: activeGroup,
-            onChanged: d.editable
+            onChanged: canEdit
                 ? (group) {
                     final target = _targetForGroup(group, modes);
                     if (target != null && target != current) {
@@ -1995,7 +2065,7 @@ class _NoiseControlBodyState extends State<NoiseControlBody> {
                 PrismPill(
                   label: noiseNames.labelFor(m) ?? tr('模式 $m', 'Mode $m'),
                   selected: current == m,
-                  onTap: d.editable
+                  onTap: canEdit
                       ? () => d.change('anc', m, expected: session)
                       : null,
                 ),
@@ -2037,7 +2107,7 @@ class _NoiseControlBodyState extends State<NoiseControlBody> {
                         tonal: true,
                         segments: subSegments,
                         value: current,
-                        onChanged: d.editable
+                        onChanged: canEdit
                             ? (mode) => d.change('anc', mode, expected: session)
                             : null,
                       ),
@@ -2057,7 +2127,7 @@ class _NoiseControlBodyState extends State<NoiseControlBody> {
                   PrismPill(
                     label: noiseNames.labelFor(m) ?? tr('模式 $m', 'Mode $m'),
                     selected: current == m,
-                    onTap: d.editable
+                    onTap: canEdit
                         ? () => d.change('anc', m, expected: session)
                         : null,
                   ),
@@ -2207,7 +2277,7 @@ Future<void> _confirmForgetPeer(
   int index,
   String name,
 ) async {
-  if (!d.editable) return;
+  if (!d.canEdit('forget.$index')) return;
   final token = d.session;
   final ok = await confirmAction(
     context,
@@ -2248,18 +2318,19 @@ String? multipointStatus(Devices d) {
 
 Widget _preferredDeviceRow(BuildContext context, Devices d) {
   final peers = d.peers;
-  final current = d.value('priority') ?? -1;
+  final current = d.effectiveValue('priority') ?? -1;
+  final pending = d.isPending('priority');
   final session = d.session;
   final labels = {
     -1: tr('自动', 'Auto'),
     for (final (i, peer) in peers.indexed) i: peerDisplayName(peer, i),
   };
   final options = d.options('priority').where(labels.containsKey).toList();
-  final enabled = d.editable && options.any((i) => i != current);
+  final enabled = d.canEdit('priority') && options.any((i) => i != current);
 
   void select(int i) {
     if (!context.mounted ||
-        d.value('priority') == i ||
+        d.effectiveValue('priority') == i ||
         !d.options('priority').contains(i)) {
       return;
     }
@@ -2304,7 +2375,7 @@ Widget _preferredDeviceRow(BuildContext context, Devices d) {
       tr('优先连接', 'Preferred device'),
       value: labels[current] ?? '—',
       tap: enabled ? () => open(target) : null,
-      end: enabled ? _choiceEnd(context, null) : null,
+      end: enabled ? _choiceEnd(context, null, pending: pending) : null,
     ),
   );
 }
@@ -2510,22 +2581,25 @@ class _PeerCircleNode extends StatelessWidget {
     final canConnect =
         !connected && !local && d.options('peer.$index').contains(1);
 
+    final peerKey = 'peer.$index';
+    final peerPending = d.isPending(peerKey);
+    final canPeerEdit = d.canEdit(peerKey);
     VoidCallback? onTap;
     String tooltip;
     if (canDisconnect) {
       tooltip = tr('断开 $name', 'Disconnect $name');
-      onTap = d.editable
+      onTap = canPeerEdit
           ? () {
               HapticFeedback.selectionClick();
-              d.change('peer.$index', 0);
+              d.change(peerKey, 0);
             }
           : null;
     } else if (canConnect) {
       tooltip = tr('连接 $name', 'Connect $name');
-      onTap = d.editable
+      onTap = canPeerEdit
           ? () {
               HapticFeedback.selectionClick();
-              d.change('peer.$index', 1);
+              d.change(peerKey, 1);
             }
           : null;
     } else if (local) {
@@ -2535,7 +2609,9 @@ class _PeerCircleNode extends StatelessWidget {
       tooltip = name;
     }
 
-    final statusLabel = local
+    final statusLabel = peerPending
+        ? tr('处理中…', 'Updating…')
+        : local
         ? (playing
               ? tr('本机 · 播放中', 'This device · Playing')
               : tr('本机', 'This device'))
@@ -2730,20 +2806,25 @@ class _PeerManageRow extends StatelessWidget {
       else
         tr('未连接', 'Offline'),
     ].join(' · ');
+    final peerKey = 'peer.$index';
+    final forgetKey = 'forget.$index';
+    final peerPending = d.isPending(peerKey) || d.isPending(forgetKey);
     Widget? action;
     if (editing) {
       if (_canForgetPeer(d, index, peer)) {
         action = p.IconButton(
           tooltip: tr('删除 $name', 'Forget $name'),
-          onPressed: d.editable
+          onPressed: d.canEdit(forgetKey)
               ? () => _confirmForgetPeer(context, d, index, name)
               : null,
-          icon: Icon(Icons.delete_outline_rounded, size: 20, color: c.error),
+          icon: d.isPending(forgetKey)
+              ? pendingIcon(context, size: 18)
+              : Icon(Icons.delete_outline_rounded, size: 20, color: c.error),
         );
       }
     } else if (canChange) {
       action = p.TextButton(
-        onPressed: d.editable ? () => d.change('peer.$index', next) : null,
+        onPressed: d.canEdit(peerKey) ? () => d.change(peerKey, next) : null,
         style: p.ButtonStyle.from(
           foregroundColor: connected ? c.onSurfaceVariant : c.primary,
           backgroundColor: connected
@@ -2761,7 +2842,13 @@ class _PeerManageRow extends StatelessWidget {
         ),
         child: FittedBox(
           fit: BoxFit.scaleDown,
-          child: Text(connected ? tr('断开', 'Disconnect') : tr('连接', 'Connect')),
+          child: Text(
+            peerPending
+                ? tr('处理中…', 'Updating…')
+                : connected
+                ? tr('断开', 'Disconnect')
+                : tr('连接', 'Connect'),
+          ),
         ),
       );
     }

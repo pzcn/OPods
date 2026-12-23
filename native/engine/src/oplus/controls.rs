@@ -9,19 +9,320 @@ fn mask_bytes(mask: u32) -> Vec<u8> {
     b
 }
 
-impl Oplus {
-    pub(super) fn set(&mut self, c: Change, now: u64) -> Result<(), &'static str> {
-        let p = self.profile.ok_or("unsupported")?;
-        if !self.state.ready {
-            return Err("notReady");
+pub(super) fn is_task(key: &str) -> bool {
+    matches!(
+        key,
+        "ring" | "fit" | "personal" | "postureCalibrate" | "postureDetect"
+    )
+}
+
+pub(super) fn task_name(key: &str) -> &'static str {
+    match key {
+        "ring" => "ring",
+        "fit" => "fit",
+        "postureCalibrate" => "postureCalibrate",
+        "postureDetect" => "postureDetect",
+        _ => "personal",
+    }
+}
+
+pub(super) fn is_coalesceable(c: &Change) -> bool {
+    !(is_task(&c.key) || c.key.starts_with("forget.") || (c.key == "curve" && c.value == -1))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OpError {
+    pub reason: &'static str,
+    pub conflict_task: Option<&'static str>,
+}
+
+impl OpError {
+    pub(super) const fn new(reason: &'static str) -> Self {
+        Self {
+            reason,
+            conflict_task: None,
         }
-        if self.pending.is_some() || self.waiting.as_ref().is_some_and(|w| w.discovery.is_none()) {
-            return Err("busy");
+    }
+    pub(super) const fn conflict(task: &'static str) -> Self {
+        Self {
+            reason: "taskActive",
+            conflict_task: Some(task),
+        }
+    }
+}
+
+impl Oplus {
+    fn active_conflict(&self, c: &Change) -> Option<&'static str> {
+        let key = c.key.as_str();
+        if let Some((_, task)) = self.stop {
+            if key != task || (c.value != 0 && key != "postureDetect") {
+                return Some(task);
+            }
+        }
+        if let Some(p) = &self.pending {
+            if is_task(&p.change.key) && p.change.value > 0 {
+                let task = task_name(&p.change.key);
+                if key != task || (c.value != 0 && key != "postureDetect") {
+                    return Some(task);
+                }
+            }
+        }
+        if let Some(q) = self
+            .pending_changes
+            .iter()
+            .find(|q| is_task(&q.change.key) && q.change.value > 0)
+        {
+            let task = task_name(&q.change.key);
+            if key != task || (c.value != 0 && key != "postureDetect") {
+                return Some(task);
+            }
+        }
+        None
+    }
+
+    fn validate_options(&self, c: &Change) -> Result<(), OpError> {
+        let _p = self.profile.ok_or(OpError::new("unsupported"))?;
+        if !self.state.ready {
+            return Err(OpError::new("notReady"));
+        }
+        if let Some(task) = self.active_conflict(c) {
+            return Err(OpError::conflict(task));
+        }
+        let key = c.key.as_str();
+        let allowed_custom_eq = key == "eq"
+            && self
+                .state
+                .curves
+                .iter()
+                .any(|curve| i32::from(curve.id) == c.value);
+        if key != "curve"
+            && !allowed_custom_eq
+            && !self
+                .state
+                .controls
+                .get(key)
+                .is_some_and(|s| s.options.contains(&c.value))
+        {
+            return Err(OpError::new("unsupported"));
+        }
+        match key {
+            "curve" => {
+                if self.state.bands.is_empty() {
+                    return Err(OpError::new("unsupported"));
+                }
+                let (freq_len, lo, hi) = if c.value == -1 {
+                    if self.state.curves.len() >= 3 {
+                        return Err(OpError::new("full"));
+                    }
+                    (self.state.bands.len(), -6, 6)
+                } else {
+                    let old = self
+                        .state
+                        .curves
+                        .iter()
+                        .find(|x| i32::from(x.id) == c.value)
+                        .ok_or(OpError::new("unsupported"))?;
+                    (old.frequencies.len(), old.low, old.high)
+                };
+                if c.gains.len() != freq_len || !c.gains.iter().all(|g| (lo..=hi).contains(g)) {
+                    return Err(OpError::new("range"));
+                }
+            }
+            k if k.starts_with("peer.") => {
+                let i = k[5..]
+                    .parse::<usize>()
+                    .map_err(|_| OpError::new("unsupported"))?;
+                let peer = self
+                    .state
+                    .peers
+                    .get(i)
+                    .ok_or(OpError::new("unsupported"))?;
+                if peer.local {
+                    return Err(OpError::new("unsupported"));
+                }
+            }
+            k if k.starts_with("forget.") => {
+                let i = k[7..]
+                    .parse::<usize>()
+                    .map_err(|_| OpError::new("unsupported"))?;
+                let peer = self
+                    .state
+                    .peers
+                    .get(i)
+                    .ok_or(OpError::new("unsupported"))?;
+                if peer.local || peer.connected || !self.can_manage_peers() {
+                    return Err(OpError::new("unsupported"));
+                }
+            }
+            "priority" => {
+                if !(self.can_host() && self.priority_supported) {
+                    return Err(OpError::new("unsupported"));
+                }
+                if c.value != -1 {
+                    let i =
+                        usize::try_from(c.value).map_err(|_| OpError::new("unsupported"))?;
+                    if i >= self.state.peers.len() {
+                        return Err(OpError::new("unsupported"));
+                    }
+                }
+            }
+            "anc" | "cycle" | "cycleRight" | "eq" | "spatial" | "prompt" | "boost" | "low"
+            | "mid" | "high" | "ring" | "fit" | "personal" | "postureCalibrate"
+            | "postureDetect" => {}
+            k if k.starts_with("gesture.") => {}
+            _ => {
+                let &(id, _) = SWITCHES
+                    .iter()
+                    .find(|(_, k)| *k == key)
+                    .ok_or(OpError::new("unsupported"))?;
+                if !self.switch_enabled(id, key) || !self.bit(7) {
+                    return Err(OpError::new("unsupported"));
+                }
+                if key == "hires"
+                    && c.value as u8 == 1
+                    && self.state.value("codecs").is_some()
+                    && !matches!(self.state.value("codec"), Some(3 | 7 | 8))
+                {
+                    return Err(OpError::new("codec"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Submit a user operation into the unified command scheduler.
+    /// Returns `true` if the operation was rejected locally.
+    pub(super) fn submit_change(&mut self, c: Change, now: u64) -> bool {
+        let id = self.alloc_op_id(c.id);
+        let key = c.key.as_str();
+
+        // Lane 0: urgent task cancellation / stop.
+        if c.value == 0 && is_task(key) {
+            if let Some(pos) = self
+                .pending_changes
+                .iter()
+                .position(|op| op.change.key == key && op.change.value > 0)
+            {
+                let cancelled = self.pending_changes.remove(pos).unwrap();
+                self.record_outcome(
+                    cancelled.id,
+                    cancelled.change.key,
+                    cancelled.change.value,
+                    "cancelled",
+                    "cancelled",
+                    None,
+                );
+            }
+            if self.pending.as_ref().is_some_and(|p| p.change.key == key) {
+                self.cancel_wear_check();
+            }
+            if self.stop.is_some_and(|(_, task)| task == key)
+                && self
+                    .pending
+                    .as_ref()
+                    .is_none_or(|p| p.change.key != key || p.change.value != 0)
+                && self.urgent_stops.iter().all(|u| u.change.key != key)
+            {
+                self.urgent_stops.push_back(QueuedChange {
+                    id,
+                    change: c,
+                    enqueued_at: now,
+                });
+            }
+            return false;
+        }
+
+        if let Err(err) = self.validate_options(&c) {
+            self.record_failure(id, c.key, c.value, err);
+            return true;
+        }
+
+        // Deduplicate duplicate non-coalesceable task starts or forget operations.
+        if is_task(key) && c.value > 0 {
+            if key == "postureDetect" {
+                if let Some(existing) = self
+                    .pending_changes
+                    .iter_mut()
+                    .find(|q| q.change.key == "postureDetect" && q.change.value > 0)
+                {
+                    *existing = QueuedChange {
+                        id,
+                        change: c,
+                        enqueued_at: now,
+                    };
+                    return false;
+                }
+            } else if self
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.change.key == key && p.change.value > 0)
+                || self
+                    .pending_changes
+                    .iter()
+                    .any(|q| q.change.key == key && q.change.value > 0)
+            {
+                return false;
+            }
+        } else if key.starts_with("forget.")
+            && (self.pending.as_ref().is_some_and(|p| p.change.key == key)
+                || self.pending_changes.iter().any(|q| q.change.key == key))
+        {
+            return false;
+        }
+
+        // Coalesce pending declarative settings so rapid taps keep only the latest target.
+        if is_coalesceable(&c) {
+            let barrier = if key.starts_with("peer.") || key == "priority" {
+                self.pending_changes
+                    .iter()
+                    .rposition(|q| q.change.key.starts_with("forget.") || q.change.key == "dual")
+                    .map(|idx| idx + 1)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let existing = (barrier..self.pending_changes.len()).rev().find(|&idx| {
+                let q = &self.pending_changes[idx].change;
+                if key == "curve" {
+                    q.key == "curve" && q.value == c.value
+                } else {
+                    q.key == key
+                }
+            });
+            if let Some(idx) = existing {
+                self.pending_changes[idx] = QueuedChange {
+                    id,
+                    change: c,
+                    enqueued_at: now,
+                };
+                if self.pending.is_none() {
+                    self.state.result.clear();
+                }
+                return false;
+            }
+        }
+
+        self.pending_changes.push_back(QueuedChange {
+            id,
+            change: c,
+            enqueued_at: now,
+        });
+        if self.pending.is_none() {
+            self.state.result.clear();
+        }
+        false
+    }
+
+    pub(super) fn start_change(&mut self, op: QueuedChange, now: u64) -> Result<(), OpError> {
+        let p = self.profile.ok_or(OpError::new("unsupported"))?;
+        let c = op.change;
+        if !self.state.ready {
+            return Err(OpError::new("notReady"));
         }
         let key = c.key.as_str();
         if let Some((_, task)) = self.stop {
             if key != task || (c.value != 0 && key != "postureDetect") {
-                return Err("busy");
+                return Err(OpError::conflict(task));
             }
         }
         let allowed_custom_eq = key == "eq"
@@ -38,7 +339,7 @@ impl Oplus {
                 .get(key)
                 .is_some_and(|s| s.options.contains(&c.value))
         {
-            return Err("unsupported");
+            return Err(OpError::new("unsupported"));
         }
         let v = c.value as u8;
         let previous_stop = self.stop;
@@ -47,7 +348,7 @@ impl Oplus {
         let mut recall_transparency = false;
         let (cmd, data, read) = match key {
             "anc" => {
-                let mut slot = p.anc_slot(c.value).ok_or("unsupported")?;
+                let mut slot = p.anc_slot(c.value).ok_or(OpError::new("unsupported"))?;
                 // Mode 2 means either entering transparency or explicitly
                 // picking Standard while already in the group.
                 if let (2, Some(standard)) = (c.value, p.standard_transparency_child()) {
@@ -66,7 +367,8 @@ impl Oplus {
                 let read = self.cycle_read(right);
                 let mut data = read.data.clone();
                 data.extend(mask_bytes(
-                    self.cycle_wire_mask(right, c.value).ok_or("unsupported")?,
+                    self.cycle_wire_mask(right, c.value)
+                        .ok_or(OpError::new("unsupported"))?,
                 ));
                 (0x404, data, read)
             }
@@ -97,20 +399,22 @@ impl Oplus {
             }
             "ring" | "fit" | "personal" | "postureCalibrate" | "postureDetect" => {
                 if v > 0 {
-                    if self.stop.is_some_and(|(_, task)| task != key) {
-                        return Err("busy");
+                    if let Some((_, task)) = self.stop {
+                        if task != key {
+                            return Err(OpError::conflict(task));
+                        }
                     }
                     if !self.fresh_wear(now) {
-                        self.enqueue(query(0x109));
-                        return Err("checkWear");
+                        self.enqueue_normal(query(0x109));
+                        return Err(OpError::new("checkWear"));
                     }
                     let mut parts = self.state.parts[..2].iter();
                     if key == "ring" {
                         if !parts.all(|x| matches!(x.wear, Some(1 | 5))) {
-                            return Err("remove");
+                            return Err(OpError::new("remove"));
                         }
                     } else if !parts.all(|x| x.wear.is_some_and(|n| n & 2 != 0)) {
-                        return Err("wear");
+                        return Err(OpError::new("wear"));
                     }
                 }
                 // Arm the stop deadline before the write, including when its ACK gets lost.
@@ -125,7 +429,7 @@ impl Oplus {
                     if key == "postureDetect" {
                         self.posture_step = v;
                     }
-                    self.stop = Some((now + timeout, task));
+                    self.stop = Some((op.enqueued_at.saturating_add(timeout), task));
                 }
                 match key {
                     "ring" => (0x400, vec![v], query(0)),
@@ -145,12 +449,12 @@ impl Oplus {
             }
             "curve" => {
                 if self.state.bands.is_empty() {
-                    return Err("unsupported");
+                    return Err(OpError::new("unsupported"));
                 }
                 let new = c.value == -1;
                 let (name, freq, lo, hi) = if new {
                     if self.state.curves.len() >= 3 {
-                        return Err("full");
+                        return Err(OpError::new("full"));
                     }
                     (
                         format!("OPods {}", self.state.curves.len() + 1),
@@ -164,11 +468,11 @@ impl Oplus {
                         .curves
                         .iter()
                         .find(|x| i32::from(x.id) == c.value)
-                        .ok_or("unsupported")?;
+                        .ok_or(OpError::new("unsupported"))?;
                     (old.name.clone(), old.frequencies.clone(), old.low, old.high)
                 };
                 if c.gains.len() != freq.len() || !c.gains.iter().all(|g| (lo..=hi).contains(g)) {
-                    return Err("range");
+                    return Err(OpError::new("range"));
                 }
                 let mut data = vec![
                     if new { 1 } else { 2 },
@@ -188,14 +492,21 @@ impl Oplus {
             }
             k if k.starts_with("gesture.") => (
                 0x401,
-                self.gesture_write(k, v).ok_or("unsupported")?,
+                self.gesture_write(k, v)
+                    .ok_or(OpError::new("unsupported"))?,
                 query(0x108),
             ),
             k if k.starts_with("peer.") => {
-                let i = k[5..].parse::<usize>().map_err(|_| "unsupported")?;
-                let peer = self.state.peers.get(i).ok_or("unsupported")?;
+                let i = k[5..]
+                    .parse::<usize>()
+                    .map_err(|_| OpError::new("unsupported"))?;
+                let peer = self
+                    .state
+                    .peers
+                    .get(i)
+                    .ok_or(OpError::new("unsupported"))?;
                 if peer.local {
-                    return Err("unsupported");
+                    return Err(OpError::new("unsupported"));
                 }
                 if self.can_manage_peers() {
                     let mut data = vec![if v == 1 { 1 } else { 2 }];
@@ -209,10 +520,16 @@ impl Oplus {
                 }
             }
             k if k.starts_with("forget.") => {
-                let i = k[7..].parse::<usize>().map_err(|_| "unsupported")?;
-                let peer = self.state.peers.get(i).ok_or("unsupported")?;
+                let i = k[7..]
+                    .parse::<usize>()
+                    .map_err(|_| OpError::new("unsupported"))?;
+                let peer = self
+                    .state
+                    .peers
+                    .get(i)
+                    .ok_or(OpError::new("unsupported"))?;
                 if peer.local || peer.connected || !self.can_manage_peers() {
-                    return Err("unsupported");
+                    return Err(OpError::new("unsupported"));
                 }
                 let mut data = vec![3];
                 data.extend(peer.address.iter().rev());
@@ -221,13 +538,18 @@ impl Oplus {
             }
             "priority" => {
                 if !(self.can_host() && self.priority_supported) {
-                    return Err("unsupported");
+                    return Err(OpError::new("unsupported"));
                 }
                 let data = if c.value == -1 {
                     vec![4, 0]
                 } else {
-                    let i = usize::try_from(c.value).map_err(|_| "unsupported")?;
-                    let peer = self.state.peers.get(i).ok_or("unsupported")?;
+                    let i =
+                        usize::try_from(c.value).map_err(|_| OpError::new("unsupported"))?;
+                    let peer = self
+                        .state
+                        .peers
+                        .get(i)
+                        .ok_or(OpError::new("unsupported"))?;
                     let mut data = vec![4, 1];
                     data.extend(peer.address.iter().rev());
                     data
@@ -246,16 +568,16 @@ impl Oplus {
                 let &(id, _) = SWITCHES
                     .iter()
                     .find(|(_, k)| *k == key)
-                    .ok_or("unsupported")?;
+                    .ok_or(OpError::new("unsupported"))?;
                 if !self.switch_enabled(id, key) || !self.bit(7) {
-                    return Err("unsupported");
+                    return Err(OpError::new("unsupported"));
                 }
                 if key == "hires"
                     && v == 1
                     && self.state.value("codecs").is_some()
                     && !matches!(self.state.value("codec"), Some(3 | 7 | 8))
                 {
-                    return Err("codec");
+                    return Err(OpError::new("codec"));
                 }
                 (
                     0x403,
@@ -269,17 +591,19 @@ impl Oplus {
             }
         };
         self.state.result.clear();
-        self.state.busy = Some(c.key.clone());
         self.pending = Some(Pending {
+            id: op.id,
             change: c,
+            enqueued_at: op.enqueued_at,
             read,
+            stage: "sent",
             expected,
             removed_peer,
             recall_transparency,
             pushed: false,
             previous_stop,
         });
-        self.queue.push_front(Query {
+        self.tx_queue.push_front(Query {
             cmd,
             data,
             log: false,
@@ -299,13 +623,7 @@ impl Oplus {
         if p.read.cmd == 0 {
             let key = p.change.key.clone();
             let value = p.change.value;
-            let task = match key.as_str() {
-                "ring" => "ring",
-                "fit" => "fit",
-                "postureCalibrate" => "postureCalibrate",
-                "postureDetect" => "postureDetect",
-                _ => "personal",
-            };
+            let task = task_name(&key);
             let opts = if task == "postureDetect" {
                 (0..=6).collect()
             } else {
@@ -348,7 +666,7 @@ impl Oplus {
                 p.change.value = id.into()
             } else {
                 self.finish("unverified");
-                self.enqueue(query(0x122));
+                self.enqueue_low(query(0x122));
                 return;
             }
         }
@@ -357,7 +675,7 @@ impl Oplus {
             let refresh_priority = removed && self.priority_supported;
             self.finish("confirmed");
             if refresh_priority {
-                self.enqueue(Query {
+                self.enqueue_low(Query {
                     cmd: 0x132,
                     data: vec![2],
                     log: false,
@@ -365,7 +683,8 @@ impl Oplus {
             }
             return;
         }
-        let follow = self.pending.as_ref().map(|p| {
+        let follow = self.pending.as_mut().map(|p| {
+            p.stage = "verifying";
             (
                 p.change.key.clone(),
                 p.read.clone(),
@@ -377,26 +696,27 @@ impl Oplus {
             // the command. Allow the push to win, then read back if silent.
             if matches!(key.as_str(), "game" | "gaming") {
                 self.wait_for_push = Some(now + 1800);
+                self.wait_for_push_started = now;
                 return;
             }
-            self.queue.push_front(read);
+            self.tx_queue.push_front(read);
             if key == "dual" {
-                self.enqueue(query(0x112));
+                self.enqueue_low(query(0x112));
                 if self.can_host() {
-                    self.enqueue(Query {
+                    self.enqueue_low(Query {
                         cmd: 0x132,
                         data: vec![2],
                         log: false,
                     });
                 }
             } else if removed && self.priority_supported {
-                self.enqueue(Query {
+                self.enqueue_low(Query {
                     cmd: 0x132,
                     data: vec![2],
                     log: false,
                 });
             } else if key == "curve" {
-                self.enqueue(query(0x10f))
+                self.enqueue_low(query(0x10f))
             }
         }
     }

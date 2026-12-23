@@ -52,6 +52,29 @@ internal object QuickActions {
         return QuickAction("spatial", label, current, target)
     }
 
+    private val exclusiveTasks = listOf("ring", "fit", "personal", "postureCalibrate", "postureDetect")
+
+    fun pendingKeys(snapshot: JSONObject): Set<String> = buildSet {
+        snapshot.optJSONArray("pendingOps")?.let { ops ->
+            for (i in 0 until ops.length()) {
+                val key = ops.optJSONObject(i)?.optString("key")?.takeIf { it.isNotEmpty() }
+                if (key != null) add(key)
+            }
+        }
+        if (!snapshot.isNull("busy")) {
+            snapshot.optString("busy").takeIf { it.isNotEmpty() }?.let(::add)
+        }
+    }
+
+    fun activeTask(snapshot: JSONObject): String? {
+        if (!snapshot.isNull("activeTask")) {
+            val active = snapshot.optString("activeTask")
+            if (active.isNotEmpty()) return active
+        }
+        val controls = snapshot.optJSONObject("controls") ?: return null
+        return exclusiveTasks.firstOrNull { (controls.optJSONObject(it)?.optInt("value", 0) ?: 0) > 0 }
+    }
+
     // The same set drives the OS notification and both Flutter previews. IDs are
     // user preferences, whereas action.key is the actual control on this model.
     fun available(snapshot: JSONObject): Map<String, QuickAction> = buildMap {
@@ -76,15 +99,19 @@ internal object QuickActions {
             }
             return@buildMap
         }
-        if (writable && !running("fit") && !running("personal")) {
+        if (writable && activeTask(snapshot) == null) {
             noise(control("anc"))?.let { put("anc", it) }
             (toggle("game", tr("低延迟", "Low latency")) ?: toggle("gaming", tr("低延迟", "Low latency")))?.let { put("game", it) }
             (spatial(control("spatial")) ?: toggle("surround", tr("空间音频", "Spatial audio")))?.let { put("spatial", it) }
             toggle("wind", tr("抗风噪", "Wind reduction"))?.let { put("wind", it) }
         }
-        // Keep the buttons in place while a write awaits confirmation.
-        val busy = snapshot.optString("busy")
-        entries.firstOrNull { it.value.key == busy }?.let { it.setValue(it.value.copy(label = tr("切换中…", "Switching…"))) }
+        // Keep buttons in place and only mark controls currently awaiting confirmation.
+        val pending = pendingKeys(snapshot)
+        for (entry in entries) {
+            if (entry.value.key in pending) {
+                entry.setValue(entry.value.copy(label = tr("切换中…", "Switching…")))
+            }
+        }
     }
 
     fun resolve(snapshot: JSONObject, order: List<String>): List<QuickAction> {
@@ -95,12 +122,15 @@ internal object QuickActions {
 
     // The tile and widget are independent of the notification's button order.
     fun noiseAction(snapshot: JSONObject): QuickAction? =
-        if (snapshot.isNull("busy")) available(snapshot)["anc"] else null
+        if ("anc" !in pendingKeys(snapshot)) available(snapshot)["anc"] else null
 
     fun command(snapshot: JSONObject, order: List<String>, token: String): JSONObject? {
         val action = resolve(snapshot, order).firstOrNull { it.token == token } ?: return null
         if (action.key == "silence") return JSONObject().put("op", "silence")
-        if (!snapshot.isNull("busy")) return null
+        if (action.key == "ring" && action.target == 0) {
+            return JSONObject().put("op", "change").put("key", action.key).put("value", 0)
+        }
+        if (action.key in pendingKeys(snapshot)) return null
         return JSONObject().put("op", "change").put("key", action.key).put("value", action.target)
     }
 }

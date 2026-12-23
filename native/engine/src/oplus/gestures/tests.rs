@@ -7,7 +7,7 @@ fn headset(product: &str) -> Oplus {
     d.state.verified = true;
     d.state.ready = true;
     d.bitmap = vec![8, 1]; // gesture and ANC capabilities
-    d.queue.clear();
+    d.normal_reads.clear();
     d
 }
 
@@ -97,17 +97,15 @@ fn x3_intersects_each_menu_and_uses_a_single_hold_selector() {
     assert_eq!(d.state.controls["cycle"].options, [1, 2, 3, 4, 5, 6, 7]);
     assert!(!d.apply_cycle(1, 0x21));
     assert_eq!(d.state.value("cycle"), Some(7));
-    assert_eq!(
-        d.set(
-            Change {
-                key: "gesture.1.1.1".into(),
-                value: 42,
-                ..Default::default()
-            },
-            1
-        ),
-        Err("unsupported")
-    );
+    assert!(d.submit_change(
+        Change {
+            key: "gesture.1.1.1".into(),
+            value: 42,
+            ..Default::default()
+        },
+        1
+    ));
+    assert_eq!(d.state.result, "unsupported");
     assert_eq!(d.state.gesture_result_id, 0);
 }
 

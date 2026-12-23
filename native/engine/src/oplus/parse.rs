@@ -137,7 +137,7 @@ impl Oplus {
                     "calibrationFailed"
                 };
                 if self.task_result("personal", result) {
-                    self.enqueue(query(0x11a));
+                    self.enqueue_low(query(0x11a));
                 }
             }
             0x0a | 0xf9 => {
@@ -146,7 +146,7 @@ impl Oplus {
             0xf1 => {
                 self.log_protocol(now, 0x204, Some(event), &[], data);
                 if self.bit(3) && self.profile.is_some() {
-                    self.enqueue(query(0x108));
+                    self.enqueue_low(query(0x108));
                 }
             }
             _ => {
@@ -243,7 +243,7 @@ impl Oplus {
             self.state.parts[2].charging = false;
         }
         if lid.is_some() && lid != self.state.parts[2].wear {
-            self.enqueue(query(0x106))
+            self.enqueue_low(query(0x106))
         }
         if self.state.parts[..2]
             .iter()
@@ -259,12 +259,12 @@ impl Oplus {
                 // an unsent start or stop immediately, ignoring its late ACK.
                 if self.waiting.as_ref().is_some_and(|w| w.q.cmd == 0x400) {
                     self.waiting = None;
-                    self.queue.push_front(self.stop_command("ring"));
+                    self.enqueue_urgent(self.stop_command("ring"));
                 } else {
-                    self.queue.retain(|q| q.cmd != 0x400);
+                    self.tx_queue.retain(|q| q.cmd != 0x400);
                 }
                 self.finish("remove");
-                self.deferred_stop = None;
+                self.urgent_stops.retain(|u| u.change.key != "ring");
                 self.stop = None;
             } else {
                 self.stop = Some((now, "ring"));
@@ -286,9 +286,17 @@ impl Oplus {
         }
     }
     fn task_result(&mut self, key: &str, result: &str) -> bool {
+        if self
+            .pending_changes
+            .iter()
+            .any(|op| op.change.key == key && op.change.value > 0)
+        {
+            // Ignore an old terminal push while a fresh start is queued.
+            return false;
+        }
         let mut stopping = false;
         if let Some(pending) = self.pending.as_ref().filter(|p| p.change.key == key) {
-            // Ignore a previous run's result while this start is queued behind discovery.
+            // Ignore a previous run's result while this start is queued behind a read.
             let cmd = self.stop_command(key).cmd;
             if self.waiting.as_ref().is_none_or(|w| w.q.cmd != cmd) {
                 return false;
@@ -302,11 +310,11 @@ impl Oplus {
         }
         if self.stop.is_some_and(|(_, task)| task == key) {
             self.stop = None;
-            self.deferred_stop = None;
+            self.urgent_stops.retain(|u| u.change.key != key);
         }
         self.state.control(key, 0, vec![0, 1]);
         if key == "fit" && !stopping {
-            self.queue.push_front(self.stop_command(key));
+            self.enqueue_urgent(self.stop_command(key));
         }
         true
     }
@@ -653,7 +661,7 @@ impl Oplus {
                 posture.calibration_code = Some(code);
                 if code == 0 {
                     posture.calibrated = Some(true);
-                    self.enqueue(query(0x129));
+                    self.enqueue_low(query(0x129));
                 }
             }
             0x03 => self.apply_posture_buckets(p),

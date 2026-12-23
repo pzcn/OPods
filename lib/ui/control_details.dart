@@ -123,7 +123,9 @@ class MasterTuning extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = d.session;
     final slots = d.options('eq');
-    final current = d.value('eq');
+    final current = d.effectiveValue('eq');
+    final canEdit = d.canEdit('eq');
+    final pending = d.isPending('eq');
     final labels = [for (final (i, v) in slots.indexed) eqLabel(d, v, i)];
     CheckOptionTile option(int i, int _) {
       final slot = slots[i];
@@ -132,13 +134,13 @@ class MasterTuning extends StatelessWidget {
         exclusive: true,
         label: labels[i],
         checked: current == slot,
-        enabled: d.editable,
-        inert: d.device['busy'] != null,
-        onPressed: !d.editable
+        enabled: canEdit,
+        inert: false,
+        onPressed: !canEdit
             ? null
             : () {
                 if (d.session != session ||
-                    d.value('eq') == slot ||
+                    d.effectiveValue('eq') == slot ||
                     !d.options('eq').contains(slot)) {
                   return;
                 }
@@ -157,6 +159,7 @@ class MasterTuning extends StatelessWidget {
             context,
             Icons.equalizer_rounded,
             tr('大师调音', 'Master tuning'),
+            pending: pending,
           ),
           const SizedBox(height: 12),
           CheckOptionGrid(labels, itemBuilder: option),

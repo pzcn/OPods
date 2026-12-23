@@ -128,8 +128,9 @@ class _PosturePageState extends State<PosturePage> {
     final needsCalibration = state?.calibrated == false;
     final canCalibrate = controls.contains('postureCalibrate');
     final canDetect = controls.contains('postureDetect');
-    final busy = d.device['busy'] != null || detecting || calibrating;
-    final toggleCalibration = state != null && d.editable && !detecting
+    final busy = d.activeTask != null || detecting || calibrating;
+    final toggleCalibration =
+        state != null && d.canEdit('postureCalibrate') && !detecting
         ? () => openTaskWindow(context, d, GuidedTask.postureCalibrate)
         : null;
     final now = DateTime.now();

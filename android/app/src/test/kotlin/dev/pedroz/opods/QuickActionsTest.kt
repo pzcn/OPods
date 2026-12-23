@@ -85,17 +85,26 @@ class QuickActionsTest {
         snapshot.put("busy", "anc")
         assertEquals("切换中…", actions().single().label)
         blocked()
+        // An unrelated pending control must not block ANC actions.
         snapshot.put("busy", "wind")
+        assertEquals(button, QuickActions.noiseAction(snapshot))
+        assertChange(button, "anc", 10, "自适应")
+        snapshot.put("pendingOps", JSONArray().put(JSONObject().put("key", "wind")).put(JSONObject().put("key", "anc")))
+        assertEquals("切换中…", actions().single().label)
         blocked()
+        snapshot.remove("pendingOps")
         snapshot.put("busy", JSONObject.NULL)
         snapshot.put("findPhone", true)
         blocked()
         snapshot.put("findPhone", false)
-        for (task in listOf("fit", "personal", "ring")) {
+        for (task in listOf("fit", "personal", "ring", "postureCalibrate", "postureDetect")) {
             control(task, 1, 0, 1)
             blocked()
             control(task, 0, 0, 1)
         }
+        snapshot.put("activeTask", "postureCalibrate")
+        blocked()
+        snapshot.remove("activeTask")
         assertEquals(button, QuickActions.noiseAction(snapshot))
         control("anc", 7, 7)
         blocked()
@@ -201,22 +210,26 @@ class QuickActionsTest {
         }
     }
 
-    @Test fun busyKeepsTheButtonInPlaceButBlocksWritesIncludingDuringTests() {
+    @Test fun busyOnlyBlocksMatchingControlAndKeepsOtherControlsAndExclusiveTaskGates() {
+        control("anc", 1, 1, 2, 5)
         control("game", 0, 0, 1)
-        val enable = actions().first()
+        val ancAction = actions().first { it.key == "anc" }
+        val enableGame = actions().first { it.key == "game" }
         snapshot.put("busy", "game")
-        assertEquals("game", actions().first().key)
-        assertEquals("切换中…", actions().first().label)
-        assertNull(command(enable))
+        assertEquals("切换中…", actions().first { it.key == "game" }.label)
+        assertEquals("降噪", actions().first { it.key == "anc" }.label)
+        assertNull(command(enableGame))
+        assertChange(ancAction, "anc", 5, "降噪")
         snapshot.put("busy", JSONObject.NULL)
-        for (task in listOf("fit", "personal")) {
+        for (task in listOf("fit", "personal", "postureCalibrate", "postureDetect")) {
             control(task, 1, 0, 1)
-            assertNull(command(enable))
+            assertNull(command(enableGame))
+            assertNull(command(ancAction))
             control(task, 0, 0, 1)
         }
-        assertChange(enable, "game", 1, "开启低延迟")
+        assertChange(enableGame, "game", 1, "开启低延迟")
         snapshot.put("verified", false)
-        assertNull(command(enable))
+        assertNull(command(enableGame))
         assertTrue(actions().isEmpty())
     }
 

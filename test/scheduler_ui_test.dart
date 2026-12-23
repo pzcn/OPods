@@ -1,0 +1,163 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:opods/device.dart';
+import 'package:opods/main.dart';
+import 'package:prism_ui/prism_ui.dart' as p;
+
+import 'widget_test.dart' show Harness;
+
+void main() {
+  testWidgets(
+    'pending ANC shows local feedback without locking EQ or other controls',
+    (t) async {
+      final d = Harness()..show();
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      await t.tap(find.text('控制'));
+      await t.pumpAndSettle();
+
+      // ANC is in flight transitioning from smart ANC (7) -> transparency (2).
+      d.device = {
+        ...d.device,
+        'busy': 'anc',
+        'pendingOps': [
+          {'id': 1, 'key': 'anc', 'value': 2, 'stage': 'sent'},
+        ],
+      };
+      d.emit();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 250));
+
+      expect(d.editable, isTrue);
+      expect(d.isPending('anc'), isTrue);
+      expect(d.effectiveValue('anc'), 2);
+      expect(d.isPending('eq'), isFalse);
+      expect(find.text('处理中…'), findsOneWidget);
+
+      // User can still switch ANC rapidly back to Off (1) while op 1 is in flight.
+      d.calls.clear();
+      await t.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('noisePrimarySegments')),
+          matching: find.text('关闭'),
+        ),
+      );
+      await t.pump();
+      expect(
+        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
+        [
+          {'key': 'anc', 'value': 1},
+        ],
+      );
+
+      // User can simultaneously select another EQ preset while ANC is pending.
+      d.calls.clear();
+      await t.drag(find.byType(ListView).first, const Offset(0, -350));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 200));
+      final preset = find.byKey(const ValueKey('preset.1'));
+      await t.tap(preset);
+      await t.pump();
+      expect(
+        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
+        [
+          {'key': 'eq', 'value': 1},
+        ],
+      );
+    },
+  );
+
+  testWidgets(
+    'exclusive task conflict names the running task and distinct op failures report once per ID',
+    (t) async {
+      final d = Harness()..show();
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      // Active exclusive task blocks non-task controls and names the task on conflict.
+      d.device = {
+        ...d.device,
+        'activeTask': 'fit',
+        'result': 'taskActive',
+        'lastOp': {
+          'id': 10,
+          'key': 'anc',
+          'value': 1,
+          'status': 'failed',
+          'reason': 'taskActive',
+          'conflictTask': 'fit',
+        },
+      };
+      d.emit();
+      await t.pumpAndSettle();
+
+      expect(d.editable, isFalse);
+      expect(d.canEdit('anc'), isFalse);
+      expect(find.text('请先结束「耳塞贴合度检测」'), findsOneWidget);
+
+      // Dismiss banner and verify a cancelled op does not surface an error.
+      await t.pump(const Duration(seconds: 4));
+      await t.pumpAndSettle();
+      d.device = {
+        ...d.device,
+        'activeTask': null,
+        'result': 'cancelled',
+        'lastOp': {
+          'id': 11,
+          'key': 'fit',
+          'value': 1,
+          'status': 'cancelled',
+          'reason': 'cancelled',
+        },
+      };
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.byType(p.BannerHost), findsOneWidget);
+      expect(d.issue, isNull);
+
+      // Failure on op #12 must surface even while op #13 is queued/in-flight.
+      d.device = {
+        ...d.device,
+        'busy': 'wind',
+        'pendingOps': [
+          {'id': 13, 'key': 'wind', 'value': 1, 'stage': 'sent'},
+        ],
+        'result': 'timeout',
+        'lastOp': {
+          'id': 12,
+          'key': 'anc',
+          'value': 2,
+          'status': 'failed',
+          'reason': 'timeout',
+        },
+      };
+      d.emit();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 250));
+      expect(find.text(resultMessages['timeout']!), findsOneWidget);
+
+      // Wait for banner to dismiss, then a NEW timeout (id: 13) reports again.
+      await t.pump(const Duration(seconds: 4));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.text(resultMessages['timeout']!), findsNothing);
+
+      d.device = {
+        ...d.device,
+        'busy': null,
+        'pendingOps': const [],
+        'result': 'timeout',
+        'lastOp': {
+          'id': 13,
+          'key': 'wind',
+          'value': 1,
+          'status': 'failed',
+          'reason': 'timeout',
+        },
+      };
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text(resultMessages['timeout']!), findsOneWidget);
+    },
+  );
+}

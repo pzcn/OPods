@@ -171,7 +171,7 @@ class _EqualizerPageState extends State<EqualizerPage> {
       widget.frequencies.length == _gains.length &&
       widget.high > widget.low;
   bool get _editable =>
-      _sameSession && widget.d.editable && _validBands && !_saved;
+      _sameSession && widget.d.canEdit('curve') && _validBands && !_saved;
 
   void _save() {
     if (!_editable) return;

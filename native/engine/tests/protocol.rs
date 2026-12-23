@@ -380,6 +380,7 @@ fn custom_curve_bounds_and_round_trip() {
             key: "curve".into(),
             value: v,
             gains: vec![n; 6],
+            ..Default::default()
         })
     };
     x.update(curve(-1, 12), 10);
@@ -1998,4 +1999,225 @@ fn bit_40_confirms_via_calibration_reply_without_duplicate_129() {
     );
     assert_eq!(d.current().value("postureCalibrate"), Some(0));
     assert_eq!(d.current().value("postureDetect"), Some(0));
+}
+
+#[test]
+fn calibration_followup_read_never_rejects_immediate_posture_monitor_toggle() {
+    let mut d = worn_posture_driver();
+    // Seed posture switches (0x22 postureMonitor = 0, 0x23 postureFatigue = 1).
+    d.update(
+        Event::Received(&encode(0x503, 255, &[3, 0x22, 0, 0x23, 1, 0x24, 1])),
+        60,
+    );
+    // Drain the initial background probes queued by confirm_posture.
+    let mut now = 65;
+    let mut batch = d.update(Event::Poll, now);
+    while let Some(frame) = batch.frames.first() {
+        let q = Stream::default().feed(frame).remove(0);
+        batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &[0])), now + 1);
+        now += 2;
+    }
+
+    let cal = only_frame(&d.update(change("postureCalibrate", 1), 100));
+    d.update(Event::Received(&encode(0x840d, cal.seq, &[0])), 105);
+
+    // Calibration succeeds and automatically starts background 0x129 verification.
+    let verify = only_frame(&d.update(Event::Received(&encode(0x50a, 255, &[0x01, 0x00])), 110));
+    assert_eq!(verify.cmd, 0x129);
+    assert_eq!(d.current().active_task, None);
+
+    // User immediately taps "Enable posture tracking" while 0x129 is in flight.
+    let queued = d.update(change("postureMonitor", 1), 115);
+    assert!(queued.frames.is_empty());
+    assert_ne!(d.current().result, "busy");
+    assert_eq!(d.current().pending_ops.len(), 1);
+    assert_eq!(d.current().pending_ops[0].key, "postureMonitor");
+    assert_eq!(d.current().pending_ops[0].value, 1);
+    assert_eq!(d.current().pending_ops[0].stage, "queued");
+    let op_id = d.current().pending_ops[0].id;
+
+    // As soon as 0x8129 returns, postureMonitor write preempts immediately.
+    let write = only_frame(&d.update(Event::Received(&encode(0x8129, verify.seq, &[0, 1])), 120));
+    assert_eq!((write.cmd, write.data.as_slice()), (0x403, &[0x22, 1][..]));
+    assert_eq!(d.current().pending_ops[0].stage, "sent");
+
+    let readback = only_frame(&d.update(Event::Received(&encode(0x8403, write.seq, &[0])), 125));
+    assert_eq!(
+        (readback.cmd, readback.data.as_slice()),
+        (0x10d, &[1, 0x22][..])
+    );
+    assert_eq!(d.current().pending_ops[0].stage, "verifying");
+
+    let done = d.update(
+        Event::Received(&encode(0x810d, readback.seq, &[0, 1, 0x22, 1])),
+        130,
+    );
+    assert!(done.frames.is_empty());
+    assert!(d.current().pending_ops.is_empty());
+    assert_eq!(d.current().value("postureMonitor"), Some(1));
+    assert_eq!(d.current().result, "confirmed");
+    let outcome = d.current().last_op.as_ref().unwrap();
+    assert_eq!(outcome.id, op_id);
+    assert_eq!(outcome.key, "postureMonitor");
+    assert_eq!(outcome.status, "confirmed");
+}
+
+#[test]
+fn scheduler_preempts_sync_posture_and_background_polls_without_busy() {
+    let mut d = worn_posture_driver();
+    d.update(
+        Event::Received(&encode(0x503, 255, &[3, 0x22, 1, 0x23, 1, 0x24, 1])),
+        60,
+    );
+    let mut now = 65;
+    let mut batch = d.update(Event::Poll, now);
+    while let Some(frame) = batch.frames.first() {
+        let q = Stream::default().feed(frame).remove(0);
+        batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &[0])), now + 1);
+        now += 2;
+    }
+
+    // Kick off a 4-packet SyncPosture sequence.
+    let first_sync = only_frame(&d.update(Event::SyncPosture { since: 0 }, 100));
+    assert_eq!(first_sync.cmd, 0x10d);
+
+    // User toggles postureFatigue mid-sync — must queue cleanly, never return busy.
+    let queued = d.update(change("postureFatigue", 0), 105);
+    assert!(queued.frames.is_empty());
+    assert_ne!(d.current().result, "busy");
+    assert_eq!(d.current().pending_ops.len(), 1);
+    assert_eq!(d.current().pending_ops[0].key, "postureFatigue");
+
+    // Once the single in-flight sync packet completes, user write preempts the remaining 3 sync packets.
+    let write = only_frame(&d.update(
+        Event::Received(&encode(
+            0x810d,
+            first_sync.seq,
+            &[0, 3, 0x22, 1, 0x23, 1, 0x24, 1],
+        )),
+        110,
+    ));
+    assert_eq!((write.cmd, write.data.as_slice()), (0x403, &[0x23, 0][..]));
+    let verify = only_frame(&d.update(Event::Received(&encode(0x8403, write.seq, &[0])), 115));
+    assert_eq!((verify.cmd, verify.data.as_slice()), (0x10d, &[1, 0x23][..]));
+
+    // After user write confirms, remaining SyncPosture read resumes automatically.
+    let resumed = only_frame(&d.update(
+        Event::Received(&encode(0x810d, verify.seq, &[0, 1, 0x23, 0])),
+        120,
+    ));
+    assert_eq!(d.current().result, "confirmed");
+    assert_eq!(d.current().value("postureFatigue"), Some(0));
+    assert_eq!((resumed.cmd, resumed.data.as_slice()), (0x10d, &[1, 0x3c][..]));
+}
+
+#[test]
+fn scheduler_coalesces_rapid_same_key_changes_and_serializes_distinct_controls() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[7, 8, 10]);
+    let off_slot = x3.anc_slot(1).unwrap();
+    d.update(
+        Event::Received(&encode(0x204, 255, &[3, 1, 1, 1 << off_slot])),
+        24,
+    );
+    d.update(Event::Received(&encode(0x504, 255, &[0])), 25);
+    assert_eq!(d.current().value("anc"), Some(1));
+    assert_eq!(d.current().value("eq"), Some(0));
+
+    // Rapid ANC changes: Transparency(2) -> Off(1) -> Deep ANC(4), plus distinct EQ(1).
+    let w1 = only_frame(&d.update(change("anc", 2), 30));
+    assert_eq!(w1.cmd, 0x404);
+    assert!(d.update(change("anc", 1), 31).frames.is_empty());
+    assert!(d.update(change("eq", 1), 32).frames.is_empty());
+    assert!(d.update(change("anc", 4), 33).frames.is_empty());
+
+    // In-flight anc=2 + queued coalesced anc=4 + queued eq=1 (anc=1 was coalesced away).
+    let ops = &d.current().pending_ops;
+    assert_eq!(ops.len(), 3);
+    assert_eq!((ops[0].key.as_str(), ops[0].value, ops[0].stage), ("anc", 2, "sent"));
+    assert_eq!((ops[1].key.as_str(), ops[1].value, ops[1].stage), ("anc", 4, "queued"));
+    assert_eq!((ops[2].key.as_str(), ops[2].value, ops[2].stage), ("eq", 1, "queued"));
+    assert!(ops[0].id < ops[2].id && ops[2].id < ops[1].id);
+
+    // Finish anc=2 transaction.
+    let r1 = only_frame(&d.update(Event::Received(&encode(0x8404, w1.seq, &[0])), 35));
+    assert_eq!(r1.cmd, 0x10c);
+    let slot_trans = x3.anc_slot(2).unwrap();
+    let w2 = only_frame(&d.update(
+        Event::Received(&encode(0x810c, r1.seq, &[0, 1, 1, 1 << slot_trans])),
+        40,
+    ));
+
+    // Next wire command must be anc=4 (Deep ANC), NEVER anc=1 (Off).
+    let slot_deep = x3.anc_slot(4).unwrap();
+    assert_eq!(w2.cmd, 0x404);
+    assert_eq!(w2.data, vec![1, 1, 1 << slot_deep]);
+    let r2 = only_frame(&d.update(Event::Received(&encode(0x8404, w2.seq, &[0])), 45));
+    let w3 = only_frame(&d.update(
+        Event::Received(&encode(0x810c, r2.seq, &[0, 1, 1, 1 << slot_deep])),
+        50,
+    ));
+
+    // Next wire command must be eq=1.
+    assert_eq!((w3.cmd, w3.data.as_slice()), (0x406, &[1][..]));
+    let r3 = only_frame(&d.update(Event::Received(&encode(0x8406, w3.seq, &[0])), 55));
+    assert_eq!(r3.cmd, 0x10f);
+    let done = d.update(Event::Received(&encode(0x810f, r3.seq, &[0, 1])), 60);
+    assert!(done.frames.is_empty());
+    assert!(d.current().pending_ops.is_empty());
+    assert_eq!(d.current().value("anc"), Some(4));
+    assert_eq!(d.current().value("eq"), Some(1));
+    assert_eq!(d.current().last_op.as_ref().unwrap().key, "eq");
+    assert_eq!(d.current().last_op.as_ref().unwrap().status, "confirmed");
+}
+
+#[test]
+fn active_exclusive_task_reports_specific_task_conflict_and_halt_clears_queue() {
+    let mut d = worn_posture_driver();
+    let start = only_frame(&d.update(change("postureCalibrate", 1), 100));
+    d.update(Event::Received(&encode(0x840d, start.seq, &[0])), 105);
+    assert_eq!(d.current().active_task.as_deref(), Some("postureCalibrate"));
+
+    // Conflicting setting reports taskActive naming postureCalibrate, never "busy".
+    let blocked = d.update(change("postureMonitor", 1), 110);
+    assert!(blocked.frames.is_empty());
+    assert_eq!(d.current().result, "taskActive");
+    let outcome = d.current().last_op.as_ref().unwrap();
+    assert_eq!(outcome.status, "failed");
+    assert_eq!(outcome.reason, "taskActive");
+    assert_eq!(outcome.conflict_task.as_deref(), Some("postureCalibrate"));
+
+    // Halt stops the active task and clears any queued operations.
+    let halt = only_frame(&d.update(Event::Halt, 120));
+    assert_eq!((halt.cmd, halt.data.as_slice()), (0x40d, &[6, 0][..]));
+    assert!(d.current().pending_ops.is_empty());
+    assert_eq!(d.current().active_task, None);
+}
+
+#[test]
+fn game_wait_for_push_yields_quickly_when_another_user_change_is_queued() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = noise_driver(x3);
+    d.update(Event::Received(&encode(0x503, 255, &[1, 6, 0])), 25);
+
+    let w_game = only_frame(&d.update(change("game", 1), 100));
+    assert_eq!((w_game.cmd, w_game.data.as_slice()), (0x403, &[6, 1][..]));
+    let ack = d.update(Event::Received(&encode(0x8403, w_game.seq, &[0])), 110);
+    assert!(ack.frames.is_empty());
+    // Normally waits 1800ms for unsolicited push.
+    assert_eq!(ack.wake_ms, Some(1800));
+
+    // User immediately changes ANC -> wake deadline tightens to 250ms from wait start.
+    let queued = d.update(change("anc", 1), 120);
+    assert!(queued.frames.is_empty());
+    assert_eq!(queued.wake_ms, Some(240));
+
+    // At 360ms (250ms after 110ms), fallback readback 0x10d flushes immediately.
+    let read_game = only_frame(&d.update(Event::Poll, 360));
+    assert_eq!((read_game.cmd, read_game.data.as_slice()), (0x10d, &[1, 6][..]));
+    let w_anc = only_frame(&d.update(
+        Event::Received(&encode(0x810d, read_game.seq, &[0, 1, 6, 1])),
+        370,
+    ));
+    assert_eq!(w_anc.cmd, 0x404);
 }

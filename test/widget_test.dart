@@ -697,13 +697,17 @@ void main() {
       );
       final before = t.getRect(modes);
       await busy('anc');
-      expect(d.editable, isFalse);
+      expect(d.editable, isTrue);
+      expect(d.isPending('anc'), isTrue);
+      expect(d.isPending('game'), isFalse);
+      expect(d.canEdit('game'), isTrue);
       expect(bar, findsNothing);
       await t.pump(const Duration(milliseconds: 400));
       expect(bar, findsNothing);
       expect(t.getRect(modes), before);
       await busy(null);
       expect(d.editable, isTrue);
+      expect(d.isPending('anc'), isFalse);
       await t.pump(const Duration(seconds: 1));
       expect(bar, findsNothing);
 
