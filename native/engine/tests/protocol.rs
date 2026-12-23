@@ -2377,3 +2377,105 @@ fn rejected_task_start_releases_lock_immediately_for_all_tasks() {
         }
     }
 }
+
+#[test]
+fn empty_ack_on_task_start_triggers_immediate_failsafe_stop() {
+    // 1. Every task start getting an empty-payload ACK must immediately emit a
+    // failsafe stop (never clearing protection silently while buds might run).
+    for (key, start_cmd, expected_stop) in [
+        ("ring", 0x400u16, vec![0u8]),
+        ("fit", 0x405, vec![0]),
+        ("personal", 0x412, vec![3]),
+        ("postureCalibrate", 0x40d, vec![6, 0]),
+        ("postureDetect", 0x421, vec![0, 5]),
+    ] {
+        let mut d = task_driver(key);
+        let value = if key == "postureDetect" {
+            d.state.controls.insert(
+                key.into(),
+                Control {
+                    options: (0..=6).collect(),
+                    ..Default::default()
+                },
+            );
+            5
+        } else {
+            1
+        };
+        let start = only_frame(&d.update(change(key, value), 100));
+        assert_eq!(start.cmd, start_cmd, "{key}");
+
+        // Empty-payload ACK: earbuds may actually have started the task.
+        let stop = only_frame(&d.update(
+            Event::Received(&encode(start_cmd | 0x8000, start.seq, &[])),
+            105,
+        ));
+        assert_eq!(
+            (stop.cmd, stop.data.as_slice()),
+            (start_cmd, expected_stop.as_slice()),
+            "{key} must send immediate failsafe stop on empty ACK"
+        );
+        assert_eq!(d.current().result, "unverified", "{key}");
+        assert_eq!(d.current().active_task, None, "{key}");
+        let outcome = d.current().op_outcomes.last().unwrap();
+        assert_eq!((outcome.key.as_str(), outcome.status, outcome.reason.as_str()), (key, "failed", "unverified"));
+
+        // Completing the failsafe stop must not send a second stop or overwrite result.
+        let after_stop = d.update(
+            Event::Received(&encode(start_cmd | 0x8000, stop.seq, &[0])),
+            110,
+        );
+        for frame in &after_stop.frames {
+            let q = Stream::default().feed(frame).remove(0);
+            assert_ne!(q.cmd, start_cmd, "{key} must not send duplicate stop");
+        }
+        assert_eq!(d.current().result, "unverified", "{key}");
+    }
+
+    // 2. If the user already queued a stop before an empty start ACK, the stop
+    // is sent once immediately and never dropped or duplicated.
+    let mut d = task_driver("ring");
+    let start = only_frame(&d.update(change("ring", 1), 100));
+    assert!(d.update(change("ring", 0), 101).frames.is_empty());
+    let stop = only_frame(&d.update(Event::Received(&encode(0x8400, start.seq, &[])), 105));
+    assert_eq!((stop.cmd, stop.data.as_slice()), (0x400, &[0][..]));
+    let after = d.update(Event::Received(&encode(0x8400, stop.seq, &[0])), 110);
+    for frame in &after.frames {
+        let q = Stream::default().feed(frame).remove(0);
+        assert_ne!(q.cmd, 0x400);
+    }
+
+    // 3. Switching postureDetect from active step 1 to step 5 with empty ACK
+    // stops both candidate steps so neither can stay running on the earbuds.
+    let mut p = worn_posture_driver();
+    let s1 = only_frame(&p.update(change("postureDetect", 1), 100));
+    p.update(Event::Received(&encode(0x8421, s1.seq, &[0])), 105);
+    assert_eq!(p.current().posture.as_ref().unwrap().active_step, Some(1));
+    let s5 = only_frame(&p.update(change("postureDetect", 5), 110));
+    let stop5 = only_frame(&p.update(Event::Received(&encode(0x8421, s5.seq, &[])), 115));
+    assert_eq!((stop5.cmd, stop5.data.as_slice()), (0x421, &[0, 5][..]));
+    let stop1 = only_frame(&p.update(Event::Received(&encode(0x8421, stop5.seq, &[0])), 120));
+    assert_eq!((stop1.cmd, stop1.data.as_slice()), (0x421, &[0, 1][..]));
+    assert_eq!(p.current().posture.as_ref().unwrap().active_step, None);
+    assert_eq!(p.current().active_task, None);
+
+    // 4. An empty ACK on a task STOP (value=0) keeps the deadline failsafe armed.
+    let mut r = task_driver("ring");
+    let rs = only_frame(&r.update(change("ring", 1), 100));
+    r.update(Event::Received(&encode(0x8400, rs.seq, &[0])), 105);
+    let rstop = only_frame(&r.update(change("ring", 0), 200));
+    r.update(Event::Received(&encode(0x8400, rstop.seq, &[])), 205);
+    assert_eq!(r.current().result, "unverified");
+    assert_eq!(r.current().active_task.as_deref(), Some("ring"));
+    assert_eq!(r.current().value("ring"), Some(1));
+    // Drain the low-priority refresh started after the unverified stop.
+    let mut now = 210u64;
+    let mut batch = r.update(Event::Poll, now);
+    while let Some(frame) = batch.frames.first() {
+        let q = Stream::default().feed(frame).remove(0);
+        batch = r.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &[0])), now + 1);
+        now += 2;
+    }
+    let auto_stop = only_frame(&r.update(Event::Poll, 8_101));
+    assert_eq!((auto_stop.cmd, auto_stop.data.as_slice()), (0x400, &[0][..]));
+}

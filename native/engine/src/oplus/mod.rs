@@ -825,48 +825,88 @@ impl Oplus {
                 self.posture_support = PostureSupport::Unsupported;
             }
             if matches!(q.cmd, 0x400 | 0x405 | 0x40d | 0x412 | 0x421) {
-                if matches!(q.cmd, 0x40d | 0x421) && !p.data.is_empty() {
-                    // 0x840D/0x8421 use the ACK status byte, independent of
-                    // the error codes in 0x050A push subtypes.
-                    self.log_protocol(now, p.cmd, Some(status), &q.data, &[]);
-                }
-                if let Some(start) = self
+                if !p.data.is_empty() {
+                    if matches!(q.cmd, 0x40d | 0x421) {
+                        // 0x840D/0x8421 use the ACK status byte, independent of
+                        // the error codes in 0x050A push subtypes.
+                        self.log_protocol(now, p.cmd, Some(status), &q.data, &[]);
+                    }
+                    if let Some(start) = self
+                        .pending
+                        .as_ref()
+                        .filter(|p| p.change.value > 0 && controls::is_task(&p.change.key))
+                    {
+                        self.stop = start.previous_stop;
+                        if self.stop.is_none() {
+                            let key = start.change.key.clone();
+                            self.urgent_stops.retain(|u| u.change.key != key);
+                        } else if matches!(q.cmd, 0x40d | 0x421) {
+                            if let Some(step) =
+                                self.state.posture.as_ref().and_then(|p| p.active_step)
+                            {
+                                self.posture_step = step;
+                            }
+                        }
+                        let reason = if matches!(q.cmd, 0x40d | 0x421) {
+                            match status {
+                                1 => "unsupported",
+                                2 => "condition",
+                                8 => "postureMusicErr",
+                                9 => "postureCallErr",
+                                10 => "postureTwsErr",
+                                11 | 14 => "wear",
+                                _ => "rejected",
+                            }
+                        } else {
+                            match status {
+                                1 => "unsupported",
+                                2 => "condition",
+                                14 => "wear",
+                                _ => "rejected",
+                            }
+                        };
+                        self.finish(reason);
+                        return;
+                    }
+                } else if let Some(start) = self
                     .pending
                     .as_ref()
                     .filter(|p| p.change.value > 0 && controls::is_task(&p.change.key))
                 {
-                    self.stop = start.previous_stop;
-                    if self.stop.is_none() {
-                        let key = start.change.key.clone();
-                        self.urgent_stops.retain(|u| u.change.key != key);
-                    } else if matches!(q.cmd, 0x40d | 0x421) {
-                        if let Some(step) =
-                            self.state.posture.as_ref().and_then(|p| p.active_step)
-                        {
-                            self.posture_step = step;
+                    // An empty-payload ACK cannot prove the earbuds declined
+                    // the start command. Trigger an immediate failsafe stop
+                    // (matching a lost start ACK) so the headset cannot keep
+                    // ringing or running a task unchecked.
+                    let task = controls::task_name(&start.change.key);
+                    let prev_step = if task == "postureDetect" {
+                        self.state.posture.as_ref().and_then(|p| p.active_step)
+                    } else {
+                        None
+                    };
+                    self.stop = None;
+                    self.urgent_stops.retain(|u| u.change.key != task);
+                    self.enqueue_urgent(self.stop_command(task));
+                    if let Some(prev) = prev_step.filter(|&s| s != self.posture_step) {
+                        self.enqueue_urgent(Query {
+                            cmd: 0x421,
+                            data: vec![0, prev],
+                            log: false,
+                        });
+                    }
+                    if let Some(c) = self.state.controls.get_mut(task) {
+                        c.value = 0;
+                    }
+                    if task == "postureCalibrate" {
+                        if let Some(posture) = self.state.posture.as_mut() {
+                            posture.calibrating = false;
+                        }
+                    } else if task == "postureDetect" {
+                        if let Some(posture) = self.state.posture.as_mut() {
+                            posture.active_step = None;
                         }
                     }
-                    let reason = if p.data.is_empty() {
-                        "unverified"
-                    } else if matches!(q.cmd, 0x40d | 0x421) {
-                        match status {
-                            1 => "unsupported",
-                            2 => "condition",
-                            8 => "postureMusicErr",
-                            9 => "postureCallErr",
-                            10 => "postureTwsErr",
-                            11 | 14 => "wear",
-                            _ => "rejected",
-                        }
-                    } else {
-                        match status {
-                            1 => "unsupported",
-                            2 => "condition",
-                            14 => "wear",
-                            _ => "rejected",
-                        }
-                    };
-                    self.finish(reason);
+                    self.finish("unverified");
+                    self.refresh_low(now);
                     return;
                 }
             }

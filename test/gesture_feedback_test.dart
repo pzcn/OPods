@@ -90,4 +90,123 @@ void main() {
       expect(d.takeGestureFeedback(), isNull);
     },
   );
+
+  testWidgets(
+    'back-to-back gesture failure followed by success in one snapshot still reports the failure',
+    (t) async {
+      final d = Harness()..show();
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      d.change('gesture.1.1.2', 3);
+      d.change('gesture.2.1.2', 5);
+      d.device = {
+        ...d.device,
+        'gestureResultId': 2,
+        'result': 'confirmed',
+        'lastOp': {
+          'id': 11,
+          'key': 'gesture.2.1.2',
+          'value': 5,
+          'status': 'confirmed',
+          'reason': 'confirmed',
+        },
+        'opOutcomes': [
+          {
+            'id': 10,
+            'key': 'gesture.1.1.2',
+            'value': 3,
+            'status': 'failed',
+            'reason': 'rejected',
+          },
+          {
+            'id': 11,
+            'key': 'gesture.2.1.2',
+            'value': 5,
+            'status': 'confirmed',
+            'reason': 'confirmed',
+          },
+        ],
+      };
+      d.emit();
+      await t.pumpAndSettle();
+
+      // The first gesture's failure must NEVER be swallowed by the second save.
+      expect(find.text('耳机拒绝了这项设置'), findsOneWidget);
+      expect(find.text('手势设置已保存'), findsOneWidget);
+
+      // Routine updates do not replay either outcome.
+      await t.pump(const Duration(seconds: 4));
+      await t.pumpAndSettle();
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text('耳机拒绝了这项设置'), findsNothing);
+      expect(find.text('手势设置已保存'), findsNothing);
+
+      // A subsequent queued gesture failing in a later snapshot is also reported.
+      d.device = {
+        ...d.device,
+        'gestureResultId': 3,
+        'result': 'mismatch',
+        'lastOp': {
+          'id': 12,
+          'key': 'cycle',
+          'value': 7,
+          'status': 'failed',
+          'reason': 'mismatch',
+        },
+        'opOutcomes': [
+          ...List<Data>.from(d.device['opOutcomes'] as List),
+          {
+            'id': 12,
+            'key': 'cycle',
+            'value': 7,
+            'status': 'failed',
+            'reason': 'mismatch',
+          },
+        ],
+      };
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text('手势设置未生效'), findsOneWidget);
+    },
+  );
+
+  test(
+    'takeGestureFeedback surfaces gesture failures even when a later gesture confirms',
+    () {
+      final d = Harness()..show();
+      addTearDown(d.dispose);
+      d.device = {
+        ...d.device,
+        'gestureResultId': 2,
+        'result': 'confirmed',
+        'lastOp': {
+          'id': 21,
+          'key': 'gesture.2.1.2',
+          'value': 5,
+          'status': 'confirmed',
+          'reason': 'confirmed',
+        },
+        'opOutcomes': [
+          {
+            'id': 20,
+            'key': 'gesture.1.1.2',
+            'value': 3,
+            'status': 'failed',
+            'reason': 'rejected',
+          },
+          {
+            'id': 21,
+            'key': 'gesture.2.1.2',
+            'value': 5,
+            'status': 'confirmed',
+            'reason': 'confirmed',
+          },
+        ],
+      };
+      expect(d.takeGestureFeedback(), '耳机拒绝了这项设置');
+      expect(d.takeGestureFeedback(), isNull);
+    },
+  );
 }

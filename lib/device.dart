@@ -771,7 +771,29 @@ class Devices extends ChangeNotifier {
   OpOutcome? get lastOp =>
       isCurrentDeviceOnline ? OpOutcome.fromJson(device['lastOp']) : null;
 
+  static bool isGestureKey(String key) =>
+      key.startsWith('gesture.') || key == 'cycle' || key == 'cycleRight';
+
   String? messageForOutcome(OpOutcome outcome) {
+    if (isGestureKey(outcome.key)) {
+      if (outcome.status == 'cancelled') return null;
+      if (outcome.status == 'confirmed') {
+        return tr('手势设置已保存', 'Gesture setting saved');
+      }
+      if (outcome.status != 'failed') return null;
+      if (outcome.reason == 'taskActive' && outcome.conflictTask != null) {
+        final name = taskDisplayName(outcome.conflictTask!);
+        return tr('请先结束「$name」', 'Finish “$name” first');
+      }
+      return switch (outcome.reason) {
+        'mismatch' => tr('手势设置未生效', 'Gesture setting did not take effect'),
+        'rejected' => tr('耳机拒绝了这项设置', 'Earbuds declined the setting'),
+        'timeout' => tr('耳机无响应，无法确认设置', 'No response from the earbuds'),
+        _ =>
+          resultMessages[outcome.reason] ??
+              tr('无法确认手势设置', 'Could not verify the gesture setting'),
+      };
+    }
     if (outcome.status != 'failed') return null;
     if (outcome.reason == 'taskActive' && outcome.conflictTask != null) {
       final name = taskDisplayName(outcome.conflictTask!);
@@ -871,12 +893,17 @@ class Devices extends ChangeNotifier {
   bool get dynamicColors =>
       env['dynamic'] == true && env['accent'] is int && env['accent'] != 0;
   int get _gestureResultId => device['gestureResultId'] as int? ?? 0;
-  (int, int)? _pendingGesture;
-  (int, int, String?)? _reportedGesture;
+  int _seenOpSession = -1;
+  String _seenOpDevice = '';
+  final Set<int> _seenOpIds = <int>{};
+  bool _receivedInitialEvent = false;
+  (int, int)? _pendingLegacyGesture;
+  (int, int, String?)? _reportedLegacyGesture;
   String? get issue {
     if (problem != null) return problem;
     if (!isCurrentDeviceOnline ||
-        _reportedGesture == (session, _gestureResultId, device['result'])) {
+        _reportedLegacyGesture ==
+            (session, _gestureResultId, device['result'])) {
       return null;
     }
     final outcome = lastOp;
@@ -887,6 +914,9 @@ class Devices extends ChangeNotifier {
           outcome.status == 'cancelled') {
         return null;
       }
+      if (isGestureKey(outcome.key) && _seenOpIds.contains(outcome.id)) {
+        return null;
+      }
       if (outcome.reason == 'taskActive' && outcome.conflictTask != null) {
         final name = taskDisplayName(outcome.conflictTask!);
         return tr('请先结束「$name」', 'Finish “$name” first');
@@ -895,32 +925,29 @@ class Devices extends ChangeNotifier {
     return resultMessages[result];
   }
 
-  // Only a new readback for a locally requested change deserves a message.
-  // Preview can complete a write without first publishing a busy snapshot.
-  String? takeGestureFeedback() {
-    OpOutcome? latestGesture;
-    for (final op in opOutcomes.reversed) {
-      if (op.key.startsWith('gesture.') ||
-          op.key == 'cycle' ||
-          op.key == 'cycleRight') {
-        latestGesture = op;
-        break;
-      }
+  void _syncSeenOpScope() {
+    if (session != _seenOpSession || currentDeviceId != _seenOpDevice) {
+      _seenOpSession = session;
+      _seenOpDevice = currentDeviceId;
+      _seenOpIds.clear();
     }
-    final code = latestGesture?.reason ?? device['result'] as String?;
-    final outcome = (session, _gestureResultId, device['result'] as String?);
-    if (device['busy'] != null || _reportedGesture != outcome) {
-      _reportedGesture = null;
+  }
+
+  String? _takeLegacyGestureFeedback() {
+    final code = device['result'] as String?;
+    final outcome = (session, _gestureResultId, code);
+    if (device['busy'] != null || _reportedLegacyGesture != outcome) {
+      _reportedLegacyGesture = null;
     }
-    final pending = _pendingGesture;
+    final pending = _pendingLegacyGesture;
     if (pending == null) return null;
     if (pending.$1 != session || !isCurrentDeviceOnline || problem != null) {
-      _pendingGesture = null;
+      _pendingLegacyGesture = null;
       return null;
     }
     if (_gestureResultId <= pending.$2) return null;
-    _pendingGesture = null;
-    _reportedGesture = outcome;
+    _pendingLegacyGesture = null;
+    _reportedLegacyGesture = outcome;
     return switch (code) {
       'confirmed' => tr('手势设置已保存', 'Gesture setting saved'),
       'mismatch' => tr('手势设置未生效', 'Gesture setting did not take effect'),
@@ -930,6 +957,80 @@ class Devices extends ChangeNotifier {
         resultMessages[code] ??
             tr('无法确认手势设置', 'Could not verify the gesture setting'),
     };
+  }
+
+  /// Consume all newly completed operation outcomes for the current session,
+  /// separating failure notices (including gesture failures) from gesture save
+  /// confirmations so back-to-back gesture updates never mask earlier errors.
+  ({List<String> failures, int? latestFailedOpId, String? gestureMessage})
+  takeOpFeedback() {
+    _syncSeenOpScope();
+    if (!isCurrentDeviceOnline || problem != null) {
+      _pendingLegacyGesture = null;
+      return (failures: const [], latestFailedOpId: null, gestureMessage: null);
+    }
+    final outcomes = opOutcomes;
+    if (outcomes.isNotEmpty) {
+      _pendingLegacyGesture = null;
+      _reportedLegacyGesture = null;
+      final failures = <String>[];
+      int? latestFailedOpId;
+      String? gestureSaved;
+      for (final outcome in outcomes) {
+        if (!_seenOpIds.add(outcome.id)) continue;
+        final text = messageForOutcome(outcome);
+        if (text == null) continue;
+        if (outcome.status == 'failed') {
+          latestFailedOpId = outcome.id;
+          if (!failures.contains(text)) {
+            failures.add(text);
+          }
+        } else if (isGestureKey(outcome.key) && outcome.status == 'confirmed') {
+          gestureSaved = text;
+        }
+      }
+      return (
+        failures: failures,
+        latestFailedOpId: latestFailedOpId,
+        gestureMessage: gestureSaved,
+      );
+    }
+    return (
+      failures: const [],
+      latestFailedOpId: null,
+      gestureMessage: _takeLegacyGestureFeedback(),
+    );
+  }
+
+  // Only a new readback for a locally requested change deserves a message.
+  // Preview can complete a write without first publishing a busy snapshot.
+  String? takeGestureFeedback() {
+    _syncSeenOpScope();
+    if (!isCurrentDeviceOnline || problem != null) {
+      _pendingLegacyGesture = null;
+      return null;
+    }
+    final outcomes = opOutcomes;
+    if (outcomes.isNotEmpty) {
+      _pendingLegacyGesture = null;
+      _reportedLegacyGesture = null;
+      final failures = <String>[];
+      String? saved;
+      for (final outcome in outcomes) {
+        if (!isGestureKey(outcome.key)) continue;
+        if (!_seenOpIds.add(outcome.id)) continue;
+        final text = messageForOutcome(outcome);
+        if (text == null) continue;
+        if (outcome.status == 'failed') {
+          if (!failures.contains(text)) failures.add(text);
+        } else if (outcome.status == 'confirmed') {
+          saved = text;
+        }
+      }
+      if (failures.isNotEmpty) return failures.join(' · ');
+      return saved;
+    }
+    return _takeLegacyGestureFeedback();
   }
 
   Future<void> attach() {
@@ -997,6 +1098,13 @@ class Devices extends ChangeNotifier {
         if (event['playing'] is bool) _playing = event['playing'] as bool;
         if (event['artwork'] is Map) _mergeArtwork(event['artwork']);
         device = event['device'] as Data;
+        if (!_receivedInitialEvent) {
+          _receivedInitialEvent = true;
+          _syncSeenOpScope();
+          for (final outcome in opOutcomes) {
+            _seenOpIds.add(outcome.id);
+          }
+        }
         _actionLabels = Map<String, String>.from(
           event['notifActionLabels'] as Map? ?? const {},
         );
@@ -1335,10 +1443,10 @@ class Devices extends ChangeNotifier {
 
   void change(String key, int v, {List<int>? gains, int? expected}) {
     if (!canEdit(key) || (expected != null && expected != session)) return;
-    if (key.startsWith('gesture.') || key == 'cycle' || key == 'cycleRight') {
-      _pendingGesture = (session, _gestureResultId);
+    if (isGestureKey(key) && opOutcomes.isEmpty) {
+      _pendingLegacyGesture = (session, _gestureResultId);
     }
-    _reportedGesture = null;
+    _reportedLegacyGesture = null;
     request('change', {'key': key, 'value': v, 'gains': ?gains});
   }
 

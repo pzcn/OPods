@@ -418,51 +418,23 @@ class _AppShellState extends State<AppShell>
   }
 
   (int, String, int?, String)? _lastNotice;
-  int _seenOpSession = -1;
-  String _seenOpDevice = '';
-  final Set<int> _seenOpIds = <int>{};
 
   // The same snapshot feeds several tabs and detail routes. Present a new
   // result once, above the current route, without shifting its controls.
   void _deviceFeedback() {
-    final message = d.takeGestureFeedback();
+    final feedback = d.takeOpFeedback();
+    final message = feedback.gestureMessage;
     final phaseError = phaseErrors.labelFor(d.phase);
     final unrecognized =
         d.isCurrentDeviceOnline &&
         d.device['verified'] == false &&
         d.device['controlsReady'] != false;
 
-    if (d.session != _seenOpSession || d.currentDeviceId != _seenOpDevice) {
-      _seenOpSession = d.session;
-      _seenOpDevice = d.currentDeviceId;
-      _seenOpIds.clear();
-    }
-
     final outcomes = d.opOutcomes;
-    final newFailures = <String>[];
-    int? latestFailedOpId;
-    if (outcomes.isNotEmpty) {
-      for (final outcome in outcomes) {
-        if (!_seenOpIds.add(outcome.id)) continue;
-        final isGesture =
-            outcome.key.startsWith('gesture.') ||
-            outcome.key == 'cycle' ||
-            outcome.key == 'cycleRight';
-        if (isGesture && (message != null || outcome.status != 'failed')) {
-          continue;
-        }
-        final text = d.messageForOutcome(outcome);
-        if (text != null) {
-          latestFailedOpId = outcome.id;
-          if (!newFailures.contains(text)) {
-            newFailures.add(text);
-          }
-        }
-      }
-    }
-
     final code = d.device['result'];
-    final outcomeFailure = newFailures.isEmpty ? null : newFailures.join(' · ');
+    final outcomeFailure = feedback.failures.isEmpty
+        ? null
+        : feedback.failures.join(' · ');
     final String? issue;
     final int? opId;
     if (d.problem != null || phaseError != null) {
@@ -476,7 +448,7 @@ class _AppShellState extends State<AppShell>
       opId = null;
     } else if (outcomeFailure != null) {
       issue = outcomeFailure;
-      opId = latestFailedOpId;
+      opId = feedback.latestFailedOpId;
     } else if (outcomes.isNotEmpty) {
       // Unsolicited device notices (e.g. drop / posture alerts) still surface
       // through `device['result']` when they don't match an already-handled op.
