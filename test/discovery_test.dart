@@ -93,7 +93,7 @@ void main() {
       };
       d.emit();
       await t.pumpAndSettle();
-      expect(find.textContaining('正在检测 · 抗风噪优化'), findsOneWidget);
+      expect(find.textContaining('正在检测 · 防风噪功能'), findsOneWidget);
       expect(find.textContaining('2 / 4'), findsOneWidget);
       expect(find.textContaining('已响应 1'), findsOneWidget);
       expect(find.text('无响应'), findsOneWidget);
@@ -115,7 +115,7 @@ void main() {
       await t.pumpAndSettle();
       expect(d.calls.last.$2, isEmpty);
       await scrollAndTap(t, find.text('条件不满足'));
-      await t.tap(find.text('抗风噪优化'));
+      await t.tap(find.text('防风噪功能'));
       await t.pumpAndSettle();
       expect(find.textContaining('状态码  14'), findsOneWidget);
       await t.tap(find.text('重试这组项目'));
@@ -168,7 +168,7 @@ void main() {
     expect(data['model'], 'OPPO Enco X3');
     expect(data['firmware'], '101.101');
     expect(data['items'][0]['response'], '01 15 00');
-    expect(data['items'][0]['name'], '自由对话');
+    expect(data['items'][0]['name'], '智能免摘对话');
     expect(find.text('已保存检测报告'), findsOneWidget);
     expect(d.sent, isNot(contains('discover')));
   });
@@ -187,7 +187,7 @@ void main() {
       d.emit();
       await t.pumpAndSettle();
       await scrollAndTap(t, find.text('Unrecognized reply'));
-      expect(find.text('Pause on sleep'), findsOneWidget);
+      expect(find.text('Pause music playback when asleep'), findsOneWidget);
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       d.phase = 'idle';
@@ -342,7 +342,7 @@ void main() {
         scrollable: observerScroll,
       );
       expect(find.textContaining('厂商 ID 回复 (0x8102)'), findsOneWidget);
-      expect(find.textContaining('专注模式 (0x0204 · 0x0A)'), findsOneWidget);
+      expect(find.textContaining('耳机专注 (0x0204 · 0x0A)'), findsOneWidget);
 
       await scrollAndTap(t, find.byTooltip('清空事件流'));
       expect(d.calls.last.$1, 'clearLog');

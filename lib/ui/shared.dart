@@ -58,7 +58,7 @@ const functionNames = <int, (String, String)>{
   12: ('音量减', 'Volume down'),
   13: ('切换设备', 'Switch device'),
   17: ('游戏模式', 'Game mode'),
-  18: ('专注模式', 'Focus mode'),
+  18: ('耳机专注', 'Zen Mode Air'),
   22: ('收藏音乐', 'Save track'),
   25: ('AI 摘要', 'AI summary'),
   26: ('AI 翻译 (0x1A)', 'AI translation (0x1A)'),
@@ -68,42 +68,42 @@ const functionNames = <int, (String, String)>{
 };
 
 const switches = <String, (String, String)>{
-  'game': ('低延迟模式', 'Low latency'),
+  'game': ('游戏低延迟', 'Low game latency'),
   'gaming': ('游戏模式', 'Game mode'),
   'wear': ('佩戴检测', 'In-ear detection'),
-  'lost': ('掉落检测', 'Drop detection'),
-  'hires': ('高清音频', 'HD audio'),
-  'wind': ('抗风噪', 'Wind reduction'),
+  'lost': ('掉落检测', 'Earbud fall detection'),
+  'hires': ('Hi-Res 模式', 'Hi-Res mode'),
+  'wind': ('抗风噪', 'Wind noise reduction'),
   'dual': ('允许同时连接', 'Connect to two devices'),
-  'smartVolume': ('智能音量', 'Smart volume'),
+  'smartVolume': ('智能音量调节', 'Smart volume control'),
   'golden': ('黄金听感', 'Golden Sound'),
-  'bass': ('低音增强', 'Bass boost'),
+  'bass': ('BassWave™动态低音', 'BassWave™'),
   'eco': ('省电模式', 'Power saving'),
-  'surround': ('空间音频', 'Spatial audio'),
+  'surround': ('环绕音效', 'Surround sound'),
   'answer': ('自动接听', 'Auto-answer'),
-  'voice': ('人声增强', 'Voice boost'),
-  'personalized': ('个性化降噪', 'Personalized ANC'),
+  'voice': ('人声增强', 'Vocal enhancement'),
+  'personalized': ('个性化降噪', 'Personalized noise cancellation'),
   'phone': ('查找手机手势', 'Find phone gesture'),
-  'autoVolume': ('自动音量', 'Auto volume'),
-  'adaptiveEar': ('自适应听感', 'Adaptive sound'),
+  'autoVolume': ('自适应音量', 'Adaptive volume'),
+  'adaptiveEar': ('左右耳自适应', 'Left/right ear auto-adaptation'),
   'conversation': ('对话感知', 'Conversation awareness'),
-  'sleep': ('睡眠暂停', 'Pause on sleep'),
-  'nod': ('点头控制', 'Head gestures'),
+  'sleep': ('入睡暂停音乐播放', 'Pause music playback when asleep'),
+  'nod': ('点头、摇头控制', 'Head nodding/shaking control'),
   'virtualBass': ('虚拟低音', 'Virtual bass'),
-  'swift': ('Windows 快速配对', 'Windows Swift Pair'),
-  'camera': ('遥控拍照', 'Camera remote'),
-  'freeTalk': ('自由对话', 'Easy chat'),
-  'gameEq': ('游戏均衡器', 'Game EQ'),
-  'gameAudio': ('游戏音效', 'Game audio'),
-  'callMic': ('通话麦克风控制', 'Call mic control'),
-  'holdVolume': ('长按调音量', 'Hold to adjust volume'),
-  'hearingAid': ('听力优化', 'Hearing enhancement'),
-  'voiceCall': ('语音接听 / 拒接', 'Voice call controls'),
-  'windPlus': ('抗风噪优化', 'Enhanced wind reduction'),
-  'postureMonitor': ('实时姿态监测', 'Continuous posture tracking'),
+  'swift': ('Windows Swift Pair', 'Windows Swift Pair'),
+  'camera': ('遥控拍照', 'Camera control'),
+  'freeTalk': ('智能免摘对话', 'Conversation mode'),
+  'gameEq': ('PEL 赛场高清音效', 'Enhanced PEL audio'),
+  'gameAudio': ('游戏音效强化', 'Enhanced sound effects'),
+  'callMic': ('双击麦克风操控', 'Quick earbuds control'),
+  'holdVolume': ('长按调节音量', 'Adjust the volume with earbud actions'),
+  'hearingAid': ('自适应听感', 'Adaptive sound'),
+  'voiceCall': ('来电语音控制', 'Incoming call voice control'),
+  'windPlus': ('防风噪功能', 'Anti-wind noise feature'),
+  'postureMonitor': ('颈椎姿态实时监测', 'Neck posture monitoring'),
   'postureFatigue': ('低头疲劳提醒', 'Head-down fatigue alert'),
   'postureExercise': ('颈椎活动提醒', 'Neck stretch reminder'),
-  'postureTone': ('耳机提示音提醒', 'Earbud reminder tone'),
+  'postureTone': ('耳机提示音提醒', 'Prompt tone'),
 };
 
 const noiseSwitchKeys = <String>[
@@ -119,7 +119,6 @@ const soundSwitchKeys = <String>[
   'bass',
   'autoVolume',
   'smartVolume',
-  'adaptiveEar',
   'virtualBass',
   'voice',
   'gameEq',
@@ -128,11 +127,11 @@ const soundSwitchKeys = <String>[
 ];
 
 const levelKeys = <String, (String, String)>{
-  'boost': ('低音强度', 'Bass level'),
-  'low': ('低频', 'Bass'),
-  'mid': ('中频', 'Mids'),
-  'high': ('高频', 'Treble'),
-  'prompt': ('提示音量', 'Prompt volume'),
+  'boost': ('BassWave™动态低音', 'BassWave™'),
+  'low': ('低频', 'Low freq'),
+  'mid': ('中频', 'Med freq'),
+  'high': ('高频', 'High freq'),
+  'prompt': ('耳机提示音', 'Alert sound volume'),
 };
 
 const spatialNames = <int, (String, String)>{
@@ -276,6 +275,7 @@ String? gameControlKey(Devices d) {
 IconData switchIcon(String key) =>
     const <String, IconData>{
       'wear': Icons.hearing_rounded,
+      'adaptiveEar': Icons.swap_horiz_rounded,
       'dual': Icons.devices_rounded,
       'lost': Icons.location_searching_rounded,
       'wind': Icons.air_rounded,
@@ -779,15 +779,14 @@ bool _stackChoiceValue(BuildContext context, IconData? icon) => icon != null
     : MediaQuery.sizeOf(context).width < (isEnglish ? 430 : 350) ||
           MediaQuery.textScalerOf(context).scale(14) > 17;
 
-Widget pendingBadge(BuildContext context, {bool compact = false}) =>
-    Semantics(
-      label: tr('处理中', 'Updating'),
-      child: p.TonalChip(
-        label: tr('处理中…', 'Updating…'),
-        color: context.colors.primary.withValues(alpha: context.dark ? .2 : .1),
-        foregroundColor: context.colors.primary,
-      ),
-    );
+Widget pendingBadge(BuildContext context, {bool compact = false}) => Semantics(
+  label: tr('处理中', 'Updating'),
+  child: p.TonalChip(
+    label: tr('处理中…', 'Updating…'),
+    color: context.colors.primary.withValues(alpha: context.dark ? .2 : .1),
+    foregroundColor: context.colors.primary,
+  ),
+);
 
 Widget pendingIcon(BuildContext context, {double size = 18}) => SizedBox.square(
   dimension: size,
@@ -1503,7 +1502,8 @@ Widget deviceChoiceRow(
     !canEdit
         ? null
         : (next) {
-            if (d.effectiveValue(key) != next && d.options(key).contains(next)) {
+            if (d.effectiveValue(key) != next &&
+                d.options(key).contains(next)) {
               d.change(key, next, expected: session);
             }
           },

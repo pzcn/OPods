@@ -176,7 +176,7 @@ void main() {
       expect(_lobby, findsOneWidget);
       send({'shortcut': 'game'});
       await t.pumpAndSettle();
-      expect(find.text('低延迟模式'), findsOneWidget);
+      expect(find.text('游戏低延迟'), findsOneWidget);
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       expect(_lobby, findsOneWidget);

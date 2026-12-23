@@ -337,6 +337,7 @@ class ControlPage extends StatelessWidget {
         ],
         for (final key in [
           'wear',
+          'adaptiveEar',
           'holdVolume',
           'nod',
           'answer',

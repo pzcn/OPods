@@ -14,7 +14,7 @@ OPods 采用与欢律一致的四层优先级白名单架构（从低到高）�
 
 1. **L1 内置离线快照兜底**：[heymelody_snapshot.json](engine/src/heymelody_snapshot.json)（内置最新一份欢律官方快照，85 款现役机型）+ [legacy_fallback.json](engine/src/legacy_fallback.json)（欢律云端未收录的 52 款早期旧机型与 realme 兜底）。
 2. **L2 欢律云端最新白名单**：Android 侧打开应用时通过 `HeyMelodyWhitelist` / `WhitelistStore` 检查欢律官方 `v1/earphone/new/latestWhiteList`，自动检查间隔为 24 小时。请求使用签名，下载时检查受信任 CDN 和 JSON 内容，缓存通过临时文件替换。JNI `loadWhitelist` **整条替换** L1 中对应 `productId` 的功能配置；云端没有列出的型号保留离线兜底。新型号仍需使用当前驱动已实现的协议才能控制。
-3. **L3 OPods 独立覆盖表**：[whitelist_overrides.json](engine/src/whitelist_overrides.json) 只存放极少数需要高于欢律云端的 OPods 专属覆盖（当前仅对 `067410` Enco X3 开启澎湃低音与颈椎健康），在 L1/L2 之后叠加生效。
+3. **L3 OPods 独立覆盖表**：[whitelist_overrides.json](engine/src/whitelist_overrides.json) 只存放极少数需要高于欢律云端的 OPods 专属覆盖（当前仅对 `067410` Enco X3 开启 BassWave™动态低音与颈椎健康），在 L1/L2 之后叠加生效。
 4. **L4 用户手动解锁**：隐藏功能探测器勾选的项始终拥有最高优先级，白名单只收窄默认查询与菜单范围，最终控件仍需结合耳机 `0x0100` 能力位图与实际回包确认。
 
 ### 手势配置

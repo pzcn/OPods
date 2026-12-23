@@ -45,8 +45,8 @@ const dashboardCatalog = <DashboardCardSpec>[
     'In-ear detection',
   ), Icons.hearing_rounded),
   DashboardCardSpec('game', (
-    '低延迟模式',
-    'Low latency',
+    '游戏低延迟',
+    'Low game latency',
   ), Icons.sports_esports_outlined),
   DashboardCardSpec(
     'dual',
@@ -59,11 +59,11 @@ const dashboardCatalog = <DashboardCardSpec>[
     'Codec & firmware',
   ), Icons.audiotrack_outlined),
   DashboardCardSpec('sound', ('音效', 'Sound'), Icons.equalizer_rounded),
-  DashboardCardSpec('hires', ('高清音频', 'HD audio'), Icons.hd_outlined),
-  DashboardCardSpec('wind', ('抗风噪', 'Wind reduction'), Icons.air_rounded),
+  DashboardCardSpec('hires', ('Hi-Res 模式', 'Hi-Res mode'), Icons.hd_outlined),
+  DashboardCardSpec('wind', ('抗风噪', 'Wind noise reduction'), Icons.air_rounded),
   DashboardCardSpec('lost', (
     '掉落检测',
-    'Drop detection',
+    'Earbud fall detection',
   ), Icons.location_searching_rounded),
   DashboardCardSpec('spatial', (
     '空间音频',
@@ -1974,8 +1974,7 @@ class _FinderCard extends StatelessWidget {
         size: 20,
         color: active ? context.colors.primary : context.faint,
       ),
-      onTap:
-          !offline && (active ? d.canStopTask('ring') : d.canEdit('ring'))
+      onTap: !offline && (active ? d.canStopTask('ring') : d.canEdit('ring'))
           ? () => openTaskWindow(context, d, GuidedTask.ring)
           : null,
     );
@@ -2009,8 +2008,7 @@ class _FitCard extends StatelessWidget {
         size: 20,
         color: active ? context.colors.primary : context.faint,
       ),
-      onTap:
-          !offline && (active ? d.canStopTask('fit') : d.canEdit('fit'))
+      onTap: !offline && (active ? d.canStopTask('fit') : d.canEdit('fit'))
           ? () => openTaskWindow(context, d, GuidedTask.fit)
           : null,
     );

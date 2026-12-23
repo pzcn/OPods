@@ -2901,8 +2901,8 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await t.pumpAndSettle();
-      expect(find.text('自由对话'), findsOneWidget);
-      expect(find.text('抗风噪优化'), findsOneWidget);
+      expect(find.text('智能免摘对话'), findsOneWidget);
+      expect(find.text('防风噪功能'), findsOneWidget);
 
       await t.tap(find.text('设置').last);
       await t.pumpAndSettle();
@@ -3033,6 +3033,118 @@ void main() {
       await t.tap(find.byKey(const ValueKey('cycle.cycle.4')));
       await t.pumpAndSettle();
       expect(d.calls.last.$2, {'key': 'cycle', 'value': 3});
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'sound settings render BassWave, alert sound volume, and 3-band EQ as inline sliders with official HeyMelody names',
+    (t) async {
+      final d = Harness()..show();
+      d.device = {
+        ...d.device,
+        'controls': <String, dynamic>{
+          ...(d.device['controls'] as Data),
+          'bass': {
+            'value': 0,
+            'options': [0, 1],
+          },
+          'boost': {
+            'value': 0,
+            'options': [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5],
+          },
+          'prompt': {
+            'value': 4,
+            'options': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+          },
+          'low': {
+            'value': 0,
+            'options': [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6],
+          },
+          'mid': {
+            'value': 2,
+            'options': [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6],
+          },
+          'high': {
+            'value': -1,
+            'options': [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6],
+          },
+        },
+      };
+
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      await t.tap(find.text('控制').last);
+      await t.pumpAndSettle();
+      await scrollAndTap(t, find.text('均衡器与音效'));
+
+      // Three-band EQ sliders are visible immediately.
+      expect(find.text('低频'), findsOneWidget);
+      expect(find.text('中频'), findsOneWidget);
+      expect(find.text('+2'), findsOneWidget);
+      expect(find.text('高频'), findsOneWidget);
+      expect(find.text('-1'), findsOneWidget);
+      expect(find.byKey(const ValueKey('slider.low')), findsOneWidget);
+      expect(find.byKey(const ValueKey('slider.mid')), findsOneWidget);
+      expect(find.byKey(const ValueKey('slider.high')), findsOneWidget);
+
+      // Scroll to BassWave™动态低音 and 耳机提示音.
+      final scrollable = find.byType(Scrollable).last;
+      await t.scrollUntilVisible(
+        find.text('耳机提示音'),
+        200,
+        scrollable: scrollable,
+      );
+      await t.pumpAndSettle();
+
+      expect(find.text('BassWave™动态低音'), findsOneWidget);
+      expect(find.text('耳机提示音'), findsOneWidget);
+      expect(find.text('40%'), findsOneWidget);
+      expect(find.byKey(const ValueKey('slider.prompt')), findsOneWidget);
+      // BassWave slider stays hidden while BassWave switch is off (matches HeyMelody).
+      expect(find.byKey(const ValueKey('slider.boost')), findsNothing);
+
+      // Enable BassWave™动态低音; embedded slider appears with official 减弱 / 增强 endpoints.
+      d.device = {
+        ...d.device,
+        'controls': <String, dynamic>{
+          ...(d.device['controls'] as Data),
+          'bass': {
+            'value': 1,
+            'options': [0, 1],
+          },
+        },
+      };
+      d.emit();
+      await t.pumpAndSettle();
+
+      final boostSlider = find.byKey(const ValueKey('slider.boost'));
+      expect(boostSlider, findsOneWidget);
+      expect(find.text('减弱'), findsOneWidget);
+      expect(find.text('增强'), findsOneWidget);
+
+      // Drag BassWave slider right -> commits boost > 0 on release without opening a popup.
+      await t.scrollUntilVisible(boostSlider, 150, scrollable: scrollable);
+      await t.pumpAndSettle();
+      await t.drag(boostSlider, const Offset(120, 0));
+      await t.pumpAndSettle();
+      expect(find.byType(p.SheetDragHandle), findsNothing);
+      final boostCall = d.calls.lastWhere(
+        (c) => c.$1 == 'change' && c.$2['key'] == 'boost',
+      );
+      expect(boostCall.$2['value'] as int, greaterThan(0));
+
+      // Drag 耳机提示音 slider right -> commits prompt > 4 on release.
+      final promptSlider = find.byKey(const ValueKey('slider.prompt'));
+      await t.scrollUntilVisible(promptSlider, 150, scrollable: scrollable);
+      await t.pumpAndSettle();
+      await t.drag(promptSlider, const Offset(120, 0));
+      await t.pumpAndSettle();
+      final promptCall = d.calls.lastWhere(
+        (c) => c.$1 == 'change' && c.$2['key'] == 'prompt',
+      );
+      expect(promptCall.$2['value'] as int, greaterThan(4));
       expect(t.takeException(), isNull);
     },
   );

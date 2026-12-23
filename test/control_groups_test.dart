@@ -167,7 +167,7 @@ void main() {
       },
     });
     expect(find.text('均衡器与音效'), findsNothing);
-    await t.tap(find.text('空间音频'));
+    await t.tap(find.text('环绕音效'));
     await t.pumpAndSettle();
     expect(d.calls.last.$2, {'key': 'surround', 'value': 1});
     d.setPeers(

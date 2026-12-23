@@ -314,7 +314,7 @@ class _PosturePageState extends State<PosturePage> {
     }
     if (d.value('postureMonitor') == 0) {
       return tr(
-        '在下方开启实时姿态监测后，佩戴耳机即可开始记录。',
+        '在下方开启颈椎姿态实时监测后，佩戴耳机即可开始记录。',
         'Turn on tracking below and wear your earbuds to start recording.',
       );
     }

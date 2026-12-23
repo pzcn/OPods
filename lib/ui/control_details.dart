@@ -178,14 +178,19 @@ Future<void> openSoundSettings(BuildContext context, Devices d) => devicePage(
     final curves = d.curves;
     final canCreate = _hasBands(d) && curves.length < 3;
 
-    Widget level(String key) => deviceChoiceRow(
-      ctx,
+    Widget level(
+      String key,
+      IconData icon, {
+      bool embedded = false,
+      String? minLabel,
+      String? maxLabel,
+    }) => DeviceLevelSlider(
       d,
-      key,
-      Icons.tune_rounded,
-      levelKeys.labelFor(key)!,
-      {for (final n in d.options(key)) n: n.toString()},
-      inlineValue: true,
+      controlKey: key,
+      icon: icon,
+      embedded: embedded,
+      minLabel: minLabel,
+      maxLabel: maxLabel,
     );
 
     final equalizer = [
@@ -209,8 +214,9 @@ Future<void> openSoundSettings(BuildContext context, Devices d) => devicePage(
           tap: () => editCurve(ctx, d, null),
         ),
       for (final key in const ['low', 'mid', 'high'])
-        if (has(key)) level(key),
+        if (has(key)) level(key, Icons.tune_rounded),
     ];
+    final bassOn = d.effectiveValue('bass') == 1;
     final effects = [
       if (has('golden')) feature(ctx, d, 'golden'),
       if (d.device['hearing'] is List)
@@ -220,11 +226,27 @@ Future<void> openSoundSettings(BuildContext context, Devices d) => devicePage(
           tr('黄金听感曲线', 'Golden Sound profile'),
           tap: () => hearingSheet(ctx, d),
         ),
-      if (has('bass')) feature(ctx, d, 'bass'),
-      if (has('boost')) level('boost'),
+      if (has('bass'))
+        feature(
+          ctx,
+          d,
+          'bass',
+          detail: tr(
+            '动态增益低音，清晰且高保真地呈现深邃低音效果',
+            'Dynamically boost bass to deliver deep bass with clarity and fidelity',
+          ),
+        ),
+      if (has('boost') && (!has('bass') || bassOn))
+        level(
+          'boost',
+          Icons.graphic_eq_rounded,
+          embedded: has('bass'),
+          minLabel: tr('减弱', 'Weak'),
+          maxLabel: tr('增强', 'Strong'),
+        ),
       for (final key in soundSwitchKeys)
         if (key != 'bass' && key != 'golden' && has(key)) feature(ctx, d, key),
-      if (has('prompt')) level('prompt'),
+      if (has('prompt')) level('prompt', Icons.volume_up_rounded),
     ];
     return [
       if (equalizer.isNotEmpty) ...[
@@ -241,6 +263,189 @@ Future<void> openSoundSettings(BuildContext context, Devices d) => devicePage(
     ];
   },
 );
+
+/// Inline discrete slider for numeric earbud controls (BassWave™ level,
+/// alert sound volume, and three-band tuning). Commits on release to avoid
+/// flooding the Bluetooth queue or triggering repeated prompt chimes.
+class DeviceLevelSlider extends StatefulWidget {
+  const DeviceLevelSlider(
+    this.d, {
+    super.key,
+    required this.controlKey,
+    required this.icon,
+    this.embedded = false,
+    this.minLabel,
+    this.maxLabel,
+  });
+
+  final Devices d;
+  final String controlKey;
+  final IconData icon;
+  final bool embedded;
+  final String? minLabel;
+  final String? maxLabel;
+
+  @override
+  State<DeviceLevelSlider> createState() => _DeviceLevelSliderState();
+}
+
+class _DeviceLevelSliderState extends State<DeviceLevelSlider> {
+  int? _draft;
+  int? _draftSession;
+
+  String _format(int value, List<int> sorted) {
+    if (widget.controlKey == 'prompt' &&
+        sorted.isNotEmpty &&
+        sorted.first >= 0 &&
+        sorted.last <= 10) {
+      return '${value * 10}%';
+    }
+    if (sorted.isNotEmpty && sorted.first < 0 && value > 0) {
+      return '+$value';
+    }
+    return '$value';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.d;
+    final key = widget.controlKey;
+    final session = d.session;
+    final label = levelKeys.labelFor(key) ?? key;
+    final sorted = [...d.options(key)]..sort();
+    final live = d.effectiveValue(key);
+    final canEdit = d.canEdit(key);
+    final pending = d.isPending(key);
+
+    if (sorted.length < 2 || live == null) {
+      if (widget.embedded) return const SizedBox.shrink();
+      return row(
+        context,
+        widget.icon,
+        label,
+        value: live == null ? '—' : _format(live, sorted),
+      );
+    }
+
+    final activeValue = (canEdit && _draft != null && _draftSession == session)
+        ? _draft!
+        : live;
+    var index = sorted.indexOf(activeValue);
+    if (index < 0) {
+      index = 0;
+      for (var i = 1; i < sorted.length; i++) {
+        if ((sorted[i] - activeValue).abs() <
+            (sorted[index] - activeValue).abs()) {
+          index = i;
+        }
+      }
+    }
+    final shown = sorted[index];
+    final shownText = _format(shown, sorted);
+    final showZero = sorted.first < 0 && sorted.last > 0 && sorted.contains(0);
+    final leftLabel = widget.minLabel ?? _format(sorted.first, sorted);
+    final rightLabel = widget.maxLabel ?? _format(sorted.last, sorted);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, widget.embedded ? 2 : 12, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              if (!widget.embedded) ...[
+                settingIcon(context, widget.icon),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.txt(15.5, weight: FontWeight.w500),
+                  ),
+                ),
+              ] else
+                const Spacer(),
+              if (pending) ...[
+                pendingIcon(context, size: 15),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                shownText,
+                style: context.txt(
+                  widget.embedded ? 13.5 : 14.5,
+                  weight: FontWeight.w700,
+                  color: canEdit ? context.colors.primary : context.faint,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Material(
+            type: MaterialType.transparency,
+            child: Slider(
+              key: ValueKey('slider.$key'),
+              min: 0,
+              max: (sorted.length - 1).toDouble(),
+              divisions: sorted.length - 1,
+              value: index.toDouble(),
+              label: shownText,
+              semanticFormatterCallback: (raw) {
+                final i = raw.round().clamp(0, sorted.length - 1);
+                return '$label，${_format(sorted[i], sorted)}';
+              },
+              onChanged: canEdit
+                  ? (raw) {
+                      final next =
+                          sorted[raw.round().clamp(0, sorted.length - 1)];
+                      if (next != _draft) {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _draft = next;
+                          _draftSession = session;
+                        });
+                      }
+                    }
+                  : null,
+              onChangeEnd: canEdit
+                  ? (raw) {
+                      final next =
+                          sorted[raw.round().clamp(0, sorted.length - 1)];
+                      setState(() {
+                        _draft = null;
+                        _draftSession = null;
+                      });
+                      if (d.session == session &&
+                          d.effectiveValue(key) != next &&
+                          d.options(key).contains(next)) {
+                        d.change(key, next, expected: session);
+                      }
+                    }
+                  : null,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                Text(leftLabel, style: context.txt(11.5, color: context.faint)),
+                const Spacer(),
+                if (showZero) ...[
+                  Text('0', style: context.txt(11.5, color: context.faint)),
+                  const Spacer(),
+                ],
+                Text(
+                  rightLabel,
+                  style: context.txt(11.5, color: context.faint),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 Future<void> openDeviceInfo(BuildContext context, Devices d) {
   final id = d.currentDeviceId.toLowerCase();
