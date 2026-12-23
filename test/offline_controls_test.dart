@@ -243,4 +243,45 @@ void main() {
     await scrollAndTap(t, find.text('佩戴检测'));
     expect(d.calls.last.$2, {'key': 'wear', 'value': 0});
   });
+
+  testWidgets(
+    'manual refresh keeps dashboard and controls bright and interactive',
+    (t) async {
+      final d = Harness()..show();
+      d.device.addAll({
+        'ready': true,
+        'controlsReady': true,
+        'refreshing': false,
+      });
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      // Simulate active manual refresh while already synced.
+      d.device = {...d.device, 'refreshing': true};
+      d.emit();
+      await t.pumpAndSettle();
+
+      expect(d.controlsReady, isTrue);
+      expect(d.isRefreshing, isTrue);
+      final dimmedDashboardCards = t
+          .widgetList<DisabledControls>(find.byType(DisabledControls))
+          .where((w) => w.disabled)
+          .length;
+      expect(dimmedDashboardCards, 0);
+
+      // Control tab must keep live battery pills and interactive switches.
+      await t.tap(find.text('控制').last);
+      await t.pumpAndSettle();
+      expect(find.text('正在同步…'), findsNothing);
+      expect(find.textContaining('82%'), findsOneWidget);
+      final dimmedControlRows = t
+          .widgetList<DisabledControls>(find.byType(DisabledControls))
+          .where((w) => w.disabled)
+          .length;
+      expect(dimmedControlRows, 0);
+
+      await scrollAndTap(t, find.text('佩戴检测'));
+      expect(d.calls.last.$2, {'key': 'wear', 'value': 0});
+    },
+  );
 }

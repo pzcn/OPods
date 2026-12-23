@@ -169,6 +169,9 @@ pub struct Device {
     pub ready: bool,
     /// Initial settings have drained. Battery readiness alone is insufficient.
     pub controls_ready: bool,
+    /// Manual pull-to-refresh is running without locking already-loaded controls.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub refreshing: bool,
     pub find_phone: bool,
     /// Number of drop reports in this session, independent of command results.
     pub drop_seq: u64,

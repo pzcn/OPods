@@ -1493,28 +1493,44 @@ fn posture_works_across_x3_and_x4_including_tone_switch_and_timezone_sync() {
 }
 
 #[test]
-fn settings_become_editable_after_initial_reads_and_after_manual_refresh() {
-    let mut d = worn_posture_driver();
+fn manual_refresh_keeps_controls_editable_and_tracks_refreshing_state() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[0, 4, 7, 8, 40]);
     assert!(d.current().controls_ready);
+    assert!(!d.current().refreshing);
+
+    // Manual refresh must not flip controls_ready to false (which dims the UI),
+    // while still reporting refreshing=true until the normal read pass drains.
     let refresh = d.update(Event::Refresh, 100);
     assert!(d.current().ready);
-    assert!(!refresh.snapshot.as_ref().unwrap().controls_ready);
+    assert!(refresh.snapshot.as_ref().unwrap().controls_ready);
+    assert!(refresh.snapshot.as_ref().unwrap().refreshing);
+
     let first = only_frame(&refresh);
     assert_eq!(first.cmd, 0x106);
     d.update(
         Event::Received(&encode(0x8106, first.seq, &[0, 1, 1, 75])),
         101,
     );
-    assert!(!d.current().controls_ready);
+    assert!(d.current().controls_ready);
+    assert!(d.current().refreshing);
+
+    // User changes submitted during manual refresh still preempt refresh reads.
+    d.update(change("anc", 2), 102);
+    assert!(d.current().controls_ready);
+    assert!(d.current().pending_ops.iter().any(|op| op.key == "anc"));
+
     for n in 1..=80 {
-        if d.current().controls_ready {
+        if !d.current().refreshing {
             break;
         }
-        d.update(Event::Poll, 101 + n * 1500);
+        d.update(Event::Poll, 102 + n * 1500);
     }
     assert!(d.current().controls_ready);
+    assert!(!d.current().refreshing);
     d.update(Event::Poll, 400_000);
     assert!(d.current().controls_ready);
+    assert!(!d.current().refreshing);
 }
 
 #[test]

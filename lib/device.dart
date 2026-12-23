@@ -1597,10 +1597,61 @@ class Devices extends ChangeNotifier {
     return request('selectDevice', {'address': address});
   }
 
-  Future<void> refreshCurrentDevice() {
-    if (isCurrentDeviceOnline) return request('refresh');
-    final address = selectedAddress;
-    return address == null ? request('status') : selectDevice(address);
+  bool get isRefreshing =>
+      isCurrentDeviceOnline && device['refreshing'] == true;
+  VoidCallback? _cancelRefreshWait;
+
+  Future<void> _waitForRefresh(int startSession) {
+    _cancelRefreshWait?.call();
+    final done = Completer<void>();
+    var sawRefreshing = isRefreshing;
+    Timer? startGrace;
+    Timer? maxWait;
+
+    late void Function() check;
+    void finish() {
+      if (done.isCompleted) return;
+      removeListener(check);
+      startGrace?.cancel();
+      maxWait?.cancel();
+      if (identical(_cancelRefreshWait, finish)) _cancelRefreshWait = null;
+      done.complete();
+    }
+
+    check = () {
+      if (!_alive || !isCurrentDeviceOnline || session != startSession) {
+        finish();
+        return;
+      }
+      if (isRefreshing) {
+        sawRefreshing = true;
+        startGrace?.cancel();
+      } else if (sawRefreshing) {
+        finish();
+      }
+    };
+
+    _cancelRefreshWait = finish;
+    addListener(check);
+    if (!sawRefreshing) {
+      startGrace = Timer(const Duration(milliseconds: 250), () {
+        if (!sawRefreshing) finish();
+      });
+    }
+    maxWait = Timer(const Duration(seconds: 4), finish);
+    return done.future;
+  }
+
+  Future<void> refreshCurrentDevice() async {
+    if (!isCurrentDeviceOnline) {
+      final address = selectedAddress;
+      await (address == null ? request('status') : selectDevice(address));
+      return;
+    }
+    final startSession = session;
+    await request('refresh');
+    if (!_alive || mock || _events == null || session != startSession) return;
+    await _waitForRefresh(startSession);
   }
 
   void removeDevice(String address) {
@@ -2002,6 +2053,7 @@ class Devices extends ChangeNotifier {
   @override
   void dispose() {
     _alive = false;
+    _cancelRefreshWait?.call();
     _events?.cancel();
     super.dispose();
   }

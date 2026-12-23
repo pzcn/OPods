@@ -248,6 +248,7 @@ impl Oplus {
             .as_ref()
             .map_or_else(|| self.name.clone(), |m| m.name.clone());
         self.state.controls_ready = false;
+        self.state.refreshing = false;
         self.state.controls.clear();
         self.state.eq_modes.clear();
         self.state.bands.clear();
@@ -965,10 +966,11 @@ impl Oplus {
             self.send_wire(q, None, now, out);
             return;
         }
-        // Finish the initial/manual settings read before starting background probes.
-        // Ordinary writes and periodic polls must not reset this flag.
+        // Finish the initial settings read before starting background probes.
+        // Ordinary writes, manual refreshes and periodic polls must not reset controls_ready.
         if self.state.ready && self.pending.is_none() && self.urgent_frames.is_empty() {
             self.state.controls_ready = true;
+            self.state.refreshing = false;
         }
         // Lane 3a: periodic polls, push auto-reads, post-write refreshes, recovery reads.
         if let Some(q) = self.low_reads.pop_front() {
@@ -1342,8 +1344,12 @@ impl Driver for Oplus {
             }
             Event::Refresh => {
                 self.state.result.clear();
-                self.state.controls_ready = false;
-                self.refresh_normal(now)
+                self.refresh_normal(now);
+                if self.state.controls_ready
+                    && (!self.normal_reads.is_empty() || self.waiting.is_some())
+                {
+                    self.state.refreshing = true;
+                }
             }
             Event::Configure(probe) => self.configure(probe),
             Event::ReloadWhitelist => self.reload_whitelist(now),
