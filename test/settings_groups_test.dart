@@ -25,7 +25,7 @@ void main() {
     d.env.addAll({'notices': true, 'promotable': false});
     expect(permissionAlert(d), isNull);
     d.updateNotification(live: true);
-    expect(permissionAlert(d), '检查实时更新');
+    expect(permissionAlert(d), '检查实时通知');
     d.env['promotable'] = true;
     d.env['channelBlocked'] = true;
     expect(permissionAlert(d), '通知已关闭');
@@ -162,7 +162,7 @@ void main() {
     await t.tap(find.byTooltip('设置'));
     await t.pumpAndSettle();
     await scrollAndTap(t, find.text('连接与后台'));
-    expect(find.text('实时更新'), findsNothing);
+    expect(find.text('实时通知'), findsNothing);
     await scrollAndTap(t, find.text('耳机通知'));
     expect(d.calls.last.$2['target'], 'notices');
 
@@ -175,16 +175,16 @@ void main() {
     d.env['channelImportance'] = 3;
     d.emit();
     await t.pumpAndSettle();
-    await scrollAndTap(t, find.text('实时更新'));
+    await scrollAndTap(t, find.text('实时通知'));
     expect(d.calls.last.$2['target'], 'live');
 
     d.updateNotification(live: false);
     await t.pumpAndSettle();
-    expect(find.text('实时更新'), findsNothing);
+    expect(find.text('实时通知'), findsNothing);
     d.env.addAll({'api': 30, 'companionSupported': false});
     d.updateNotification(live: true);
     await t.pumpAndSettle();
-    expect(find.text('实时更新'), findsNothing);
+    expect(find.text('实时通知'), findsNothing);
     expect(find.text('附近设备'), findsNothing);
     await scrollAndTap(t, find.text('连接诊断'));
     expect(find.text('伴随设备绑定'), findsNothing);

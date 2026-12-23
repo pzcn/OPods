@@ -235,7 +235,7 @@ void main() {
     final d = Harness()..show();
     d.env['promotable'] = true;
     await _open(t, d);
-    await _tap(t, find.text('启用灵动岛'));
+    await _tap(t, find.text('启用实时通知'));
     expect(find.text('模拟设备仅供预览'), findsOneWidget);
     await _choose(t, '常驻显示', '连接期间');
     expect(d.liveOptions.pin, 'connected');
@@ -302,12 +302,12 @@ void main() {
       'promotable': false,
     });
     await _open(t, d);
-    await _tap(t, find.text('启用灵动岛'));
+    await _tap(t, find.text('启用实时通知'));
     expect(find.text('请检查系统权限'), findsOneWidget);
     for (final (label, target, field) in [
       ('应用通知已关闭', 'notices', 'notices'),
       ('耳机通知渠道已关闭', 'channel', 'channelBlocked'),
-      ('未允许实时更新', 'live', 'promotable'),
+      ('未允许实时通知', 'live', 'promotable'),
     ]) {
       await _tap(t, find.text(label));
       expect(d.calls.last.$1, 'settings');
@@ -318,7 +318,7 @@ void main() {
       expect(find.text(label), findsNothing);
     }
     expect(find.text('请检查系统权限'), findsNothing);
-    await scrollAndTap(t, find.text('实时更新权限'));
+    await scrollAndTap(t, find.text('实时通知权限'));
     expect(d.calls.last.$2['target'], 'live');
     await _tap(t, find.byTooltip('返回'));
   });
@@ -330,8 +330,8 @@ void main() {
       d.env['api'] = 35;
       await _open(t, d);
       expect(find.text('需要 Android 16 及以上'), findsOneWidget);
-      expect(find.text('实时更新权限'), findsNothing);
-      await _tap(t, find.text('启用灵动岛'));
+      expect(find.text('实时通知权限'), findsNothing);
+      await _tap(t, find.text('启用实时通知'));
       expect(d.liveEnabled, isFalse);
       expect(d.sent, isNot(contains('notification')));
       await _tap(t, find.byTooltip('返回'));
@@ -353,4 +353,62 @@ void main() {
     await _tap(t, find.byTooltip('返回'));
     await _tap(t, find.byTooltip('返回'));
   });
+
+  testWidgets(
+    'settings hides Live Updates on unsupported systems and flags missing permission',
+    (t) async {
+      final d = Harness()..show();
+      d.env['api'] = 35;
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+      await _tap(t, find.text('设置'));
+      expect(find.text('实时通知'), findsNothing);
+
+      // Android 16 without promotion capability or system settings entry stays hidden.
+      d.env['api'] = 36;
+      d.env['liveSupported'] = false;
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text('实时通知'), findsNothing);
+
+      // Supported Android 16 device shows menu and highlights blocked permission.
+      d.env['liveSupported'] = true;
+      d.env['promotable'] = false;
+      d.updateNotification(live: true);
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text('实时通知'), findsOneWidget);
+      expect(find.text('需要权限'), findsOneWidget);
+
+      d.env['promotable'] = true;
+      d.emit();
+      await t.pumpAndSettle();
+      expect(find.text('已开启'), findsOneWidget);
+      expect(find.text('需要权限'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'device compatibility hint adapts to OEM brand and opens full breakdown sheet',
+    (t) async {
+      final d = Harness()..show();
+      d.env['brand'] = 'xiaomi redmi';
+      d.env['promotable'] = true;
+      await _open(t, d);
+
+      await scrollAndTap(t, find.text('各品牌系统兼容说明'));
+      expect(find.textContaining('小米 / Redmi · 当前设备'), findsOneWidget);
+      expect(find.textContaining('Shizuku'), findsAtLeastNWidgets(1));
+      expect(find.textContaining('ColorOS 16'), findsOneWidget);
+      expect(find.textContaining('One UI 8'), findsOneWidget);
+      expect(find.textContaining('MagicOS 10'), findsOneWidget);
+      expect(find.textContaining('OriginOS 6'), findsOneWidget);
+      expect(find.textContaining('HarmonyOS'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.textContaining('Shizuku'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await _tap(t, find.byTooltip('返回'));
+    },
+  );
 }

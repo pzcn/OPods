@@ -88,7 +88,7 @@ class _OnboardingAccessState extends State<OnboardingAccess> {
           env['channelBlocked'] == true || env['channelImportance'] == 0;
       final canNotify = notices && !channelOff;
       final live = LiveStatus(d);
-      final liveLabel = tr('灵动岛', 'Live Updates');
+      final liveLabel = tr('实时通知', 'Live Updates');
       final autoLabel = tr('后台自动感知', 'Auto-connect');
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -115,7 +115,7 @@ class _OnboardingAccessState extends State<OnboardingAccess> {
               tr('耳机通知', 'Earbud notifications'),
               live.supported && !canNotify
                   ? tr(
-                      '电量、快捷操作与灵动岛',
+                      '电量、快捷操作与实时通知',
                       'Battery levels, quick actions and Live Updates',
                     )
                   : tr('查看电量，使用快捷操作', 'Battery levels and quick actions'),

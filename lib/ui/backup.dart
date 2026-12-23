@@ -19,7 +19,7 @@ class BackupPage extends StatelessWidget {
       hint(
         context,
         tr(
-          '包含主题、语言、通知、灵动岛、后台自动感知和补充电量读数设置。不含设备信息、续航记录、密钥和调试设置。',
+          '包含主题、语言、通知、实时通知、后台自动感知和补充电量读数设置。不含设备信息、续航记录、密钥和调试设置。',
           'Includes appearance, language, notifications, Live Updates, auto-connect and extra battery readings. Device data, battery history, keys and debug settings stay on this phone.',
         ),
       ),

@@ -388,7 +388,7 @@ void main() {
       d.updateNotification(live: true);
       await t.tap(find.text('设置'));
       await t.pumpAndSettle();
-      final label = t.renderObject<RenderParagraph>(find.text('灵动岛'));
+      final label = t.renderObject<RenderParagraph>(find.text('实时通知'));
       final status = t.renderObject<RenderParagraph>(find.text('已开启'));
       expect(label.text.style?.fontFamily, 'sans-serif');
       expect(label.text.style?.fontSize, 16);
@@ -433,7 +433,7 @@ void main() {
       d.emit();
       await t.pumpAndSettle();
       return [
-        for (final label in ['设置', '灵动岛', '已开启'])
+        for (final label in ['设置', '实时通知', '已开启'])
           t
               .renderObject<RenderParagraph>(
                 find.descendant(
@@ -1646,7 +1646,7 @@ void main() {
     const expectedSettings = [
       '主题',
       '语言',
-      '灵动岛',
+      '实时通知',
       '通知栏',
       '快捷操作',
       '连接与后台',
@@ -1679,14 +1679,14 @@ void main() {
     await t.tap(find.text('设置'));
     await t.pumpAndSettle();
 
-    await t.tap(find.text('灵动岛'));
+    await t.tap(find.text('实时通知'));
     await t.pumpAndSettle();
     expect(find.text('常驻显示'), findsOneWidget);
     expect(find.text('常驻内容'), findsNothing);
     expect(find.text('胶囊显示样式'), findsNothing);
     expect(find.text('结束监控'), findsNothing);
 
-    await t.tap(find.text('启用灵动岛'));
+    await t.tap(find.text('启用实时通知'));
     await t.pumpAndSettle();
     expect(d.liveEnabled, isTrue);
     expect(d.sent.last, 'notification');
@@ -1699,7 +1699,7 @@ void main() {
     expect(d.liveOptions.pin, 'worn');
     expect(find.text('常驻内容'), findsOneWidget);
 
-    await t.tap(find.byTooltip('恢复灵动岛默认设置'));
+    await t.tap(find.byTooltip('恢复实时通知默认设置'));
     await t.pumpAndSettle();
     expect(d.liveEnabled, isFalse);
     expect(d.liveOptions.pin, 'off');
@@ -1894,11 +1894,11 @@ void main() {
     Navigator.of(t.element(find.text('主题'))).pop();
     await t.pumpAndSettle();
 
-    await scrollAndTap(t, find.text('灵动岛'));
+    await scrollAndTap(t, find.text('实时通知'));
     expect(t.takeException(), isNull);
-    await scrollAndTap(t, find.text('启用灵动岛'));
+    await scrollAndTap(t, find.text('启用实时通知'));
     expect(t.takeException(), isNull);
-    Navigator.of(t.element(find.text('灵动岛'))).pop();
+    Navigator.of(t.element(find.text('实时通知'))).pop();
     await t.pumpAndSettle();
 
     await scrollAndTap(t, find.text('通知栏'));
@@ -2047,7 +2047,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('设置'));
     await t.pumpAndSettle();
-    await t.tap(find.text('灵动岛'));
+    await t.tap(find.text('实时通知'));
     await t.pumpAndSettle();
     final title = find.text('常驻显示');
     final bounds = t.getRect(title);

@@ -25,7 +25,32 @@ void main() {
     expect(live.status, isNull);
     d.env['api'] = 35;
     expect(live.granted, isFalse);
+    expect(live.supported, isFalse);
     expect(live.status, '需要 Android 16 及以上');
+    d.env['api'] = 36;
+    d.env['liveSupported'] = false;
+    expect(live.supported, isFalse);
+    expect(live.status, '当前系统不支持原生实时通知');
+  });
+
+  test('brand hints cover major Android OEMs', () {
+    final d = Devices();
+    addTearDown(d.dispose);
+    d.env = {'api': 36, 'promotable': true};
+    for (final (brand, family, keyword) in [
+      ('xiaomi redmi', LiveBrandFamily.xiaomi, 'Shizuku'),
+      ('honor', LiveBrandFamily.honor, '灵动胶囊'),
+      ('oppo oneplus', LiveBrandFamily.oppo, '流体云'),
+      ('vivo iqoo', LiveBrandFamily.vivo, '原子岛'),
+      ('samsung', LiveBrandFamily.samsung, '开发者选项'),
+      ('huawei', LiveBrandFamily.huawei, 'HarmonyOS'),
+      ('google', LiveBrandFamily.pixel, 'Pixel'),
+    ]) {
+      d.env['brand'] = brand;
+      final live = LiveStatus(d);
+      expect(live.brandFamily, family);
+      expect(live.brandHint, contains(keyword));
+    }
   });
 
   testWidgets('session events update the result independently of permission', (

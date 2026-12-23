@@ -10,6 +10,7 @@ import 'app_mark.dart';
 import 'backup.dart';
 import 'debug_settings.dart';
 import 'diagnostics.dart';
+import 'live_status.dart';
 import 'notification_actions.dart';
 import 'notifications.dart';
 import 'playback_effects.dart';
@@ -26,9 +27,9 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final api = d.env['api'] as int? ?? 0;
     final topInset = MediaQuery.paddingOf(context).top;
     final alert = permissionAlert(d);
+    final live = LiveStatus(d);
 
     void open(Widget page) {
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
@@ -121,13 +122,21 @@ class SettingsPage extends StatelessWidget {
               ]),
               SectionHeader(tr('通知与提醒', 'Notifications & alerts')),
               Panel([
-                row(
-                  context,
-                  Icons.sensors_rounded,
-                  tr('灵动岛', 'Live Updates'),
-                  value: api >= 36 && d.liveEnabled ? tr('已开启', 'On') : null,
-                  tap: () => open(LiveNotificationSettingsPage(d: d)),
-                ),
+                if (live.supported)
+                  row(
+                    context,
+                    Icons.sensors_rounded,
+                    tr('实时通知', 'Live Updates'),
+                    value: d.liveEnabled
+                        ? (live.blocked
+                              ? tr('需要权限', 'Permission needed')
+                              : tr('已开启', 'On'))
+                        : null,
+                    color: d.liveEnabled && live.blocked
+                        ? context.colors.error
+                        : null,
+                    tap: () => open(LiveNotificationSettingsPage(d: d)),
+                  ),
                 row(
                   context,
                   Icons.notifications_active_outlined,

@@ -142,11 +142,12 @@ class LiveNotificationSettingsPage extends StatelessWidget {
       final status = live.status;
       final permission = live.permission;
       final target = live.target;
+      final brandHint = live.brandHint;
       return SettingsScaffold(
-        title: tr('灵动岛', 'Live Updates'),
+        title: tr('实时通知', 'Live Updates'),
         actions: [
           p.IconButton(
-            tooltip: tr('恢复灵动岛默认设置', 'Reset Live Updates'),
+            tooltip: tr('恢复实时通知默认设置', 'Reset Live Updates'),
             onPressed: d.resetLiveNotification,
             icon: const Icon(Icons.restart_alt_rounded),
           ),
@@ -157,13 +158,13 @@ class LiveNotificationSettingsPage extends StatelessWidget {
             row(
               context,
               Icons.sensors_rounded,
-              tr('启用灵动岛', 'Enable Live Updates'),
+              tr('启用实时通知', 'Enable Live Updates'),
               detail: status,
               tap: supported
                   ? () => d.updateNotification(live: !d.liveEnabled)
                   : null,
               end: p.Switch(
-                semanticLabel: tr('启用灵动岛', 'Enable Live Updates'),
+                semanticLabel: tr('启用实时通知', 'Enable Live Updates'),
                 value: supported && d.liveEnabled,
                 onChanged: supported
                     ? (v) => d.updateNotification(live: v)
@@ -243,30 +244,80 @@ class LiveNotificationSettingsPage extends StatelessWidget {
                   ),
                 ),
           ]),
-          if (supported && granted) ...[
-            SectionHeader(tr('系统权限', 'System permissions')),
-            Panel([
+          SectionHeader(tr('系统权限与兼容', 'Permissions & compatibility')),
+          Panel([
+            if (supported && granted)
               row(
                 context,
                 Icons.verified_user_outlined,
-                tr('实时更新权限', 'Live Updates permission'),
+                tr('实时通知权限', 'Live Updates permission'),
                 detail: permission,
                 tap: () => d.settings(target),
               ),
-            ]),
-          ],
+            row(
+              context,
+              Icons.devices_other_rounded,
+              tr('各品牌系统兼容说明', 'Device compatibility'),
+              detail: tr(
+                '查看小米、华为、荣耀、OPPO、vivo、三星等适配差异',
+                'Xiaomi, Huawei, Honor, OPPO, vivo, Samsung & Pixel notes',
+              ),
+              tap: () => _openCompatibilitySheet(context, d, live),
+            ),
+          ]),
           if (supported)
             hint(
               context,
-              tr(
-                '实际显示由系统决定，关闭后仍保留普通耳机通知。',
-                'Your system controls how updates appear. Turning this off keeps regular notifications.',
-              ),
+              brandHint != null
+                  ? '$brandHint\n${tr('实际胶囊展示由系统决定，关闭后仍保留普通耳机通知。', 'Your system controls whether a status-bar chip appears. Turning this off keeps regular notifications.')}'
+                  : tr(
+                      '实际胶囊展示由系统决定，关闭后仍保留普通耳机通知。',
+                      'Your system controls how updates appear. Turning this off keeps regular notifications.',
+                    ),
             ),
         ],
       );
     },
   );
+}
+
+void _openCompatibilitySheet(
+  BuildContext context,
+  Devices d,
+  LiveStatus live,
+) {
+  final current = live.brandFamily;
+  sheet(context, d, tr('各品牌系统兼容说明', 'Device compatibility'), (ctx) {
+    final entries = LiveStatus.compatibilityEntries;
+    final ordered = [
+      ...entries.where((e) => e.family == current),
+      ...entries.where((e) => e.family != current),
+    ];
+    return [
+      hint(
+        ctx,
+        tr(
+          'OPods 使用 Android 16 原生「实时通知」接口（POST_PROMOTED_NOTIFICATIONS），能否显示为状态栏胶囊由手机系统决定，不影响普通通知栏卡片。',
+          'OPods uses Android 16’s native Live Updates API (POST_PROMOTED_NOTIFICATIONS). Whether a status-bar chip appears depends on your ROM; regular notifications always work.',
+        ),
+      ),
+      Panel([
+        for (final entry in ordered)
+          row(
+            ctx,
+            entry.family == current
+                ? Icons.phone_android_rounded
+                : Icons.devices_other_rounded,
+            entry.family == current
+                ? '${entry.brand} · ${tr('当前设备', 'This phone')}'
+                : entry.brand,
+            value: entry.support,
+            detail: '${entry.systemUi}\n${entry.note}',
+            color: entry.family == current ? ctx.colors.primary : null,
+          ),
+      ]),
+    ];
+  }, bound: false);
 }
 
 class _GroupPage extends StatelessWidget {
@@ -355,7 +406,7 @@ class _GroupPage extends StatelessWidget {
             hint(
               context,
               tr(
-                '这里仅设置灵动岛提示，普通通知请在「通知栏」中调整。',
+                '这里仅设置实时通知提示，普通通知请在「通知栏」中调整。',
                 'These options only affect Live Updates. Adjust regular alerts in Notifications.',
               ),
             ),

@@ -717,12 +717,26 @@ class MainActivity : FlutterActivity() {
         }
         val nm = getSystemService(NotificationManager::class.java)!!
         val accent = if (Build.VERSION.SDK_INT >= 31) getColor(android.R.color.system_accent1_600) else 0
+        val promotable = Build.VERSION.SDK_INT >= 36 && nm.canPostPromotedNotifications()
+        val liveSettings = Build.VERSION.SDK_INT >= 36 &&
+            packageManager.resolveActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                PackageManager.MATCH_DEFAULT_ONLY,
+            ) != null
+        val brand = listOf(Build.MANUFACTURER, Build.BRAND)
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .joinToString(" ")
+            .lowercase()
         val out = JSONObject().put("allowed", btGranted()).put("enabled", enabled).put("devices", list)
             .put(ONBOARDING_COMPLETE, prefs().getBoolean(ONBOARDING_COMPLETE, false))
             .put("appVersion", BuildConfig.VERSION_NAME)
             .put("api", Build.VERSION.SDK_INT).put("accent", accent)
+            .put("brand", brand)
             .put("notices", nm.areNotificationsEnabled())
-            .put("promotable", Build.VERSION.SDK_INT >= 36 && nm.canPostPromotedNotifications())
+            .put("promotable", promotable)
+            .put("liveSupported", Build.VERSION.SDK_INT >= 36 && (promotable || liveSettings))
         for (key in listOf("low","live","dynamic","fast")) out.put(key, prefs().getBoolean(key, key=="low"))
         out.put("language", prefs().getString("language", "system"))
         out.put("theme", prefs().getString("theme", "system"))

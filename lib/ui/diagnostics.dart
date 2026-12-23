@@ -60,7 +60,7 @@ String? permissionAlert(Devices d) {
   if (env['notices'] == false || _channelBlocked(env)) {
     return tr('通知已关闭', 'Notifications off');
   }
-  if (_liveBlocked(d)) return tr('检查实时更新', 'Check Live Updates');
+  if (_liveBlocked(d)) return tr('检查实时通知', 'Check Live Updates');
   final saved = d.selectedSavedDevice;
   if (d.autoConnect && saved != null) {
     if (env['restricted'] == true) return tr('后台受限', 'Restricted');
@@ -206,7 +206,7 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
               row(
                 context,
                 Icons.view_day_outlined,
-                tr('实时更新', 'Live Updates'),
+                tr('实时通知', 'Live Updates'),
                 value: live.target == 'channel'
                     ? tr('重要性过低', 'Importance too low')
                     : tr('未允许', 'Not allowed'),

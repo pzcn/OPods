@@ -54,7 +54,7 @@ void main() {
     await _open(t, d);
     expect(d.sent, isNot(contains('authorize')));
     expect(d.sent, isNot(contains('authorizeNotifications')));
-    expect(find.text('灵动岛'), findsNothing);
+    expect(find.text('实时通知'), findsNothing);
 
     await _tap(t, find.text('附近设备'));
     expect(d.sent.last, 'authorize');
@@ -84,7 +84,7 @@ void main() {
     d.env.addAll({'notices': true, 'channelBlocked': true});
     d.emit();
     await t.pumpAndSettle();
-    expect(find.text('灵动岛'), findsNothing);
+    expect(find.text('实时通知'), findsNothing);
     await _tap(t, find.text('耳机通知'));
     expect(d.calls.last.$2['target'], 'channel');
 
@@ -92,15 +92,15 @@ void main() {
     d.emit();
     await t.pumpAndSettle();
     expect(find.byIcon(Icons.check_circle_rounded), findsNWidgets(2));
-    await _tap(t, find.text('灵动岛'));
+    await _tap(t, find.text('实时通知'));
     expect(d.liveEnabled, isTrue);
     expect(d.calls.last.$1, 'notification');
-    await _tap(t, find.text('未允许实时更新'));
+    await _tap(t, find.text('未允许实时通知'));
     expect(d.calls.last.$2['target'], 'live');
     d.env['promotable'] = true;
     d.emit();
     await t.pumpAndSettle();
-    expect(find.text('未允许实时更新'), findsNothing);
+    expect(find.text('未允许实时通知'), findsNothing);
   });
 
   testWidgets('older systems omit unavailable permissions on small screens', (

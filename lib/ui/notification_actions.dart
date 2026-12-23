@@ -166,7 +166,7 @@ class NotificationActionsPage extends StatelessWidget {
             const SizedBox(height: 12),
             Text(
               tr(
-                '通知栏与灵动岛共用。查找时仅显示「停止响铃」。',
+                '通知栏与实时通知共用。查找时仅显示「停止响铃」。',
                 'Shared by notifications and Live Updates. Only Stop ringing appears during a search.',
               ),
               style: context.txt(12.5, color: context.faint),
