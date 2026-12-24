@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/prism_ui.dart' as p;
 
@@ -43,10 +45,10 @@ class _FeatureEntry {
   final List<String> keys;
 
   /// Firmware capability bits that can satisfy this feature. Used only to display
-  /// non-blocking advisory hints (never exposed as raw bit numbers).
+  /// non-blocking status tags (never exposed as raw bit numbers).
   final Set<int> requiredBits;
 
-  /// When set on a multi-version family, an earbud with official v1 whose firmware
+  /// When set on a multi-version family, an earbud with default v1 whose firmware
   /// advertises this bit may still opt into v2 via L4.
   final int? v2RequiredBit;
 
@@ -65,10 +67,7 @@ const _catalog = <_FeatureEntry>[
     v2RequiredBit: 47,
     icon: Icons.spatial_audio_rounded,
     defaultTitle: ('空间音频', 'Spatial audio'),
-    description: (
-      '营造更具空间感的听觉体验，自动适配空间音频或环绕音效',
-      'Immersive spatial listening; automatically uses Spatial Audio or Surround sound',
-    ),
+    description: ('空间音频 / 环绕音效协议入口', 'Spatial audio / surround protocol entry'),
   ),
   _FeatureEntry(
     id: 'wind',
@@ -77,10 +76,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.air_rounded,
     defaultTitle: ('防风噪功能', 'Anti-wind noise feature'),
-    description: (
-      '风噪环境下抑制风声干扰，优先适配新版防风噪',
-      'Suppresses wind noise outdoors, preferring the newer mode when available',
-    ),
+    description: ('防风噪协议入口', 'Wind noise reduction protocol entry'),
   ),
   _FeatureEntry(
     id: 'personalized',
@@ -89,10 +85,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7, 26},
     icon: Icons.auto_awesome_outlined,
     defaultTitle: ('个性化降噪', 'Personalized noise cancellation'),
-    description: (
-      '结合耳道结构与贴合度定制专属降噪方案',
-      'Tailors noise cancellation to your ear canal and fit',
-    ),
+    description: ('个性化降噪协议入口', 'Personalized ANC protocol entry'),
   ),
   _FeatureEntry(
     id: 'conversation',
@@ -102,8 +95,8 @@ const _catalog = <_FeatureEntry>[
     icon: Icons.record_voice_over_outlined,
     defaultTitle: ('对话感知', 'Conversation awareness'),
     description: (
-      '说话时自动降低媒体音量或切换通透模式，自动适配对话感知或智能免摘对话',
-      'Lowers media volume or enables transparency when speaking',
+      '对话感知 / 智能免摘协议入口',
+      'Conversation awareness / free-talk protocol entry',
     ),
   ),
 
@@ -115,10 +108,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7, 38, 54},
     icon: Icons.music_note_rounded,
     defaultTitle: ('BassWave™动态低音', 'BassWave™'),
-    description: (
-      '动态增益低音，并自动联动低音强度或三段调音滑块',
-      'Dynamically boosts bass and unlocks its linked intensity sliders',
-    ),
+    description: ('动态低音及关联滑块协议入口', 'BassWave & linked sliders protocol entry'),
   ),
   _FeatureEntry(
     id: 'eq',
@@ -127,10 +117,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {34},
     icon: Icons.equalizer_rounded,
     defaultTitle: ('自定义均衡器', 'Custom equalizer'),
-    description: (
-      '自由调节多段频响并保存自定义调音曲线',
-      'Create and save custom multi-band EQ curves on the earbuds',
-    ),
+    description: ('多段自定义均衡器协议入口', 'Custom multi-band EQ protocol entry'),
   ),
   _FeatureEntry(
     id: 'golden',
@@ -139,10 +126,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7, 19},
     icon: Icons.hearing_outlined,
     defaultTitle: ('黄金听感', 'Golden Sound'),
-    description: (
-      '结合耳道结构与听力特征定制音质补偿',
-      'Applies personalized ear-canal and hearing sound compensation',
-    ),
+    description: ('黄金听感协议入口', 'Golden Sound protocol entry'),
   ),
   _FeatureEntry(
     id: 'hearingAid',
@@ -151,10 +135,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.hearing_rounded,
     defaultTitle: ('自适应听感', 'Adaptive sound'),
-    description: (
-      '实时分析耳道与佩戴状态自适应优化听感',
-      'Continuously adapts playback to your ear canal and wearing state',
-    ),
+    description: ('自适应听感协议入口', 'Adaptive sound protocol entry'),
   ),
   _FeatureEntry(
     id: 'hires',
@@ -163,7 +144,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.hd_outlined,
     defaultTitle: ('Hi-Res 模式', 'Hi-Res mode'),
-    description: ('开启高分辨率音频传输模式', 'Enables high-resolution audio transmission'),
+    description: ('高解析音频协议入口', 'Hi-Res audio protocol entry'),
   ),
   _FeatureEntry(
     id: 'voice',
@@ -172,10 +153,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.tune_rounded,
     defaultTitle: ('人声增强', 'Vocal enhancement'),
-    description: (
-      '突出人声清晰度，适合播客与人声曲目',
-      'Enhances vocal clarity for music and podcasts',
-    ),
+    description: ('人声增强协议入口', 'Vocal enhancement protocol entry'),
   ),
   _FeatureEntry(
     id: 'virtualBass',
@@ -184,10 +162,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.graphic_eq_rounded,
     defaultTitle: ('虚拟低音', 'Virtual bass'),
-    description: (
-      '增强低频量感与氛围表现',
-      'Enhances perceived low-frequency bass response',
-    ),
+    description: ('虚拟低音协议入口', 'Virtual bass protocol entry'),
   ),
   _FeatureEntry(
     id: 'autoVolume',
@@ -196,10 +171,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.volume_up_outlined,
     defaultTitle: ('自适应音量', 'Adaptive volume'),
-    description: (
-      '根据环境噪音变化自动调节耳机音量',
-      'Automatically adjusts earbud volume based on ambient noise',
-    ),
+    description: ('自适应音量协议入口', 'Adaptive volume protocol entry'),
   ),
 
   // 游戏与低延迟
@@ -210,7 +182,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.sports_esports_outlined,
     defaultTitle: ('游戏模式', 'Game mode'),
-    description: ('开启耳机游戏模式主开关', 'Master switch for earbud gaming mode'),
+    description: ('游戏模式开关协议入口', 'Game mode switch protocol entry'),
   ),
   _FeatureEntry(
     id: 'game',
@@ -219,7 +191,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.sports_esports_outlined,
     defaultTitle: ('游戏低延迟', 'Low game latency'),
-    description: ('降低游戏音画传输延迟', 'Reduces audio-video latency while gaming'),
+    description: ('游戏低延迟协议入口', 'Low-latency gaming protocol entry'),
   ),
   _FeatureEntry(
     id: 'gameAudio',
@@ -228,10 +200,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.surround_sound_outlined,
     defaultTitle: ('游戏音效强化', 'Enhanced sound effects'),
-    description: (
-      '增强脚步声与枪声等游戏声音细节',
-      'Enhances footsteps, gunshots, and other game sound cues',
-    ),
+    description: ('游戏音效强化协议入口', 'Enhanced game audio protocol entry'),
   ),
   _FeatureEntry(
     id: 'gameEq',
@@ -240,7 +209,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.graphic_eq_rounded,
     defaultTitle: ('PEL 赛场高清音效', 'Enhanced PEL audio'),
-    description: ('针对射击类竞技游戏优化的赛场调音', 'Competitive shooting game EQ profile'),
+    description: ('赛场音效协议入口', 'PEL audio EQ protocol entry'),
   ),
 
   // 健康与佩戴
@@ -252,8 +221,8 @@ const _catalog = <_FeatureEntry>[
     icon: Icons.accessibility_new_rounded,
     defaultTitle: ('颈椎健康', 'Neck health'),
     description: (
-      '监测低头姿态、校准基准角度并评估颈椎活动度',
-      'Tracks head-down posture, calibrates angle, and assesses neck mobility',
+      '颈椎监测与校准协议入口',
+      'Posture tracking & calibration protocol entry',
     ),
   ),
   _FeatureEntry(
@@ -263,10 +232,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.hearing_rounded,
     defaultTitle: ('佩戴检测', 'In-ear detection'),
-    description: (
-      '摘下耳机自动暂停播放，重新佩戴恢复播放',
-      'Pauses playback when removed and resumes when worn again',
-    ),
+    description: ('入耳佩戴检测协议入口', 'In-ear detection protocol entry'),
   ),
   _FeatureEntry(
     id: 'adaptiveEar',
@@ -275,10 +241,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.swap_horiz_rounded,
     defaultTitle: ('左右耳自适应', 'Left/right ear auto-adaptation'),
-    description: (
-      '自动识别佩戴位置并切换左右声道与快捷手势',
-      'Detects which ear each bud is in and adapts audio channels and gestures',
-    ),
+    description: ('左右耳自适应协议入口', 'Left/right ear adaptation protocol entry'),
   ),
   _FeatureEntry(
     id: 'sleep',
@@ -287,10 +250,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.bedtime_outlined,
     defaultTitle: ('入睡暂停音乐播放', 'Pause music playback when asleep'),
-    description: (
-      '佩戴入睡后自动暂停媒体播放',
-      'Automatically pauses music when sleep is detected',
-    ),
+    description: ('入睡暂停播放协议入口', 'Sleep auto-pause protocol entry'),
   ),
   _FeatureEntry(
     id: 'eco',
@@ -299,10 +259,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.battery_saver_rounded,
     defaultTitle: ('省电模式', 'Power saving'),
-    description: (
-      '关闭非必要功能以延长耳机续航时间',
-      'Disables non-essential features to extend battery life',
-    ),
+    description: ('省电模式协议入口', 'Power saving protocol entry'),
   ),
 
   // 操控与手势
@@ -314,8 +271,8 @@ const _catalog = <_FeatureEntry>[
     icon: Icons.sync_rounded,
     defaultTitle: ('左右耳分别长按切换', 'Separate left/right hold cycle'),
     description: (
-      '为左耳与右耳独立设置长按切换的降噪模式',
-      'Configure different long-press noise mode cycles for left and right buds',
+      '右耳独立长按切换协议入口',
+      'Separate right-ear hold cycle protocol entry',
     ),
   ),
   _FeatureEntry(
@@ -325,10 +282,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.volume_up_outlined,
     defaultTitle: ('长按调节音量', 'Adjust the volume with earbud actions'),
-    description: (
-      '通过长按耳机持续增大或减小媒体音量',
-      'Hold either earbud to adjust media volume',
-    ),
+    description: ('长按调节音量协议入口', 'Hold-to-adjust volume protocol entry'),
   ),
   _FeatureEntry(
     id: 'nod',
@@ -337,10 +291,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.face_retouching_natural_rounded,
     defaultTitle: ('点头、摇头控制', 'Head nodding/shaking control'),
-    description: (
-      '来电时通过点头接听或摇头拒接',
-      'Nod to answer or shake your head to decline incoming calls',
-    ),
+    description: ('点头 / 摇头控制协议入口', 'Head gesture control protocol entry'),
   ),
   _FeatureEntry(
     id: 'voiceCall',
@@ -349,10 +300,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.record_voice_over_rounded,
     defaultTitle: ('来电语音控制', 'Incoming call voice control'),
-    description: (
-      '来电时通过语音指令直接接听或拒接',
-      'Use voice commands to answer or decline incoming calls',
-    ),
+    description: ('来电语音接拒协议入口', 'Voice call control protocol entry'),
   ),
   _FeatureEntry(
     id: 'answer',
@@ -361,10 +309,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.call_rounded,
     defaultTitle: ('自动接听', 'Auto-answer'),
-    description: (
-      '来电时佩戴耳机自动接听通话',
-      'Automatically answers incoming calls when wearing the earbuds',
-    ),
+    description: ('来电自动接听协议入口', 'Auto-answer protocol entry'),
   ),
   _FeatureEntry(
     id: 'callMic',
@@ -373,10 +318,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.mic_none_rounded,
     defaultTitle: ('双击麦克风操控', 'Quick earbuds control'),
-    description: (
-      '通话或会议时通过双击快捷开启或关闭麦克风',
-      'Double-tap to mute or unmute the microphone during calls and meetings',
-    ),
+    description: ('通话双击麦克风协议入口', 'Call mic gesture protocol entry'),
   ),
   _FeatureEntry(
     id: 'camera',
@@ -385,10 +327,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.camera_alt_outlined,
     defaultTitle: ('遥控拍照', 'Camera control'),
-    description: (
-      '打开相机时轻敲耳机触发远程拍照',
-      'Tap an earbud to trigger the camera shutter remotely',
-    ),
+    description: ('遥控拍照协议入口', 'Camera control protocol entry'),
   ),
   _FeatureEntry(
     id: 'hiddenGestures',
@@ -398,8 +337,8 @@ const _catalog = <_FeatureEntry>[
     icon: Icons.touch_app_outlined,
     defaultTitle: ('显示隐藏手势', 'Show hidden gestures'),
     description: (
-      '在手势页展示耳机上报但默认隐藏的手势槽位',
-      'Reveals gesture slots reported by the earbuds that are hidden by default',
+      '展示固件上报的隐藏手势槽位',
+      'Show hidden gesture slots reported by firmware',
     ),
   ),
   _FeatureEntry(
@@ -409,10 +348,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {3},
     icon: Icons.playlist_add_rounded,
     defaultTitle: ('扩展手势动作', 'Extra gesture actions'),
-    description: (
-      '开放切换设备、音量加减等更多可选手势动作',
-      'Adds extra actions such as device switching and volume steps to gesture menus',
-    ),
+    description: ('开放更多协议手势动作编号', 'Expose extra protocol gesture actions'),
   ),
   _FeatureEntry(
     id: 'phoneLinkGestures',
@@ -422,8 +358,8 @@ const _catalog = <_FeatureEntry>[
     icon: Icons.auto_awesome_outlined,
     defaultTitle: ('耳机专注与 AI 快捷手势', 'Zen Mode Air & AI gestures'),
     description: (
-      '在手势菜单中开放耳机专注、AI 摘要与 AI 翻译动作',
-      'Exposes Zen Mode Air, AI summary, and AI translation gesture bindings',
+      '开放专注与 AI 协议手势编号',
+      'Expose Zen Mode Air & AI protocol gestures',
     ),
   ),
 
@@ -435,10 +371,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.devices_rounded,
     defaultTitle: ('设备双连', 'Dual connection'),
-    description: (
-      '允许耳机同时连接两台蓝牙设备并自由切换',
-      'Allows connecting to two Bluetooth devices simultaneously',
-    ),
+    description: ('设备双连协议入口', 'Dual connection protocol entry'),
   ),
   _FeatureEntry(
     id: 'host',
@@ -448,8 +381,8 @@ const _catalog = <_FeatureEntry>[
     icon: Icons.hub_outlined,
     defaultTitle: ('优先设备与连接管理', 'Preferred device & peer management'),
     description: (
-      '查看已配对设备列表、主动切换连接并指定优先播放设备',
-      'Manage paired devices, switch connections, and set a preferred device',
+      '配对列表与优先设备协议入口',
+      'Peer list & preferred device protocol entry',
     ),
   ),
   _FeatureEntry(
@@ -459,10 +392,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.location_searching_rounded,
     defaultTitle: ('掉落检测', 'Earbud fall detection'),
-    description: (
-      '检测到耳机意外掉落时播放提示音并发送提醒',
-      'Plays a tone and alerts you if an earbud falls out',
-    ),
+    description: ('耳机掉落检测协议入口', 'Fall detection protocol entry'),
   ),
   _FeatureEntry(
     id: 'phone',
@@ -471,10 +401,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.phonelink_ring_rounded,
     defaultTitle: ('查找手机手势', 'Find phone gesture'),
-    description: (
-      '通过耳机特定手势触发手机响铃查找',
-      'Trigger phone ringing from an earbud gesture',
-    ),
+    description: ('手势查找手机协议入口', 'Find phone gesture protocol entry'),
   ),
   _FeatureEntry(
     id: 'swift',
@@ -483,10 +410,7 @@ const _catalog = <_FeatureEntry>[
     requiredBits: {7},
     icon: Icons.laptop_windows_rounded,
     defaultTitle: ('Windows Swift Pair', 'Windows Swift Pair'),
-    description: (
-      '靠近 Windows 电脑时支持快速弹窗配对',
-      'Enables quick pairing pop-ups with nearby Windows PCs',
-    ),
+    description: ('Windows 快速配对协议入口', 'Windows Swift Pair protocol entry'),
   ),
 ];
 
@@ -502,6 +426,8 @@ class _ResolvedFeature {
     required this.locked,
     required this.live,
     required this.firmwareDeclared,
+    required this.probeOk,
+    required this.probeCondition,
     required this.probeRejected,
   });
 
@@ -513,6 +439,8 @@ class _ResolvedFeature {
   final bool locked;
   final bool live;
   final bool firmwareDeclared;
+  final bool probeOk;
+  final bool probeCondition;
   final bool probeRejected;
 }
 
@@ -595,6 +523,8 @@ _ResolvedFeature _resolveFeature(Devices d, _FeatureEntry entry) {
   if (canUpgradeToV2) {
     final unlocked = enabled.contains(v2Key);
     final probe = probeByKey[v2Key];
+    final probeOk = probe?.status == ProbeStatus.ok;
+    final probeCondition = probe?.status == ProbeStatus.condition;
     final rejected =
         probe != null &&
         (probe.status == ProbeStatus.unsupported ||
@@ -609,6 +539,8 @@ _ResolvedFeature _resolveFeature(Devices d, _FeatureEntry entry) {
       locked: false,
       live: d.controls.containsKey(v2Key),
       firmwareDeclared: true,
+      probeOk: probeOk,
+      probeCondition: probeCondition,
       probeRejected: rejected,
     );
   }
@@ -623,6 +555,8 @@ _ResolvedFeature _resolveFeature(Devices d, _FeatureEntry entry) {
       locked: true,
       live: live,
       firmwareDeclared: firmwareDeclared,
+      probeOk: false,
+      probeCondition: false,
       probeRejected: false,
     );
   }
@@ -637,6 +571,9 @@ _ResolvedFeature _resolveFeature(Devices d, _FeatureEntry entry) {
     for (final k in entry.keys)
       if (probeByKey[k] case final item? when item.status.measured) item,
   ];
+  final probeOk = measured.any((i) => i.status == ProbeStatus.ok);
+  final probeCondition =
+      !probeOk && measured.any((i) => i.status == ProbeStatus.condition);
   final probeRejected =
       measured.isNotEmpty &&
       measured.every(
@@ -655,6 +592,8 @@ _ResolvedFeature _resolveFeature(Devices d, _FeatureEntry entry) {
     locked: false,
     live: live,
     firmwareDeclared: firmwareDeclared,
+    probeOk: probeOk,
+    probeCondition: probeCondition,
     probeRejected: probeRejected,
   );
 }
@@ -669,9 +608,29 @@ int countUserUnlockedFeatures(Devices d) {
   return count;
 }
 
-Future<void> openFeatureUnlock(BuildContext context, Devices d) {
+Future<void> openFeatureUnlock(BuildContext context, Devices d) async {
+  if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return;
   final id = d.currentDeviceId.toLowerCase();
-  return Navigator.of(context).push(
+  final session = d.session;
+  if (!d.featureUnlockAccepted) {
+    final confirmed = await confirmAction(
+      context,
+      title: tr('免责声明', 'Disclaimer'),
+      message: tr(
+        '此页面仅为蓝牙协议解析入口，不保证当前耳机存在对应功能，开启后不保证任何效果，且可能导致异常或耗电增加。继续使用即表示自行承担全部后果。',
+        'This page exposes protocol-parsed entries only. Feature support and effects are not guaranteed, and enabling items may cause unexpected behavior or extra battery drain. Continue at your own risk.',
+      ),
+      action: tr('同意并继续', 'Agree & continue'),
+    );
+    if (confirmed != true ||
+        !context.mounted ||
+        d.session != session ||
+        d.currentDeviceId.toLowerCase() != id) {
+      return;
+    }
+    unawaited(d.setFeatureUnlockAccepted(true));
+  }
+  await Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => _FeatureUnlockPage(d: d, deviceId: id),
     ),
@@ -703,78 +662,124 @@ class _FeatureUnlockPage extends StatelessWidget {
     ),
   );
 
+  Future<void> _toggleDisclaimer(BuildContext context, bool next) async {
+    final session = d.session;
+    bool isCurrent() =>
+        context.mounted &&
+        d.session == session &&
+        d.currentDeviceId.toLowerCase() == deviceId &&
+        d.isCurrentDeviceOnline;
+    if (!isCurrent() || d.discovery.running) return;
+    if (next) {
+      await d.setFeatureUnlockAccepted(true);
+      return;
+    }
+    if (d.discovery.enabled.isNotEmpty) {
+      if (!d.canDiscover) return;
+      final confirmed = await confirmAction(
+        context,
+        title: tr('撤回免责声明？', 'Withdraw agreement?'),
+        message: tr(
+          '取消勾选将隐藏列表，并清空当前耳机所有手动开启项，恢复默认配置。',
+          'Unchecking hides the list and resets all manually enabled items on these earbuds to defaults.',
+        ),
+        action: tr('恢复默认并隐藏', 'Reset & hide'),
+        destructive: true,
+      );
+      if (confirmed != true ||
+          !isCurrent() ||
+          !d.canDiscover ||
+          d.discovery.running) {
+        return;
+      }
+      await d.selectFeature('*', false);
+      if (!isCurrent() || d.problem != null) return;
+    }
+    await d.setFeatureUnlockAccepted(false);
+  }
+
   Widget _featureRow(BuildContext context, _ResolvedFeature f) {
     final c = context.colors;
     final scanning = d.discovery.running;
     final canToggle = !f.locked && d.canDiscover && !scanning;
 
     Widget? tag;
-    String? advisory;
     switch (f.source) {
       case _FeatureSource.official:
         tag = _badge(
           context,
-          tr('官方默认', 'Official'),
+          tr('默认', 'Default'),
           bg: c.surfaceContainerHighest,
           fg: context.faint,
         );
       case _FeatureSource.override:
         tag = _badge(
           context,
-          tr('OPods 适配', 'OPods'),
+          tr('内置适配', 'Preset'),
           bg: c.primaryContainer,
           fg: c.onPrimaryContainer,
         );
       case _FeatureSource.upgradeable:
-        tag = _badge(
-          context,
-          f.checked
-              ? (f.live
-                    ? tr('高阶版已生效', 'Enhanced active')
-                    : tr('尝试高阶版', 'Enhanced enabled'))
-              : tr('可升级高阶版', 'Enhanced available'),
-          bg: f.checked ? c.primaryContainer : c.surfaceContainerHighest,
-          fg: f.checked ? c.onPrimaryContainer : context.faint,
-        );
-        advisory = f.checked && !f.live && (d.controlsReady || f.probeRejected)
-            ? tr(
-                '已开启高阶版尝试，耳机暂未响应（仍保留基础版）',
-                'Enhanced mode requested; earbuds have not responded yet (base version remains active)',
-              )
-            : tr(
-                '当前已默认支持基础版，开启可尝试解锁更高版本能力',
-                'Base version is supported natively; turn on to try the enhanced version',
-              );
+        if (f.checked) {
+          if (f.live) {
+            tag = _badge(
+              context,
+              tr('高阶已响应', 'v2 replied'),
+              bg: c.primaryContainer,
+              fg: c.onPrimaryContainer,
+            );
+          } else if (d.controlsReady || f.probeRejected) {
+            tag = _badge(
+              context,
+              tr('高阶未响应', 'v2 no reply'),
+              bg: c.errorContainer,
+              fg: c.onErrorContainer,
+            );
+          } else {
+            tag = _badge(
+              context,
+              tr('同步中', 'Syncing'),
+              bg: c.surfaceContainerHighest,
+              fg: context.faint,
+            );
+          }
+        } else if (f.probeRejected) {
+          tag = _badge(
+            context,
+            tr('高阶未响应', 'v2 no reply'),
+            bg: c.errorContainer,
+            fg: c.onErrorContainer,
+          );
+        } else {
+          tag = _badge(
+            context,
+            tr('有高阶协议', 'v2 protocol'),
+            bg: c.surfaceContainerHighest,
+            fg: context.faint,
+          );
+        }
       case _FeatureSource.optional:
         if (f.checked) {
           if (f.live) {
             tag = _badge(
               context,
-              tr('已生效', 'Active'),
+              tr('已响应', 'Replied'),
               bg: c.primaryContainer,
               fg: c.onPrimaryContainer,
             );
           } else if (!f.firmwareDeclared) {
             tag = _badge(
               context,
-              tr('固件未声明', 'Not advertised'),
+              tr('未声明', 'Unadvertised'),
               bg: c.errorContainer,
               fg: c.onErrorContainer,
-            );
-            advisory = tr(
-              '已保持开启，但当前固件未声明支持此功能，可能不会生效',
-              'Kept on, though this firmware does not advertise support for this feature',
             );
           } else if (d.controlsReady || f.probeRejected) {
             tag = _badge(
               context,
-              tr('未响应', 'No response'),
+              tr('未响应', 'No reply'),
               bg: c.errorContainer,
               fg: c.onErrorContainer,
-            );
-            advisory = tr(
-              '已保持开启，但耳机暂未返回该功能（可能不支持）',
-              'Kept on, though the earbuds have not responded for this feature',
             );
           } else {
             tag = _badge(
@@ -785,9 +790,32 @@ class _FeatureUnlockPage extends StatelessWidget {
             );
           }
         } else if (!f.firmwareDeclared) {
-          advisory = tr(
-            '当前固件未声明支持，开启后可能无效',
-            'Not advertised by this firmware; enabling may have no effect',
+          tag = _badge(
+            context,
+            tr('未声明', 'Unadvertised'),
+            bg: c.errorContainer,
+            fg: c.onErrorContainer,
+          );
+        } else if (f.probeRejected) {
+          tag = _badge(
+            context,
+            tr('未响应', 'No reply'),
+            bg: c.errorContainer,
+            fg: c.onErrorContainer,
+          );
+        } else if (f.probeCondition) {
+          tag = _badge(
+            context,
+            tr('条件受限', 'Restricted'),
+            bg: c.surfaceContainerHighest,
+            fg: context.faint,
+          );
+        } else if (f.probeOk) {
+          tag = _badge(
+            context,
+            tr('有响应', 'Replied'),
+            bg: c.surfaceContainerHighest,
+            fg: context.faint,
           );
         }
     }
@@ -843,19 +871,6 @@ class _FeatureUnlockPage extends StatelessWidget {
                     description,
                     style: context.txt(12.5, color: context.faint),
                   ),
-                  if (advisory != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      advisory,
-                      style: context.txt(
-                        12,
-                        weight: FontWeight.w500,
-                        color: f.source == _FeatureSource.upgradeable
-                            ? c.primary
-                            : c.error,
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -875,16 +890,24 @@ class _FeatureUnlockPage extends StatelessWidget {
     builder: (ctx, _) {
       final changed = deviceId != d.currentDeviceId.toLowerCase();
       final online = !changed && d.isCurrentDeviceOnline;
-      final resolved = online
+      final accepted = d.featureUnlockAccepted;
+      final discovery = d.discovery;
+      final scanning = discovery.running;
+      final scanComplete = discovery.complete;
+      final canToggleDisclaimer =
+          !scanning &&
+          (!accepted || discovery.enabled.isEmpty || d.canDiscover);
+      final resolved = online && accepted
           ? [for (final e in _catalog) _resolveFeature(d, e)]
           : const <_ResolvedFeature>[];
       return SettingsScaffold(
         title: tr('功能解锁', 'Feature unlock'),
         actions: [
           if (online &&
-              d.discovery.enabled.isNotEmpty &&
+              accepted &&
+              discovery.enabled.isNotEmpty &&
               d.canDiscover &&
-              !d.discovery.running)
+              !scanning)
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: p.TextButton(
@@ -906,14 +929,14 @@ class _FeatureUnlockPage extends StatelessWidget {
             unavailableContent(
               ctx,
               tr(
-                '请先连接耳机后再管理该耳机专属的功能解锁配置',
-                'Connect your earbuds to manage feature unlocks for this device.',
+                '请先连接耳机后再查看协议功能配置',
+                'Connect your earbuds to view protocol feature entries.',
               ),
             )
           else ...[
             Panel([
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -924,43 +947,127 @@ class _FeatureUnlockPage extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(
                       tr(
-                        '配置独立保存在当前耳机下。默认支持的功能保持开启；手动解锁的功能仅做增补，实际是否生效取决于耳机固件支持。',
-                        'Saved per earbud. Default features stay on; manual unlocks are additive and take effect when supported by the earbud firmware.',
+                        '仅为协议解析，不保证功能存在，开启后不保证任何效果，后果自负。配置按当前耳机独立保存。',
+                        'Protocol-parsed entries only. Feature existence and effects are not guaranteed; use at your own risk. Saved per earbud.',
                       ),
                       style: ctx.txt(12.5, color: ctx.faint),
                     ),
                   ],
                 ),
               ),
+              Divider(
+                indent: 16,
+                endIndent: 16,
+                height: 1,
+                thickness: 0.6,
+                color: ctx.hair,
+              ),
+              p.PressSurface(
+                key: const ValueKey('unlock.disclaimer'),
+                fill: Colors.transparent,
+                shape: p.AppShape.all(0),
+                onPressed: canToggleDisclaimer
+                    ? () => _toggleDisclaimer(ctx, !accepted)
+                    : null,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 4, 16, 4),
+                  child: Row(
+                    children: [
+                      p.Checkbox(
+                        value: accepted,
+                        onChanged: canToggleDisclaimer
+                            ? (next) => _toggleDisclaimer(ctx, next == true)
+                            : null,
+                      ),
+                      Expanded(
+                        child: Text(
+                          tr(
+                            '已知晓仅为协议解析、不保证任何效果，后果自负',
+                            'I understand these are protocol-parsed only with no guaranteed effect, at my own risk',
+                          ),
+                          style: ctx.txt(13.5, weight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (accepted) ...[
+                Divider(
+                  indent: 16,
+                  endIndent: 16,
+                  height: 1,
+                  thickness: 0.6,
+                  color: ctx.hair,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+                  child: Row(
+                    children: [
+                      Icon(Icons.radar_rounded, size: 18, color: ctx.faint),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          scanning
+                              ? tr(
+                                  '正在扫描 (${discovery.done}/${discovery.total})…',
+                                  'Scanning (${discovery.done}/${discovery.total})…',
+                                )
+                              : scanComplete
+                              ? tr('只读扫描完成，不改任何开关', 'Read-only scan complete')
+                              : tr('只读扫描协议响应，不改开关', 'Read-only protocol scan'),
+                          style: ctx.txt(13, color: ctx.faint),
+                        ),
+                      ),
+                      if (scanning)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: pendingIcon(ctx, size: 16),
+                        )
+                      else
+                        p.TextButton(
+                          key: const ValueKey('unlock.scan'),
+                          onPressed: d.canDiscover ? () => d.discover() : null,
+                          child: Text(
+                            scanComplete
+                                ? tr('重新扫描', 'Rescan')
+                                : tr('一键扫描', 'Scan'),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ]),
-            if (d.discovery.running) ...[
+            if (!accepted) ...[
               const SizedBox(height: 10),
               hint(
                 ctx,
                 tr(
-                  '调试探测正在进行中，完成后即可切换功能解锁',
-                  'Wait for the debug probe scan to finish before changing unlocks.',
+                  '请先勾选上方免责声明以显示协议功能列表',
+                  'Check the disclaimer above to display protocol entries',
                 ),
               ),
-            ],
-            for (final group in _UnlockGroup.values) ...[
-              SectionHeader(group.title),
-              Panel([
-                for (final (i, item)
-                    in resolved
-                        .where((f) => f.entry.group == group)
-                        .indexed) ...[
-                  if (i > 0)
-                    Divider(
-                      indent: 16,
-                      endIndent: 16,
-                      height: 1,
-                      thickness: 0.6,
-                      color: ctx.hair,
-                    ),
-                  _featureRow(ctx, item),
-                ],
-              ]),
+            ] else ...[
+              for (final group in _UnlockGroup.values) ...[
+                SectionHeader(group.title),
+                Panel([
+                  for (final (i, item)
+                      in resolved
+                          .where((f) => f.entry.group == group)
+                          .indexed) ...[
+                    if (i > 0)
+                      Divider(
+                        indent: 16,
+                        endIndent: 16,
+                        height: 1,
+                        thickness: 0.6,
+                        color: ctx.hair,
+                      ),
+                    _featureRow(ctx, item),
+                  ],
+                ]),
+              ],
             ],
           ],
         ],

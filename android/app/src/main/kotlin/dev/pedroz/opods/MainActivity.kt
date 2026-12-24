@@ -40,6 +40,7 @@ fun Context.btGranted() = Build.VERSION.SDK_INT < 31 ||
 // Keep the original preferences file readable by the one-time migration build.
 fun Context.prefs() = getSharedPreferences("obuds", Context.MODE_PRIVATE)
 internal const val ONBOARDING_COMPLETE = "onboardingComplete"
+internal const val FEATURE_UNLOCK_ACCEPTED = "featureUnlockAccepted"
 
 // All session and channel callbacks run on Android's main looper. No Activity is kept.
 object Live {
@@ -384,6 +385,7 @@ class MainActivity : FlutterActivity() {
                     when (call.method) {
                         "status" -> LivePromotion.recheck(this)
                         "completeOnboarding" -> prefs().edit().putBoolean(ONBOARDING_COMPLETE, true).apply()
+                        "featureUnlockDisclaimer" -> prefs().edit().putBoolean(FEATURE_UNLOCK_ACCEPTED, j.getBoolean("accepted")).apply()
                         "lobby" -> {
                             routeCheck = null
                             lobby.show(j.getBoolean("visible"), j.optBoolean("automatic", true), resumed)
@@ -758,6 +760,7 @@ class MainActivity : FlutterActivity() {
             .lowercase()
         val out = JSONObject().put("allowed", btGranted()).put("enabled", enabled).put("devices", list)
             .put(ONBOARDING_COMPLETE, prefs().getBoolean(ONBOARDING_COMPLETE, false))
+            .put(FEATURE_UNLOCK_ACCEPTED, prefs().getBoolean(FEATURE_UNLOCK_ACCEPTED, false))
             .put("appVersion", BuildConfig.VERSION_NAME)
             .put("api", Build.VERSION.SDK_INT).put("accent", accent)
             .put("brand", brand)

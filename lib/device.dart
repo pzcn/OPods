@@ -683,6 +683,19 @@ class Devices extends ChangeNotifier {
         : null;
   }
 
+  bool? _featureUnlockAccepted;
+  int _featureUnlockRevision = 0;
+  bool get featureUnlockAccepted =>
+      _featureUnlockAccepted ?? (env['featureUnlockAccepted'] == true);
+
+  Future<void> setFeatureUnlockAccepted(bool accepted) {
+    _featureUnlockRevision++;
+    _featureUnlockAccepted = accepted;
+    env = {...env, 'featureUnlockAccepted': accepted};
+    if (_alive) notifyListeners();
+    return request('featureUnlockDisclaimer', {'accepted': accepted});
+  }
+
   bool get hasPosture => postureState != null;
   Discovery get discovery => Discovery.fromJson(
     isCurrentDeviceOnline ? device['discovery'] as Data? : null,
@@ -1203,6 +1216,7 @@ class Devices extends ChangeNotifier {
 
   Future<void> request(String op, [Data args = const {}]) async {
     final selectedAtDispatch = _selectedAddress;
+    final featureUnlockRevisionAtDispatch = _featureUnlockRevision;
     try {
       final reply = await endpoint.invokeMethod<String>(
         op,
@@ -1257,6 +1271,10 @@ class Devices extends ChangeNotifier {
         }
         if (env['autoConnect'] is bool) {
           _autoConnect = env['autoConnect'] as bool;
+        }
+        if (featureUnlockRevisionAtDispatch == _featureUnlockRevision &&
+            env['featureUnlockAccepted'] is bool) {
+          _featureUnlockAccepted = env['featureUnlockAccepted'] as bool;
         }
         _floatingBar = env['floatingBar'] != false;
         _filledIcons = env['filledIcons'] != false;

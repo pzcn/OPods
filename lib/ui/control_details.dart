@@ -582,17 +582,17 @@ Future<void> openDeviceInfo(BuildContext context, Devices d) {
                     Icons.extension_outlined,
                     tr('功能解锁', 'Feature unlock'),
                     detail: tr(
-                      '为当前耳机手动解锁未默认开放的功能',
-                      'Unlock additional features for these earbuds',
+                      '协议解析入口，不保证功能存在或有效',
+                      'Protocol-parsed entries; no guarantee of effect',
                     ),
                     value: !d.isCurrentDeviceOnline
                         ? tr('需连接耳机', 'Connect earbuds')
                         : countUserUnlockedFeatures(d) > 0
                         ? tr(
-                            '已解锁 ${countUserUnlockedFeatures(d)} 项',
-                            '${countUserUnlockedFeatures(d)} unlocked',
+                            '已启用 ${countUserUnlockedFeatures(d)} 项',
+                            '${countUserUnlockedFeatures(d)} enabled',
                           )
-                        : tr('默认配置', 'Default'),
+                        : tr('默认', 'Default'),
                     tap: () => openFeatureUnlock(ctx, d),
                   ),
                 ]),
