@@ -8,6 +8,7 @@ import 'control_details.dart';
 import 'device_controls.dart';
 import 'device_lobby.dart';
 import 'endurance.dart';
+import 'listening_health.dart';
 import 'posture.dart';
 import 'shared.dart';
 import 'task_window.dart';
@@ -53,6 +54,20 @@ class ControlPage extends StatelessWidget {
     );
   }
 
+  Widget _listeningHealthRow(BuildContext context) =>
+      listeningOverview(d, (value, detail) {
+        return row(
+          context,
+          Icons.hearing_rounded,
+          tr('听音健康', 'Listening health'),
+          detail: detail,
+          value: value,
+          tap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => ListeningHealthPage(d: d)),
+          ),
+        );
+      });
+
   Widget _postureRow(BuildContext context) =>
       postureOverview(d, (label, duration) {
         return row(
@@ -81,6 +96,7 @@ class ControlPage extends StatelessWidget {
 
   Widget _deviceHeader(BuildContext context, Set<String> keys) => Panel([
     Semantics(
+      container: true,
       label: tr('耳机信息', 'Earbud info'),
       child: p.PressSurface(
         fill: Colors.transparent,
@@ -123,6 +139,7 @@ class ControlPage extends StatelessWidget {
       ),
     ),
     if (d.enduranceAddress != null || d.mock) _enduranceRow(context),
+    if (d.listeningAddress != null || d.mock) _listeningHealthRow(context),
     if (keys.contains('eco')) _switch(context, 'eco'),
   ]);
 

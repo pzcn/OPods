@@ -70,14 +70,26 @@ class MonitorService : Service() {
     private var syncedControlKeys: ControlKeys? = null
     private var lastSavedCasePercent: Int? = null
     private var listening: ListeningObserver? = null
+    private var listeningHealth: ListeningHealthTracker? = null
     private var power: PowerSession? = null
+
+    fun flushListening(address: String) {
+        if (Live.address.equals(address, ignoreCase = true)) listeningHealth?.flush()
+    }
 
     private fun beginListening() {
         val address = Live.address ?: return
         val session = PowerSession(address, Live.session)
+        val tracker = ListeningHealthTracker(this, address) { live ->
+            if (session === power) {
+                Live.updateListening(live)
+            }
+        }
+        listeningHealth = tracker
         listening = ListeningObserver(this, address) { state ->
             if (session === power) {
                 Live.outputs = if (state == "playing") setOf(address) else emptySet()
+                tracker.onStateChanged(state)
                 recordPower(audio = state)
                 Live.publish()
             }
@@ -86,7 +98,9 @@ class MonitorService : Service() {
         // start() can synchronously resolve the route. Record that state
         // with the initial battery packet, not as an earlier cached sample.
         power = session
-        Live.outputs = if (listening?.state == "playing") setOf(address) else emptySet()
+        val initialState = listening?.state ?: "unknown"
+        Live.outputs = if (initialState == "playing") setOf(address) else emptySet()
+        tracker.start(initialState)
     }
 
     private fun recordPower(
@@ -251,6 +265,8 @@ class MonitorService : Service() {
     }
 
     private fun releaseLink() {
+        listeningHealth?.stop()
+        listeningHealth = null
         listening?.stop()
         recordPower(audio = "end")
         listening = null

@@ -57,8 +57,10 @@ object Live {
     private var discovery: FeatureDiscovery? = null
     var outputs = emptySet<String>()
     private var endurance: JSONObject? = null
+    private var listeningLive: JSONObject? = null
     private var powerRevision = 0L
     private var postureRevision = 0L
+    private var listeningRevision = 0L
     fun expireEndurance() {
         if (expireMinutes(endurance, SystemClock.elapsedRealtime())) publish()
     }
@@ -70,9 +72,21 @@ object Live {
             .put("endurance", endurance).toString())
     }
 
+    fun updateListening(value: JSONObject?) {
+        listeningLive = value
+        sink?.success(JSONObject().put("id", session).put("listeningRevision", listeningRevision)
+            .put("listeningLive", listeningLive).toString())
+    }
+
     fun bumpPostureRevision() {
         postureRevision++
         sink?.success(JSONObject().put("id", session).put("postureRevision", postureRevision).toString())
+    }
+
+    fun bumpListeningRevision() {
+        listeningRevision++
+        sink?.success(JSONObject().put("id", session).put("listeningRevision", listeningRevision)
+            .put("listeningLive", listeningLive).toString())
     }
     val playing get() = SessionPolicy.playing(address, status, outputs)
     val preview get() = status == "preview"
@@ -91,6 +105,8 @@ object Live {
             .put("playing", playing)
             .put("powerRevision", powerRevision)
             .put("postureRevision", postureRevision)
+            .put("listeningRevision", listeningRevision)
+            .put("listeningLive", listeningLive)
             .put("endurance", endurance)
             .put("artwork", artwork)
             .put("whitelist", WhitelistStore.lastStatus())
@@ -110,6 +126,7 @@ object Live {
     fun clear(phase: String = "idle", keepAddress: Boolean = false) {
         if (endurance != null) powerRevision++
         endurance = null
+        listeningLive = null
         outputs = emptySet()
         if (session != 0L) send(JSONObject().put("op", "close"))
         session = 0L
@@ -442,6 +459,25 @@ class MainActivity : FlutterActivity() {
                             }
                             return@setMethodCallHandler
                         }
+                        "listeningHistory" -> {
+                            val address = j.getString("address")
+                            require(DeviceStore.hasDevice(this, address))
+                            ListeningHealthLog.history(this, address) { rows ->
+                                if (rows == null) result.error("history", tr("无法读取听音健康记录", "Unable to load listening history"), null)
+                                else result.success(rows)
+                            }
+                            return@setMethodCallHandler
+                        }
+                        "listeningClear" -> {
+                            val address = j.getString("address")
+                            require(DeviceStore.hasDevice(this, address))
+                            // Queue playback up to this point before the delete, even between ticks.
+                            Live.service?.flushListening(address)
+                            ListeningHealthLog.clear(this, address) { ok ->
+                                result.success(ok)
+                            }
+                            return@setMethodCallHandler
+                        }
                         "saveMobility" -> {
                             val address = j.getString("address")
                             require(DeviceStore.hasDevice(this, address))
@@ -529,6 +565,7 @@ class MainActivity : FlutterActivity() {
                             }
                             DeviceStore.removeDevice(this, address)
                             GoldenStore.removeDevice(this, address)
+                            ListeningHealthLog.remove(this, address)
                             lobby.remove(address)
                         }
                         "companionAssociate" -> {

@@ -9,6 +9,7 @@ import 'i18n.dart';
 import 'discovery.dart';
 import 'endurance.dart';
 import 'golden.dart';
+import 'listening_health.dart';
 import 'live_options.dart';
 import 'posture.dart';
 
@@ -376,22 +377,90 @@ class Devices extends ChangeNotifier {
   bool _postureAlert = true;
   bool _playing = false;
   EnduranceEstimate? _endurance;
+  ListeningLive? _listeningLive;
   int _powerRevision = 0;
   int _postureRevision = 0;
+  int _listeningRevision = 0;
   int get powerRevision => _powerRevision;
   int get postureRevision => _postureRevision;
+  int get listeningRevision => _listeningRevision;
   String? get enduranceAddress =>
       mock ? null : selectedAddress ?? activeAddress;
   String? get postureAddress => mock ? null : selectedAddress ?? activeAddress;
+  String? get listeningAddress =>
+      mock ? null : selectedAddress ?? activeAddress;
   EnduranceEstimate? get endurance =>
       !mock && isCurrentDeviceOnline ? _endurance : null;
+  ListeningLive? get listeningLive {
+    if (mock) {
+      return const ListeningLive(
+        active: true,
+        mode: 'playing',
+        volumePct: 58,
+      );
+    }
+    return isCurrentDeviceOnline ? _listeningLive : null;
+  }
 
   // Share one read between the dashboard, controls, and the detail page.
   (String?, int, int)? _postureHistoryKey;
   Future<PostureHistory>? _postureHistory;
+  (String?, int, int)? _listeningHistoryKey;
+  Future<ListeningHistory>? _listeningHistory;
 
   void invalidatePostureHistory() {
     _postureHistory = null;
+  }
+
+  void invalidateListeningHistory() {
+    _listeningHistory = null;
+  }
+
+  Future<ListeningHistory> currentListeningHistory() {
+    if (mock) {
+      return Future.value(previewListeningHistory(DateTime.now()));
+    }
+    final address = listeningAddress;
+    final key = (address, session, listeningRevision);
+    if (_listeningHistoryKey != key) {
+      _listeningHistoryKey = key;
+      invalidateListeningHistory();
+    }
+    return _listeningHistory ??= address == null
+        ? Future.value(const ListeningHistory())
+        : listeningHistory(address);
+  }
+
+  Future<ListeningHistory> listeningHistory(String address) async {
+    final raw = await endpoint.invokeMethod<String>(
+      'listeningHistory',
+      jsonEncode({'address': address}),
+    );
+    final decoded = raw == null ? null : jsonDecode(raw);
+    if (decoded is! Data || decoded['buckets'] is! List) {
+      throw const FormatException('Invalid listening history');
+    }
+    return ListeningHistory.fromJson(decoded);
+  }
+
+  Future<bool> clearListeningHistory(String address) async {
+    try {
+      final ok =
+          await endpoint.invokeMethod<bool>(
+            'listeningClear',
+            jsonEncode({'address': address}),
+          ) ??
+          false;
+      if (ok) {
+        invalidateListeningHistory();
+        if (_alive) notifyListeners();
+      }
+      return ok;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
   }
 
   Future<PostureHistory> currentPostureHistory() {
@@ -1105,7 +1174,8 @@ class Devices extends ChangeNotifier {
         }
         final postureOnly =
             !event.containsKey('phase') && event.containsKey('postureRevision');
-        if (postureOnly && event['id'] != session) return;
+        // Ignore stale partial updates before touching any session's history.
+        if (!event.containsKey('phase') && event['id'] != session) return;
         if (event['postureRevision'] != null || session != event['id']) {
           _postureRevision = event['postureRevision'] as int? ?? 0;
         }
@@ -1113,9 +1183,22 @@ class Devices extends ChangeNotifier {
           if (_alive) notifyListeners();
           return;
         }
+        final listeningOnly =
+            !event.containsKey('phase') &&
+            (event.containsKey('listeningRevision') ||
+                event.containsKey('listeningLive'));
+        if (event['listeningRevision'] != null || session != event['id']) {
+          _listeningRevision = event['listeningRevision'] as int? ?? 0;
+        }
+        if (event.containsKey('listeningLive') || session != event['id']) {
+          _listeningLive = ListeningLive.fromJson(event['listeningLive']);
+        }
+        if (listeningOnly) {
+          if (_alive) notifyListeners();
+          return;
+        }
         final powerOnly =
             !event.containsKey('phase') && event.containsKey('powerRevision');
-        if (powerOnly && event['id'] != session) return;
         if (event['powerRevision'] != null || session != event['id']) {
           _powerRevision = event['powerRevision'] as int? ?? 0;
           final data = event['endurance'];
@@ -1896,6 +1979,9 @@ class Devices extends ChangeNotifier {
     _lastCasePercent.remove(address.toLowerCase());
     if (_postureHistoryKey?.$1?.toLowerCase() == address.toLowerCase()) {
       invalidatePostureHistory();
+    }
+    if (_listeningHistoryKey?.$1?.toLowerCase() == address.toLowerCase()) {
+      invalidateListeningHistory();
     }
     if (_selectedAddress?.toLowerCase() == address.toLowerCase()) {
       _selectedAddress = _savedDevices.isNotEmpty
