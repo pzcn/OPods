@@ -9,6 +9,7 @@ import 'feature_unlock.dart';
 import 'golden_sound.dart';
 import 'shared.dart';
 import 'task_window.dart';
+import 'white_noise.dart';
 
 bool _hasBands(Devices d) => (d.device['bands'] as List?)?.isNotEmpty ?? false;
 
@@ -287,6 +288,10 @@ Future<void> openSoundSettings(
       : (d.hearingGains != null
             ? tr('已配置', 'Configured')
             : tr('去测试', 'Set up'));
+  final wn = d.whiteNoiseState;
+  final wnStatus = wn.playing && wn.activeTrack != null
+      ? tr('播放中 · ${wn.activeTrack!.name}', 'Playing · ${wn.activeTrack!.name}')
+      : wn.selectedTrack?.name;
   final effects = [
     if (has('golden')) feature(ctx, d, 'golden'),
     if (d.hasGolden)
@@ -304,6 +309,13 @@ Future<void> openSoundSettings(
         tr('黄金听感曲线', 'Golden Sound profile'),
         tap: () => hearingSheet(ctx, d),
       ),
+    row(
+      ctx,
+      Icons.spa_rounded,
+      tr('白噪音与专注', 'White noise & focus'),
+      value: wnStatus,
+      tap: () => openWhiteNoise(ctx, d),
+    ),
     if (has('bass'))
       feature(
         ctx,

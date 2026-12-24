@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.*
+import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.app.NotificationManager
@@ -69,6 +70,7 @@ class MonitorService : Service() {
     private var syncedMetaKey: String? = null
     private var syncedControlKeys: ControlKeys? = null
     private var lastSavedCasePercent: Int? = null
+    private var lastFocusTriggerSeq = 0
     private var listening: ListeningObserver? = null
     private var listeningHealth: ListeningHealthTracker? = null
     private var power: PowerSession? = null
@@ -124,6 +126,7 @@ class MonitorService : Service() {
             if (!active) return
             when (intent.action) {
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> refreshCapsule()
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> WhiteNoiseManager.stop()
                 BluetoothDevice.ACTION_UUID -> {
                     val dev = if (Build.VERSION.SDK_INT >= 33) {
                         intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
@@ -172,6 +175,7 @@ class MonitorService : Service() {
             addAction(BluetoothDevice.ACTION_UUID)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
         }
@@ -265,6 +269,8 @@ class MonitorService : Service() {
     }
 
     private fun releaseLink() {
+        lastFocusTriggerSeq = 0
+        WhiteNoiseManager.resetSession()
         listeningHealth?.stop()
         listeningHealth = null
         listening?.stop()
@@ -446,6 +452,7 @@ class MonitorService : Service() {
                 finishPresence("ready")
                 hasConnected = true
                 silent = false
+                Live.address?.let { WhiteNoiseManager.attach(this, it) }
                 beginListening()
                 syncFastPair()
                 loop.postDelayed({ if (ticket == attempt) failures = 0 }, 60000)
@@ -504,6 +511,16 @@ class MonitorService : Service() {
                     lastSavedCasePercent = casePercent
                     endpoint?.address?.let { addr ->
                         DeviceStore.updateCaseBattery(this, addr, casePercent)
+                    }
+                }
+            }
+            Live.snapshot.optJSONObject("focusTrigger")?.let { trig ->
+                val seq = trig.optInt("seq", 0)
+                if (Live.status == "connected" && seq != 0 && seq != lastFocusTriggerSeq) {
+                    lastFocusTriggerSeq = seq
+                    val addr = Live.address
+                    if (addr != null) {
+                        WhiteNoiseManager.onEarbudTrigger(this, addr, trig.optString("kind", "toggle"))
                     }
                 }
             }

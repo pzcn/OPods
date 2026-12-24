@@ -155,11 +155,24 @@ impl Oplus {
                     self.enqueue_low(query(0x11a));
                 }
             }
-            0x0a | 0xf9 => {
+            0x0a => {
+                self.log_protocol(now, 0x204, Some(event), &[], data);
+                if self.bit(21) || self.keys.iter().any(|row| row[1] == 1 && row[3] == 18) {
+                    match data.first() {
+                        Some(0) => self.emit_focus_trigger("stop", 0, 0, now),
+                        Some(1) => self.emit_focus_trigger("toggle", 0, 0, now),
+                        _ => {}
+                    }
+                }
+            }
+            0xf9 => {
                 self.log_protocol(now, 0x204, Some(event), &[], data);
             }
             0xf1 => {
                 self.log_protocol(now, 0x204, Some(event), &[], data);
+                if matches!(data, [1 | 2 | 4, 1, 1..=6, 0x12, ..]) {
+                    self.emit_focus_trigger("toggle", data[0], data[2], now);
+                }
                 if self.bit(3) && self.profile.is_some() {
                     self.enqueue_low(query(0x108));
                 }

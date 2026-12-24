@@ -12,6 +12,7 @@ import 'listening_health.dart';
 import 'posture.dart';
 import 'shared.dart';
 import 'task_window.dart';
+import 'white_noise.dart';
 
 class ControlPage extends StatelessWidget {
   const ControlPage({super.key, required this.d, this.onDeviceChanged});
@@ -305,6 +306,12 @@ class ControlPage extends StatelessWidget {
           value: !ready || d.options('eq').contains(d.value('eq'))
               ? null
               : activeEqLabel(d),
+        )
+      else if (d.supportsFocusGesture)
+        link(
+          Icons.spa_rounded,
+          tr('白噪音与专注', 'White noise & focus'),
+          () => openWhiteNoise(context, d),
         ),
       if (has('spatial'))
         ready

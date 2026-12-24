@@ -2988,6 +2988,77 @@ fn golden_sound_preview_end_to_end() {
     assert_eq!(x.current().value("golden"), Some(0));
 }
 
+#[test]
+fn focus_gesture_0xf1_and_0x0a_deduplicate_into_single_trigger() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[3, 8, 21]);
+
+    // Real Enco X3 capture: right-ear triple-tap bound to Focus (0x12) pushes 0xF1 then 0x0A 15ms later.
+    d.update(
+        Event::Received(&encode(
+            0x204,
+            255,
+            &[0xf1, 0x02, 0x01, 0x03, 0x12, 0x03, 0xca, 0x00, 0x07, 0x01],
+        )),
+        1000,
+    );
+    let trig = d
+        .current()
+        .focus_trigger
+        .as_ref()
+        .expect("focus trigger emitted");
+    assert_eq!(trig.seq, 1);
+    assert_eq!(trig.kind, "toggle");
+    assert_eq!(trig.side, 2);
+    assert_eq!(trig.action, 3);
+
+    // Follow-up 0x0A [01] 15ms later must be deduplicated so it does not immediately toggle back off.
+    d.update(Event::Received(&encode(0x204, 255, &[0x0a, 0x01])), 1015);
+    assert_eq!(d.current().focus_trigger.as_ref().unwrap().seq, 1);
+
+    // Later standalone 0x0A [00] emits an explicit stop trigger.
+    d.update(Event::Received(&encode(0x204, 255, &[0x0a, 0x00])), 2500);
+    let trig2 = d.current().focus_trigger.as_ref().unwrap();
+    assert_eq!(trig2.seq, 2);
+    assert_eq!(trig2.kind, "stop");
+
+    // Later standalone 0x0A [01] emits a toggle trigger.
+    d.update(Event::Received(&encode(0x204, 255, &[0x0a, 0x01])), 4000);
+    let trig3 = d.current().focus_trigger.as_ref().unwrap();
+    assert_eq!(trig3.seq, 3);
+    assert_eq!(trig3.kind, "toggle");
+}
+
+#[test]
+fn focus_gesture_rejects_unknown_events_and_keeps_immediate_stop() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3.clone(), &[3, 8, 21]);
+    for data in [
+        &[0x0a][..],
+        &[0x0a, 2],
+        &[0xf1, 0, 1, 3, 18],
+        &[0xf1, 2, 6, 3, 18],
+    ] {
+        d.update(Event::Received(&encode(0x204, 255, data)), 900);
+        assert!(d.current().focus_trigger.is_none());
+    }
+    d.update(Event::Received(&encode(0x204, 255, &[0x0a, 1])), 1000);
+    for at in [1010, 1020] {
+        d.update(
+            Event::Received(&encode(0x204, 255, &[0xf1, 2, 1, 3, 18])),
+            at,
+        );
+    }
+    assert_eq!(d.current().focus_trigger.as_ref().unwrap().seq, 1);
+    d.update(Event::Received(&encode(0x204, 255, &[0x0a, 0])), 1030);
+    let stop = d.current().focus_trigger.as_ref().unwrap();
+    assert_eq!((stop.seq, stop.kind), (2, "stop"));
+
+    let mut other = driver_with_capabilities(x3, &[3, 8]);
+    other.update(Event::Received(&encode(0x204, 255, &[0x0a, 1])), 1000);
+    assert!(other.current().focus_trigger.is_none());
+}
+
 fn golden_driver() -> Oplus {
     driver_with_capabilities(resolve("067410", "OPPO Enco X3").unwrap(), &[7, 19, 30])
 }

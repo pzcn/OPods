@@ -12,6 +12,7 @@ import 'golden.dart';
 import 'listening_health.dart';
 import 'live_options.dart';
 import 'posture.dart';
+import 'white_noise.dart';
 
 typedef Data = Map<String, dynamic>;
 
@@ -378,6 +379,9 @@ class Devices extends ChangeNotifier {
   bool _playing = false;
   EnduranceEstimate? _endurance;
   ListeningLive? _listeningLive;
+  WhiteNoiseState? _whiteNoise;
+  (int, String)? _whiteNoiseOwner;
+  int _whiteNoiseRequest = 0;
   int _powerRevision = 0;
   int _postureRevision = 0;
   int _listeningRevision = 0;
@@ -400,6 +404,265 @@ class Devices extends ChangeNotifier {
       );
     }
     return isCurrentDeviceOnline ? _listeningLive : null;
+  }
+
+  (int, String) get _whiteNoiseScope => (session, _whiteNoiseDeviceKey);
+  WhiteNoiseState get whiteNoiseState =>
+      _whiteNoiseOwner == _whiteNoiseScope && _whiteNoise != null
+      ? _whiteNoise!
+      : WhiteNoiseState(tracks: mock ? defaultWhiteNoiseTracks() : const []);
+
+  // Capability 21 alone does not make the focus action writable.
+  bool get hasFocusTrigger => isCurrentDeviceOnline && device['focusTrigger'] is Data;
+  bool get supportsFocusGesture =>
+      hasFocusTrigger || focusGestureBindingLabel != null ||
+      controls.keys.any(
+        (key) =>
+            key.startsWith('gesture.') &&
+            key.split('.').elementAtOrNull(2) == '1' &&
+            options(key).contains(18),
+      );
+
+  String? get focusGestureBindingLabel {
+    for (final entry in controls.entries) {
+      if (!entry.key.startsWith('gesture.')) continue;
+      if (effectiveValue(entry.key) != 18) continue;
+      final parts = entry.key.split('.');
+      if (parts.length != 4 || parts[2] != '1') continue;
+      final side = switch (parts[1]) {
+        '1' => tr('左耳', 'Left'),
+        '2' => tr('右耳', 'Right'),
+        _ => tr('双耳', 'Earbud'),
+      };
+      final action = switch (parts[3]) {
+        '1' => tr('单击', 'Single tap'),
+        '2' => tr('双击', 'Double tap'),
+        '3' => tr('三击', 'Triple tap'),
+        '4' => tr('长按', 'Press & hold'),
+        _ => tr('手势', 'Gesture'),
+      };
+      return tr('$side$action', '$side · $action');
+    }
+    return null;
+  }
+
+  String get _whiteNoiseDeviceKey {
+    final id = currentDeviceId.trim().toUpperCase();
+    return id.isEmpty ? 'PREVIEW' : id;
+  }
+
+  Future<WhiteNoiseState> _invokeWhiteNoise(
+    String op, [
+    Map<String, dynamic> args = const {},
+  ]) async {
+    if (!isCurrentDeviceOnline) return whiteNoiseState;
+    final scope = _whiteNoiseScope;
+    final request = ++_whiteNoiseRequest;
+    try {
+      final raw = await endpoint.invokeMethod<String>(
+        op,
+        jsonEncode({'deviceKey': scope.$2, 'session': scope.$1, ...args}),
+      );
+      if (raw != null &&
+          _alive &&
+          request == _whiteNoiseRequest &&
+          scope == _whiteNoiseScope &&
+          isCurrentDeviceOnline) {
+        final data = jsonDecode(raw);
+        if (data is! Data ||
+            (data['deviceKey'] != null && data['deviceKey'] != scope.$2)) {
+          return whiteNoiseState;
+        }
+        final parsed = WhiteNoiseState.fromJson(data);
+        if (parsed != null) {
+          _whiteNoiseOwner = scope;
+          _whiteNoise = parsed;
+          if (_alive) notifyListeners();
+          return parsed;
+        }
+      }
+    } on PlatformException {
+      // Fallback for preview / tests.
+    } on MissingPluginException {
+      // Fallback for preview / tests.
+    }
+    return whiteNoiseState;
+  }
+
+  Future<WhiteNoiseState> loadWhiteNoiseState() =>
+      _invokeWhiteNoise('whiteNoiseState');
+
+  Future<WhiteNoiseState> syncWhiteNoiseCatalog() => _invokeWhiteNoise(
+    'whiteNoiseSync',
+    {'productId': displayProduct ?? '067410'},
+  );
+
+  Future<WhiteNoiseState> downloadWhiteNoise(
+    String trackId, {
+    bool autoPlay = false,
+  }) async {
+    final before = (_whiteNoiseScope, _whiteNoise);
+    final res = await _invokeWhiteNoise('whiteNoiseDownload', {
+      'trackId': trackId,
+      'autoPlay': autoPlay,
+    });
+    if (_alive && mock && (_whiteNoiseScope, _whiteNoise) == before) {
+      _whiteNoiseOwner = _whiteNoiseScope;
+      final base = whiteNoiseState;
+      final updated = [
+        for (final t in base.tracks)
+          t.id == trackId
+              ? t.copyWith(downloaded: true, sizeBytes: 1200000)
+              : t,
+      ];
+      _whiteNoise = base.copyWith(
+        tracks: updated,
+        selectedTrackId: trackId,
+        playing: autoPlay ? true : base.playing,
+        activeTrackId: autoPlay ? trackId : base.activeTrackId,
+      );
+      if (_alive) notifyListeners();
+      return _whiteNoise!;
+    }
+    return res;
+  }
+
+  Future<WhiteNoiseState> playWhiteNoise(String trackId) async {
+    final before = (_whiteNoiseScope, _whiteNoise);
+    final res = await _invokeWhiteNoise('whiteNoisePlay', {'trackId': trackId});
+    if (_alive && mock && (_whiteNoiseScope, _whiteNoise) == before) {
+      _whiteNoiseOwner = _whiteNoiseScope;
+      final base = whiteNoiseState;
+      final endsAt = base.timerMinutes > 0
+          ? DateTime.now().millisecondsSinceEpoch + base.timerMinutes * 60000
+          : 0;
+      _whiteNoise = base.copyWith(
+        playing: true,
+        activeTrackId: trackId,
+        selectedTrackId: trackId,
+        timerEndsAt: endsAt,
+      );
+      if (_alive) notifyListeners();
+      return _whiteNoise!;
+    }
+    return res;
+  }
+
+  Future<WhiteNoiseState> stopWhiteNoise() async {
+    final before = (_whiteNoiseScope, _whiteNoise);
+    final res = await _invokeWhiteNoise('whiteNoiseStop');
+    if (_alive && mock && (_whiteNoiseScope, _whiteNoise) == before) {
+      _whiteNoiseOwner = _whiteNoiseScope;
+      _whiteNoise = whiteNoiseState.copyWith(
+        playing: false,
+        clearActive: true,
+        timerEndsAt: 0,
+      );
+      if (_alive) notifyListeners();
+      return _whiteNoise!;
+    }
+    return res;
+  }
+
+  Future<WhiteNoiseState> selectWhiteNoise(String trackId) async {
+    final before = (_whiteNoiseScope, _whiteNoise);
+    final res = await _invokeWhiteNoise('whiteNoiseSelect', {
+      'trackId': trackId,
+    });
+    if (_alive && mock && (_whiteNoiseScope, _whiteNoise) == before) {
+      _whiteNoiseOwner = _whiteNoiseScope;
+      _whiteNoise = whiteNoiseState.copyWith(selectedTrackId: trackId);
+      if (_alive) notifyListeners();
+      return _whiteNoise!;
+    }
+    return res;
+  }
+
+  Future<WhiteNoiseState> deleteWhiteNoise(String trackId) async {
+    final before = (_whiteNoiseScope, _whiteNoise);
+    final res = await _invokeWhiteNoise('whiteNoiseDelete', {
+      'trackId': trackId,
+    });
+    if (_alive && mock && (_whiteNoiseScope, _whiteNoise) == before) {
+      _whiteNoiseOwner = _whiteNoiseScope;
+      final base = whiteNoiseState;
+      final tracks = [
+        for (final t in base.tracks)
+          if (t.id == trackId && !t.custom)
+            t.copyWith(downloaded: false, sizeBytes: 0)
+          else if (t.id != trackId)
+            t,
+      ];
+      _whiteNoise = base.copyWith(
+        tracks: tracks,
+        playing: base.activeTrackId == trackId ? false : base.playing,
+        clearActive: base.activeTrackId == trackId,
+      );
+      if (_alive) notifyListeners();
+      return _whiteNoise!;
+    }
+    return res;
+  }
+
+  Future<WhiteNoiseState> setWhiteNoiseVolume(double volume) async {
+    final before = (_whiteNoiseScope, _whiteNoise);
+    final clamped = volume.clamp(0.05, 1.0);
+    final res = await _invokeWhiteNoise('whiteNoiseVolume', {
+      'volume': clamped,
+    });
+    if (_alive && mock && (_whiteNoiseScope, _whiteNoise) == before) {
+      _whiteNoiseOwner = _whiteNoiseScope;
+      _whiteNoise = whiteNoiseState.copyWith(volume: clamped);
+      if (_alive) notifyListeners();
+      return _whiteNoise!;
+    }
+    return res;
+  }
+
+  Future<WhiteNoiseState> setWhiteNoiseTimer(int minutes) async {
+    final before = (_whiteNoiseScope, _whiteNoise);
+    final res = await _invokeWhiteNoise('whiteNoiseTimer', {
+      'minutes': minutes,
+    });
+    if (_alive && mock && (_whiteNoiseScope, _whiteNoise) == before) {
+      _whiteNoiseOwner = _whiteNoiseScope;
+      final base = whiteNoiseState;
+      final endsAt = minutes > 0 && base.playing
+          ? DateTime.now().millisecondsSinceEpoch + minutes * 60000
+          : 0;
+      _whiteNoise = base.copyWith(timerMinutes: minutes, timerEndsAt: endsAt);
+      if (_alive) notifyListeners();
+      return _whiteNoise!;
+    }
+    return res;
+  }
+
+  Future<WhiteNoiseState> setWhiteNoiseGestureEnabled(bool enabled) async {
+    final before = (_whiteNoiseScope, _whiteNoise);
+    final res = await _invokeWhiteNoise('whiteNoiseGesture', {
+      'enabled': enabled,
+    });
+    if (_alive && mock && (_whiteNoiseScope, _whiteNoise) == before) {
+      _whiteNoiseOwner = _whiteNoiseScope;
+      _whiteNoise = whiteNoiseState.copyWith(gestureEnabled: enabled);
+      if (_alive) notifyListeners();
+      return _whiteNoise!;
+    }
+    return res;
+  }
+
+  Future<bool> importWhiteNoiseAudio() async {
+    try {
+      return await endpoint.invokeMethod<bool>(
+            'whiteNoiseImport',
+            jsonEncode({'deviceKey': _whiteNoiseDeviceKey, 'session': session}),
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
   }
 
   // Share one read between the dashboard, controls, and the detail page.
@@ -1194,6 +1457,22 @@ class Devices extends ChangeNotifier {
           _listeningLive = ListeningLive.fromJson(event['listeningLive']);
         }
         if (listeningOnly) {
+          if (_alive) notifyListeners();
+          return;
+        }
+        final whiteNoiseOnly =
+            !event.containsKey('phase') && event.containsKey('whiteNoise');
+        if (session != event['id']) {
+          _whiteNoise = null;
+          _whiteNoiseOwner = null;
+          _whiteNoiseRequest++;
+        }
+        final noise = event['whiteNoise'];
+        if (noise is Data && noise['deviceKey'] is String) {
+          _whiteNoiseOwner = (event['id'] as int, noise['deviceKey'] as String);
+          _whiteNoise = WhiteNoiseState.fromJson(noise);
+        }
+        if (whiteNoiseOnly) {
           if (_alive) notifyListeners();
           return;
         }

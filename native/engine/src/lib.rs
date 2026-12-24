@@ -176,6 +176,15 @@ pub struct OpOutcome {
     pub conflict_task: Option<String>,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusTrigger {
+    pub seq: u32,
+    pub kind: &'static str,
+    pub side: u8,
+    pub action: u8,
+}
+
 #[derive(Default, Clone, PartialEq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -225,6 +234,9 @@ pub struct Device {
     /// Interactive Golden Sound capability, scan/test state, and active record metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub golden: Option<GoldenState>,
+    /// Deduplicated focus / white-noise trigger pushed via 0x0204 event 0xF1 (0x12) or 0x0A.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus_trigger: Option<FocusTrigger>,
     /// Active exclusive earbud task, including Golden Sound calibration and profile sync.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_task: Option<String>,

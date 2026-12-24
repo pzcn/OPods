@@ -58,6 +58,7 @@ object Live {
     var outputs = emptySet<String>()
     private var endurance: JSONObject? = null
     private var listeningLive: JSONObject? = null
+    private var whiteNoise: JSONObject? = null
     private var powerRevision = 0L
     private var postureRevision = 0L
     private var listeningRevision = 0L
@@ -76,6 +77,11 @@ object Live {
         listeningLive = value
         sink?.success(JSONObject().put("id", session).put("listeningRevision", listeningRevision)
             .put("listeningLive", listeningLive).toString())
+    }
+
+    fun updateWhiteNoise(value: JSONObject?) {
+        whiteNoise = value
+        sink?.success(JSONObject().put("id", session).put("whiteNoise", whiteNoise).toString())
     }
 
     fun bumpPostureRevision() {
@@ -107,6 +113,7 @@ object Live {
             .put("postureRevision", postureRevision)
             .put("listeningRevision", listeningRevision)
             .put("listeningLive", listeningLive)
+            .put("whiteNoise", whiteNoise)
             .put("endurance", endurance)
             .put("artwork", artwork)
             .put("whitelist", WhitelistStore.lastStatus())
@@ -127,6 +134,8 @@ object Live {
         if (endurance != null) powerRevision++
         endurance = null
         listeningLive = null
+        WhiteNoiseManager.resetSession()
+        whiteNoise = null
         outputs = emptySet()
         if (session != 0L) send(JSONObject().put("op", "close"))
         session = 0L
@@ -232,6 +241,9 @@ class MainActivity : FlutterActivity() {
     private var modelTextures: ModelTextures? = null
     private var permission: MethodChannel.Result? = null
     private var companionResult: MethodChannel.Result? = null
+    private var audioImportResult: MethodChannel.Result? = null
+    private var audioImportDeviceKey: String? = null
+    private var audioImportSession = 0L
     private var backLayoutRefreshed = false
     private var resumed = false
     private var pendingShortcut: String? = null
@@ -399,6 +411,16 @@ class MainActivity : FlutterActivity() {
             it.setMethodCallHandler { call, result ->
                 try {
                     val j = JSONObject(call.arguments as? String ?: "{}")
+                    if (call.method.startsWith("whiteNoise")) {
+                        val key = j.getString("deviceKey")
+                        val current = if (Live.preview) key.startsWith("PREVIEW:") else
+                            Live.status == "connected" && key.equals(Live.address, ignoreCase = true)
+                        if (!current || j.optLong("session", -1L) != Live.session) {
+                            result.error("session", tr("耳机连接已变化", "Earbuds changed"), null)
+                            return@setMethodCallHandler
+                        }
+                        WhiteNoiseManager.attach(this, key)
+                    }
                     when (call.method) {
                         "status" -> LivePromotion.recheck(this)
                         "completeOnboarding" -> prefs().edit().putBoolean(ONBOARDING_COMPLETE, true).apply()
@@ -475,6 +497,93 @@ class MainActivity : FlutterActivity() {
                             Live.service?.flushListening(address)
                             ListeningHealthLog.clear(this, address) { ok ->
                                 result.success(ok)
+                            }
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoiseState" -> {
+                            val key = j.getString("deviceKey")
+                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoiseSync" -> {
+                            val key = j.getString("deviceKey")
+                            val pid = j.optString("productId", Live.snapshot.optString("product", "067410"))
+                            WhiteNoiseManager.syncCatalog(this, pid, key)
+                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoiseDownload" -> {
+                            val key = j.getString("deviceKey")
+                            val trackId = j.getString("trackId")
+                            val autoPlay = j.optBoolean("autoPlay", false)
+                            WhiteNoiseManager.downloadTrack(this, trackId, key, autoPlay = autoPlay)
+                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoisePlay" -> {
+                            val key = j.getString("deviceKey")
+                            val trackId = j.getString("trackId")
+                            WhiteNoiseManager.play(this, trackId, key)
+                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoiseStop" -> {
+                            val key = j.getString("deviceKey")
+                            WhiteNoiseManager.stop(notify = true)
+                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoiseSelect" -> {
+                            val key = j.getString("deviceKey")
+                            WhiteNoiseManager.setSelectedTrack(this, key, j.getString("trackId"))
+                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoiseDelete" -> {
+                            val key = j.getString("deviceKey")
+                            WhiteNoiseManager.deleteTrack(this, j.getString("trackId"), key)
+                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoiseVolume" -> {
+                            val key = j.getString("deviceKey")
+                            val vol = j.getDouble("volume").toFloat()
+                            WhiteNoiseManager.setVolume(this, vol, key)
+                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoiseTimer" -> {
+                            val key = j.getString("deviceKey")
+                            WhiteNoiseManager.setTimer(this, j.getInt("minutes"), key)
+                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoiseGesture" -> {
+                            val key = j.getString("deviceKey")
+                            WhiteNoiseManager.setGestureEnabled(this, key, j.getBoolean("enabled"))
+                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
+                            return@setMethodCallHandler
+                        }
+                        "whiteNoiseImport" -> {
+                            if (audioImportResult != null) {
+                                result.error("busy", tr("正在导入音频", "Audio import in progress"), null)
+                                return@setMethodCallHandler
+                            }
+                            val key = j.getString("deviceKey")
+                            audioImportResult = result
+                            audioImportDeviceKey = key
+                            audioImportSession = Live.session
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "audio/*"
+                            }
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(intent, 44)
+                            }.onFailure {
+                                audioImportResult = null
+                                audioImportDeviceKey = null
+                                result.success(false)
                             }
                             return@setMethodCallHandler
                         }
@@ -566,6 +675,7 @@ class MainActivity : FlutterActivity() {
                             DeviceStore.removeDevice(this, address)
                             GoldenStore.removeDevice(this, address)
                             ListeningHealthLog.remove(this, address)
+                            WhiteNoiseManager.removeDevice(this, address)
                             lobby.remove(address)
                         }
                         "companionAssociate" -> {
@@ -896,6 +1006,19 @@ class MainActivity : FlutterActivity() {
         if (backup.onActivityResult(requestCode, resultCode, data)) return
         if (requestCode == 42) {
             finishCompanion()
+        } else if (requestCode == 44) {
+            val cb = audioImportResult
+            val key = audioImportDeviceKey
+            audioImportResult = null
+            audioImportDeviceKey = null
+            val uri = if (resultCode == RESULT_OK) data?.data else null
+            if (uri == null || cb == null || key == null || audioImportSession != Live.session) {
+                cb?.success(false)
+            } else {
+                WhiteNoiseManager.importLocalAudio(this, uri, key) { ok ->
+                    cb.success(ok)
+                }
+            }
         }
     }
 
@@ -927,6 +1050,8 @@ class MainActivity : FlutterActivity() {
         Live.sink = null
         permission = null
         companionResult = null
+        audioImportResult = null
+        audioImportDeviceKey = null
         methods?.setMethodCallHandler(null)
         events?.setStreamHandler(null)
         if (Live.preview) Live.clear()

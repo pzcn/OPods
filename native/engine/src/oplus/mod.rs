@@ -128,6 +128,8 @@ pub struct Oplus {
     posture_support: PostureSupport,
     golden_scan_id: u32,
     golden_write: Option<golden::ProfileWrite>,
+    focus_trigger_seq: u32,
+    last_focus_trigger_ms: Option<u64>,
     spatial_v2_rejected: bool,
     reload_pending: bool,
 }
@@ -180,9 +182,40 @@ impl Oplus {
             posture_support: PostureSupport::Unknown,
             golden_scan_id: 0,
             golden_write: None,
+            focus_trigger_seq: 0,
+            last_focus_trigger_ms: None,
             spatial_v2_rejected: false,
             reload_pending: false,
         }
+    }
+    pub(super) fn emit_focus_trigger(
+        &mut self,
+        kind: &'static str,
+        side: u8,
+        action: u8,
+        now: u64,
+    ) {
+        // A gesture and its focus notification can arrive in either order.
+        // Never discard an explicit stop just because a toggle preceded it.
+        if self
+            .last_focus_trigger_ms
+            .is_some_and(|at| now.saturating_sub(at) < 800)
+            && self
+                .state
+                .focus_trigger
+                .as_ref()
+                .is_some_and(|last| last.kind == kind)
+        {
+            return;
+        }
+        self.focus_trigger_seq = self.focus_trigger_seq.wrapping_add(1).max(1);
+        self.last_focus_trigger_ms = Some(now);
+        self.state.focus_trigger = Some(FocusTrigger {
+            seq: self.focus_trigger_seq,
+            kind,
+            side,
+            action,
+        });
     }
     pub(super) fn confirm_posture(&mut self) {
         if !self.can_posture() {
