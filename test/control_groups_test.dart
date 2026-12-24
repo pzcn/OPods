@@ -1,8 +1,8 @@
-import 'package:flutter/foundation.dart' show ValueKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:opods/device.dart';
 import 'package:opods/main.dart';
-import 'package:opods/ui/shared.dart' show CheckOptionTile, chooseDevice;
+import 'package:opods/ui/shared.dart' show chooseDevice;
 import 'package:prism_ui/prism_ui.dart' as p;
 
 import 'widget_test.dart' show Harness, scrollAndTap;
@@ -72,31 +72,40 @@ void main() {
         'options': [0, 2, 7],
       },
     });
-    Finder preset(int slot) => find.byKey(ValueKey('preset.$slot'));
-    bool checked(int slot) => t.widget<CheckOptionTile>(preset(slot)).checked;
     expect(find.text('大师调音'), findsOneWidget);
     expect(find.text('均衡器与音效'), findsNothing);
-    expect([0, 2, 7].where(checked), [7]);
+    expect(find.text('预设 3'), findsOneWidget);
+
+    // Tapping the current option in the floating menu sends no command.
     d.calls.clear();
-    await t.tap(preset(7));
+    await t.tap(find.text('大师调音'));
+    await t.pumpAndSettle();
+    expect(find.byType(p.PopupMenu), findsOneWidget);
+    expect(find.text('关闭'), findsOneWidget);
+    await t.tap(find.text('预设 3').last);
     await t.pumpAndSettle();
     expect(d.calls, isEmpty);
-    await t.tap(preset(2));
+
+    // Selecting another option sends its wire slot.
+    await t.tap(find.text('大师调音'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('预设 2'));
     await t.pumpAndSettle();
     expect(d.calls.single.$2, {'key': 'eq', 'value': 2});
-    expect([0, 2, 7].where(checked), [7]);
 
     d.controls['eq']['value'] = 2;
     d.emit();
     await t.pumpAndSettle();
-    expect([0, 2, 7].where(checked), [2]);
+    expect(find.text('预设 2'), findsOneWidget);
+
+    // Active custom curve marks Master Tuning as Off and labels Sound Settings.
     d.device['curves'] = [
       {'id': 4, 'name': 'Studio'},
     ];
     d.controls['eq']['value'] = 4;
     d.emit();
     await t.pumpAndSettle();
-    expect([0, 2, 7].where(checked), isEmpty);
+    expect(find.text('关闭'), findsOneWidget);
     expect(find.text('Studio'), findsOneWidget);
     await scrollAndTap(t, find.text('均衡器与音效'));
     expect(find.text('当前预设'), findsOneWidget);
@@ -290,6 +299,86 @@ void main() {
       await t.pumpAndSettle();
       expect(d.sent, isNot(contains('change')));
       expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'control layout places posture and white noise under listening health and lifts golden sound, game audio and prompt out of EQ',
+    (t) async {
+      final d = await openControls(t, {
+        'eq': {
+          'value': 2,
+          'options': [0, 2, 7],
+        },
+        'golden': {
+          'value': 1,
+          'options': [0, 1],
+        },
+        'game': {
+          'value': 0,
+          'options': [0, 1],
+        },
+        'gameAudio': {
+          'value': 1,
+          'options': [0, 1],
+        },
+        'prompt': {
+          'value': 80,
+          'options': [0, 20, 40, 60, 80, 100],
+        },
+        'boost': {
+          'value': 2,
+          'options': [-2, -1, 0, 1, 2],
+        },
+        'postureMonitor': {
+          'value': 1,
+          'options': [0, 1],
+        },
+      });
+      d.device['posture'] = {'calibrated': true, 'buckets': const <Data>[]};
+      d.emit();
+      await t.pumpAndSettle();
+
+      // Header order: 听音健康 -> 颈椎健康 -> 白噪音与专注.
+      final listeningY = t.getTopLeft(find.text('听音健康')).dy;
+      final postureY = t.getTopLeft(find.text('颈椎健康')).dy;
+      final whiteNoiseY = t.getTopLeft(find.text('白噪音与专注')).dy;
+      expect(listeningY, lessThan(postureY));
+      expect(postureY, lessThan(whiteNoiseY));
+
+      // Sound section contains Master Tuning popup (with 关闭), Golden Sound row, and Game Audio.
+      final down = find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first;
+      await t.scrollUntilVisible(find.text('大师调音'), 200, scrollable: down);
+      expect(find.text('大师调音'), findsOneWidget);
+
+      d.calls.clear();
+      await scrollAndTap(t, find.text('大师调音'));
+      expect(find.byType(p.PopupMenu), findsOneWidget);
+      await t.tap(find.text('关闭'));
+      await t.pumpAndSettle();
+      expect(d.calls.single.$2, {'key': 'eq', 'value': 0});
+
+      await t.scrollUntilVisible(find.text('黄金听感'), 200, scrollable: down);
+      expect(find.text('黄金听感'), findsOneWidget);
+      await t.scrollUntilVisible(find.text('游戏音效强化'), 200, scrollable: down);
+      expect(find.text('游戏音效强化'), findsOneWidget);
+
+      // Prompt volume slider lives under 操控与佩戴, outside 均衡器与音效.
+      await t.scrollUntilVisible(find.text('耳机提示音'), 200, scrollable: down);
+      expect(find.text('耳机提示音'), findsOneWidget);
+
+      // 均衡器与音效 contains BassWave™动态低音 only, not Golden Sound / White Noise / Prompt / Game Audio.
+      await t.scrollUntilVisible(find.text('均衡器与音效'), -200, scrollable: down);
+      await scrollAndTap(t, find.text('均衡器与音效'));
+      expect(find.text('BassWave™动态低音'), findsOneWidget);
+      expect(find.text('黄金听感'), findsNothing);
+      expect(find.text('白噪音与专注'), findsNothing);
+      expect(find.text('耳机提示音'), findsNothing);
+      expect(find.text('游戏音效强化'), findsNothing);
     },
   );
 }

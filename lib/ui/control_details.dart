@@ -6,19 +6,19 @@ import '../device.dart';
 import '../i18n.dart';
 import 'device_controls.dart';
 import 'feature_unlock.dart';
-import 'golden_sound.dart';
 import 'shared.dart';
 import 'task_window.dart';
-import 'white_noise.dart';
 
 bool _hasBands(Devices d) => (d.device['bands'] as List?)?.isNotEmpty ?? false;
 
 bool hasSoundSettings(Set<String> keys) => [
   'bands',
   'curves',
-  'hearing',
+  'boost',
+  'low',
+  'mid',
+  'high',
   ...soundSwitchKeys,
-  ...levelKeys.keys,
 ].any(keys.contains);
 
 Widget spatialControlRow(BuildContext ctx, Devices d) => deviceChoiceRow(
@@ -118,7 +118,8 @@ Widget? noiseControlCard(BuildContext ctx, Devices d, Set<String> keys) {
   ]);
 }
 
-/// Presets share one EQ slot. The device's reported value is authoritative.
+/// Presets share one EQ slot. Presented as a compact floating menu:
+/// `关闭` (flat/default slot 0) plus the remaining Master Tuning presets.
 class MasterTuning extends StatelessWidget {
   const MasterTuning(this.d, {super.key});
   final Devices d;
@@ -126,49 +127,62 @@ class MasterTuning extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final session = d.session;
-    final slots = d.options('eq');
+    final rawSlots = d.options('eq');
+    final slots = [
+      if (rawSlots.contains(0)) 0,
+      for (final s in rawSlots)
+        if (s != 0) s,
+    ];
     final current = d.effectiveValue('eq');
     final canEdit = d.canEdit('eq');
     final pending = d.isPending('eq');
-    final labels = [for (final (i, v) in slots.indexed) eqLabel(d, v, i)];
-    CheckOptionTile option(int i, int _) {
-      final slot = slots[i];
-      return CheckOptionTile(
-        key: ValueKey('preset.$slot'),
-        exclusive: true,
-        label: labels[i],
-        checked: current == slot,
-        enabled: canEdit,
-        inert: false,
-        onPressed: !canEdit
-            ? null
-            : () {
-                if (d.session != session ||
-                    d.effectiveValue('eq') == slot ||
-                    !d.options('eq').contains(slot)) {
-                  return;
-                }
-                HapticFeedback.selectionClick();
-                d.change('eq', slot, expected: session);
-              },
+    final hasOff = slots.contains(0);
+    final isCustomActive = current != null && !slots.contains(current);
+
+    final labels = <int, String>{
+      for (final (i, slot) in slots.indexed)
+        slot: slot == 0 ? tr('关闭', 'Off') : eqLabel(d, slot, i),
+    };
+    final shownValue = isCustomActive
+        ? tr('关闭', 'Off')
+        : (labels[current] ?? (hasOff ? tr('关闭', 'Off') : '—'));
+
+    if (!canEdit || slots.length < 2) {
+      return row(
+        context,
+        Icons.equalizer_rounded,
+        tr('大师调音', 'Master tuning'),
+        value: shownValue,
+        end: pending ? pendingIcon(context, size: 16) : null,
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          soundControlTitle(
-            context,
-            Icons.equalizer_rounded,
-            tr('大师调音', 'Master tuning'),
-            pending: pending,
-          ),
-          const SizedBox(height: 12),
-          CheckOptionGrid(labels, itemBuilder: option),
+    return popupRow(
+      context,
+      Icons.equalizer_rounded,
+      tr('大师调音', 'Master tuning'),
+      shownValue,
+      (_) => p.PopupMenu(
+        items: [
+          for (final entry in labels.entries)
+            p.PopupMenuItem(
+              label: entry.value,
+              checked: !isCustomActive && entry.key == current,
+              onPressed: () {
+                if (!context.mounted ||
+                    d.session != session ||
+                    d.effectiveValue('eq') == entry.key ||
+                    !d.options('eq').contains(entry.key)) {
+                  return;
+                }
+                HapticFeedback.selectionClick();
+                d.change('eq', entry.key, expected: session);
+              },
+            ),
         ],
       ),
+      inlineValue: true,
+      pending: pending,
     );
   }
 }
@@ -282,40 +296,7 @@ Future<void> openSoundSettings(
       if (has(key)) level(key, Icons.tune_rounded),
   ];
   final bassOn = d.effectiveValue('bass') == 1;
-  final goldenState = d.goldenState;
-  final goldenActiveName = (goldenState?.recordName.isNotEmpty ?? false)
-      ? goldenState!.recordName
-      : (d.hearingGains != null
-            ? tr('已配置', 'Configured')
-            : tr('去测试', 'Set up'));
-  final wn = d.whiteNoiseState;
-  final wnStatus = wn.playing && wn.activeTrack != null
-      ? tr('播放中 · ${wn.activeTrack!.name}', 'Playing · ${wn.activeTrack!.name}')
-      : wn.selectedTrack?.name;
   final effects = [
-    if (has('golden')) feature(ctx, d, 'golden'),
-    if (d.hasGolden)
-      row(
-        ctx,
-        Icons.hearing_rounded,
-        tr('黄金听感测试与档案', 'Golden Sound test & profiles'),
-        value: goldenActiveName,
-        tap: () => openGoldenSound(ctx, d),
-      )
-    else if (d.device['hearing'] is List)
-      row(
-        ctx,
-        Icons.hearing_rounded,
-        tr('黄金听感曲线', 'Golden Sound profile'),
-        tap: () => hearingSheet(ctx, d),
-      ),
-    row(
-      ctx,
-      Icons.spa_rounded,
-      tr('白噪音与专注', 'White noise & focus'),
-      value: wnStatus,
-      tap: () => openWhiteNoise(ctx, d),
-    ),
     if (has('bass'))
       feature(
         ctx,
@@ -335,8 +316,7 @@ Future<void> openSoundSettings(
         maxLabel: tr('增强', 'Strong'),
       ),
     for (final key in soundSwitchKeys)
-      if (key != 'bass' && key != 'golden' && has(key)) feature(ctx, d, key),
-    if (has('prompt')) level('prompt', Icons.volume_up_rounded),
+      if (key != 'bass' && has(key)) feature(ctx, d, key),
   ];
   return [
     if (equalizer.isNotEmpty) ...[

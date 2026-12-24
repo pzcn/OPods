@@ -2834,18 +2834,23 @@ void main() {
       expect(d.calls.last.$1, 'change');
       expect(d.calls.last.$2, {'key': 'spatial', 'value': 2});
 
-      // Control tab still displays full official Chinese preset names and fallback.
+      // Control tab opens Master Tuning in a floating popup with Off + official presets.
       await t.tap(find.text('控制').last);
       await t.pumpAndSettle();
       expect(find.text('大师调音'), findsOneWidget);
-      await scrollAndTap(t, find.text('丹拿特调'));
+      await scrollAndTap(t, find.text('大师调音'));
+      expect(find.byType(p.PopupMenu), findsOneWidget);
+      expect(find.text('关闭'), findsWidgets);
+      await t.tap(find.text('丹拿特调'));
+      await t.pumpAndSettle();
       expect(d.calls.last.$2, {'key': 'eq', 'value': 7});
 
       d.device = Map<String, dynamic>.of(d.device)..remove('eqModes');
+      d.controls['eq']['value'] = 7;
       d.emit();
       await t.pumpAndSettle();
-      expect(find.text('预设 1'), findsWidgets);
       expect(find.text('丹拿特调'), findsNothing);
+      expect(find.text('预设 5'), findsOneWidget);
       expect(t.takeException(), isNull);
     },
   );
@@ -3077,7 +3082,39 @@ void main() {
 
       await t.tap(find.text('控制').last);
       await t.pumpAndSettle();
-      await scrollAndTap(t, find.text('均衡器与音效'));
+
+      // Alert sound volume slider lives directly under Controls & Fit on ControlPage.
+      final controlScrollable = find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first;
+      await t.scrollUntilVisible(
+        find.text('耳机提示音'),
+        200,
+        scrollable: controlScrollable,
+      );
+      await t.pumpAndSettle();
+      expect(find.text('耳机提示音'), findsOneWidget);
+      expect(find.text('40%'), findsOneWidget);
+      final promptSlider = find.byKey(const ValueKey('slider.prompt'));
+      expect(promptSlider, findsOneWidget);
+      await t.drag(promptSlider, const Offset(120, 0));
+      await t.pumpAndSettle();
+      final promptCall = d.calls.lastWhere(
+        (c) => c.$1 == 'change' && c.$2['key'] == 'prompt',
+      );
+      expect(promptCall.$2['value'] as int, greaterThan(4));
+
+      // Scroll back up to Sound Settings for 3-band EQ & BassWave™.
+      await t.scrollUntilVisible(
+        find.text('均衡器与音效'),
+        -200,
+        scrollable: controlScrollable,
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text('均衡器与音效'));
+      await t.pumpAndSettle();
 
       // Three-band EQ sliders are visible immediately.
       expect(find.text('低频'), findsOneWidget);
@@ -3089,19 +3126,17 @@ void main() {
       expect(find.byKey(const ValueKey('slider.mid')), findsOneWidget);
       expect(find.byKey(const ValueKey('slider.high')), findsOneWidget);
 
-      // Scroll to BassWave™动态低音 and 耳机提示音.
+      // Scroll to BassWave™动态低音.
       final scrollable = find.byType(Scrollable).last;
       await t.scrollUntilVisible(
-        find.text('耳机提示音'),
+        find.text('BassWave™动态低音'),
         200,
         scrollable: scrollable,
       );
       await t.pumpAndSettle();
 
       expect(find.text('BassWave™动态低音'), findsOneWidget);
-      expect(find.text('耳机提示音'), findsOneWidget);
-      expect(find.text('40%'), findsOneWidget);
-      expect(find.byKey(const ValueKey('slider.prompt')), findsOneWidget);
+      expect(find.byKey(const ValueKey('slider.prompt')), findsNothing);
       // BassWave slider stays hidden while BassWave switch is off (matches HeyMelody).
       expect(find.byKey(const ValueKey('slider.boost')), findsNothing);
 
@@ -3134,17 +3169,6 @@ void main() {
         (c) => c.$1 == 'change' && c.$2['key'] == 'boost',
       );
       expect(boostCall.$2['value'] as int, greaterThan(0));
-
-      // Drag 耳机提示音 slider right -> commits prompt > 4 on release.
-      final promptSlider = find.byKey(const ValueKey('slider.prompt'));
-      await t.scrollUntilVisible(promptSlider, 150, scrollable: scrollable);
-      await t.pumpAndSettle();
-      await t.drag(promptSlider, const Offset(120, 0));
-      await t.pumpAndSettle();
-      final promptCall = d.calls.lastWhere(
-        (c) => c.$1 == 'change' && c.$2['key'] == 'prompt',
-      );
-      expect(promptCall.$2['value'] as int, greaterThan(4));
       expect(t.takeException(), isNull);
     },
   );

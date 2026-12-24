@@ -115,14 +115,11 @@ const noiseSwitchKeys = <String>[
 ];
 
 const soundSwitchKeys = <String>[
-  'golden',
   'bass',
   'autoVolume',
   'smartVolume',
   'virtualBass',
   'voice',
-  'gameEq',
-  'gameAudio',
   'hearingAid',
 ];
 

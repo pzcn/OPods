@@ -65,15 +65,7 @@ void main() {
       matching: find.byType(GlyphIcon),
     );
     expect(tester.getCenter(picker.first).dx, closeTo(column, .5));
-    final cells = [
-      for (final id in [0, 1, 2, 3, 7])
-        tester.getRect(find.byKey(ValueKey('preset.$id'))),
-    ];
-    for (final cell in cells) {
-      expect(cell.width, closeTo(cells.first.width, .5));
-      expect(cell.height, closeTo(cells.first.height, .5));
-    }
-    expect(cells.last.left, closeTo(cells.first.left, .5));
+    expect(tester.getCenter(picker.last).dx, closeTo(column, .5));
     expect(tester.takeException(), isNull);
   });
 

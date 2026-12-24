@@ -44,27 +44,25 @@ void main() {
         ),
       );
       await t.pump();
-      expect(
-        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
-        [
-          {'key': 'anc', 'value': 1},
-        ],
-      );
+      expect(d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(), [
+        {'key': 'anc', 'value': 1},
+      ]);
 
-      // User can simultaneously select another EQ preset while ANC is pending.
+      // User can simultaneously select another EQ preset via floating popup while ANC is pending.
       d.calls.clear();
-      await t.drag(find.byType(ListView).first, const Offset(0, -350));
+      await t.drag(find.byType(ListView).first, const Offset(0, -450));
       await t.pump();
       await t.pump(const Duration(milliseconds: 200));
-      final preset = find.byKey(const ValueKey('preset.1'));
-      await t.tap(preset);
+      await t.tap(find.text('大师调音'));
       await t.pump();
-      expect(
-        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
-        [
-          {'key': 'eq', 'value': 1},
-        ],
-      );
+      await t.pump(const Duration(milliseconds: 600));
+      expect(find.byType(p.PopupMenu), findsOneWidget);
+      await t.tap(find.text('预设 2'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 600));
+      expect(d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(), [
+        {'key': 'eq', 'value': 1},
+      ]);
     },
   );
 
@@ -169,10 +167,7 @@ void main() {
         'value': 1,
         'options': [0, 1],
       };
-      d.device = {
-        ...d.device,
-        'activeTask': 'ring',
-      };
+      d.device = {...d.device, 'activeTask': 'ring'};
       await t.pumpWidget(OPods(source: d));
       await t.pumpAndSettle();
 
@@ -189,12 +184,9 @@ void main() {
       d.calls.clear();
       await t.tap(find.text('正在响铃'));
       await t.pump();
-      expect(
-        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
-        [
-          {'key': 'ring', 'value': 0},
-        ],
-      );
+      expect(d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(), [
+        {'key': 'ring', 'value': 0},
+      ]);
 
       await t.tap(find.text('控制'));
       await t.pumpAndSettle();
@@ -206,12 +198,9 @@ void main() {
       expect(stopButton, findsOneWidget);
       await t.tap(stopButton);
       await t.pump();
-      expect(
-        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
-        [
-          {'key': 'ring', 'value': 0},
-        ],
-      );
+      expect(d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(), [
+        {'key': 'ring', 'value': 0},
+      ]);
     },
   );
 
@@ -393,11 +382,7 @@ void main() {
         'options': [0, 1],
       };
       d.saveDashboard(['finder']);
-      d.device = {
-        ...d.device,
-        'controlsReady': false,
-        'activeTask': 'ring',
-      };
+      d.device = {...d.device, 'controlsReady': false, 'activeTask': 'ring'};
       await t.pumpWidget(OPods(source: d));
       await t.pumpAndSettle();
 
@@ -409,12 +394,9 @@ void main() {
       d.calls.clear();
       await t.tap(find.text('正在响铃'));
       await t.pump();
-      expect(
-        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
-        [
-          {'key': 'ring', 'value': 0},
-        ],
-      );
+      expect(d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(), [
+        {'key': 'ring', 'value': 0},
+      ]);
 
       await t.tap(find.text('控制'));
       await t.pumpAndSettle();
@@ -423,12 +405,9 @@ void main() {
       d.calls.clear();
       await t.tap(find.text('停止'));
       await t.pump();
-      expect(
-        d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(),
-        [
-          {'key': 'ring', 'value': 0},
-        ],
-      );
+      expect(d.calls.where((c) => c.$1 == 'change').map((c) => c.$2).toList(), [
+        {'key': 'ring', 'value': 0},
+      ]);
     },
   );
 }

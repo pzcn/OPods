@@ -8,6 +8,7 @@ import 'control_details.dart';
 import 'device_controls.dart';
 import 'device_lobby.dart';
 import 'endurance.dart';
+import 'golden_sound.dart';
 import 'listening_health.dart';
 import 'posture.dart';
 import 'shared.dart';
@@ -84,6 +85,60 @@ class ControlPage extends StatelessWidget {
         );
       });
 
+  Widget _whiteNoiseRow(BuildContext context) {
+    final wn = d.whiteNoiseState;
+    final status = wn.playing && wn.activeTrack != null
+        ? tr(
+            '播放中 · ${wn.activeTrack!.name}',
+            'Playing · ${wn.activeTrack!.name}',
+          )
+        : wn.selectedTrack?.name;
+    return row(
+      context,
+      Icons.spa_rounded,
+      tr('白噪音与专注', 'White noise & focus'),
+      value: status,
+      tap: () => openWhiteNoise(context, d),
+    );
+  }
+
+  Widget _goldenRow(BuildContext context) {
+    final ready = d.controlsReady;
+    if (!ready) {
+      return _disabledRow(
+        context,
+        Icons.hearing_rounded,
+        tr('黄金听感', 'Golden Sound'),
+      );
+    }
+    final canFull = d.hasGolden || d.controls.containsKey('golden');
+    final on = d.effectiveValue('golden') == 1;
+    final recordName = d.goldenState?.recordName ?? '';
+    final String value;
+    if (d.controls.containsKey('golden')) {
+      if (on) {
+        value = recordName.isNotEmpty
+            ? tr('已开启 · $recordName', 'On · $recordName')
+            : tr('已开启', 'On');
+      } else {
+        value = d.hearingGains != null ? tr('已关闭', 'Off') : tr('去测试', 'Set up');
+      }
+    } else if (d.hearingGains != null) {
+      value = recordName.isNotEmpty ? recordName : tr('已配置', 'Configured');
+    } else {
+      value = tr('去测试', 'Set up');
+    }
+    return row(
+      context,
+      Icons.hearing_rounded,
+      tr('黄金听感', 'Golden Sound'),
+      value: value,
+      tap: canFull
+          ? () => openGoldenSound(context, d)
+          : () => hearingSheet(context, d),
+    );
+  }
+
   Widget _disabledRow(BuildContext context, IconData icon, String label) =>
       DisabledControls(
         disabled: true,
@@ -141,6 +196,9 @@ class ControlPage extends StatelessWidget {
     ),
     if (d.enduranceAddress != null || d.mock) _enduranceRow(context),
     if (d.listeningAddress != null || d.mock) _listeningHealthRow(context),
+    if (keys.contains('posture')) _postureRow(context),
+    if (d.hasCurrentDevice || d.enduranceAddress != null || d.mock)
+      _whiteNoiseRow(context),
     if (keys.contains('eco')) _switch(context, 'eco'),
   ]);
 
@@ -233,7 +291,6 @@ class ControlPage extends StatelessWidget {
                     ),
                   ], inset: 20)
                 else ...[
-                  _deviceHeader(context, keys),
                   if (!d.controlsReady &&
                       !keys.contains('posture') &&
                       d.postureAddress != null)
@@ -246,17 +303,22 @@ class ControlPage extends StatelessWidget {
                             history != null &&
                             (history.buckets.isNotEmpty ||
                                 history.mobility.isNotEmpty);
+                        final effectiveKeys = saved
+                            ? {...keys, 'posture'}
+                            : keys;
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: _sections(
-                            ctx,
-                            saved ? {...keys, 'posture'} : keys,
-                          ),
+                          children: [
+                            _deviceHeader(ctx, effectiveKeys),
+                            ..._sections(ctx, effectiveKeys),
+                          ],
                         );
                       },
                     )
-                  else
+                  else ...[
+                    _deviceHeader(context, keys),
                     ..._sections(context, keys),
+                  ],
                 ],
               ],
             ),
@@ -306,13 +368,8 @@ class ControlPage extends StatelessWidget {
           value: !ready || d.options('eq').contains(d.value('eq'))
               ? null
               : activeEqLabel(d),
-        )
-      else if (d.supportsFocusGesture)
-        link(
-          Icons.spa_rounded,
-          tr('白噪音与专注', 'White noise & focus'),
-          () => openWhiteNoise(context, d),
         ),
+      if (has('golden') || has('hearing') || d.hasGolden) _goldenRow(context),
       if (has('spatial'))
         ready
             ? spatialControlRow(context, d)
@@ -325,7 +382,7 @@ class ControlPage extends StatelessWidget {
         _switch(context, 'surround'),
       if (has('hires'))
         _switch(context, 'hires', detail: d.value('hires') == 1 ? codec : null),
-      for (final key in ['game', 'gaming'])
+      for (final key in ['game', 'gaming', 'gameAudio', 'gameEq'])
         if (has(key)) _switch(context, key),
     ];
     return [
@@ -371,7 +428,18 @@ class ControlPage extends StatelessWidget {
           'sleep',
         ])
           if (has(key)) _switch(context, key),
-        if (has('posture')) _postureRow(context),
+        if (has('prompt'))
+          ready
+              ? DeviceLevelSlider(
+                  d,
+                  controlKey: 'prompt',
+                  icon: Icons.volume_up_rounded,
+                )
+              : _disabledRow(
+                  context,
+                  Icons.volume_up_rounded,
+                  levelKeys.labelFor('prompt') ?? 'prompt',
+                ),
         if (has('fit'))
           task(
             GuidedTask.fit,
