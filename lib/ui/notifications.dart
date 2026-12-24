@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import 'kit/ui.dart';
 
 import '../i18n.dart';
@@ -103,100 +104,9 @@ class NotificationSettingsPage extends StatelessWidget {
               ),
             ),
             if (d.lowAlert)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            tr('提醒电量', 'Alert level'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.txt(
-                              13,
-                              weight: FontWeight.w600,
-                              color: context.faint,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          '${d.lowThreshold}%',
-                          style: context.txt(
-                            13.5,
-                            weight: FontWeight.w700,
-                            color: context.colors.primary,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    UiSlider(
-                      min: 10,
-                      max: 30,
-                      divisions: 4,
-                      value: d.lowThreshold.toDouble(),
-                      label: '${d.lowThreshold}%',
-                      onPreview: (v) =>
-                          d.updateNotification(lowThreshold: v.round()),
-                      onCommit: (v) =>
-                          d.updateNotification(lowThreshold: v.round()),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Row(
-                        children: [
-                          for (final (i, mark) in const [
-                            10,
-                            15,
-                            20,
-                            25,
-                            30,
-                          ].indexed)
-                            Expanded(
-                              flex: i == 0 || i == 4 ? 1 : 2,
-                              child: UiPressSurface(
-                                fill: Colors.transparent,
-                                shape: UiShape.all(8),
-                                onPressed: () =>
-                                    d.updateNotification(lowThreshold: mark),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 4,
-                                  ),
-                                  child: Align(
-                                    alignment: i == 0
-                                        ? Alignment.centerLeft
-                                        : i == 4
-                                        ? Alignment.centerRight
-                                        : Alignment.center,
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                        '$mark%',
-                                        maxLines: 1,
-                                        style: context.txt(
-                                          11.5,
-                                          weight: d.lowThreshold == mark
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                          color: d.lowThreshold == mark
-                                              ? context.colors.primary
-                                              : context.faint,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+              _AlertLevelSlider(
+                value: d.lowThreshold,
+                onChanged: (v) => d.updateNotification(lowThreshold: v),
               ),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
@@ -257,6 +167,115 @@ class NotificationSettingsPage extends StatelessWidget {
     tap: () => onChanged(!value),
     end: UiSwitch(semanticLabel: title, value: value, onChanged: onChanged),
   );
+}
+
+class _AlertLevelSlider extends StatefulWidget {
+  const _AlertLevelSlider({required this.value, required this.onChanged});
+
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_AlertLevelSlider> createState() => _AlertLevelSliderState();
+}
+
+class _AlertLevelSliderState extends State<_AlertLevelSlider> {
+  int? _preview;
+
+  void _commit(int value) {
+    setState(() => _preview = null);
+    if (value != widget.value) widget.onChanged(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final level = _preview ?? widget.value;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr('提醒电量', 'Alert level'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.txt(
+                    13,
+                    weight: FontWeight.w600,
+                    color: context.faint,
+                  ),
+                ),
+              ),
+              Text(
+                '$level%',
+                style: context.txt(
+                  13.5,
+                  weight: FontWeight.w700,
+                  color: context.colors.primary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          UiSlider(
+            min: 10,
+            max: 30,
+            divisions: 4,
+            value: level.toDouble(),
+            label: '$level%',
+            onPreview: (v) => setState(() => _preview = v.round()),
+            onCancel: () => setState(() => _preview = null),
+            onCommit: (v) => _commit(v.round()),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              children: [
+                for (final (i, mark) in const [10, 15, 20, 25, 30].indexed)
+                  Expanded(
+                    flex: i == 0 || i == 4 ? 1 : 2,
+                    child: UiPressSurface(
+                      fill: Colors.transparent,
+                      shape: UiShape.all(8),
+                      onPressed: () => _commit(mark),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Align(
+                          alignment: i == 0
+                              ? Alignment.centerLeft
+                              : i == 4
+                              ? Alignment.centerRight
+                              : Alignment.center,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              '$mark%',
+                              maxLines: 1,
+                              style: context.txt(
+                                11.5,
+                                weight: level == mark
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: level == mark
+                                    ? context.colors.primary
+                                    : context.faint,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 Widget _previewHeader(

@@ -181,7 +181,6 @@ class MasterTuning extends StatelessWidget {
             ),
         ],
       ),
-      inlineValue: true,
       pending: pending,
     );
   }

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opods/main.dart';
 import 'package:opods/ui/kit/ui.dart';
+import 'package:opods/ui/notifications.dart';
 import 'package:opods/ui/theme.dart';
 import 'package:prism_ui/prism_ui.dart' as p;
 
@@ -104,6 +105,99 @@ void main() {
 
   for (final style in UiStyle.values) {
     testWidgets(
+      '[${style.id}] hue slider previews and restores the typed color',
+      (t) async {
+        final d = Harness()
+          ..show()
+          ..setUiStyle(style.id);
+        await t.pumpWidget(OPods(source: d));
+        await t.pumpAndSettle();
+        await t.tap(find.text('设置'));
+        await t.pumpAndSettle();
+        await scrollAndTap(t, find.text('主题'));
+        await scrollAndTap(t, find.text('自定义色'));
+        final field = find.byType(UiTextField).last;
+        final editor = t.widget<UiTextField>(field).controller!;
+        await t.enterText(field, '#FF0000');
+        await t.pumpAndSettle();
+        final hue = find.byWidgetPredicate(
+          (w) => w is UiSlider && w.useNativeTrack,
+        );
+        final rect = t.getRect(hue);
+        expect(rect.width, greaterThan(0));
+        final drag = await t.startGesture(rect.center);
+        await t.pump(const Duration(milliseconds: 180));
+        await drag.moveBy(const Offset(36, 0));
+        await drag.moveBy(const Offset(30, 0));
+        await t.pump();
+        expect(editor.text, isNot('#FF0000'));
+        await drag.cancel();
+        await t.pumpAndSettle();
+        expect(editor.text, '#FF0000');
+        expect(t.widget<UiSlider>(hue).value, 0);
+        await t.tapAt(rect.center);
+        await t.pumpAndSettle();
+        expect(t.widget<UiSlider>(hue).value, closeTo(180, 1));
+        await t.tap(find.text('取消'));
+        await t.pumpAndSettle();
+        expect(d.customColors, isEmpty);
+      },
+    );
+
+    testWidgets('[${style.id}] alert level only saves on release', (t) async {
+      final d = Harness()
+        ..show()
+        ..setUiStyle(style.id);
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+      t
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => NotificationSettingsPage(d: d),
+            ),
+          );
+      await t.pumpAndSettle();
+      final slider = find.descendant(
+        of: find.byType(NotificationSettingsPage),
+        matching: find.byType(UiSlider),
+      );
+      await t.scrollUntilVisible(
+        slider,
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(NotificationSettingsPage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await Scrollable.ensureVisible(t.element(slider), alignment: .5);
+      await t.pumpAndSettle();
+      final initial = d.lowThreshold;
+      final rect = t.getRect(slider);
+      final writes = d.calls.where((c) => c.$2.containsKey('lowThreshold'));
+      d.calls.clear();
+
+      final drag = await t.startGesture(rect.center);
+      await drag.moveBy(const Offset(32, 0));
+      await drag.moveTo(Offset(rect.right - 12, rect.center.dy));
+      await t.pump();
+      expect(t.widget<UiSlider>(slider).value, 30);
+      expect(d.lowThreshold, initial);
+      expect(writes, isEmpty);
+      await drag.cancel();
+      await t.pumpAndSettle();
+      expect(t.widget<UiSlider>(slider).value, initial);
+      expect(writes, isEmpty);
+
+      await t.dragFrom(rect.center, Offset(rect.width * .45, 0));
+      await t.pumpAndSettle();
+      expect(d.lowThreshold, 30);
+      expect(writes.single.$2['lowThreshold'], 30);
+    });
+
+    testWidgets(
       '[${style.id}] core controls, floating menus, sliders (tap & drag), and notices work identically',
       (t) async {
         final d = Harness()..show();
@@ -155,7 +249,7 @@ void main() {
           ],
         );
 
-        // Single-tap on prompt volume slider MUST commit a write command.
+        // Cancelling a real drag must discard the preview without writing.
         final sliderFinder = find.byKey(const ValueKey('slider.prompt'));
         final down = find
             .byWidgetPredicate(
@@ -167,13 +261,24 @@ void main() {
         await t.pumpAndSettle();
         d.calls.clear();
         final rect = t.getRect(sliderFinder);
+        final drag = await t.startGesture(
+          Offset(rect.left + rect.width * .6, rect.center.dy),
+        );
+        await drag.moveBy(const Offset(-32, 0));
+        await drag.moveTo(Offset(rect.left + rect.width * .2, rect.center.dy));
+        await t.pump();
+        expect(t.widget<UiSlider>(sliderFinder).value, lessThan(3));
+        await drag.cancel();
+        await t.pumpAndSettle();
+        expect(t.widget<UiSlider>(sliderFinder).value, 3);
+        expect(d.calls.where((c) => c.$1 == 'change'), isEmpty);
+
+        // A subsequent single tap must still write exactly once.
         await t.tapAt(Offset(rect.right - 12, rect.center.dy));
         await t.pumpAndSettle();
         expect(
-          d.calls
-              .where((c) => c.$1 == 'change' && c.$2['key'] == 'prompt')
-              .isNotEmpty,
-          isTrue,
+          d.calls.where((c) => c.$1 == 'change' && c.$2['key'] == 'prompt'),
+          hasLength(1),
           reason: '${style.id} slider tap must commit value to earbuds',
         );
 
@@ -190,10 +295,8 @@ void main() {
         await t.dragFrom(boostRect.center, Offset(boostRect.width * 0.4, 0));
         await t.pumpAndSettle();
         expect(
-          d.calls
-              .where((c) => c.$1 == 'change' && c.$2['key'] == 'boost')
-              .isNotEmpty,
-          isTrue,
+          d.calls.where((c) => c.$1 == 'change' && c.$2['key'] == 'boost'),
+          hasLength(1),
           reason: '${style.id} slider drag must commit value to earbuds',
         );
 

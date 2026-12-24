@@ -262,6 +262,16 @@ void main() {
       expect(find.text('白噪音与专注'), findsOneWidget);
       expect(find.text('夜间露营'), findsOneWidget);
 
+      final volume = find.byKey(const ValueKey('whitenoise.volume'));
+      final drag = await tester.startGesture(tester.getCenter(volume));
+      await drag.moveBy(const Offset(-60, 0));
+      await tester.pump();
+      expect(find.text('85%'), findsNothing);
+      await drag.cancel();
+      await tester.pump();
+      expect(find.text('85%'), findsOneWidget);
+      expect(calls, isNot(contains('whiteNoiseVolume')));
+
       // Tap central play button -> starts playing default track ('22' 冰岛).
       await tester.tap(find.byKey(const ValueKey('whitenoise.stage.toggle')));
       await tester.pump();

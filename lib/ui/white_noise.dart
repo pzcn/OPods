@@ -220,6 +220,7 @@ class _WhiteNoisePageState extends State<WhiteNoisePage> {
                             setState(() => _draftVolume = null);
                             if (_current) d.setWhiteNoiseVolume(v);
                           },
+                          onCancel: () => setState(() => _draftVolume = null),
                         ),
                       ),
                     ),

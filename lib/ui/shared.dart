@@ -844,8 +844,6 @@ Widget popupRow(
   String title,
   String value,
   WidgetBuilder popupBuilder, {
-  bool wideMenu = false,
-  bool inlineValue = false,
   bool pending = false,
 }) {
   final stacked = _stackChoiceValue(context, icon);
@@ -945,7 +943,6 @@ Widget choiceRow<T extends Object>(
           ),
       ],
     ),
-    inlineValue: inlineValue,
     pending: pending,
   );
 }
@@ -2433,7 +2430,6 @@ Widget _preferredDeviceRow(BuildContext context, Devices d) {
           ),
       ],
     ),
-    wideMenu: true,
     pending: pending,
   );
 }

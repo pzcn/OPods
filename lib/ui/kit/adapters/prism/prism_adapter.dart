@@ -653,42 +653,48 @@ class PrismKitAdapter extends UiKitAdapter {
     VoidCallback? onCancel,
     bool useNativeTrack = false,
   }) {
-    if (useNativeTrack) {
-      Widget slider = p.Slider(
-        value: value,
-        min: min,
-        max: max,
-        divisions: divisions,
-        label: label,
-        onChanged: enabled ? (v) => onPreview?.call(v) : null,
-        onChangeEnd: enabled ? (v) => onCommit?.call(v) : null,
-      );
-      if (activeColor != null) {
-        slider = p.Theme(
-          data: p.Theme.of(context).copyWith(
-            colorScheme: p.ColorScheme.of(context)
-                .copyWith(primary: activeColor),
-          ),
-          child: slider,
-        );
-      }
-      return slider;
-    }
+    return _PrismSliderGesture(
+      onCommit: onCommit,
+      onCancel: onCancel,
+      builder: (finish) {
+        if (useNativeTrack) {
+          Widget slider = p.Slider(
+            value: value,
+            min: min,
+            max: max,
+            divisions: divisions,
+            label: label,
+            onChanged: enabled ? (v) => onPreview?.call(v) : null,
+            onChangeEnd: enabled ? finish : null,
+          );
+          if (activeColor != null) {
+            slider = p.Theme(
+              data: p.Theme.of(context).copyWith(
+                colorScheme: p.ColorScheme.of(context)
+                    .copyWith(primary: activeColor),
+              ),
+              child: slider,
+            );
+          }
+          return slider;
+        }
 
-    final slider = Slider(
-      value: value,
-      min: min,
-      max: max,
-      divisions: divisions,
-      activeColor: activeColor,
-      inactiveColor: inactiveColor,
-      label: label,
-      semanticFormatterCallback: semanticFormatterCallback,
-      onChanged: enabled ? (v) => onPreview?.call(v) : null,
-      onChangeEnd: enabled ? (v) => onCommit?.call(v) : null,
+        final slider = Slider(
+          value: value,
+          min: min,
+          max: max,
+          divisions: divisions,
+          activeColor: activeColor,
+          inactiveColor: inactiveColor,
+          label: label,
+          semanticFormatterCallback: semanticFormatterCallback,
+          onChanged: enabled ? (v) => onPreview?.call(v) : null,
+          onChangeEnd: enabled ? finish : null,
+        );
+        if (semanticLabel == null) return slider;
+        return Semantics(label: semanticLabel, child: slider);
+      },
     );
-    if (semanticLabel == null) return slider;
-    return Semantics(label: semanticLabel, child: slider);
   }
 
   @override
@@ -922,6 +928,58 @@ class PrismKitAdapter extends UiKitAdapter {
   @override
   Widget buildSheetDragHandle(BuildContext context) =>
       const p.SheetDragHandle();
+}
+
+/// Both slider implementations report cancellation via onChangeEnd, including
+/// when a parent scroll view wins the gesture. Only a pointer up releases the
+/// slider for commit. Keyboard and accessibility actions have no pointer.
+class _PrismSliderGesture extends StatefulWidget {
+  const _PrismSliderGesture({
+    required this.onCommit,
+    required this.onCancel,
+    required this.builder,
+  });
+
+  final ValueChanged<double>? onCommit;
+  final VoidCallback? onCancel;
+  final Widget Function(ValueChanged<double> finish) builder;
+
+  @override
+  State<_PrismSliderGesture> createState() => _PrismSliderGestureState();
+}
+
+class _PrismSliderGestureState extends State<_PrismSliderGesture> {
+  int? _pointer;
+  bool _endedWhileDown = false;
+
+  void _finish(double value) {
+    // A long press becoming a drag also ends Prism's tap recognizer.
+    // Wait for the final release before treating that end as a cancellation.
+    _endedWhileDown = _pointer != null;
+    if (!_endedWhileDown) widget.onCommit?.call(value);
+  }
+
+  void _release(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    if (event is PointerUpEvent) _pointer = null;
+    // Recognizers run after the raw pointer listener, in the same dispatch.
+    Future.microtask(() {
+      if (!mounted) return;
+      if (_pointer == event.pointer) _pointer = null;
+      if (_endedWhileDown) {
+        _endedWhileDown = false;
+        widget.onCancel?.call();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (event) => _pointer ??= event.pointer,
+    onPointerUp: _release,
+    onPointerCancel: _release,
+    child: widget.builder(_finish),
+  );
 }
 
 /// Anchored popup wrapper that preserves Prism's liquid droplet morph while

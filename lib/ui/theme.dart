@@ -312,7 +312,6 @@ class ThemePage extends StatelessWidget {
               tr('系统字体', 'System font'),
               _fontChoice.isEmpty ? tr('系统默认', 'System default') : _fontChoice,
               _fontMenu,
-              wideMenu: true,
             ),
           ]),
           _TextScaleSection(d: d),
@@ -466,7 +465,6 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
   static const _min = .85;
   static const _max = 1.35;
   double? _preview;
-  bool _cancelled = false;
 
   String _percent(double scale) => '${(scale * 100).round()}%';
 
@@ -549,37 +547,26 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
                   ),
                 ),
                 Expanded(
-                  child: Listener(
-                    onPointerCancel: (_) => _cancelled = true,
-                    child: UiSlider(
-                      min: _min,
-                      max: _max,
-                      divisions: 10,
-                      value: scale.clamp(_min, _max),
-                      enabled: custom,
-                      label: percent,
-                      semanticFormatterCallback: custom
-                          ? _percent
-                          : (_) => percent,
-                      onPreview: custom
-                          ? (v) {
-                              _cancelled = false;
-                              setState(() => _preview = v);
-                            }
-                          : null,
-                      onCommit: custom
-                          ? (v) {
-                              setState(() => _preview = null);
-                              if (!_cancelled && v != d.textScale) {
-                                d.setTextScale(scale: v);
-                              }
-                            }
-                          : null,
-                      onCancel: () {
-                        _cancelled = true;
-                        setState(() => _preview = null);
-                      },
-                    ),
+                  child: UiSlider(
+                    min: _min,
+                    max: _max,
+                    divisions: 10,
+                    value: scale.clamp(_min, _max),
+                    enabled: custom,
+                    label: percent,
+                    semanticFormatterCallback: custom
+                        ? _percent
+                        : (_) => percent,
+                    onPreview: custom
+                        ? (v) => setState(() => _preview = v)
+                        : null,
+                    onCommit: custom
+                        ? (v) {
+                            setState(() => _preview = null);
+                            if (v != d.textScale) d.setTextScale(scale: v);
+                          }
+                        : null,
+                    onCancel: () => setState(() => _preview = null),
                   ),
                 ),
                 ExcludeSemantics(
@@ -854,6 +841,7 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
   late final TextEditingController _controller;
   int? _parsed;
   late HSVColor hsv = HSVColor.fromColor(Color(widget.initialArgb));
+  ({HSVColor hsv, int? argb, TextEditingValue text})? _beforeHue;
 
   void pick(HSVColor value) => setState(() {
     hsv = value;
@@ -973,8 +961,28 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
               label: tr('色相', 'Hue'),
               activeColor: HSVColor.fromAHSV(1, hsv.hue, 1, 1).toColor(),
               useNativeTrack: true,
-              onPreview: (v) => pick(hsv.withHue(v)),
-              onCommit: (v) => pick(hsv.withHue(v)),
+              onPreview: (v) {
+                _beforeHue ??= (
+                  hsv: hsv,
+                  argb: _parsed,
+                  text: _controller.value,
+                );
+                pick(hsv.withHue(v));
+              },
+              onCommit: (v) {
+                _beforeHue = null;
+                pick(hsv.withHue(v));
+              },
+              onCancel: () {
+                final before = _beforeHue;
+                if (before == null) return;
+                setState(() {
+                  hsv = before.hsv;
+                  _parsed = before.argb;
+                  _controller.value = before.text;
+                  _beforeHue = null;
+                });
+              },
             ),
             CircleAvatar(radius: 27, backgroundColor: preview),
             const SizedBox(height: 16),

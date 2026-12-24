@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_miuix/miuix.dart' as m;
 import 'package:material_ui/material_ui.dart';
 
@@ -1023,77 +1024,22 @@ class MiuixKitAdapter extends UiKitAdapter {
     TextCapitalization textCapitalization = TextCapitalization.none,
     ValueChanged<String>? onChanged,
     ValueChanged<String>? onSubmitted,
-  }) {
-    final c = m.MiuixTheme.of(context).colors;
-    final hasError = decoration?.errorText != null;
-    final baseColors = m.MiuixTextFieldDefaults.textFieldColors(context);
-    final leading =
-        decoration?.prefixIcon ??
-        (decoration?.prefixText != null
-            ? Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Text(
-                  decoration!.prefixText!,
-                  style: TextStyle(color: c.onSurfaceVariantSummary),
-                ),
-              )
-            : null);
-
-    final field = m.MiuixTextField(
-      controller: controller,
-      focusNode: focusNode,
-      label: decoration?.hintText ?? decoration?.labelText ?? '',
-      useLabelAsPlaceholder: true,
-      enabled: enabled,
-      readOnly: readOnly,
-      autofocus: autofocus,
-      singleLine: maxLines == 1,
-      maxLines: maxLines,
-      leadingIcon: leading,
-      trailingIcon: decoration?.suffixIcon,
-      textInputAction: textInputAction,
-      keyboardType: keyboardType,
-      textCapitalization: textCapitalization,
-      colors: hasError
-          ? m.MiuixTextFieldColors(
-              backgroundColor: baseColors.backgroundColor,
-              labelColor: c.error,
-              borderColor: c.error,
-            )
-          : baseColors,
-      onChanged: (raw) {
-        if (maxLength != null && raw.length > maxLength && controller != null) {
-          final clamped = raw.substring(0, maxLength);
-          controller.value = TextEditingValue(
-            text: clamped,
-            selection: TextSelection.collapsed(offset: clamped.length),
-          );
-          onChanged?.call(clamped);
-          return;
-        }
-        onChanged?.call(raw);
-      },
-      onSubmitted: onSubmitted,
-    );
-
-    if (!hasError) return field;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        field,
-        Padding(
-          padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
-          child: Text(
-            decoration!.errorText!,
-            maxLines: decoration.errorMaxLines ?? 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12.5, color: c.error),
-          ),
-        ),
-      ],
-    );
-  }
+  }) => TextField(
+    controller: controller,
+    focusNode: focusNode,
+    decoration: _inputDecoration(context, decoration),
+    style: m.MiuixTheme.of(context).textStyles.main,
+    autofocus: autofocus,
+    enabled: enabled,
+    readOnly: readOnly,
+    maxLines: maxLines,
+    maxLength: maxLength,
+    textInputAction: textInputAction,
+    keyboardType: keyboardType,
+    textCapitalization: textCapitalization,
+    onChanged: onChanged,
+    onSubmitted: onSubmitted,
+  );
 
   @override
   Widget buildTextFormField({
@@ -1110,20 +1056,68 @@ class MiuixKitAdapter extends UiKitAdapter {
     FormFieldValidator<String>? validator,
     ValueChanged<String>? onChanged,
     ValueChanged<String>? onFieldSubmitted,
-  }) => _MiuixTextFormField(
+  }) => TextFormField(
     controller: controller,
     initialValue: initialValue,
-    decoration: decoration,
+    decoration: _inputDecoration(context, decoration),
+    style: m.MiuixTheme.of(context).textStyles.main,
     autofocus: autofocus,
     enabled: enabled,
+    autocorrect: autocorrect,
     maxLines: maxLines,
     textInputAction: textInputAction,
     keyboardType: keyboardType,
     validator: validator,
     onChanged: onChanged,
     onFieldSubmitted: onFieldSubmitted,
-    adapter: this,
   );
+
+  // flutter_miuix 1.4's editor requires the SDK Material ancestor. Use
+  // material_ui's editors with Miuix styling so dialogs and pages share the
+  // app's Material, localizations, selection controls and form behavior.
+  InputDecoration _inputDecoration(
+    BuildContext context,
+    UiInputDecoration? decoration,
+  ) {
+    final colors = m.MiuixTextFieldDefaults.textFieldColors(context);
+    final error = m.MiuixTheme.of(context).colors.error;
+    const border = OutlineInputBorder(
+      borderRadius: BorderRadius.all(
+        Radius.circular(m.MiuixTextFieldDefaults.cornerRadius),
+      ),
+      borderSide: BorderSide.none,
+    );
+    OutlineInputBorder outline(Color color) => border.copyWith(
+      borderSide: BorderSide(
+        color: color,
+        width: m.MiuixTextFieldDefaults.borderWidth,
+      ),
+    );
+    return InputDecoration(
+      filled: true,
+      fillColor: colors.backgroundColor,
+      isDense: true,
+      contentPadding: m.MiuixTextFieldDefaults.insideMargin,
+      border: border,
+      enabledBorder: border,
+      disabledBorder: border,
+      focusedBorder: outline(colors.borderColor),
+      errorBorder: outline(error),
+      focusedErrorBorder: outline(error),
+      hintText: decoration?.hintText,
+      hintStyle: TextStyle(color: colors.labelColor),
+      labelText: decoration?.labelText,
+      errorText: decoration?.errorText,
+      errorStyle: TextStyle(color: error),
+      errorMaxLines: decoration?.errorMaxLines ?? 2,
+      helperText: decoration?.helperText,
+      prefixText: decoration?.prefixText,
+      suffixText: decoration?.suffixText,
+      prefixIcon: decoration?.prefixIcon,
+      suffixIcon: decoration?.suffixIcon,
+      counterText: decoration?.counterText ?? '',
+    );
+  }
 
   @override
   Widget buildActivityIndicator(
@@ -1242,10 +1236,6 @@ class MiuixKitAdapter extends UiKitAdapter {
     Color? selectedForegroundColor,
   }) {
     final c = m.MiuixTheme.of(context).colors;
-    final selectedBg = selectedBackgroundColor ?? c.primary;
-    final selectedFg = selectedForegroundColor ?? c.onPrimary;
-    final selectedIndex = segments.indexWhere((s) => s.$1 == value);
-
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: c.secondaryContainer,
@@ -1253,75 +1243,12 @@ class MiuixKitAdapter extends UiKitAdapter {
       ),
       child: Padding(
         padding: const EdgeInsets.all(4),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final count = math.max(1, segments.length);
-            final itemWidth = constraints.maxWidth / count;
-            final activeIdx = selectedIndex < 0 ? 0 : selectedIndex;
-            return Stack(
-              children: [
-                if (selectedIndex >= 0)
-                  AnimatedPositioned(
-                    duration: const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    left: activeIdx * itemWidth,
-                    top: 0,
-                    bottom: 0,
-                    width: itemWidth,
-                    child: DecoratedBox(
-                      decoration: ShapeDecoration(
-                        color: selectedBg,
-                        shape: const m.MiuixSquircleBorder(cornerRadius: 10),
-                      ),
-                    ),
-                  ),
-                Row(
-                  children: [
-                    for (final (i, seg) in segments.indexed)
-                      Expanded(
-                        child: Semantics(
-                          button: true,
-                          selected: i == selectedIndex,
-                          label: seg.$2,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => onChanged(seg.$1),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 36),
-                              child: Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 7,
-                                  ),
-                                  child: AnimatedDefaultTextStyle(
-                                    duration: const Duration(milliseconds: 180),
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: i == selectedIndex
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                      color: i == selectedIndex
-                                          ? selectedFg
-                                          : c.onSurfaceVariantSummary,
-                                    ),
-                                    child: Text(
-                                      seg.$2,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            );
-          },
+        child: _MiuixSegments<T>(
+          segments: segments,
+          value: value,
+          onChanged: onChanged,
+          selectedBg: selectedBackgroundColor ?? c.primary,
+          selectedFg: selectedForegroundColor ?? c.onPrimary,
         ),
       ),
     );
@@ -1578,6 +1505,166 @@ class MiuixKitAdapter extends UiKitAdapter {
 // Internal Miuix helpers
 // =============================================================================
 
+class _MiuixSegments<T extends Object> extends StatefulWidget {
+  const _MiuixSegments({
+    required this.segments,
+    required this.value,
+    required this.onChanged,
+    required this.selectedBg,
+    required this.selectedFg,
+  });
+
+  final List<(T, String)> segments;
+  final T value;
+  final ValueChanged<T> onChanged;
+  final Color selectedBg;
+  final Color selectedFg;
+
+  @override
+  State<_MiuixSegments<T>> createState() => _MiuixSegmentsState<T>();
+}
+
+class _MiuixSegmentsState<T extends Object> extends State<_MiuixSegments<T>> {
+  double? _grabX;
+  double? _dragIndex;
+
+  @override
+  void didUpdateWidget(_MiuixSegments<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != oldWidget.value ||
+        !listEquals(widget.segments, oldWidget.segments)) {
+      _grabX = _dragIndex = null;
+    }
+  }
+
+  void _cancelDrag() {
+    _grabX = null;
+    if (_dragIndex != null) setState(() => _dragIndex = null);
+  }
+
+  void _endDrag(DragEndDetails details) {
+    final index = _dragIndex?.round();
+    _cancelDrag();
+    if (index == null) return;
+    final value = widget.segments[index].$1;
+    if (value != widget.value) widget.onChanged(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final segments = widget.segments;
+    final selectedIndex = segments.indexWhere((s) => s.$1 == widget.value);
+    final activeIndex = _dragIndex?.round() ?? selectedIndex;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final c = m.MiuixTheme.of(context).colors;
+
+    // A pointer cancel can end an already accepted horizontal drag.
+    return Listener(
+      onPointerCancel: (_) => _cancelDrag(),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final itemWidth = constraints.maxWidth / math.max(1, segments.length);
+
+          void updateDrag(double x) {
+            final grab = _grabX;
+            if (grab == null || itemWidth <= 0) return;
+            final delta = (rtl ? grab - x : x - grab) / itemWidth;
+            setState(() {
+              _dragIndex = (selectedIndex + delta).clamp(
+                0.0,
+                segments.length - 1.0,
+              );
+            });
+          }
+
+          return Stack(
+            children: [
+              if (selectedIndex >= 0)
+                AnimatedPositionedDirectional(
+                  duration: _dragIndex == null
+                      ? const Duration(milliseconds: 240)
+                      : Duration.zero,
+                  curve: Curves.easeOutCubic,
+                  start: (_dragIndex ?? selectedIndex.toDouble()) * itemWidth,
+                  top: 0,
+                  bottom: 0,
+                  width: itemWidth,
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: widget.selectedBg,
+                      shape: const m.MiuixSquircleBorder(cornerRadius: 10),
+                    ),
+                  ),
+                ),
+              Row(
+                children: [
+                  for (final (i, seg) in segments.indexed)
+                    Expanded(
+                      child: Semantics(
+                        button: true,
+                        selected: i == selectedIndex,
+                        label: seg.$2,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            if (i != selectedIndex) widget.onChanged(seg.$1);
+                          },
+                          onHorizontalDragDown: i == selectedIndex
+                              ? (d) => _grabX = d.localPosition.dx
+                              : null,
+                          onHorizontalDragStart: i == selectedIndex
+                              ? (d) => updateDrag(d.localPosition.dx)
+                              : null,
+                          onHorizontalDragUpdate: i == selectedIndex
+                              ? (d) => updateDrag(d.localPosition.dx)
+                              : null,
+                          onHorizontalDragEnd: i == selectedIndex
+                              ? _endDrag
+                              : null,
+                          onHorizontalDragCancel: i == selectedIndex
+                              ? _cancelDrag
+                              : null,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 36),
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 7,
+                                ),
+                                child: AnimatedDefaultTextStyle(
+                                  duration: const Duration(milliseconds: 180),
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: i == activeIndex
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: i == activeIndex
+                                        ? widget.selectedFg
+                                        : c.onSurfaceVariantSummary,
+                                  ),
+                                  child: Text(
+                                    seg.$2,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 class _MiuixGlassScope extends InheritedWidget {
   const _MiuixGlassScope({required this.enabled, required super.child});
 
@@ -1724,7 +1811,9 @@ class _MiuixCommitSliderState extends State<_MiuixCommitSlider> {
           widget.onCancel?.call();
         }
       },
-      child: Padding(
+      // Miuix's painter otherwise shrinks to zero width in a centered Column.
+      child: Container(
+        width: double.infinity,
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: m.MiuixSlider(
           value: widget.value.clamp(widget.min, widget.max),
@@ -1750,85 +1839,6 @@ class _MiuixCommitSliderState extends State<_MiuixCommitSlider> {
       child: slider,
     );
   }
-}
-
-class _MiuixTextFormField extends StatefulWidget {
-  const _MiuixTextFormField({
-    this.controller,
-    this.initialValue,
-    this.decoration,
-    required this.autofocus,
-    required this.enabled,
-    this.maxLines,
-    this.textInputAction,
-    this.keyboardType,
-    this.validator,
-    this.onChanged,
-    this.onFieldSubmitted,
-    required this.adapter,
-  });
-
-  final TextEditingController? controller;
-  final String? initialValue;
-  final UiInputDecoration? decoration;
-  final bool autofocus;
-  final bool enabled;
-  final int? maxLines;
-  final TextInputAction? textInputAction;
-  final TextInputType? keyboardType;
-  final FormFieldValidator<String>? validator;
-  final ValueChanged<String>? onChanged;
-  final ValueChanged<String>? onFieldSubmitted;
-  final MiuixKitAdapter adapter;
-
-  @override
-  State<_MiuixTextFormField> createState() => _MiuixTextFormFieldState();
-}
-
-class _MiuixTextFormFieldState extends State<_MiuixTextFormField> {
-  TextEditingController? _owned;
-
-  TextEditingController get _controller =>
-      widget.controller ??
-      (_owned ??= TextEditingController(text: widget.initialValue ?? ''));
-
-  @override
-  void dispose() {
-    _owned?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => FormField<String>(
-    initialValue: _controller.text,
-    validator: widget.validator,
-    builder: (state) => widget.adapter.buildTextField(
-      context: context,
-      controller: _controller,
-      autofocus: widget.autofocus,
-      enabled: widget.enabled,
-      maxLines: widget.maxLines,
-      textInputAction: widget.textInputAction,
-      keyboardType: widget.keyboardType,
-      decoration: UiInputDecoration(
-        hintText: widget.decoration?.hintText,
-        labelText: widget.decoration?.labelText,
-        errorText: state.errorText ?? widget.decoration?.errorText,
-        errorMaxLines: widget.decoration?.errorMaxLines,
-        helperText: widget.decoration?.helperText,
-        prefixText: widget.decoration?.prefixText,
-        suffixText: widget.decoration?.suffixText,
-        prefixIcon: widget.decoration?.prefixIcon,
-        suffixIcon: widget.decoration?.suffixIcon,
-        counterText: widget.decoration?.counterText,
-      ),
-      onChanged: (v) {
-        state.didChange(v);
-        widget.onChanged?.call(v);
-      },
-      onSubmitted: widget.onFieldSubmitted,
-    ),
-  );
 }
 
 class _MiuixPopupAnchor extends StatelessWidget {
