@@ -136,6 +136,15 @@ impl Oplus {
                     }
                 }
             }
+            8 if self.profile.is_some() && !data.is_empty() => {
+                self.log_protocol(now, 0x204, Some(event), &[], data);
+                self.apply_golden_status_push(data);
+            }
+            0x0e if self.profile.is_some() && !data.is_empty() => {
+                // Keep ear-canal data out of exported diagnostics.
+                self.log_protocol(now, 0x204, Some(event), &[], &[]);
+                self.apply_golden_scan(data, true);
+            }
             11 if self.stop.is_some_and(|v| v.1 == "personal") && !data.is_empty() => {
                 let result = if data[0] == 0 {
                     "calibrated"
@@ -245,6 +254,16 @@ impl Oplus {
         }
         if buds == 2 {
             self.wear_seen = Some(now);
+        }
+        if self
+            .stop
+            .is_some_and(|(_, k)| matches!(k, "goldenScan" | "goldenTest"))
+            && self.state.parts[..2]
+                .iter()
+                .any(|part| part.wear.is_some_and(|v| v & 2 == 0))
+        {
+            self.cancel_golden();
+            self.state.result = "wear".into();
         }
         if self.state.parts[2].wear.is_some_and(|v| v & 4 == 0) {
             self.state.parts[2].percent = None;
@@ -393,21 +412,10 @@ impl Oplus {
                 self.state.control("eq", v, opts);
             }
             0x115 if self.bit(19) && self.can_golden() => {
-                if b == [0] {
-                    self.state.hearing = None;
-                    return true;
-                }
-                if b.len() < 42 || b[..2] != [3, 12] {
-                    return false;
-                }
-                let mut values = [[0i8; 6]; 2];
-                for (pos, &[side, band, gain]) in b[2..38].as_chunks::<3>().0.iter().enumerate() {
-                    if side as usize != pos / 6 + 1 || band as usize != pos % 6 + 1 {
-                        return false;
-                    }
-                    values[pos / 6][pos % 6] = gain as i8;
-                }
-                self.state.hearing = Some(values)
+                return self.apply_golden_record(b);
+            }
+            0x11e if self.bit(30) && self.can_golden() => {
+                return self.apply_golden_scan(b, false);
             }
             0x114 if self.bit(17) && b.len() == 1 => self.state.control("codec", v, vec![]),
             0x123 if self.bit(37) && b.len() >= 2 => {

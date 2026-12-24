@@ -8,6 +8,7 @@ import 'app_icon.dart';
 import 'i18n.dart';
 import 'discovery.dart';
 import 'endurance.dart';
+import 'golden.dart';
 import 'live_options.dart';
 import 'posture.dart';
 
@@ -29,6 +30,8 @@ const exclusiveTaskKeys = <String>{
   'personal',
   'postureCalibrate',
   'postureDetect',
+  'goldenScan',
+  'goldenTest',
 };
 
 String taskDisplayName(String key) => switch (key) {
@@ -37,6 +40,9 @@ String taskDisplayName(String key) => switch (key) {
   'personal' => tr('个性化降噪校准', 'Personalized ANC calibration'),
   'postureCalibrate' => tr('颈椎水平校准', 'Posture calibration'),
   'postureDetect' => tr('颈椎活动度检测', 'Neck mobility test'),
+  'goldenScan' => tr('黄金听感耳道扫描', 'Golden Sound ear-canal scan'),
+  'goldenTest' => tr('黄金听感测试', 'Golden Sound hearing test'),
+  'goldenApply' => tr('黄金听感档案同步', 'Golden Sound profile sync'),
   _ => key,
 };
 
@@ -140,6 +146,16 @@ Map<String, String> get resultMessages => {
     'Calibration failed. Check the fit and try in a quiet place.',
   ),
   'fitDone': tr('贴合度检测完成', 'Fit test complete'),
+  'goldenScanDone': tr('耳道声学扫描完成', 'Ear-canal scan complete'),
+  'goldenApplied': tr('黄金听感档案已应用到耳机', 'Golden Sound profile applied'),
+  'goldenMusicErr': tr(
+    '请先暂停媒体播放或通话后再开始测试',
+    'Pause media playback or end the call before starting',
+  ),
+  'goldenDeviceBusy': tr(
+    '另一台已连接设备正在使用耳机，请稍后重试',
+    'Another connected device is using the earbuds. Try again shortly.',
+  ),
   'accepted': tr('指令已接收', 'Command received'),
   'unverified': tr('暂时无法核实设置结果', 'Unable to verify this setting'),
   'dropped': tr('耳机可能已掉落，请及时查看', 'An earbud may have fallen out'),
@@ -548,7 +564,8 @@ class Devices extends ChangeNotifier {
     for (final name in (snapshot['controls'] as Data? ?? const {}).keys)
       if (!name.startsWith('peer.') && !name.startsWith('forget.')) name,
     if (snapshot['posture'] is Map) 'posture',
-    if (snapshot['hearing'] is List) 'hearing',
+    if (snapshot['hearing'] is List || snapshot['golden']?['canTest'] == true)
+      'hearing',
     for (final name in ['curves', 'bands', 'peers'])
       if ((snapshot[name] as List?)?.isNotEmpty == true) name,
   };
@@ -1551,6 +1568,197 @@ class Devices extends ChangeNotifier {
   Future<void> syncPosture({int since = 0}) async {
     if (!editable) return;
     await request('syncPosture', {'since': since});
+  }
+
+  GoldenState? get goldenState =>
+      isCurrentDeviceOnline ? GoldenState.fromJson(device['golden']) : null;
+
+  bool get hasGolden => goldenState?.canTest == true;
+
+  List<List<int>>? get hearingGains {
+    if (!isCurrentDeviceOnline) return null;
+    final raw = device['hearing'];
+    if (raw is! List || raw.length != 2) return null;
+    final out = <List<int>>[];
+    for (final side in raw) {
+      if (side is! List || side.length != 6) return null;
+      out.add([for (final v in side) (v as num).toInt()]);
+    }
+    return out;
+  }
+
+  bool get leftBudWorn {
+    final parts = device['parts'];
+    if (parts is! List || parts.isEmpty || parts[0] is! Map) return false;
+    final wear = (parts[0]['wear'] as num?)?.toInt();
+    return wear != null && (wear & 2) != 0;
+  }
+
+  bool get rightBudWorn {
+    final parts = device['parts'];
+    if (parts is! List || parts.length < 2 || parts[1] is! Map) return false;
+    final wear = (parts[1]['wear'] as num?)?.toInt();
+    return wear != null && (wear & 2) != 0;
+  }
+
+  bool get bothBudsWorn => leftBudWorn && rightBudWorn;
+
+  String get _goldenDeviceKey {
+    final id = currentDeviceId.trim().toUpperCase();
+    return id.isEmpty ? 'PREVIEW' : id;
+  }
+
+  final Map<String, List<GoldenProfile>> _goldenFallbackStore = {};
+
+  Future<void> goldenScan({required bool start, int scanId = 0}) async {
+    if (!isCurrentDeviceOnline) return;
+    await request('goldenScan', {'start': start, 'scanId': scanId});
+  }
+
+  Future<void> goldenTest({required bool start}) async {
+    if (!isCurrentDeviceOnline) return;
+    await request('goldenTest', {'start': start});
+  }
+
+  Future<void> goldenTone({
+    required int side,
+    required int band,
+    required int gain,
+  }) async {
+    if (!isCurrentDeviceOnline) return;
+    await request('goldenTone', {'side': side, 'band': band, 'gain': gain});
+  }
+
+  Future<void> goldenStopTone() async {
+    if (!isCurrentDeviceOnline) return;
+    await request('goldenStopTone');
+  }
+
+  Future<void> goldenApply({
+    required int profileId,
+    required String name,
+    required List<List<int>> gains,
+    String earScan = '',
+  }) async {
+    if (!isCurrentDeviceOnline) return;
+    await request('goldenApply', {
+      'profileId': profileId,
+      'name': name,
+      'gains': gains,
+      'earScan': earScan,
+    });
+  }
+
+  Future<void> goldenClear() async {
+    if (!isCurrentDeviceOnline) return;
+    await request('goldenClear');
+  }
+
+  Future<List<GoldenProfile>> loadGoldenProfiles() async {
+    final key = _goldenDeviceKey;
+    try {
+      final reply = await endpoint.invokeMethod<String>(
+        'goldenProfiles',
+        jsonEncode({'deviceKey': key}),
+      );
+      if (reply != null) {
+        final list = GoldenProfile.decodeList(reply);
+        _goldenFallbackStore[key] = list;
+        return list;
+      }
+    } on PlatformException {
+      // Fallback to in-memory store for preview/tests.
+    } on MissingPluginException {
+      // Fallback to in-memory store for preview/tests.
+    }
+    return List.of(_goldenFallbackStore[key] ?? const []);
+  }
+
+  Future<List<GoldenProfile>> saveGoldenProfile(GoldenProfile profile) async {
+    final key = _goldenDeviceKey;
+    try {
+      final reply = await endpoint.invokeMethod<String>(
+        'goldenProfileSave',
+        jsonEncode({
+          'deviceKey': key,
+          'profileId': profile.id,
+          'name': profile.name,
+          'createdAt': profile.createdAt,
+          'gains': profile.gains,
+          'earScan': profile.earScan,
+        }),
+      );
+      if (reply != null) {
+        final list = GoldenProfile.decodeList(reply);
+        _goldenFallbackStore[key] = list;
+        return list;
+      }
+    } on PlatformException {
+      // Fallback below.
+    } on MissingPluginException {
+      // Fallback below.
+    }
+    final next = [
+      profile,
+      for (final p in _goldenFallbackStore[key] ?? const <GoldenProfile>[])
+        if (p.id != profile.id) p,
+    ];
+    _goldenFallbackStore[key] = next;
+    return List.of(next);
+  }
+
+  Future<List<GoldenProfile>> renameGoldenProfile(
+    int profileId,
+    String name,
+  ) async {
+    final key = _goldenDeviceKey;
+    final clean = sanitizeGoldenProfileName(name);
+    try {
+      final reply = await endpoint.invokeMethod<String>(
+        'goldenProfileRename',
+        jsonEncode({'deviceKey': key, 'profileId': profileId, 'name': clean}),
+      );
+      if (reply != null) {
+        final list = GoldenProfile.decodeList(reply);
+        _goldenFallbackStore[key] = list;
+        return list;
+      }
+    } on PlatformException {
+      // Fallback below.
+    } on MissingPluginException {
+      // Fallback below.
+    }
+    final next = [
+      for (final p in _goldenFallbackStore[key] ?? const <GoldenProfile>[])
+        p.id == profileId ? p.copyWith(name: clean) : p,
+    ];
+    _goldenFallbackStore[key] = next;
+    return List.of(next);
+  }
+
+  Future<List<GoldenProfile>> deleteGoldenProfile(int profileId) async {
+    final key = _goldenDeviceKey;
+    try {
+      final reply = await endpoint.invokeMethod<String>(
+        'goldenProfileDelete',
+        jsonEncode({'deviceKey': key, 'profileId': profileId}),
+      );
+      if (reply != null) {
+        final list = GoldenProfile.decodeList(reply);
+        _goldenFallbackStore[key] = list;
+        return list;
+      }
+    } on PlatformException {
+      // Fallback below.
+    } on MissingPluginException {
+      // Fallback below.
+    }
+    final next = [
+      for (final p in _goldenFallbackStore[key] ?? const <GoldenProfile>[])
+        if (p.id != profileId) p,
+    ];
+    _goldenFallbackStore[key] = next;
+    return List.of(next);
   }
 
   void stopTask(String key) {

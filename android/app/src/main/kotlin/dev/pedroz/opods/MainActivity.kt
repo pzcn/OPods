@@ -528,6 +528,7 @@ class MainActivity : FlutterActivity() {
                                 Live.service?.end("idle")
                             }
                             DeviceStore.removeDevice(this, address)
+                            GoldenStore.removeDevice(this, address)
                             lobby.remove(address)
                         }
                         "companionAssociate" -> {
@@ -548,10 +549,34 @@ class MainActivity : FlutterActivity() {
                             }
                             CompanionBridge.syncPresence(this)
                         }
-                        "change", "refresh", "case", "silence", "vendorProbe", "postureProbe", "syncPosture", "clearLog" -> {
+                        "change", "refresh", "case", "silence", "vendorProbe", "postureProbe", "syncPosture", "clearLog",
+                        "goldenScan", "goldenTest", "goldenTone", "goldenStopTone", "goldenApply", "goldenClear" -> {
                             // Device state arrives on opods/events. No settings or cache scan here.
                             Live.action(j.put("op", call.method))
                             result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        "goldenProfiles" -> {
+                            val key = j.optString("deviceKey", Live.address ?: "preview")
+                            result.success(GoldenStore.list(this, key))
+                            return@setMethodCallHandler
+                        }
+                        "goldenProfileSave" -> {
+                            val key = j.optString("deviceKey", Live.address ?: "preview")
+                            result.success(GoldenStore.save(this, key, j))
+                            return@setMethodCallHandler
+                        }
+                        "goldenProfileRename" -> {
+                            val key = j.optString("deviceKey", Live.address ?: "preview")
+                            val profileId = j.getLong("profileId")
+                            val name = j.getString("name")
+                            result.success(GoldenStore.rename(this, key, profileId, name))
+                            return@setMethodCallHandler
+                        }
+                        "goldenProfileDelete" -> {
+                            val key = j.optString("deviceKey", Live.address ?: "preview")
+                            val profileId = j.getLong("profileId")
+                            result.success(GoldenStore.delete(this, key, profileId))
                             return@setMethodCallHandler
                         }
                         "refreshSdp" -> {

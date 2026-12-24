@@ -6,6 +6,7 @@ import '../device.dart';
 import '../i18n.dart';
 import 'device_controls.dart';
 import 'feature_unlock.dart';
+import 'golden_sound.dart';
 import 'shared.dart';
 import 'task_window.dart';
 
@@ -280,9 +281,23 @@ Future<void> openSoundSettings(
       if (has(key)) level(key, Icons.tune_rounded),
   ];
   final bassOn = d.effectiveValue('bass') == 1;
+  final goldenState = d.goldenState;
+  final goldenActiveName = (goldenState?.recordName.isNotEmpty ?? false)
+      ? goldenState!.recordName
+      : (d.hearingGains != null
+            ? tr('已配置', 'Configured')
+            : tr('去测试', 'Set up'));
   final effects = [
     if (has('golden')) feature(ctx, d, 'golden'),
-    if (d.device['hearing'] is List)
+    if (d.hasGolden)
+      row(
+        ctx,
+        Icons.hearing_rounded,
+        tr('黄金听感测试与档案', 'Golden Sound test & profiles'),
+        value: goldenActiveName,
+        tap: () => openGoldenSound(ctx, d),
+      )
+    else if (d.device['hearing'] is List)
       row(
         ctx,
         Icons.hearing_rounded,

@@ -7,6 +7,7 @@ use std::{collections::VecDeque, sync::Arc};
 mod controls;
 mod discovery;
 mod gestures;
+mod golden;
 mod parse;
 
 #[cfg(test)]
@@ -36,6 +37,7 @@ fn logged_query(cmd: u16, data: Vec<u8>) -> Query {
     }
 }
 struct Waiting {
+    golden_write: bool,
     q: Query,
     seq: u8,
     deadline: u64,
@@ -124,6 +126,8 @@ pub struct Oplus {
     tz_offset: i32,
     posture_step: u8,
     posture_support: PostureSupport,
+    golden_scan_id: u32,
+    golden_write: Option<golden::ProfileWrite>,
     spatial_v2_rejected: bool,
     reload_pending: bool,
 }
@@ -174,6 +178,8 @@ impl Oplus {
             tz_offset,
             posture_step: 2,
             posture_support: PostureSupport::Unknown,
+            golden_scan_id: 0,
+            golden_write: None,
             spatial_v2_rejected: false,
             reload_pending: false,
         }
@@ -225,7 +231,8 @@ impl Oplus {
         self.reload_pending = true;
         // Finish writes/readbacks and retain the old task controls until their
         // stop has completed. Never reinterpret an in-flight reply with new rules.
-        if self.waiting.is_some()
+        if self.golden_write.is_some()
+            || self.waiting.is_some()
             || self.pending.is_some()
             || self.stop.is_some()
             || !self.urgent_frames.is_empty()
@@ -254,6 +261,7 @@ impl Oplus {
         self.state.bands.clear();
         self.state.curves.clear();
         self.state.hearing = None;
+        self.state.golden = None;
         self.state.posture = None;
         self.state.peers.clear();
         self.state.find_phone = false;
@@ -421,6 +429,7 @@ impl Oplus {
             (3, 0x108, !p.has("legacy")),
             (17, 0x114, true),
             (19, 0x115, self.can_golden()),
+            (30, 0x11e, self.can_golden() && self.bit(19)),
             (37, 0x123, true),
             (47, 0x12a, self.can_spatial()),
             (57, 0x130, true),
@@ -632,7 +641,10 @@ impl Oplus {
         }
     }
     fn sync_op_state(&mut self) {
-        self.state.active_task = self.stop.map(|(_, task)| task.to_owned());
+        self.state.active_task = self
+            .stop
+            .map(|(_, task)| task.to_owned())
+            .or_else(|| self.golden_write.as_ref().map(|_| "goldenApply".to_owned()));
         let mut ops = Vec::with_capacity(
             usize::from(self.pending.is_some())
                 + self.urgent_stops.len()
@@ -755,6 +767,20 @@ impl Oplus {
                 data: vec![0, self.posture_step.clamp(1, 6)],
                 log: false,
             },
+            "goldenScan" => {
+                let mut data = vec![4, 0];
+                data.extend(self.golden_scan_id.to_be_bytes());
+                Query {
+                    cmd: 0x40d,
+                    data,
+                    log: false,
+                }
+            }
+            "goldenTest" => Query {
+                cmd: 0x40d,
+                data: vec![2, 0],
+                log: false,
+            },
             _ => Query {
                 cmd: 0x412,
                 data: vec![if key == "personal" { 3 } else { 0 }],
@@ -783,10 +809,14 @@ impl Oplus {
             if matches!(cmd, 0x100 | 0x103) {
                 self.fatal = Some("handshake")
             }
-            if let Some(scan) = waiting.discovery {
+            if waiting.golden_write {
+                self.golden_reply(&waiting.q, None, now);
+            } else if let Some(scan) = waiting.discovery {
                 self.complete_scan(scan, &waiting.q, None, now);
             } else if waiting.q.log {
                 self.log_protocol(now, cmd, None, &waiting.q.data, &[]);
+            } else if self.golden_failure(&waiting.q, None) {
+                // The pending tone and its test have been stopped together.
             } else if cmd == 0x109 && self.pending.is_some() {
                 self.finish("timeout");
             } else if self.pending.is_some() {
@@ -803,6 +833,11 @@ impl Oplus {
         }
         if let Some((deadline, key)) = self.stop {
             if now >= deadline {
+                if matches!(key, "goldenScan" | "goldenTest") {
+                    self.cancel_golden();
+                    self.state.result = "timeout".into();
+                    return;
+                }
                 self.cancel_wear_check();
                 // A stop already on the wire has its own timeout and retry.
                 if let Some(waiting) = &self.waiting {
@@ -897,6 +932,7 @@ impl Oplus {
             _ => 1400,
         };
         self.waiting = Some(Waiting {
+            golden_write: false,
             q,
             seq,
             deadline: now + wait,
@@ -925,6 +961,16 @@ impl Oplus {
         // Lane 1a: active user transaction's write or confirmation readback.
         if let Some(q) = self.tx_queue.pop_front() {
             self.send_wire(q, None, now, out);
+            return;
+        }
+        // Keep profile writes and their verification reads together.
+        if let Some(q) = self
+            .golden_write
+            .as_mut()
+            .and_then(|w| w.frames.pop_front())
+        {
+            self.send_wire(q, None, now, out);
+            self.waiting.as_mut().unwrap().golden_write = true;
             return;
         }
         // Lane 0b: urgent user task stops.
@@ -994,6 +1040,10 @@ impl Oplus {
         }
         let waiting = self.waiting.take().unwrap();
         let q = waiting.q;
+        if waiting.golden_write {
+            self.golden_reply(&q, Some(&p.data), now);
+            return;
+        }
         if let Some(scan) = waiting.discovery {
             self.complete_scan(scan, &q, Some(&p.data), now);
             return;
@@ -1023,6 +1073,9 @@ impl Oplus {
             }
             if q.cmd == 0x12a {
                 self.fallback_spatial();
+            }
+            if self.golden_failure(&q, p.data.first().copied()) {
+                return;
             }
             if matches!(q.cmd, 0x400 | 0x405 | 0x40d | 0x412 | 0x421) {
                 if !p.data.is_empty() {
@@ -1149,6 +1202,7 @@ impl Oplus {
                     self.state.model = m.name.clone();
                 }
                 self.sync_feature_sources();
+                self.sync_golden();
                 self.enqueue_normal(query(0x200));
                 self.refresh_normal(now);
             }
@@ -1208,7 +1262,7 @@ impl Oplus {
         }
         self.state.supported_events = b[1..].to_vec();
         let allowed = if self.profile.is_some() {
-            &[1, 2, 3, 4, 5, 6, 8, 9, 0x0a, 11, 0xf1, 0xf2, 0xf9][..]
+            &[1, 2, 3, 4, 5, 6, 8, 9, 0x0a, 11, 0x0e, 0xf1, 0xf2, 0xf9][..]
         } else {
             &[1, 2][..]
         };
@@ -1403,6 +1457,23 @@ impl Driver for Oplus {
                     });
                 }
             }
+            Event::GoldenScan { start, id } => {
+                self.golden_scan(start, id, now);
+                change_rejected = start && !self.state.result.is_empty();
+            }
+            Event::GoldenTest { start } => {
+                self.golden_test(start, now);
+                change_rejected = start && !self.state.result.is_empty();
+            }
+            Event::GoldenTone { side, band, gain } => self.golden_tone(side, band, gain, now),
+            Event::GoldenStopTone => self.golden_stop_tone(),
+            Event::GoldenApply {
+                id,
+                name,
+                gains,
+                ear_scan,
+            } => self.golden_apply(id, name, gains, ear_scan),
+            Event::GoldenClear => self.golden_clear(),
             Event::ClearProtocolLog => self.state.protocol_log.clear(),
             Event::Received(bytes) => {
                 for packet in self.stream.feed(bytes) {
@@ -1442,6 +1513,16 @@ impl Driver for Oplus {
             Event::DemoCase => {}
             Event::Halt => {
                 self.cancel_wear_check();
+                self.golden_write = None;
+                self.cancel_golden();
+                for q in &self.urgent_frames {
+                    if matches!(q.cmd, 0x40d | 0x40e)
+                        && matches!(q.data.as_slice(), [4] | [2, 0] | [4, 0, ..])
+                    {
+                        self.seq = self.seq % 0xbf + 1;
+                        out.frames.push(wire::encode(q.cmd, self.seq, &q.data));
+                    }
+                }
                 self.urgent_frames.clear();
                 self.urgent_stops.clear();
                 self.tx_queue.clear();

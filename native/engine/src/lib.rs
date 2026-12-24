@@ -116,6 +116,26 @@ pub struct PostureRange {
 
 #[derive(Default, Clone, PartialEq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GoldenState {
+    pub can_test: bool,
+    pub can_scan: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_id: Option<u32>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub record_name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ear_scan: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scan_id: Option<u32>,
+    pub scanning: bool,
+    pub testing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_code: Option<u8>,
+    pub scan_seq: u64,
+}
+
+#[derive(Default, Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PostureState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calibrated: Option<bool>,
@@ -202,7 +222,10 @@ pub struct Device {
     pub bands: Vec<u16>,
     /// Per-side factory hearing values, no user name, record ID or scan blob.
     pub hearing: Option<[[i8; 6]; 2]>,
-    /// Active exclusive earbud task ("ring", "fit", "personal", "postureCalibrate", "postureDetect").
+    /// Interactive Golden Sound capability, scan/test state, and active record metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub golden: Option<GoldenState>,
+    /// Active exclusive earbud task, including Golden Sound calibration and profile sync.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_task: Option<String>,
     /// Active and queued user operations owned by the unified command scheduler.
@@ -254,9 +277,35 @@ pub enum Event<'a> {
     Configure(Probe),
     ReloadWhitelist,
     Discover(Vec<String>),
-    QueryVendor { oppo: bool },
-    QueryPosture { history: bool },
-    SyncPosture { since: u32 },
+    QueryVendor {
+        oppo: bool,
+    },
+    QueryPosture {
+        history: bool,
+    },
+    SyncPosture {
+        since: u32,
+    },
+    GoldenScan {
+        start: bool,
+        id: u32,
+    },
+    GoldenTest {
+        start: bool,
+    },
+    GoldenTone {
+        side: u8,
+        band: u8,
+        gain: i8,
+    },
+    GoldenStopTone,
+    GoldenApply {
+        id: u32,
+        name: String,
+        gains: [[i8; 6]; 2],
+        ear_scan: Vec<u8>,
+    },
+    GoldenClear,
     ClearProtocolLog,
     Received(&'a [u8]),
     FastPair(&'a [u8]),

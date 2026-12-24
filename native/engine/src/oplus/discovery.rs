@@ -160,9 +160,6 @@ impl Oplus {
             self.state.controls.remove("personalSaved");
             self.state.controls.remove("personal");
         }
-        if !self.can_golden() {
-            self.state.hearing = None;
-        }
         if was_posture && !self.can_posture() {
             self.state.posture = None;
             self.posture_support = PostureSupport::Unknown;
@@ -188,6 +185,7 @@ impl Oplus {
             self.priority_mac = None;
             self.sync_peers();
         }
+        self.sync_golden();
         if [
             "gestures",
             "hiddenGestures",
@@ -240,6 +238,9 @@ impl Oplus {
         }
         if !was_golden && self.can_golden() && self.bit(19) {
             self.enqueue_normal(query(0x115));
+            if self.bit(30) {
+                self.enqueue_normal(query(0x11e));
+            }
         }
         if !was_posture && self.can_posture() {
             self.posture_support = PostureSupport::Unknown;

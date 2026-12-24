@@ -2788,3 +2788,318 @@ fn custom_curve_delete_wire_payload_early_push_and_long_heymelody_name() {
     assert_eq!(d.current().curves[0].name, "Pop");
     assert_eq!(followup.cmd, 0x10f);
 }
+
+#[test]
+fn golden_sound_ear_scan_and_status_interrupts() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[4, 7, 19, 30]);
+    // Report both buds worn via 0x0204 event 0x02.
+    d.update(
+        Event::Received(&encode(0x204, 255, &[2, 3, 1, 7, 2, 7, 3, 4])),
+        20,
+    );
+    let g = d.current().golden.as_ref().expect("golden state present");
+    assert!(g.can_test);
+    assert!(g.can_scan);
+
+    // Start ear-canal scan with scan ID 0x12345678.
+    let start = only_frame(&d.update(
+        Event::GoldenScan {
+            start: true,
+            id: 0x1234_5678,
+        },
+        30,
+    ));
+    assert_eq!(start.cmd, 0x40d);
+    assert_eq!(start.data, vec![4, 1, 0x12, 0x34, 0x56, 0x78]);
+    assert!(d.current().golden.as_ref().unwrap().scanning);
+
+    // ACK start.
+    d.update(Event::Received(&encode(0x840d, start.seq, &[0])), 31);
+
+    // Push status 0x08: audio playing (code 1), then resumed (code 2).
+    d.update(Event::Received(&encode(0x204, 255, &[0x08, 4, 1])), 32);
+    assert_eq!(d.current().golden.as_ref().unwrap().status_code, Some(1));
+    d.update(Event::Received(&encode(0x204, 255, &[0x08, 4, 2])), 33);
+    assert_eq!(d.current().golden.as_ref().unwrap().status_code, Some(2));
+
+    // Earbud pushes 168-byte scan result via 0x0204 event 0x0E (LEB128 extended frame).
+    let mut push = vec![0x0e, 0x03, 0xa8, 0x00];
+    let scan_bytes: Vec<u8> = (0u8..168).collect();
+    push.extend(&scan_bytes);
+    push.extend(0x1234_5678u32.to_be_bytes());
+    d.update(Event::Received(&encode(0x204, 255, &push)), 34);
+
+    let g = d.current().golden.as_ref().unwrap();
+    assert!(!g.scanning);
+    assert_eq!(g.scan_seq, 1);
+    assert_eq!(g.scan_id, Some(0x1234_5678));
+    assert_eq!(g.ear_scan.len(), 168 * 2);
+    assert_eq!(d.current().result, "goldenScanDone");
+
+    // Rejection code 8 on scan start -> goldenMusicErr and releases scanning lock.
+    let retry = only_frame(&d.update(
+        Event::GoldenScan {
+            start: true,
+            id: 99,
+        },
+        40,
+    ));
+    d.update(Event::Received(&encode(0x840d, retry.seq, &[8])), 41);
+    assert!(!d.current().golden.as_ref().unwrap().scanning);
+    assert_eq!(d.current().result, "goldenMusicErr");
+}
+
+#[test]
+fn golden_sound_pure_tone_test_apply_and_clear_wire_format() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[4, 7, 19, 30]);
+    d.update(
+        Event::Received(&encode(0x204, 255, &[2, 3, 1, 7, 2, 7, 3, 4])),
+        20,
+    );
+
+    // Start hearing test -> 0x040D [2, 1].
+    let start = only_frame(&d.update(Event::GoldenTest { start: true }, 30));
+    assert_eq!(start.cmd, 0x40d);
+    assert_eq!(start.data, vec![2, 1]);
+    assert!(d.current().golden.as_ref().unwrap().testing);
+    d.update(Event::Received(&encode(0x840d, start.seq, &[0])), 31);
+
+    // Emit pure tone: must send 0x040E [4] (stop) followed by exact 5-byte 0x040E [3, 1, side, band, gain].
+    let stop_tone = only_frame(&d.update(
+        Event::GoldenTone {
+            side: 1,
+            band: 3,
+            gain: -30,
+        },
+        32,
+    ));
+    assert_eq!(stop_tone.cmd, 0x40e);
+    assert_eq!(stop_tone.data, vec![4]);
+    let play_tone =
+        only_frame(&d.update(Event::Received(&encode(0x840e, stop_tone.seq, &[0])), 33));
+    assert_eq!(play_tone.cmd, 0x40e);
+    assert_eq!(play_tone.data, vec![3, 1, 1, 3, (-30i8) as u8]);
+    d.update(Event::Received(&encode(0x840e, play_tone.seq, &[0])), 34);
+
+    // Apply profile while test is active: must stop tone, exit test, write 0x040E (12-band),
+    // write 0x0415 (ear scan), enable switch 0x0B via 0x0403, then read back 0x115/0x11E/0x10D.
+    let gains = [[-35, -30, -25, -19, -11, -5], [-41, -35, -25, -19, -11, -5]];
+    let scan_bytes = vec![0xab; 168];
+    let mut seq_frames = Vec::new();
+    let mut batch = d.update(
+        Event::GoldenApply {
+            id: 0x0102_0304,
+            name: "Studio".into(),
+            gains,
+            ear_scan: scan_bytes.clone(),
+        },
+        35,
+    );
+    let mut t = 36u64;
+    while !batch.frames.is_empty() {
+        let f = only_frame(&batch);
+        seq_frames.push((f.cmd, f.data.clone()));
+        batch = d.update(Event::Received(&encode(f.cmd | 0x8000, f.seq, &[0])), t);
+        t += 1;
+    }
+    assert!(!d.current().golden.as_ref().unwrap().testing);
+    assert_eq!(seq_frames[0], (0x40e, vec![4]));
+    assert_eq!(seq_frames[1], (0x40d, vec![2, 0]));
+    assert_eq!(seq_frames[2].0, 0x40e);
+    assert_eq!(&seq_frames[2].1[..2], &[3, 12]);
+    assert_eq!(&seq_frames[2].1[38..42], &[0x01, 0x02, 0x03, 0x04]);
+    assert_eq!(&seq_frames[2].1[42..], b"Studio");
+    assert_eq!(seq_frames[3].0, 0x415);
+    assert_eq!(&seq_frames[3].1[..3], &[3, 0xa8, 0x00]);
+    assert_eq!(&seq_frames[3].1[3..171], scan_bytes.as_slice());
+    assert_eq!(&seq_frames[3].1[171..175], &[0x01, 0x02, 0x03, 0x04]);
+    assert_eq!(seq_frames[4], (0x403, vec![11, 1]));
+    assert_eq!(seq_frames[5].0, 0x115);
+    assert_eq!(seq_frames[6].0, 0x11e);
+    assert_eq!(seq_frames[7], (0x10d, vec![1, 11]));
+
+    // Clear profile: disables switch 0x0B, sends 0x040E [2] and 0x0415 [2], then reads back.
+    let mut clear_frames = Vec::new();
+    let mut batch = d.update(Event::GoldenClear, 60);
+    let mut t = 61u64;
+    while !batch.frames.is_empty() {
+        let f = only_frame(&batch);
+        clear_frames.push((f.cmd, f.data.clone()));
+        batch = d.update(Event::Received(&encode(f.cmd | 0x8000, f.seq, &[0])), t);
+        t += 1;
+    }
+    assert_eq!(clear_frames[0], (0x403, vec![11, 0]));
+    assert_eq!(clear_frames[1], (0x40e, vec![2]));
+    assert_eq!(clear_frames[2], (0x415, vec![2]));
+    assert_eq!(clear_frames[3].0, 0x115);
+    assert_eq!(clear_frames[4].0, 0x11e);
+    assert_eq!(clear_frames[5], (0x10d, vec![1, 11]));
+}
+
+#[test]
+fn golden_sound_preview_end_to_end() {
+    let mut x = Preview::new(false);
+    x.update(Event::Poll, 1);
+    let g = x.current().golden.as_ref().expect("X3 preview has golden");
+    assert!(g.can_test);
+    assert!(g.can_scan);
+    assert_eq!(g.record_name, "Default");
+    assert_eq!(g.ear_scan.len(), 168 * 2);
+
+    // Run ear scan in preview -> immediate simulated push 0x0E.
+    x.update(
+        Event::GoldenScan {
+            start: true,
+            id: 777,
+        },
+        10,
+    );
+    let g = x.current().golden.as_ref().unwrap();
+    assert!(!g.scanning);
+    assert_eq!(g.scan_seq, 1);
+    assert_eq!(g.scan_id, Some(777));
+    assert_eq!(x.current().result, "goldenScanDone");
+
+    // Apply new profile & verify readback updates hearing + golden metadata + switch.
+    let gains = [
+        [-49, -41, -35, -25, -19, -11],
+        [-41, -35, -25, -19, -11, -5],
+    ];
+    x.update(
+        Event::GoldenApply {
+            id: 888,
+            name: "Night".into(),
+            gains,
+            ear_scan: vec![0x5a; 168],
+        },
+        20,
+    );
+    assert_eq!(x.current().hearing, Some(gains));
+    assert_eq!(x.current().golden.as_ref().unwrap().record_id, Some(888));
+    assert_eq!(x.current().golden.as_ref().unwrap().record_name, "Night");
+    assert_eq!(x.current().value("golden"), Some(1));
+
+    // Clear profile.
+    x.update(Event::GoldenClear, 30);
+    assert!(x.current().hearing.is_none());
+    assert!(x.current().golden.as_ref().unwrap().ear_scan.is_empty());
+    assert_eq!(x.current().value("golden"), Some(0));
+}
+
+fn golden_driver() -> Oplus {
+    driver_with_capabilities(resolve("067410", "OPPO Enco X3").unwrap(), &[7, 19, 30])
+}
+
+#[test]
+fn golden_cancel_during_another_read_never_sends_the_queued_start() {
+    for scan in [false, true] {
+        let mut d = golden_driver();
+        let first = only_frame(&d.update(Event::Refresh, 30));
+        let task = |start| {
+            if scan {
+                Event::GoldenScan { start, id: 77 }
+            } else {
+                Event::GoldenTest { start }
+            }
+        };
+        assert!(d.update(task(true), 31).frames.is_empty());
+        assert!(d.update(task(false), 32).frames.is_empty());
+        let mut frame = first;
+        for t in 33..60 {
+            assert!(frame.cmd < 0x400);
+            let next = d.update(
+                Event::Received(&encode(frame.cmd | 0x8000, frame.seq, &[0, 0])),
+                t,
+            );
+            if next.frames.is_empty() {
+                break;
+            }
+            frame = only_frame(&next);
+        }
+        assert!(d.current().active_task.is_none());
+    }
+}
+
+#[test]
+fn golden_start_failure_never_plays_a_queued_tone() {
+    for timeout in [true, false] {
+        let mut d = golden_driver();
+        let start = only_frame(&d.update(Event::GoldenTest { start: true }, 30));
+        d.update(
+            Event::GoldenTone {
+                side: 1,
+                band: 1,
+                gain: -30,
+            },
+            31,
+        );
+        let mut batch = if timeout {
+            d.update(Event::Poll, 1500)
+        } else {
+            d.update(Event::Received(&encode(0x840d, start.seq, &[8])), 32)
+        };
+        assert!(!d.current().golden.as_ref().unwrap().testing);
+        assert!(d.current().active_task.is_none());
+        for t in 1501..1505 {
+            if batch.frames.is_empty() {
+                break;
+            }
+            let q = only_frame(&batch);
+            assert!(q.data == [4] || q.data == [2, 0]);
+            batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &[0])), t);
+        }
+    }
+}
+
+#[test]
+fn golden_halt_sends_both_stops_even_if_exit_was_already_queued() {
+    for cancel in [false, true] {
+        let mut d = golden_driver();
+        d.update(Event::GoldenTest { start: true }, 30);
+        if cancel {
+            d.update(Event::GoldenTest { start: false }, 31);
+        }
+        let halt = d.update(Event::Halt, 32);
+        let frames = Stream::default().feed(&halt.frames.concat());
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].data, [4]);
+        assert_eq!(frames[1].data, [2, 0]);
+    }
+}
+
+#[test]
+fn golden_rejected_write_aborts_before_enabling_and_never_reports_success() {
+    let mut d = golden_driver();
+    let record = only_frame(&d.update(
+        Event::GoldenApply {
+            id: 12,
+            name: "Demo".into(),
+            gains: [[0; 6]; 2],
+            ear_scan: vec![3; 168],
+        },
+        30,
+    ));
+    assert_ne!(d.current().result, "goldenApplied");
+    let next = only_frame(&d.update(Event::Received(&encode(0x840e, record.seq, &[1])), 31));
+    assert_eq!(next.cmd, 0x115);
+    assert_eq!(d.current().result, "unsupported");
+    assert!(d.current().active_task.is_none());
+}
+
+#[test]
+fn golden_ignores_stale_scan_and_excludes_scan_bytes_from_protocol_log() {
+    let mut d = golden_driver();
+    let start = only_frame(&d.update(Event::GoldenScan { start: true, id: 7 }, 30));
+    d.update(Event::Received(&encode(0x840d, start.seq, &[0])), 31);
+    for id in [6, 7] {
+        let data = [14, 3, 2, 0, 0xab, 0xcd, 0, 0, 0, id];
+        d.update(
+            Event::Received(&encode(0x204, 255, &data)),
+            32 + u64::from(id),
+        );
+        assert_eq!(d.current().golden.as_ref().unwrap().scanning, id == 6);
+        assert!(d.current().protocol_log.last().unwrap().data.is_empty());
+    }
+}

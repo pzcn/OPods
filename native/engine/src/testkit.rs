@@ -42,7 +42,7 @@ impl Preview {
                 if clip {
                     vec![4, 1, 2, 5, 6]
                 } else {
-                    vec![6, 1, 2, 3, 4, 5, 6]
+                    vec![8, 1, 2, 3, 4, 5, 6, 8, 14]
                 },
             ),
             (
@@ -78,8 +78,16 @@ impl Preview {
             for (i, v) in [1, 0, -2, 3, 4, 2, 0, 1, 1, -1, 3, 2].iter().enumerate() {
                 record.extend([1 + (i / 6) as u8, 1 + (i % 6) as u8, *v as u8]);
             }
-            record.extend([0; 4]);
+            let default_id: u32 = 1_735_000_000;
+            record.extend(default_id.to_be_bytes());
+            record.extend(b"Default");
             replies.insert(0x115, record);
+            let mut scan = vec![3, 0xa8, 0x00];
+            for i in 0u8..168 {
+                scan.push(i.wrapping_mul(7).wrapping_add(13));
+            }
+            scan.extend(default_id.to_be_bytes());
+            replies.insert(0x11e, scan);
         }
         let mut gestures = vec![0];
         for side in [1, 2] {
@@ -314,6 +322,20 @@ impl Preview {
                             self.replies.insert(0x10f, vec![next_eq]);
                         }
                     }
+                    0x40e => {
+                        if b == [2] {
+                            self.replies.insert(0x115, vec![0]);
+                        } else if b.len() >= 42 && b[..2] == [3, 12] {
+                            self.replies.insert(0x115, b.clone());
+                        }
+                    }
+                    0x415 => {
+                        if b == [2] {
+                            self.replies.insert(0x11e, vec![0]);
+                        } else if b.len() >= 7 && b[0] == 3 {
+                            self.replies.insert(0x11e, b.clone());
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -377,6 +399,14 @@ impl Preview {
         if p.cmd == 0x40d && result[0] == 0 && b == [6, 1] && !self.ignore {
             self.replies.insert(0x129, vec![1]);
             response.extend(encode(0x50a, 255, &[0x01, 0x00]));
+        }
+        if p.cmd == 0x40d && result[0] == 0 && b.len() >= 6 && b[..2] == [4, 1] && !self.ignore {
+            let mut push = vec![0x0e, 0x03, 0xa8, 0x00];
+            for i in 0u8..168 {
+                push.push(i.wrapping_mul(11).wrapping_add(5));
+            }
+            push.extend_from_slice(&b[2..6]);
+            response.extend(encode(0x204, 255, &push));
         }
         if p.cmd == 0x421 && result[0] == 0 && b.len() == 2 && b[0] == 1 && !self.ignore {
             let angle: f32 = match b[1] {

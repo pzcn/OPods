@@ -567,10 +567,12 @@ class MonitorService : Service() {
             val frames = Live.send(JSONObject().put("op","halt")).optJSONArray("frames")
             if (socket != null && frames != null && frames.length() > 0) {
                 radio = null
-                val bytes = frames.getJSONArray(0)
-                val stop = ByteArray(bytes.length()) { bytes.getInt(it).toByte() }
+                val stops = List(frames.length()) { index ->
+                    val bytes = frames.getJSONArray(index)
+                    ByteArray(bytes.length()) { bytes.getInt(it).toByte() }
+                }
                 writes.execute {
-                    runCatching { socket.outputStream.write(stop) }
+                    for (stop in stops) runCatching { socket.outputStream.write(stop) }
                     runCatching { socket.close() }
                 }
             }

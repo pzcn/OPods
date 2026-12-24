@@ -11,6 +11,30 @@ use std::sync::Mutex;
 
 static ACTIVE: Mutex<Option<(i64, Box<dyn Driver>)>> = Mutex::new(None);
 
+fn decode_hex(s: &str) -> Vec<u8> {
+    let bytes = s.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let hi = match pair[0] {
+            b'0'..=b'9' => pair[0] - b'0',
+            b'a'..=b'f' => pair[0] - b'a' + 10,
+            b'A'..=b'F' => pair[0] - b'A' + 10,
+            _ => return Vec::new(),
+        };
+        let lo = match pair[1] {
+            b'0'..=b'9' => pair[1] - b'0',
+            b'a'..=b'f' => pair[1] - b'a' + 10,
+            b'A'..=b'F' => pair[1] - b'A' + 10,
+            _ => return Vec::new(),
+        };
+        out.push((hi << 4) | lo);
+    }
+    out
+}
+
 fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
     let req: Value = serde_json::from_str(request).ok()?;
     if req.get("v")?.as_u64() != Some(1) {
@@ -127,6 +151,43 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
         "silence" => Event::Silence,
         "refresh" => Event::Refresh,
         "change" => Event::Change(serde_json::from_value(req).ok()?),
+        "goldenScan" => Event::GoldenScan {
+            start: req["start"].as_bool().unwrap_or(false),
+            id: req["scanId"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
+        },
+        "goldenTest" => Event::GoldenTest {
+            start: req["start"].as_bool().unwrap_or(false),
+        },
+        "goldenTone" => Event::GoldenTone {
+            side: req["side"].as_u64()?.min(u8::MAX as u64) as u8,
+            band: req["band"].as_u64()?.min(u8::MAX as u64) as u8,
+            gain: req["gain"].as_i64()?.clamp(i8::MIN as i64, i8::MAX as i64) as i8,
+        },
+        "goldenStopTone" => Event::GoldenStopTone,
+        "goldenApply" => {
+            let arr = req["gains"].as_array()?;
+            if arr.len() != 2 {
+                return None;
+            }
+            let mut gains = [[0i8; 6]; 2];
+            for (s, ear) in arr.iter().enumerate() {
+                let bands = ear.as_array()?;
+                if bands.len() != 6 {
+                    return None;
+                }
+                for (b, val) in bands.iter().enumerate() {
+                    gains[s][b] = val.as_i64()?.clamp(i8::MIN as i64, i8::MAX as i64) as i8;
+                }
+            }
+            let ear_scan = req["earScan"].as_str().map(decode_hex).unwrap_or_default();
+            Event::GoldenApply {
+                id: req["profileId"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
+                name: req["name"].as_str().unwrap_or("Golden Sound").into(),
+                gains,
+                ear_scan,
+            }
+        }
+        "goldenClear" => Event::GoldenClear,
         _ => return None,
     };
     let (token, driver) = guard.as_mut()?;
@@ -399,4 +460,60 @@ fn whitelist_overlay_adds_new_cloud_model_and_reloads_live_session() {
     assert_eq!(reset["whitelist"]["source"], "builtin");
     assert_eq!(reset["whitelist"]["modelCount"], builtin_count);
     exchange(201, r#"{"v":1,"op":"close"}"#, &[], 9).unwrap();
+}
+
+#[test]
+fn golden_sound_ops_round_trip_through_bridge() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let open = r#"{"v":1,"op":"preview","clip":false}"#;
+    let init: Value = serde_json::from_str(&exchange(301, open, &[], 1).unwrap()).unwrap();
+    assert_eq!(init["snapshot"]["golden"]["canTest"], true);
+    assert_eq!(init["snapshot"]["golden"]["canScan"], true);
+
+    let scanned: Value = serde_json::from_str(
+        &exchange(
+            301,
+            r#"{"v":1,"op":"goldenScan","start":true,"scanId":4242}"#,
+            &[],
+            2,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(scanned["snapshot"]["golden"]["scanSeq"], 1);
+    assert_eq!(scanned["snapshot"]["golden"]["scanId"], 4242);
+    let ear_scan = scanned["snapshot"]["golden"]["earScan"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(ear_scan.len(), 336);
+
+    let applied: Value = serde_json::from_str(
+        &exchange(
+            301,
+            &serde_json::json!({
+                "v": 1,
+                "op": "goldenApply",
+                "profileId": 5555,
+                "name": "Bridge",
+                "gains": [[-41, -35, -25, -19, -11, -5], [-35, -25, -19, -11, -5, 3]],
+                "earScan": ear_scan,
+            })
+            .to_string(),
+            &[],
+            3,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(applied["snapshot"]["golden"]["recordId"], 5555);
+    assert_eq!(applied["snapshot"]["golden"]["recordName"], "Bridge");
+    assert_eq!(applied["snapshot"]["controls"]["golden"]["value"], 1);
+
+    let cleared: Value =
+        serde_json::from_str(&exchange(301, r#"{"v":1,"op":"goldenClear"}"#, &[], 4).unwrap())
+            .unwrap();
+    assert!(cleared["snapshot"]["hearing"].is_null());
+    assert_eq!(cleared["snapshot"]["controls"]["golden"]["value"], 0);
+    exchange(301, r#"{"v":1,"op":"close"}"#, &[], 5).unwrap();
 }
