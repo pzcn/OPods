@@ -12,12 +12,12 @@ use std::sync::Mutex;
 static ACTIVE: Mutex<Option<(i64, Box<dyn Driver>)>> = Mutex::new(None);
 
 fn decode_hex(s: &str) -> Vec<u8> {
-    let bytes = s.as_bytes();
-    if !bytes.len().is_multiple_of(2) {
+    let (pairs, remainder) = s.as_bytes().as_chunks::<2>();
+    if !remainder.is_empty() {
         return Vec::new();
     }
-    let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    let mut out = Vec::with_capacity(pairs.len());
+    for pair in pairs {
         let hi = match pair[0] {
             b'0'..=b'9' => pair[0] - b'0',
             b'a'..=b'f' => pair[0] - b'a' + 10,

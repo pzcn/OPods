@@ -1094,9 +1094,8 @@ fn protocol_observer_tracks_supported_events_pushes_and_vendor_probes() {
         2,
     );
     // Find and reply to 0x200 with Focus (0x0a), Gesture (0xf1), Translate Focus (0xf9), and an unknown event (0x77).
-    let mut now = 3u64;
     let mut subscribed = vec![];
-    for _ in 0..20 {
+    for now in (3u64..).take(20) {
         let Some(frame) = batch.frames.first() else {
             break;
         };
@@ -1110,7 +1109,6 @@ fn protocol_observer_tracks_supported_events_pushes_and_vendor_probes() {
             _ => vec![0],
         };
         batch = d.update(Event::Received(&encode(q.cmd | 0x8000, q.seq, &body)), now);
-        now += 1;
     }
     assert_eq!(
         d.current().supported_events,
