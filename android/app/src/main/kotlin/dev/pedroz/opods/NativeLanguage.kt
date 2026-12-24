@@ -4,7 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.res.Configuration
 
-// A companion event, tile or widget can start the process without Flutter.
+// A companion event, tile or widget can start the process without the activity.
 class App : Application() {
     override fun onCreate() {
         super.onCreate()

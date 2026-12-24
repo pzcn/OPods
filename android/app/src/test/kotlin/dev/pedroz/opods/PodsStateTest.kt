@@ -1,0 +1,155 @@
+package dev.pedroz.opods
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class PodsStateTest {
+    private val env = json("selectedDevice" to "AA", "savedDevices" to listOf(
+        json("address" to "AA", "name" to "Saved buds", "controlKeys" to listOf("spatial", "anc")),
+        json("address" to "BB", "name" to "Other buds", "controlKeys" to listOf("game"))))
+
+    private fun control(value: Int, vararg options: Int) = json("value" to value, "options" to options.toList())
+    private fun frame(id: Long = 1, address: String = "AA", extra: JSONObject = JSONObject()) = json(
+        "phase" to "connected", "id" to id, "address" to address,
+        "device" to json("verified" to true, "ready" to true, "controlsReady" to true,
+            "controls" to json("anc" to control(1, 1, 2, 4), "ring" to control(0, 0, 1),
+                "game" to control(0, 0, 1), "eq" to control(1, 0, 1))).merged(extra))
+    private fun session(extra: JSONObject = JSONObject()) = PodsState(env, frame(extra = extra))
+    private fun pending(key: String, value: Int) = json("pendingOps" to listOf(json("key" to key, "value" to value)))
+
+    @Test fun offlineRecordsNeverImplyLiveValues() {
+        val s = PodsState(env, frame(address = "BB"))
+        assertEquals("Saved buds", s.name)
+        assertEquals(setOf("spatial", "anc"), s.keys)
+        assertNull(s.value("anc"))
+        assertNull(s.shortcut("game"))
+        assertFalse(s.accepts("anc", 1))
+    }
+
+    @Test fun previewNeverInheritsPhysicalDeviceCapabilities() {
+        val s = PodsState(env, json("phase" to "preview", "id" to 100L, "device" to json("product" to "06E010")))
+        assertTrue(s.keys.isEmpty())
+        assertEquals("preview:clip2", s.deviceId)
+        assertNull(s.saved)
+    }
+
+    @Test fun onlyReadyDevicesExposeSupportedShortcutTargets() {
+        assertNull(session(json("controlsReady" to false)).shortcut("find"))
+        assertNull(session(json("verified" to false)).shortcut("game"))
+        val s = session()
+        assertNull(s.shortcut("spatial"))
+        assertEquals("ring", s.shortcut("find"))
+        assertEquals("anc", s.shortcut("anc"))
+        assertFalse(s.accepts("anc", 3))
+        assertTrue(s.accepts("anc", 4))
+    }
+
+    @Test fun pendingValuesDisableOnlyTheirOwnControls() {
+        val s = session(pending("anc", 4))
+        assertEquals(1, s.value("anc"))
+        assertEquals(4, s.effective("anc"))
+        assertFalse(s.accepts("anc", 2))
+        assertTrue(s.accepts("game", 1))
+    }
+
+    @Test fun stopWhileSyncingIsAllowedForVerifiedSessionOnly() {
+        val op = pending("ring", 1).put("controlsReady", false)
+        val s = session(op)
+        assertTrue(s.accepts("ring", 0))
+        assertEquals("ring", s.shortcut("find"))
+        assertFalse(s.accepts("game", 1))
+        assertFalse(session(op.put("verified", false)).accepts("ring", 0))
+    }
+
+    @Test fun exitingBeforeAckSendsJustOneStop() {
+        val sent = mutableListOf<Int>()
+        val vm = PodsViewModel { sent += it.getInt("value") }
+        vm.accept(frame())
+        val s = vm.state.value
+        vm.change(s, "ring", 1)
+        vm.closeTask(s, "ring")
+        vm.closeTask(s, "ring")
+        assertEquals(listOf(1, 0), sent)
+    }
+
+    @Test fun oldPageCannotChangeOrStopNewSession() {
+        val sent = mutableListOf<Long>()
+        val vm = PodsViewModel { sent += it.getLong("id") }
+        vm.accept(frame())
+        val s = vm.state.value
+        vm.change(s, "ring", 1)
+        vm.accept(frame(id = 2, extra = pending("ring", 1)))
+        vm.closeTask(s, "ring")
+        vm.change(s, "ring", 0)
+        assertEquals(listOf(1L), sent)
+    }
+
+    @Test fun interruptedSessionRejectsLatePartialEventsAndClearsExpiredEstimate() {
+        val s = session()
+        assertSame(s, s.update(json("id" to 2, "powerRevision" to 5)))
+        val estimate = json("active" to listOf(true, true), "minutes" to listOf(28, 18))
+        val active = s.update(json("id" to 1, "endurance" to estimate))
+        assertTrue(remaining(active)!!.contains("18"))
+        assertNull(remaining(active.update(json("id" to 1, "endurance" to JSONObject.NULL))))
+        assertNull(remaining(s))
+        assertTrue(active.update(json("connectedAddresses" to listOf("AA"))).ready)
+    }
+
+    @Test fun eqOnlyTargetsExistingCurvesOrNewPresets() {
+        val s = session(json("bands" to listOf(250, 500), "curves" to listOf(json("id" to 8))))
+        assertTrue(s.accepts("curve", -1))
+        assertTrue(s.accepts("eq", 8))
+        assertTrue(s.accepts("deleteCurve", 8))
+        assertFalse(s.accepts("deleteCurve", 9))
+        assertFalse(s.accepts("curve", 12))
+        assertFalse(session(pending("deleteCurve", 8)).canEdit("curve"))
+    }
+
+    @Test fun fullAndReadOnlyEqualizersRejectInvalidWrites() {
+        val curves = List(3) { json("id" to (it + 5)) }
+        val full = session(json("bands" to listOf(250, 500), "curves" to curves))
+        assertFalse(full.accepts("curve", -1))
+        assertTrue(full.accepts("curve", 5))
+        val readOnly = session(json("curves" to curves))
+        assertFalse(readOnly.accepts("curve", 5))
+        assertFalse(readOnly.accepts("deleteCurve", 5))
+    }
+
+    @Test fun onlyNewScanDataFromCurrentRequestAdvancesHearingTest() {
+        val reply = json("scanSeq" to 8L, "scanId" to 600L, "earScan" to "CAFE")
+        assertNull(reply.newScan(600, 8))
+        assertNull(reply.newScan(601, 7))
+        assertEquals("CAFE", reply.newScan(600, 7))
+        assertNull(reply.put("earScan", "").newScan(600, 7))
+    }
+
+    @Test fun exportExcludesIdentityAndCustomNames() {
+        val secret = "private-data-123"
+        val s = session(json("model" to secret, "peers" to listOf(json("name" to secret)),
+            "curves" to listOf(json("name" to secret)), "discovery" to json("items" to listOf(
+                json("cmd" to 32, "alias" to secret)))))
+        val report = discoveryExport(s)
+        assertFalse(report.contains(secret))
+        assertEquals(32, JSONObject(report).getJSONArray("items").getJSONObject(0).getInt("cmd"))
+    }
+
+    @Test fun sliderRequiresReleaseAndIgnoresCancelledGestures() {
+        val g = SliderCommit()
+        g.down()
+        assertFalse(g.accept())
+        g.cancel()
+        assertFalse(g.accept())
+        g.down()
+        g.up()
+        assertTrue(g.accept())
+        assertTrue(g.accept()) // accessibility action without touch
+    }
+
+    @Test fun malformedAnimationsAndOutOfRangeHearingGainsAreBounded() {
+        assertThrows(IllegalArgumentException::class.java) { TurntableFrames(ByteArray(1024)) }
+        assertEquals(-55, snapGain(-130))
+        assertEquals(-11, snapGain(-12))
+        assertEquals(17, snapGain(127))
+    }
+}

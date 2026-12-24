@@ -28,22 +28,6 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  flutter:
-    name: Flutter
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - name: Resolve Flutter dependencies
-        run: flutter pub get
-      - name: Analyze Dart
-        run: flutter analyze --no-pub
-      - name: Run Flutter tests
-        run: flutter test --no-pub
-
   android:
     name: Android unit tests
     runs-on: ubuntu-latest
@@ -53,9 +37,6 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_android_version.py'
       - name: Set up Android
         uses: ./.github/actions/setup-android
-      # Flutter generates local.properties and the Gradle wrapper on a fresh checkout.
-      - name: Generate Gradle configuration
-        run: flutter build apk --config-only --debug --target-platform android-arm64 --no-pub
-      - name: Run Android unit tests
+      - name: Run Android and Compose tests
         working-directory: android
-        run: ./gradlew -Ptarget-platform=android-arm64 :app:testDebugUnitTest
+        run: bash gradlew :app:testDebugUnitTest

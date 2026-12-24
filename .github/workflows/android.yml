@@ -56,11 +56,10 @@ jobs:
 
       - name: Build release APK
         run: |
-          flutter build apk --release --target-platform android-arm64 --no-pub \
-            --build-name "$VERSION_NAME" --build-number "$VERSION_CODE"
+          bash android/gradlew -p android :app:assembleRelease
           mkdir -p dist
           if [[ "$OBUDS_PREVIEW" == true ]]; then
-            cp build/app/outputs/flutter-apk/app-release.apk "dist/$APK_NAME.apk"
+            cp android/app/build/outputs/apk/release/app-release.apk "dist/$APK_NAME.apk"
           fi
 
       - name: Sign main build
@@ -78,7 +77,7 @@ jobs:
           printf %s "$KEYSTORE" | base64 -d > "$store"
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$store" \
             --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out "dist/$APK_NAME.apk" build/app/outputs/apk/release/app-release-unsigned.apk
+            --out "dist/$APK_NAME.apk" android/app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify package and signer
         env:

@@ -204,7 +204,7 @@ internal class DeviceLobby(
                 .put("enabled", enabled).put("allowed", allowed).toString()
             if (update != lastUpdate) {
                 lastUpdate = update
-                Live.sink?.success(update)
+                Live.sink?.invoke(JSONObject(update))
             }
         }
     }

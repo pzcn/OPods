@@ -2,16 +2,15 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("dev.flutter.flutter-gradle-plugin")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val ndkRevision = flutter.ndkVersion
+val ndkRevision = "28.2.13676358"
 val rustOutput = layout.buildDirectory.dir("generated/opods/jni")
 val repo = rootProject.projectDir.parentFile
 // Generate only the public names and IDs. Never build a web URL from a Bluetooth alias.
 val artworkAssets = layout.buildDirectory.dir("generated/opods/artwork")
-val prepareArtworkModels by tasks.registering {
+val prepareArtworkModels = tasks.register("prepareArtworkModels") {
     val fallback = repo.resolve("native/engine/src/legacy_fallback.json")
     val snapshot = repo.resolve("native/engine/src/heymelody_snapshot.json")
     val overrides = repo.resolve("native/engine/src/whitelist_overrides.json")
@@ -51,11 +50,17 @@ val prepareArtworkModels by tasks.registering {
         }.joinToString("\n"))
     }
 }
+val noticeAssets = layout.buildDirectory.dir("generated/opods/notices")
+val prepareNotices = tasks.register<Sync>("prepareNotices") {
+    from(repo.resolve("licenses")) { include("*.txt") }
+    from(repo.resolve("LICENSE"))
+    into(noticeAssets.map { it.dir("licenses") })
+}
 val sdkPath = System.getenv("ANDROID_HOME") ?: Properties().run {
     rootProject.file("local.properties").inputStream().use { load(it) }
     getProperty("sdk.dir")
 }
-val buildRust by tasks.registering(Exec::class) {
+val buildRust = tasks.register<Exec>("buildRust") {
     val os = System.getProperty("os.name")
     val host = when {
         os.startsWith("Mac") -> "darwin-x86_64"
@@ -79,9 +84,11 @@ val buildRust by tasks.registering(Exec::class) {
 }
 
 android {
+    sourceSets.getByName("main").java.setSrcDirs(emptyList<String>())
+    testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "dev.pedroz.opods"
-    buildFeatures { buildConfig = true }
-    compileSdk = 37
+    buildFeatures { buildConfig = true; compose = true }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildToolsVersion = "37.0.0"
     ndkVersion = ndkRevision
     compileOptions {
@@ -93,12 +100,12 @@ android {
         manifestPlaceholders["opodsLabel"] = "OPods"
         minSdk = 26
         targetSdk = 37
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: 120
+        versionName = providers.environmentVariable("VERSION_NAME").getOrElse("0.11.0-dev")
         ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }
     }
     sourceSets.getByName("main").jniLibs.srcDir(rustOutput.get().asFile)
-    // URL metadata only. Product images are fetched on demand.
+    sourceSets.getByName("main").assets.srcDir(noticeAssets.get().asFile)
     sourceSets.getByName("main").assets.srcDir(repo.resolve("catalog"))
     sourceSets.getByName("main").assets.srcDir(artworkAssets.get().asFile)
     buildTypes.getByName("release").apply {
@@ -108,18 +115,46 @@ android {
             manifestPlaceholders["opodsLabel"] = "@string/preview_name"
             signingConfig = signingConfigs.getByName("debug")
         }
-        proguardFiles("proguard-rules.pro")
+        isMinifyEnabled = true
+        isShrinkResources = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
 }
 
-tasks.named("preBuild").configure { dependsOn(buildRust, prepareArtworkModels) }
+tasks.named("preBuild").configure { dependsOn(buildRust, prepareArtworkModels, prepareNotices) }
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
 dependencies {
+    val miuix = "0.9.5-rc06"
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuix")
+    implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
+    implementation("androidx.compose.foundation:foundation:1.13.0")
+    implementation("androidx.compose.animation:animation:1.13.0")
     val filament = "1.82.0"
     implementation("com.google.android.filament:filament-android:$filament")
     implementation("com.google.android.filament:gltfio-android:$filament")
     implementation("com.google.android.filament:filament-utils-android:$filament")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4:1.13.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.13.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
 }
-flutter { source = "../.." }
+
+val demoSnapshots = layout.buildDirectory.file("generated/opods/test/preview.json")
+val prepareDemoSnapshots = tasks.register<Exec>("prepareDemoSnapshots") {
+    workingDir(repo)
+    inputs.files(repo.resolve("Cargo.toml"), repo.resolve("Cargo.lock"), fileTree(repo.resolve("native/engine")))
+    outputs.file(demoSnapshots)
+    commandLine("cargo", "run", "--locked", "--quiet", "-p", "opods-core", "--example", "ui_snapshot")
+    doFirst { standardOutput = demoSnapshots.get().asFile.outputStream() }
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareDemoSnapshots)
+    inputs.file(demoSnapshots)
+    systemProperty("opods.demo", demoSnapshots.get().asFile.absolutePath)
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    maxHeapSize = "2g"
+}

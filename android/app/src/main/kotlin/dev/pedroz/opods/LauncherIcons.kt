@@ -96,7 +96,7 @@ internal object LauncherIcons {
         return true
     }
 
-    /** Draw the visible 72dp square of each 108dp resource. Flutter applies the preview mask. */
+    /** Draw the visible 72dp square of each 108dp resource. The activity applies the preview mask. */
     fun previews(context: Context): List<Map<String, Any>> {
         val side = 192
         val margin = side / 4

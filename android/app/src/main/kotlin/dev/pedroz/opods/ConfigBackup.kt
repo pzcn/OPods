@@ -3,7 +3,6 @@ package dev.pedroz.opods
 import android.app.Activity
 import android.content.Intent
 import android.content.SharedPreferences
-import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -127,26 +126,26 @@ internal class ConfigBackup(private val activity: Activity) {
     }
 
     private val worker = Executors.newSingleThreadExecutor()
-    private var pending: MethodChannel.Result? = null
+    private var pending: ActionResult? = null
     private var request = 0
     private var staged: Map<String, Any>? = null
     private var discoveryReport: String? = null
 
-    fun handle(method: String, result: MethodChannel.Result, report: String? = null, onRestored: () -> Unit) {
-        if (pending != null) return result.error("busy", null, null)
+    fun handle(method: String, result: ActionResult, report: String? = null, onRestored: () -> Unit) {
+        if (pending != null) return result.error("busy", null)
         when (method) {
             "backupCancel" -> {
                 staged = null
                 result.success(true)
             }
             "backupRestore" -> {
-                val settings = staged ?: return result.error("backupInvalid", null, null)
+                val settings = staged ?: return result.error("backupInvalid", null)
                 staged = null
                 pending = result
                 run(result, { restore(settings) }) { onRestored() }
             }
             "backupExport", "backupInspect", "exportDiscovery" -> {
-                if (staged != null) return result.error("busy", null, null)
+                if (staged != null) return result.error("busy", null)
                 val export = method != "backupInspect"
                 discoveryReport = if (method == "exportDiscovery") requireNotNull(report) else null
                 val picker = Intent(if (export) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
@@ -162,10 +161,10 @@ internal class ConfigBackup(private val activity: Activity) {
                     pending = null
                     discoveryReport = null
                     request = 0
-                    result.error("backupIO", null, null)
+                    result.error("backupIO", null)
                 }
             }
-            else -> result.notImplemented()
+            else -> result.error("unsupported")
         }
     }
 
@@ -179,7 +178,7 @@ internal class ConfigBackup(private val activity: Activity) {
         if (resultCode != Activity.RESULT_OK || uri == null || uri.scheme != "content") {
             pending = null
             if (resultCode == Activity.RESULT_CANCELED) result.success(false)
-            else result.error("backupIO", null, null)
+            else result.error("backupIO", null)
             return true
         }
         val resolver = activity.contentResolver
@@ -198,7 +197,7 @@ internal class ConfigBackup(private val activity: Activity) {
         return true
     }
 
-    private fun <T> run(result: MethodChannel.Result, task: () -> T, complete: (T) -> Unit) {
+    private fun <T> run(result: ActionResult, task: () -> T, complete: (T) -> Unit) {
         worker.execute {
             val outcome = runCatching(task)
             activity.runOnUiThread {
@@ -209,12 +208,12 @@ internal class ConfigBackup(private val activity: Activity) {
                         complete(it)
                     } catch (_: Exception) {
                         // The preferences are already committed at this point.
-                        result.error("backupRefresh", null, null)
+                        result.error("backupRefresh", null)
                         return@runOnUiThread
                     }
                     result.success(true)
                 }, {
-                    result.error((it as? BackupFailure)?.code ?: "backupIO", null, null)
+                    result.error((it as? BackupFailure)?.code ?: "backupIO", null)
                 })
             }
         }

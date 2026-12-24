@@ -20,11 +20,11 @@ def git(*args):
 
 def resolve(release="", preview=False, base=BASE):
     baseline = re.search(
-        r"^version:\s+(\d+\.\d+)\.0-dev\+(\d+)$",
-        Path("pubspec.yaml").read_text(encoding="utf-8"), re.MULTILINE,
+        r"^(\d+\.\d+)\.0-dev\+(\d+)$",
+        Path("VERSION").read_text(encoding="utf-8"), re.MULTILINE,
     )
     if not baseline:
-        raise ValueError("Expected the Android baseline X.Y.0-dev+CODE in pubspec.yaml")
+        raise ValueError("Expected the Android baseline X.Y.0-dev+CODE in VERSION")
     series, initial_code = baseline.groups()
     history = git("rev-list", "--first-parent", "HEAD")
     if base not in history:
@@ -83,12 +83,12 @@ def main():
     print(f"VERSION_CODE={code}")
     print(f"APK_NAME={stem}")
     if args.debug_apk:
-        subprocess.run([
-            shutil.which("flutter") or "flutter", "build", "apk", "--debug",
-            "--target-platform", "android-arm64", "--build-name", name,
-            "--build-number", str(code),
-        ], check=True)
-        out = Path("build/app/outputs/flutter-apk")
+        wrapper = Path("android/gradlew.bat" if os.name == "nt" else "android/gradlew").resolve()
+        subprocess.run(
+            [str(wrapper), "-p", "android", ":app:assembleDebug"],
+            env={**os.environ, "VERSION_NAME": name, "VERSION_CODE": str(code)}, check=True,
+        )
+        out = Path("android/app/build/outputs/apk/debug")
         print(shutil.copyfile(out / "app-debug.apk", out / f"{stem}-debug.apk"))
 
 

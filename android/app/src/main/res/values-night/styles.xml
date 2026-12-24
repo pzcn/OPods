@@ -4,8 +4,4 @@
     <style name="LaunchThemeBase" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@drawable/splash</item>
     </style>
-
-    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
-        <item name="android:windowBackground">?android:colorBackground</item>
-    </style>
 </resources>

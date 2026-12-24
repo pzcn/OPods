@@ -29,9 +29,7 @@ migrate_working_dir/
 # is commented out by default.
 #.vscode/
 
-# Flutter/Dart/Pub related
-**/doc/api/
-**/ios/Flutter/.last_build_id
+# Local caches from earlier checkouts
 .dart_tool/
 .flutter-plugins-dependencies
 .pub-cache/
@@ -50,8 +48,7 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Optional local turntable samples in debug builds only
-/android/app/src/debug/assets/flutter_assets/preview/
+/android/app/src/debug/assets/
 
 # Widget Preview related
 .widget_preview/

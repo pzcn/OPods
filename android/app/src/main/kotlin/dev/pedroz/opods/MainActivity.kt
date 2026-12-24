@@ -1,5 +1,9 @@
 package dev.pedroz.opods
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import android.Manifest
 import android.app.NotificationManager
 import android.bluetooth.BluetoothClass
@@ -8,218 +12,18 @@ import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
-import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.EventChannel
-import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
-internal fun Context.canAutoConnect(target: String, onLaunch: Boolean = false) =
-    SessionPolicy.allowAuto(target, DeviceStore.selectedAddress(this),
-        prefs().getBoolean("autoConnect", true),
-        Live.preview || Live.service != null || (!onLaunch && Live.lobbyVisible), onLaunch) &&
-        btGranted() && DeviceStore.hasDevice(this, target)
-
-object Native {
-    init { System.loadLibrary("opods") }
-    @JvmStatic external fun exchange(id: Long, request: String, bytes: ByteArray, timeMs: Long): String
-}
-
-fun Context.btGranted() = Build.VERSION.SDK_INT < 31 ||
-    checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-
-// Keep the original preferences file readable by the one-time migration build.
-fun Context.prefs() = getSharedPreferences("obuds", Context.MODE_PRIVATE)
-internal const val ONBOARDING_COMPLETE = "onboardingComplete"
-internal const val FEATURE_UNLOCK_ACCEPTED = "featureUnlockAccepted"
-
-// All session and channel callbacks run on Android's main looper. No Activity is kept.
-object Live {
-    var appVisible = false
-    internal var music: MusicMeter? = null
-    var lobbyVisible = false
-    var sink: EventChannel.EventSink? = null
-    var service: MonitorService? = null
-    var session = 0L
-    var status = "idle"
-    var address: String? = null
-    var snapshot = JSONObject()
-    var sdpUuids: List<String> = emptyList()
-    private var discovery: FeatureDiscovery? = null
-    var outputs = emptySet<String>()
-    private var endurance: JSONObject? = null
-    private var listeningLive: JSONObject? = null
-    private var whiteNoise: JSONObject? = null
-    private var powerRevision = 0L
-    private var postureRevision = 0L
-    private var listeningRevision = 0L
-    fun expireEndurance() {
-        if (expireMinutes(endurance, SystemClock.elapsedRealtime())) publish()
-    }
-
-    fun updateEndurance(value: JSONObject?) {
-        endurance = value
-        powerRevision++
-        sink?.success(JSONObject().put("id", session).put("powerRevision", powerRevision)
-            .put("endurance", endurance).toString())
-    }
-
-    fun updateListening(value: JSONObject?) {
-        listeningLive = value
-        sink?.success(JSONObject().put("id", session).put("listeningRevision", listeningRevision)
-            .put("listeningLive", listeningLive).toString())
-    }
-
-    fun updateWhiteNoise(value: JSONObject?) {
-        whiteNoise = value
-        sink?.success(JSONObject().put("id", session).put("whiteNoise", whiteNoise).toString())
-    }
-
-    fun bumpPostureRevision() {
-        postureRevision++
-        sink?.success(JSONObject().put("id", session).put("postureRevision", postureRevision).toString())
-    }
-
-    fun bumpListeningRevision() {
-        listeningRevision++
-        sink?.success(JSONObject().put("id", session).put("listeningRevision", listeningRevision)
-            .put("listeningLive", listeningLive).toString())
-    }
-    val playing get() = SessionPolicy.playing(address, status, outputs)
-    val preview get() = status == "preview"
-    fun publish(artwork: JSONObject? = null) {
-        music?.sync()
-        if (sink == null) return
-        val model = snapshot.optString("model")
-        val display = NativeLanguage.model(model)
-        val device = if (display == model && discovery == null && !snapshot.has("discovery") && sdpUuids.isEmpty()) snapshot
-            else JSONObject(snapshot, snapshot.keys().asSequence().toList().toTypedArray())
-                .put("model", display).put("discovery", discovery?.view())
-                .also { if (sdpUuids.isNotEmpty()) it.put("sdpUuids", JSONArray(sdpUuids)) }
-        sink?.success(JSONObject().put("phase", status).put("id", session)
-            .also { LivePromotion.append(it) }
-            .put("address", address ?: JSONObject.NULL)
-            .put("playing", playing)
-            .put("powerRevision", powerRevision)
-            .put("postureRevision", postureRevision)
-            .put("listeningRevision", listeningRevision)
-            .put("listeningLive", listeningLive)
-            .put("whiteNoise", whiteNoise)
-            .put("endurance", endurance)
-            .put("artwork", artwork)
-            .put("whitelist", WhitelistStore.lastStatus())
-            .put("notifActionLabels", JSONObject(QuickActions.available(snapshot).mapValues { it.value.label }))
-            .put("device", device).toString())
-    }
-    fun reloadWhitelist() {
-        if (session == 0L) return
-        val req = JSONObject().put("op", "reloadWhitelist")
-        if (preview) {
-            send(req)
-            publish()
-        } else {
-            service?.command(req)
-        }
-    }
-    fun clear(phase: String = "idle", keepAddress: Boolean = false) {
-        if (endurance != null) powerRevision++
-        endurance = null
-        listeningLive = null
-        WhiteNoiseManager.resetSession()
-        whiteNoise = null
-        outputs = emptySet()
-        if (session != 0L) send(JSONObject().put("op", "close"))
-        session = 0L
-        discovery = null
-        sdpUuids = emptyList()
-        snapshot = JSONObject()
-        if (!keepAddress) address = null
-        status = phase
-        publish()
-    }
-    fun send(request: JSONObject, bytes: ByteArray = byteArrayOf()): JSONObject {
-        val out = JSONObject(Native.exchange(session, request.put("v", 1).toString(),
-            bytes, SystemClock.elapsedRealtime()))
-        out.optJSONObject("snapshot")?.let { snapshot = it }
-        return out
-    }
-    fun demo(clip: Boolean) {
-        if (service != null) return
-        clear()
-        status = "preview"
-        session = SystemClock.elapsedRealtimeNanos()
-        send(JSONObject().put("op", "preview").put("clip", clip))
-        syncDiscovery()
-        publish()
-    }
-
-    /** Attach the matching cache before publishing the first firmware-checked snapshot. */
-    fun syncDiscovery(): Boolean {
-        if (!snapshot.optBoolean("verified") || !snapshot.optBoolean("ready") ||
-            !snapshot.optBoolean("firmwareChecked")) return false
-        val product = snapshot.getString("product")
-        val firmware = snapshot.optString("firmware")
-        val previous = discovery
-        if (previous != null && previous.product == product && previous.firmware == firmware) {
-            return previous.update(snapshot.optJSONObject("discovery"))
-        }
-        discovery = if (preview) FeatureDiscovery(product, firmware) else {
-            val prefs = service?.prefs() ?: return false
-            val key = FeatureDiscovery.storageKey(address ?: return false)
-            FeatureDiscovery(product, firmware, prefs.getString(key, null)) {
-                prefs.edit().putString(key, it).apply()
-            }
-        }
-        return previous?.hasSelection == true || discovery?.hasSelection == true
-    }
-
-    fun applySelection() {
-        val command = discovery?.configuration() ?: return
-        val before = snapshot
-        if (preview) send(command) else service?.command(command)
-        // Some newly enabled keys need an asynchronous read. Publish the
-        // preference immediately even if configure produced no device change.
-        if (preview || before === snapshot) publish()
-    }
-
-    fun featureAction(method: String, input: JSONObject) {
-        if (session == 0L || input.optLong("id", -1) != session) return
-        val state = discovery ?: return
-        if (method == "featureSelection") {
-            val keys = input.optJSONArray("keys")
-            if (keys != null) {
-                state.selectAll(
-                    List(keys.length()) { keys.getString(it) },
-                    input.getBoolean("enabled"),
-                )
-            } else {
-                state.select(input.getString("key"), input.getBoolean("enabled"))
-            }
-            applySelection()
-        } else {
-            val command = state.begin(input) ?: return publish()
-            action(command.put("id", session))
-        }
-    }
-    fun action(input: JSONObject) {
-        if (input.optLong("id", -1) != session || session == 0L) return
-        if (preview) {
-            send(input)
-            if (syncDiscovery()) applySelection() else publish()
-        } else service?.command(input)
-    }
-}
-
-class MainActivity : FlutterActivity() {
+class MainActivity : ComponentActivity() {
+    private val state by viewModels<PodsViewModel>()
+    private val listener: (JSONObject) -> Unit = { state.accept(it) }
     private val backup = ConfigBackup(this)
 
     private val fontFamilies by lazy {
@@ -236,15 +40,11 @@ class MainActivity : FlutterActivity() {
         }
         names.toList()
     }
-    private var events: EventChannel? = null
-    private var methods: MethodChannel? = null
-    private var modelTextures: ModelTextures? = null
-    private var permission: MethodChannel.Result? = null
-    private var companionResult: MethodChannel.Result? = null
-    private var audioImportResult: MethodChannel.Result? = null
+    private var permission: ActionResult? = null
+    private var companionResult: ActionResult? = null
+    private var audioImportResult: ActionResult? = null
     private var audioImportDeviceKey: String? = null
     private var audioImportSession = 0L
-    private var backLayoutRefreshed = false
     private var resumed = false
     private var pendingShortcut: String? = null
     private val lobby by lazy {
@@ -294,6 +94,7 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        refreshEnvironment()
         Live.music?.resumed = true
         if (!prefs().getBoolean(ONBOARDING_COMPLETE, false)) return
         if (lobby.visible) {
@@ -316,6 +117,10 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         if (savedInstanceState == null) pendingShortcut = SystemShortcuts.read(intent)
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        CompanionBridge.syncPresence(this)
+        Live.music = MusicMeter(applicationContext)
+        Live.sink = listener
         WhitelistStore.ensureLoaded(this)
         WhitelistStore.sync(this, force = false) { Live.publish() }
         if (pendingShortcut != null) lobby.show(visible = true, automatic = false, resumed = false)
@@ -326,6 +131,9 @@ class MainActivity : FlutterActivity() {
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
         }
+        refreshEnvironment()
+        Live.publish(ArtworkStore.snapshot(this))
+        setContent { OPodsApp(state, ::dispatch, renderer = MiuixKit) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -337,7 +145,7 @@ class MainActivity : FlutterActivity() {
             pendingShortcut = target
         } else {
             Live.publish()
-            sink.success(JSONObject().put("shortcut", target).toString())
+            sink(JSONObject().put("shortcut", target))
         }
     }
 
@@ -352,19 +160,7 @@ class MainActivity : FlutterActivity() {
         decor.post {
             if (!decor.isAttachedToWindow || isFinishing || isDestroyed) return@post
             window.attributes = window.attributes
-            backLayoutRefreshed = true
         }
-    }
-
-    private fun displaySettings(): JSONObject {
-        val config = resources.configuration
-        val adjustment = if (Build.VERSION.SDK_INT >= 31) {
-            config.fontWeightAdjustment.takeUnless { it == Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED }
-        } else null
-        return JSONObject()
-            .put("fontWeightScale", MagicOsCompat.fontWeightScale(config.toString()))
-            .put("fontWeightAdjustment", adjustment)
-            .put("backLayoutRefreshed", backLayoutRefreshed)
     }
 
     @Suppress("MissingPermission")
@@ -389,512 +185,504 @@ class MainActivity : FlutterActivity() {
         CompanionBridge.syncPresence(this)
         val pending = companionResult
         companionResult = null
-        pending?.success(environment().toString())
+        pending?.success(environment())
     }
 
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
-        CompanionBridge.syncPresence(this)
-        val messenger = flutterEngine.dartExecutor.binaryMessenger
-        Live.music = MusicMeter(applicationContext, messenger)
-        modelTextures = ModelTextures(this, flutterEngine)
-        events = EventChannel(messenger, "opods/events").also {
-            it.setStreamHandler(object : EventChannel.StreamHandler {
-                override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
-                    Live.sink = sink
-                    Live.publish(ArtworkStore.snapshot(this@MainActivity))
+    private fun refreshEnvironment() {
+        dispatch("status", JSONObject()) {}
+    }
+
+    // Keep Activity-bound requests (permissions, pickers, companion pairing) out of the ViewModel.
+    private fun dispatch(method: String, j: JSONObject, done: (Any?) -> Unit) {
+        val result = ActionResult { value, error ->
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (error != null) state.notify(error)
+                if (value is JSONObject && value.has("savedDevices")) state.environment(value)
+                if (method.startsWith("whiteNoise") && value is JSONObject && value.has("deviceKey")) {
+                    state.accept(json("id" to j.optLong("id"), "whiteNoise" to value))
                 }
-                override fun onCancel(arguments: Any?) { Live.sink = null }
-            })
-        }
-        methods = MethodChannel(messenger, "opods/control").also {
-            it.setMethodCallHandler { call, result ->
-                try {
-                    val j = JSONObject(call.arguments as? String ?: "{}")
-                    if (call.method.startsWith("whiteNoise")) {
-                        val key = j.getString("deviceKey")
-                        val current = if (Live.preview) key.startsWith("PREVIEW:") else
-                            Live.status == "connected" && key.equals(Live.address, ignoreCase = true)
-                        if (!current || j.optLong("session", -1L) != Live.session) {
-                            result.error("session", tr("耳机连接已变化", "Earbuds changed"), null)
-                            return@setMethodCallHandler
-                        }
-                        WhiteNoiseManager.attach(this, key)
-                    }
-                    when (call.method) {
-                        "status" -> LivePromotion.recheck(this)
-                        "completeOnboarding" -> prefs().edit().putBoolean(ONBOARDING_COMPLETE, true).apply()
-                        "featureUnlockDisclaimer" -> prefs().edit().putBoolean(FEATURE_UNLOCK_ACCEPTED, j.getBoolean("accepted")).apply()
-                        "lobby" -> {
-                            routeCheck = null
-                            lobby.show(j.getBoolean("visible"), j.optBoolean("automatic", true), resumed)
-                            result.success(null)
-                            return@setMethodCallHandler
-                        }
-                        "appIcons" -> {
-                            val app = applicationContext
-                            thread(name = "opods-icon-previews") {
-                                try {
-                                    result.success(LauncherIcons.previews(app))
-                                } catch (e: Exception) {
-                                    result.error("icons", e.javaClass.simpleName, null)
-                                }
-                            }
-                            return@setMethodCallHandler
-                        }
-                        "setAppIcon" -> {
-                            val id = j.getString("icon")
-                            val selected = LauncherIcons.select(this, id)
-                            if (selected) SystemShortcuts.sync(this, id)
-                            result.success(selected)
-                            return@setMethodCallHandler
-                        }
-                        "backupExport", "backupInspect", "backupRestore", "backupCancel" -> {
-                            backup.handle(call.method, result) {
-                                NativeLanguage.refresh(this, force = true)
-                                Live.service?.syncFastPair()
-                                CompanionBridge.syncPresence(this)
-                            }
-                            return@setMethodCallHandler
-                        }
-                        "language" -> {
-                            val value = j.getString("value")
-                            require(value in setOf("system", "zh", "en"))
-                            prefs().edit().putString("language", value).apply()
-                            NativeLanguage.refresh(this)
-                        }
-                        "powerHistory" -> {
-                            val address = j.getString("address")
-                            require(DeviceStore.hasDevice(this, address))
-                            PowerLog.history(this, address) { rows ->
-                                if (rows == null) result.error("history", tr("无法读取电量记录", "Unable to load battery history"), null)
-                                else result.success(rows)
-                            }
-                            return@setMethodCallHandler
-                        }
-                        "postureHistory" -> {
-                            val address = j.getString("address")
-                            require(DeviceStore.hasDevice(this, address))
-                            PostureLog.history(this, address) { rows ->
-                                if (rows == null) result.error("history", tr("无法读取颈椎健康记录", "Unable to load posture history"), null)
-                                else result.success(rows)
-                            }
-                            return@setMethodCallHandler
-                        }
-                        "listeningHistory" -> {
-                            val address = j.getString("address")
-                            require(DeviceStore.hasDevice(this, address))
-                            ListeningHealthLog.history(this, address) { rows ->
-                                if (rows == null) result.error("history", tr("无法读取听音健康记录", "Unable to load listening history"), null)
-                                else result.success(rows)
-                            }
-                            return@setMethodCallHandler
-                        }
-                        "listeningClear" -> {
-                            val address = j.getString("address")
-                            require(DeviceStore.hasDevice(this, address))
-                            // Queue playback up to this point before the delete, even between ticks.
-                            Live.service?.flushListening(address)
-                            ListeningHealthLog.clear(this, address) { ok ->
-                                result.success(ok)
-                            }
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoiseState" -> {
-                            val key = j.getString("deviceKey")
-                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoiseSync" -> {
-                            val key = j.getString("deviceKey")
-                            val pid = j.optString("productId", Live.snapshot.optString("product", "067410"))
-                            WhiteNoiseManager.syncCatalog(this, pid, key)
-                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoiseDownload" -> {
-                            val key = j.getString("deviceKey")
-                            val trackId = j.getString("trackId")
-                            val autoPlay = j.optBoolean("autoPlay", false)
-                            WhiteNoiseManager.downloadTrack(this, trackId, key, autoPlay = autoPlay)
-                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoisePlay" -> {
-                            val key = j.getString("deviceKey")
-                            val trackId = j.getString("trackId")
-                            WhiteNoiseManager.play(this, trackId, key)
-                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoiseStop" -> {
-                            val key = j.getString("deviceKey")
-                            WhiteNoiseManager.stop(notify = true)
-                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoiseSelect" -> {
-                            val key = j.getString("deviceKey")
-                            WhiteNoiseManager.setSelectedTrack(this, key, j.getString("trackId"))
-                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoiseDelete" -> {
-                            val key = j.getString("deviceKey")
-                            WhiteNoiseManager.deleteTrack(this, j.getString("trackId"), key)
-                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoiseVolume" -> {
-                            val key = j.getString("deviceKey")
-                            val vol = j.getDouble("volume").toFloat()
-                            WhiteNoiseManager.setVolume(this, vol, key)
-                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoiseTimer" -> {
-                            val key = j.getString("deviceKey")
-                            WhiteNoiseManager.setTimer(this, j.getInt("minutes"), key)
-                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoiseGesture" -> {
-                            val key = j.getString("deviceKey")
-                            WhiteNoiseManager.setGestureEnabled(this, key, j.getBoolean("enabled"))
-                            result.success(WhiteNoiseManager.snapshot(this, key).toString())
-                            return@setMethodCallHandler
-                        }
-                        "whiteNoiseImport" -> {
-                            if (audioImportResult != null) {
-                                result.error("busy", tr("正在导入音频", "Audio import in progress"), null)
-                                return@setMethodCallHandler
-                            }
-                            val key = j.getString("deviceKey")
-                            audioImportResult = result
-                            audioImportDeviceKey = key
-                            audioImportSession = Live.session
-                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                                addCategory(Intent.CATEGORY_OPENABLE)
-                                type = "audio/*"
-                            }
-                            runCatching {
-                                @Suppress("DEPRECATION")
-                                startActivityForResult(intent, 44)
-                            }.onFailure {
-                                audioImportResult = null
-                                audioImportDeviceKey = null
-                                result.success(false)
-                            }
-                            return@setMethodCallHandler
-                        }
-                        "saveMobility" -> {
-                            val address = j.getString("address")
-                            require(DeviceStore.hasDevice(this, address))
-                            PostureLog.saveMobility(this, address, j) { ok ->
-                                result.success(ok)
-                            }
-                            return@setMethodCallHandler
-                        }
-                        "openGitHub" -> {
-                            val url = Uri.parse(j.getString("url"))
-                            require(url.scheme == "https" && url.authority == "github.com")
-                            startActivity(Intent(Intent.ACTION_VIEW, url))
-                            result.success(true)
-                            return@setMethodCallHandler
-                        }
-                        "requestMusicAccess" -> {
-                            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                result.success(true)
-                            } else if (!resumed || permission != null) {
-                                result.success(false)
-                            } else {
-                                permission = result
-                                runCatching { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 43) }
-                                    .onFailure {
-                                        permission = null
-                                        result.success(false)
-                                    }
-                            }
-                            return@setMethodCallHandler
-                        }
-                        "authorize", "authorizeNotifications" -> {
-                            if (permission != null) { result.error("busy", tr("已有权限请求", "A permission request is already in progress"), null); return@setMethodCallHandler }
-                            val needed = when {
-                                call.method == "authorize" && !btGranted() -> Manifest.permission.BLUETOOTH_CONNECT
-                                call.method == "authorizeNotifications" && Build.VERSION.SDK_INT >= 33 &&
-                                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ->
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                else -> null
-                            }
-                            if (needed != null) {
-                                permission = result
-                                try {
-                                    requestPermissions(arrayOf(needed), 41)
-                                } catch (e: Exception) {
-                                    permission = null
-                                    throw e
-                                }
-                                return@setMethodCallHandler
-                            }
-                        }
-                        "preview" -> {
-                            Live.service?.end("idle")
-                            val isClip = j.optBoolean("clip")
-                            Live.demo(isClip)
-                            ArtworkStore.ensure(
-                                this,
-                                if (isClip) "06E010" else "067410",
-                                if (isClip) 1 else 2,
-                                onUpdated = Live::publish,
-                            )
-                        }
-                        "addDevice" -> {
-                            val address = j.getString("address")
-                            val name = j.optString("name")
-                            DeviceStore.upsertDevice(this, address, name)
-                            DeviceStore.setSelectedAddress(this, address)
-                            lobby.select(address)
-                            CompanionBridge.syncPresence(this)
-                            check(startMonitor(address, silent = false))
-                        }
-                        "selectDevice" -> {
-                            val address = j.getString("address")
-                            DeviceStore.setSelectedAddress(this, address)
-                            lobby.select(address)
-                            if (Live.preview) Live.clear()
-                            if (Live.service == null || !Live.address.equals(address, ignoreCase = true)) {
-                                check(startMonitor(address))
-                            }
-                        }
-                        "removeDevice" -> {
-                            val address = j.getString("address")
-                            CompanionBridge.disassociate(this, address)
-                            if (Live.address.equals(address, ignoreCase = true)) {
-                                Live.service?.end("idle")
-                            }
-                            DeviceStore.removeDevice(this, address)
-                            GoldenStore.removeDevice(this, address)
-                            ListeningHealthLog.remove(this, address)
-                            WhiteNoiseManager.removeDevice(this, address)
-                            lobby.remove(address)
-                        }
-                        "companionAssociate" -> {
-                            val address = j.getString("address")
-                            if (companionResult != null) {
-                                result.error("busy", tr("已有伴随设备绑定请求", "A pairing request is already in progress"), null)
-                                return@setMethodCallHandler
-                            }
-                            companionResult = result
-                            CompanionBridge.associate(this, address, 42) { _ ->
-                                finishCompanion()
-                            }
-                            return@setMethodCallHandler
-                        }
-                        "companionSync" -> {
-                            if (j.has("autoConnect")) {
-                                prefs().edit().putBoolean("autoConnect", j.getBoolean("autoConnect")).apply()
-                            }
-                            CompanionBridge.syncPresence(this)
-                        }
-                        "change", "refresh", "case", "silence", "vendorProbe", "postureProbe", "syncPosture", "clearLog",
-                        "goldenScan", "goldenTest", "goldenTone", "goldenStopTone", "goldenApply", "goldenClear" -> {
-                            // Device state arrives on opods/events. No settings or cache scan here.
-                            Live.action(j.put("op", call.method))
-                            result.success(null)
-                            return@setMethodCallHandler
-                        }
-                        "goldenProfiles" -> {
-                            val key = j.optString("deviceKey", Live.address ?: "preview")
-                            result.success(GoldenStore.list(this, key))
-                            return@setMethodCallHandler
-                        }
-                        "goldenProfileSave" -> {
-                            val key = j.optString("deviceKey", Live.address ?: "preview")
-                            result.success(GoldenStore.save(this, key, j))
-                            return@setMethodCallHandler
-                        }
-                        "goldenProfileRename" -> {
-                            val key = j.optString("deviceKey", Live.address ?: "preview")
-                            val profileId = j.getLong("profileId")
-                            val name = j.getString("name")
-                            result.success(GoldenStore.rename(this, key, profileId, name))
-                            return@setMethodCallHandler
-                        }
-                        "goldenProfileDelete" -> {
-                            val key = j.optString("deviceKey", Live.address ?: "preview")
-                            val profileId = j.getLong("profileId")
-                            result.success(GoldenStore.delete(this, key, profileId))
-                            return@setMethodCallHandler
-                        }
-                        "refreshSdp" -> {
-                            Live.service?.refreshSdp()
-                            result.success(null)
-                            return@setMethodCallHandler
-                        }
-                        "fastPair" -> {
-                            prefs().edit().putBoolean("fast", j.getBoolean("value")).apply()
-                            Live.service?.syncFastPair()
-                        }
-                        "discover", "featureSelection" -> {
-                            Live.featureAction(call.method, j)
-                            result.success(null)
-                            return@setMethodCallHandler
-                        }
-                        "exportDiscovery" -> {
-                            backup.handle(call.method, result, j.getString("content")) {}
-                            return@setMethodCallHandler
-                        }
-                        "notification" -> {
-                            val editor = prefs().edit()
-                            if (j.has("live")) editor.putBoolean("live", j.getBoolean("live"))
-                            if (j.has("liveOptions")) {
-                                val options = LiveOptions.fromJson(j.getJSONObject("liveOptions"))
-                                editor.putString("liveOptions", options.toJson().toString())
-                            }
-                            if (j.has("notifTitleAnc")) editor.putBoolean("notifTitleAnc", j.getBoolean("notifTitleAnc"))
-                            if (j.has("notifBuds")) editor.putBoolean("notifBuds", j.getBoolean("notifBuds"))
-                            if (j.has("notifCase")) editor.putBoolean("notifCase", j.getBoolean("notifCase"))
-                            if (j.has("notifWear")) editor.putBoolean("notifWear", j.getBoolean("notifWear"))
-                            if (j.has("notifAnc")) editor.putBoolean("notifAnc", j.getBoolean("notifAnc"))
-                            if (j.has("notifCodec")) editor.putBoolean("notifCodec", j.getBoolean("notifCodec"))
-                            if (j.has("notifProgress")) editor.putBoolean("notifProgress", j.getBoolean("notifProgress"))
-                            if (j.has("notifActions")) {
-                                val actions = QuickActions.clean(j.getJSONArray("notifActions"))
-                                editor.putString("notifActions", JSONArray(actions).toString())
-                            }
-                            if (j.has("low")) editor.putBoolean("low", j.getBoolean("low"))
-                            if (j.has("lowThreshold")) {
-                                editor.putInt("lowThreshold", j.getInt("lowThreshold").coerceIn(10, 30))
-                            }
-                            if (j.has("fallAlert")) editor.putBoolean("fallAlert", j.getBoolean("fallAlert"))
-                            if (j.has("postureAlert")) editor.putBoolean("postureAlert", j.getBoolean("postureAlert"))
-                            editor.apply()
-                            Live.service?.render()
-                        }
-                        "dashboard" -> {
-                            val deviceId = j.optString("deviceId", "default")
-                            val cards = j.getJSONArray("cards")
-                            val clean = JSONArray()
-                            for (i in 0 until minOf(cards.length(), 32)) {
-                                val id = cards.optString(i)
-                                if (id.isNotEmpty()) clean.put(id)
-                            }
-                            DeviceStore.saveDashboard(this, deviceId, clean)
-                        }
-                        "playbackEffect" -> {
-                            val editor = prefs().edit()
-                            if (j.has("mistStyle")) editor.putInt("mistStyle", j.getInt("mistStyle").coerceIn(0, 2))
-                            if (j.has("playbackEffects")) {
-                                val enabled = j.getBoolean("playbackEffects")
-                                editor.putBoolean("playbackEffects", enabled)
-                                editor.putBoolean("musicReactive", enabled && j.optBoolean("musicReactive"))
-                            }
-                            editor.apply()
-                            Live.music?.sync()
-                        }
-                        "theme" -> {
-                            val editor = prefs().edit()
-                            if (j.has("value")) {
-                                val mode = j.getString("value")
-                                require(mode in setOf("system", "light", "dark"))
-                                editor.putString("theme", mode)
-                            }
-                            if (j.has("style")) {
-                                val style = j.getString("style")
-                                require(style in setOf("vivid", "tinted", "soft", "monochrome"))
-                                editor.putString("colorStyle", style)
-                            }
-                            if (j.has("seed")) {
-                                editor.putInt("seedColor", j.getLong("seed").toInt())
-                            }
-                            if (j.has("pureBlack")) {
-                                editor.putBoolean("pureBlack", j.getBoolean("pureBlack"))
-                            }
-                            if (j.has("dynamic")) {
-                                editor.putBoolean("dynamic", j.getBoolean("dynamic"))
-                            }
-                            if (j.has("textScaleEnabled")) {
-                                editor.putBoolean("textScaleEnabled", j.getBoolean("textScaleEnabled"))
-                            }
-                            if (j.has("textScale")) {
-                                val scale = j.getDouble("textScale").toFloat().coerceIn(0.85f, 1.35f)
-                                editor.putFloat("textScale", scale)
-                            }
-                            for (key in listOf("floatingBar", "filledIcons"))
-                                if (j.has(key)) editor.putBoolean(key, j.getBoolean(key))
-                            if (j.has("fontFamily")) editor.putString("fontFamily", j.getString("fontFamily"))
-                            if (j.has("customColors")) editor.putString("customColors", j.getJSONArray("customColors").toString())
-                            if (j.has("liquidGlass")) {
-                                val glass = j.getString("liquidGlass")
-                                require(glass in setOf("off", "standard", "ultra"))
-                                editor.putString("liquidGlass", glass)
-                            }
-                            editor.apply()
-                        }
-                        "modelAvailable", "modelFetch" -> {
-                            val download = call.method == "modelFetch"
-                            ArtworkStore.model(
-                                this, j.getString("product"), j.getInt("color"),
-                                download, download && j.optBoolean("force"),
-                            ) { paths -> result.success(if (download) paths else paths != null) }
-                            return@setMethodCallHandler
-                        }
-                        "artworkFetch" -> {
-                            val product = j.optString("product")
-                            val color = if (j.has("color") && !j.isNull("color")) j.optInt("color", -1).takeIf { it in 0..255 } else null
-                            val force = j.optBoolean("force", false)
-                            ArtworkStore.ensure(this, product, color, force, allowMissingColor = true, onUpdated = Live::publish)
-                        }
-                        "artworkSelect" -> {
-                            val product = j.optString("product")
-                            val color = if (j.has("color") && !j.isNull("color")) j.optInt("color", -1).takeIf { it in 0..255 } else null
-                            val image = j.getString("image")
-                            ArtworkStore.select(this, product, color, image, Live::publish)
-                        }
-                        "artworkConfig" -> {
-                            val auto = if (j.has("auto")) j.getBoolean("auto") else null
-                            val source = if (j.has("source")) j.optString("source") else null
-                            val key = if (j.has("key")) j.optString("key") else null
-                            ArtworkStore.configure(this, auto, source, key)
-                        }
-                        "artworkClear" -> ArtworkStore.clear(this)
-                        "whitelistSync" -> WhitelistStore.sync(this, force = true) { Live.publish() }
-                        "whitelistReset" -> WhitelistStore.reset(this) { Live.publish() }
-                        "whitelistConfig" -> {
-                            if (j.has("auto")) WhitelistStore.setAutoEnabled(this, j.getBoolean("auto"))
-                            Live.publish()
-                        }
-                        "settings" -> {
-                            val intent = when (j.optString("target")) {
-                                "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                                "channel" -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                                    .putExtra(Settings.EXTRA_CHANNEL_ID, Cards.MAIN)
-                                "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-                                "app" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName))
-                                "live" -> if (Build.VERSION.SDK_INT >= 36) Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName) else notificationSettings()
-                                else -> notificationSettings()
-                            }
-                            runCatching { startActivity(intent) }.getOrElse {
-                                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
-                            }
-                        }
-                        else -> { result.notImplemented(); return@setMethodCallHandler }
-                    }
-                    val env = environment()
-                    if (call.method == "status") {
-                        env.put("display", displaySettings())
-                        val icon = LauncherIcons.current(this)
-                        env.put("appIcon", icon)
-                        SystemShortcuts.sync(this, icon)
-                        env.put("shortcut", pendingShortcut)
-                        pendingShortcut = null
-                        Live.publish()
-                    }
-                    result.success(env.toString())
-                } catch (e: Exception) { result.error("android", e.javaClass.simpleName, null) }
+                if (method == "backupRestore" && value == true) refreshEnvironment()
+                done(value)
             }
+        }
+        try {
+            if (method.startsWith("whiteNoise")) {
+                val key = j.getString("deviceKey")
+                val current = if (Live.preview) key.startsWith("PREVIEW:") else
+                    Live.status == "connected" && key.equals(Live.address, ignoreCase = true)
+                if (!current || j.optLong("session", -1L) != Live.session) {
+                    result.error("session", tr("耳机连接已变化", "Earbuds changed"))
+                    return
+                }
+                WhiteNoiseManager.attach(this, key)
+            }
+            when (method) {
+                "status" -> LivePromotion.recheck(this)
+                "completeOnboarding" -> prefs().edit().putBoolean(ONBOARDING_COMPLETE, true).apply()
+                "featureUnlockDisclaimer" -> prefs().edit().putBoolean(FEATURE_UNLOCK_ACCEPTED, j.getBoolean("accepted")).apply()
+                "lobby" -> {
+                    routeCheck = null
+                    lobby.show(j.getBoolean("visible"), j.optBoolean("automatic", true), resumed)
+                    result.success(null)
+                    return
+                }
+                "appIcons" -> {
+                    val app = applicationContext
+                    thread(name = "opods-icon-previews") {
+                        try {
+                            result.success(LauncherIcons.previews(app))
+                        } catch (e: Exception) {
+                            result.error("icons", e.javaClass.simpleName)
+                        }
+                    }
+                    return
+                }
+                "setAppIcon" -> {
+                    val id = j.getString("icon")
+                    val selected = LauncherIcons.select(this, id)
+                    if (selected) SystemShortcuts.sync(this, id)
+                    result.success(selected)
+                    return
+                }
+                "backupExport", "backupInspect", "backupRestore", "backupCancel" -> {
+                    backup.handle(method, result) {
+                        NativeLanguage.refresh(this, force = true)
+                        Live.service?.syncFastPair()
+                        CompanionBridge.syncPresence(this)
+                    }
+                    return
+                }
+                "language" -> {
+                    val value = j.getString("value")
+                    require(value in setOf("system", "zh", "en"))
+                    prefs().edit().putString("language", value).apply()
+                    NativeLanguage.refresh(this)
+                }
+                "powerHistory" -> {
+                    val address = j.getString("address")
+                    require(DeviceStore.hasDevice(this, address))
+                    PowerLog.history(this, address) { rows ->
+                        if (rows == null) result.error("history", tr("无法读取电量记录", "Unable to load battery history"))
+                        else result.success(rows)
+                    }
+                    return
+                }
+                "postureHistory" -> {
+                    val address = j.getString("address")
+                    require(DeviceStore.hasDevice(this, address))
+                    PostureLog.history(this, address) { rows ->
+                        if (rows == null) result.error("history", tr("无法读取颈椎健康记录", "Unable to load posture history"))
+                        else result.success(rows)
+                    }
+                    return
+                }
+                "listeningHistory" -> {
+                    val address = j.getString("address")
+                    require(DeviceStore.hasDevice(this, address))
+                    ListeningHealthLog.history(this, address) { rows ->
+                        if (rows == null) result.error("history", tr("无法读取听音健康记录", "Unable to load listening history"))
+                        else result.success(rows)
+                    }
+                    return
+                }
+                "listeningClear" -> {
+                    val address = j.getString("address")
+                    require(DeviceStore.hasDevice(this, address))
+                    // Queue playback up to this point before the delete, even between ticks.
+                    Live.service?.flushListening(address)
+                    ListeningHealthLog.clear(this, address) { ok ->
+                        result.success(ok)
+                    }
+                    return
+                }
+                "whiteNoiseState" -> {
+                    val key = j.getString("deviceKey")
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoiseSync" -> {
+                    val key = j.getString("deviceKey")
+                    val pid = j.optString("productId", Live.snapshot.optString("product", "067410"))
+                    WhiteNoiseManager.syncCatalog(this, pid, key)
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoiseDownload" -> {
+                    val key = j.getString("deviceKey")
+                    val trackId = j.getString("trackId")
+                    val autoPlay = j.optBoolean("autoPlay", false)
+                    WhiteNoiseManager.downloadTrack(this, trackId, key, autoPlay = autoPlay)
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoisePlay" -> {
+                    val key = j.getString("deviceKey")
+                    val trackId = j.getString("trackId")
+                    WhiteNoiseManager.play(this, trackId, key)
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoiseStop" -> {
+                    val key = j.getString("deviceKey")
+                    WhiteNoiseManager.stop(notify = true)
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoiseSelect" -> {
+                    val key = j.getString("deviceKey")
+                    WhiteNoiseManager.setSelectedTrack(this, key, j.getString("trackId"))
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoiseDelete" -> {
+                    val key = j.getString("deviceKey")
+                    WhiteNoiseManager.deleteTrack(this, j.getString("trackId"), key)
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoiseVolume" -> {
+                    val key = j.getString("deviceKey")
+                    val vol = j.getDouble("volume").toFloat()
+                    WhiteNoiseManager.setVolume(this, vol, key)
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoiseTimer" -> {
+                    val key = j.getString("deviceKey")
+                    WhiteNoiseManager.setTimer(this, j.getInt("minutes"), key)
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoiseGesture" -> {
+                    val key = j.getString("deviceKey")
+                    WhiteNoiseManager.setGestureEnabled(this, key, j.getBoolean("enabled"))
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoiseImport" -> {
+                    if (audioImportResult != null) {
+                        result.error("busy", tr("正在导入音频", "Audio import in progress"))
+                        return
+                    }
+                    val key = j.getString("deviceKey")
+                    audioImportResult = result
+                    audioImportDeviceKey = key
+                    audioImportSession = Live.session
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "audio/*"
+                    }
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, 44)
+                    }.onFailure {
+                        audioImportResult = null
+                        audioImportDeviceKey = null
+                        result.success(false)
+                    }
+                    return
+                }
+                "saveMobility" -> {
+                    val address = j.getString("address")
+                    require(DeviceStore.hasDevice(this, address))
+                    PostureLog.saveMobility(this, address, j) { ok ->
+                        result.success(ok)
+                    }
+                    return
+                }
+                "openGitHub" -> {
+                    val url = Uri.parse(j.getString("url"))
+                    require(url.scheme == "https" && url.authority == "github.com")
+                    startActivity(Intent(Intent.ACTION_VIEW, url))
+                    result.success(true)
+                    return
+                }
+                "requestMusicAccess" -> {
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        result.success(true)
+                    } else if (!resumed || permission != null) {
+                        result.success(false)
+                    } else {
+                        permission = result
+                        runCatching { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 43) }
+                            .onFailure {
+                                permission = null
+                                result.success(false)
+                            }
+                    }
+                    return
+                }
+                "authorize", "authorizeNotifications" -> {
+                    if (permission != null) { result.error("busy", tr("已有权限请求", "A permission request is already in progress")); return }
+                    val needed = when {
+                        method == "authorize" && !btGranted() -> Manifest.permission.BLUETOOTH_CONNECT
+                        method == "authorizeNotifications" && Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ->
+                            Manifest.permission.POST_NOTIFICATIONS
+                        else -> null
+                    }
+                    if (needed != null) {
+                        permission = result
+                        try {
+                            requestPermissions(arrayOf(needed), 41)
+                        } catch (e: Exception) {
+                            permission = null
+                            throw e
+                        }
+                        return
+                    }
+                }
+                "endPreview" -> if (Live.preview) Live.clear()
+                "preview" -> {
+                    Live.service?.end("idle")
+                    val isClip = j.optBoolean("clip")
+                    Live.demo(isClip)
+                }
+                "addDevice" -> {
+                    val address = j.getString("address")
+                    val name = j.optString("name")
+                    DeviceStore.upsertDevice(this, address, name)
+                    DeviceStore.setSelectedAddress(this, address)
+                    lobby.select(address)
+                    CompanionBridge.syncPresence(this)
+                    startMonitor(address, silent = false)
+                }
+                "selectDevice" -> {
+                    val address = j.getString("address")
+                    DeviceStore.setSelectedAddress(this, address)
+                    lobby.select(address)
+                    if (Live.preview) Live.clear()
+                    if (Live.service == null || !Live.address.equals(address, ignoreCase = true)) {
+                        startMonitor(address)
+                    }
+                }
+                "removeDevice" -> {
+                    val address = j.getString("address")
+                    CompanionBridge.disassociate(this, address)
+                    if (Live.address.equals(address, ignoreCase = true)) {
+                        Live.service?.end("idle")
+                    }
+                    DeviceStore.removeDevice(this, address)
+                    GoldenStore.removeDevice(this, address)
+                    ListeningHealthLog.remove(this, address)
+                    WhiteNoiseManager.removeDevice(this, address)
+                    lobby.remove(address)
+                }
+                "companionAssociate" -> {
+                    val address = j.getString("address")
+                    if (companionResult != null) {
+                        result.error("busy", tr("已有伴随设备绑定请求", "A pairing request is already in progress"))
+                        return
+                    }
+                    companionResult = result
+                    CompanionBridge.associate(this, address, 42) { _ ->
+                        finishCompanion()
+                    }
+                    return
+                }
+                "companionSync" -> {
+                    if (j.has("autoConnect")) {
+                        prefs().edit().putBoolean("autoConnect", j.getBoolean("autoConnect")).apply()
+                    }
+                    CompanionBridge.syncPresence(this)
+                }
+                "change", "refresh", "case", "silence", "vendorProbe", "postureProbe", "syncPosture", "clearLog",
+                "goldenScan", "goldenTest", "goldenTone", "goldenStopTone", "goldenApply", "goldenClear" -> {
+                    // Live publishes the new device state. No settings or cache scan here.
+                    Live.action(j.put("op", method))
+                    result.success(null)
+                    return
+                }
+                "goldenProfiles" -> {
+                    val key = j.optString("deviceKey", Live.address ?: "preview")
+                    result.success(GoldenStore.list(this, key))
+                    return
+                }
+                "goldenProfileSave" -> {
+                    val key = j.optString("deviceKey", Live.address ?: "preview")
+                    result.success(GoldenStore.save(this, key, j))
+                    return
+                }
+                "goldenProfileRename" -> {
+                    val key = j.optString("deviceKey", Live.address ?: "preview")
+                    val profileId = j.getLong("profileId")
+                    val name = j.getString("name")
+                    result.success(GoldenStore.rename(this, key, profileId, name))
+                    return
+                }
+                "goldenProfileDelete" -> {
+                    val key = j.optString("deviceKey", Live.address ?: "preview")
+                    val profileId = j.getLong("profileId")
+                    result.success(GoldenStore.delete(this, key, profileId))
+                    return
+                }
+                "refreshSdp" -> {
+                    Live.service?.refreshSdp()
+                    result.success(null)
+                    return
+                }
+                "fastPair" -> {
+                    prefs().edit().putBoolean("fast", j.getBoolean("value")).apply()
+                    Live.service?.syncFastPair()
+                }
+                "discover", "featureSelection" -> {
+                    Live.featureAction(method, j)
+                    result.success(null)
+                    return
+                }
+                "exportDiscovery" -> {
+                    backup.handle(method, result, j.getString("content")) {}
+                    return
+                }
+                "notification" -> {
+                    val editor = prefs().edit()
+                    if (j.has("live")) editor.putBoolean("live", j.getBoolean("live"))
+                    if (j.has("liveOptions")) {
+                        val options = LiveOptions.fromJson(j.getJSONObject("liveOptions"))
+                        editor.putString("liveOptions", options.toJson().toString())
+                    }
+                    if (j.has("notifTitleAnc")) editor.putBoolean("notifTitleAnc", j.getBoolean("notifTitleAnc"))
+                    if (j.has("notifBuds")) editor.putBoolean("notifBuds", j.getBoolean("notifBuds"))
+                    if (j.has("notifCase")) editor.putBoolean("notifCase", j.getBoolean("notifCase"))
+                    if (j.has("notifWear")) editor.putBoolean("notifWear", j.getBoolean("notifWear"))
+                    if (j.has("notifAnc")) editor.putBoolean("notifAnc", j.getBoolean("notifAnc"))
+                    if (j.has("notifCodec")) editor.putBoolean("notifCodec", j.getBoolean("notifCodec"))
+                    if (j.has("notifProgress")) editor.putBoolean("notifProgress", j.getBoolean("notifProgress"))
+                    if (j.has("notifActions")) {
+                        val actions = QuickActions.clean(j.getJSONArray("notifActions"))
+                        editor.putString("notifActions", JSONArray(actions).toString())
+                    }
+                    if (j.has("low")) editor.putBoolean("low", j.getBoolean("low"))
+                    if (j.has("lowThreshold")) {
+                        editor.putInt("lowThreshold", j.getInt("lowThreshold").coerceIn(10, 30))
+                    }
+                    if (j.has("fallAlert")) editor.putBoolean("fallAlert", j.getBoolean("fallAlert"))
+                    if (j.has("postureAlert")) editor.putBoolean("postureAlert", j.getBoolean("postureAlert"))
+                    editor.apply()
+                    Live.service?.render()
+                }
+                "dashboard" -> {
+                    val deviceId = j.optString("deviceId", "default")
+                    val cards = j.getJSONArray("cards")
+                    val clean = JSONArray()
+                    for (i in 0 until minOf(cards.length(), 32)) {
+                        val id = cards.optString(i)
+                        if (id.isNotEmpty()) clean.put(id)
+                    }
+                    DeviceStore.saveDashboard(this, deviceId, clean)
+                }
+                "playbackEffect" -> {
+                    val editor = prefs().edit()
+                    if (j.has("mistStyle")) editor.putInt("mistStyle", j.getInt("mistStyle").coerceIn(0, 2))
+                    if (j.has("playbackEffects")) {
+                        val enabled = j.getBoolean("playbackEffects")
+                        editor.putBoolean("playbackEffects", enabled)
+                        editor.putBoolean("musicReactive", enabled && j.optBoolean("musicReactive"))
+                    }
+                    editor.apply()
+                    Live.music?.sync()
+                }
+                "theme" -> {
+                    val editor = prefs().edit()
+                    if (j.has("value")) {
+                        val mode = j.getString("value")
+                        require(mode in setOf("system", "light", "dark"))
+                        editor.putString("theme", mode)
+                    }
+                    if (j.has("style")) {
+                        val style = j.getString("style")
+                        require(style in setOf("vivid", "tinted", "soft", "monochrome"))
+                        editor.putString("colorStyle", style)
+                    }
+                    if (j.has("seed")) {
+                        editor.putInt("seedColor", j.getLong("seed").toInt())
+                    }
+                    if (j.has("pureBlack")) {
+                        editor.putBoolean("pureBlack", j.getBoolean("pureBlack"))
+                    }
+                    if (j.has("dynamic")) {
+                        editor.putBoolean("dynamic", j.getBoolean("dynamic"))
+                    }
+                    if (j.has("textScaleEnabled")) {
+                        editor.putBoolean("textScaleEnabled", j.getBoolean("textScaleEnabled"))
+                    }
+                    if (j.has("textScale")) {
+                        val scale = j.getDouble("textScale").toFloat().coerceIn(0.85f, 1.35f)
+                        editor.putFloat("textScale", scale)
+                    }
+                    for (key in listOf("floatingBar", "filledIcons"))
+                        if (j.has(key)) editor.putBoolean(key, j.getBoolean(key))
+                    if (j.has("fontFamily")) editor.putString("fontFamily", j.getString("fontFamily"))
+                    if (j.has("customColors")) editor.putString("customColors", j.getJSONArray("customColors").toString())
+                    if (j.has("liquidGlass")) {
+                        val glass = j.getString("liquidGlass")
+                        require(glass in setOf("off", "standard", "ultra"))
+                        editor.putString("liquidGlass", glass)
+                    }
+                    editor.apply()
+                }
+                "modelAvailable", "modelFetch" -> {
+                    val download = method == "modelFetch"
+                    ArtworkStore.model(
+                        this, j.getString("product"), j.getInt("color"),
+                        download, download && j.optBoolean("force"),
+                    ) { paths -> result.success(if (download) paths else paths != null) }
+                    return
+                }
+                "artworkFetch" -> {
+                    val product = j.optString("product")
+                    val color = if (j.has("color") && !j.isNull("color")) j.optInt("color", -1).takeIf { it in 0..255 } else null
+                    val force = j.optBoolean("force", false)
+                    ArtworkStore.ensure(this, product, color, force, allowMissingColor = true, onUpdated = Live::publish)
+                }
+                "artworkSelect" -> {
+                    val product = j.optString("product")
+                    val color = if (j.has("color") && !j.isNull("color")) j.optInt("color", -1).takeIf { it in 0..255 } else null
+                    val image = j.getString("image")
+                    ArtworkStore.select(this, product, color, image, Live::publish)
+                }
+                "artworkConfig" -> {
+                    val auto = if (j.has("auto")) j.getBoolean("auto") else null
+                    val source = if (j.has("source")) j.optString("source") else null
+                    val key = if (j.has("key")) j.optString("key") else null
+                    ArtworkStore.configure(this, auto, source, key)
+                }
+                "artworkClear" -> ArtworkStore.clear(this)
+                "whitelistSync" -> WhitelistStore.sync(this, force = true) { Live.publish() }
+                "whitelistReset" -> WhitelistStore.reset(this) { Live.publish() }
+                "whitelistConfig" -> {
+                    if (j.has("auto")) WhitelistStore.setAutoEnabled(this, j.getBoolean("auto"))
+                    Live.publish()
+                }
+                "settings" -> {
+                    val intent = when (j.optString("target")) {
+                        "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        "channel" -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, Cards.MAIN)
+                        "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                        "app" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName))
+                        "live" -> if (Build.VERSION.SDK_INT >= 36) Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName) else notificationSettings()
+                        else -> notificationSettings()
+                    }
+                    runCatching { startActivity(intent) }.getOrElse {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
+                    }
+                }
+                else -> { result.error("unsupported"); return }
+            }
+            val env = environment()
+            if (method == "status") {
+                SystemShortcuts.sync(this, env.str("appIcon"))
+                env.put("shortcut", pendingShortcut)
+                pendingShortcut = null
+                Live.publish()
+            }
+            result.success(env)
+        } catch (e: Exception) {
+            result.error("android", e.javaClass.simpleName)
         }
     }
 
@@ -940,6 +728,7 @@ class MainActivity : FlutterActivity() {
             .put("promotable", promotable)
             .put("liveSupported", Build.VERSION.SDK_INT >= 36 && (promotable || liveSettings))
         for (key in listOf("low","live","dynamic","fast")) out.put(key, prefs().getBoolean(key, key=="low"))
+        out.put("appIcon", LauncherIcons.current(this))
         out.put("language", prefs().getString("language", "system"))
         out.put("theme", prefs().getString("theme", "system"))
         out.put("colorStyle", prefs().getString("colorStyle", "vivid"))
@@ -1022,7 +811,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code == 43) {
             val result = permission
@@ -1034,27 +823,25 @@ class MainActivity : FlutterActivity() {
             if (Manifest.permission.BLUETOOTH_CONNECT in permissions) lobby.permissionChanged()
             val result = permission
             permission = null
-            runCatching { environment().toString() }.onSuccess { result?.success(it) }
-                .onFailure { result?.error("permission", tr("权限已变化", "Permissions have changed"), null) }
+            runCatching { environment() }.onSuccess { result?.success(it) }
+                .onFailure { result?.error("permission", tr("权限已变化", "Permissions have changed")) }
         }
     }
 
-    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        Live.music?.close()
-        Live.music = null
+    override fun onDestroy() {
+        if (Live.sink === listener) {
+            Live.music?.close()
+            Live.music = null
+        }
         backup.dispose()
         lobby.pause()
-        modelTextures?.close()
-        modelTextures = null
         routeCheck = null
-        Live.sink = null
+        if (Live.sink === listener) Live.sink = null
         permission = null
         companionResult = null
         audioImportResult = null
         audioImportDeviceKey = null
-        methods?.setMethodCallHandler(null)
-        events?.setStreamHandler(null)
-        if (Live.preview) Live.clear()
-        super.cleanUpFlutterEngine(flutterEngine)
+        if (isFinishing && Live.preview) Live.clear()
+        super.onDestroy()
     }
 }

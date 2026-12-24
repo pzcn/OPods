@@ -1,0 +1,182 @@
+package dev.pedroz.opods
+
+import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal typealias Dispatch = (String, JSONObject, (Any?) -> Unit) -> Unit
+internal class ActionResult(private val complete: (Any?, String?) -> Unit) {
+    fun success(value: Any?) = complete(value, null)
+    fun error(code: String, message: String? = null) = complete(null, message ?: when (code) {
+        "backupInvalid", "backupVersion", "backupTooLarge" -> tr("备份格式或版本不受支持", "Invalid or unsupported backup")
+        "backupIO" -> tr("无法读写文件", "Unable to access file")
+        else -> tr("操作失败", "Operation failed") + " · $code"
+    })
+}
+
+internal fun json(vararg pairs: Pair<String, Any?>) = JSONObject().apply {
+    for ((k, v) in pairs) put(k, if (v is Collection<*>) JSONArray(v) else v)
+}
+internal fun JSONObject.obj(k: String) = optJSONObject(k) ?: JSONObject()
+internal fun JSONObject.arr(k: String) = optJSONArray(k) ?: JSONArray()
+internal fun JSONObject.str(k: String, fallback: String = "") = if (isNull(k)) fallback else optString(k, fallback)
+internal fun JSONObject.number(k: String) = (opt(k) as? Number)?.toInt()
+internal fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
+internal fun JSONArray.strings() = List(length()) { optString(it) }
+internal fun JSONArray.ints() = List(length()) { optInt(it) }
+internal fun JSONObject.merged(other: JSONObject) = JSONObject(this, keys().asSequence().toList().toTypedArray()).apply {
+    for (key in other.keys()) put(key, other.opt(key))
+}
+
+internal val tasks = setOf("ring", "personal", "fit", "postureCalibrate", "postureDetect")
+internal val conflicts = mapOf(
+    "hires" to listOf("spatial", "surround"),
+    "spatial" to listOf("hires", "gameAudio"),
+    "surround" to listOf("hires", "gameAudio"),
+    "gameAudio" to listOf("spatial", "surround", "hearingAid"),
+    "hearingAid" to listOf("gameAudio"),
+)
+
+/** Only a matching active session supplies control values. Offline entries contain names only. */
+internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSONObject = JSONObject()) {
+    val session = frame.optLong("id")
+    val phase = frame.str("phase", "idle")
+    val preview = phase == "preview"
+    val address = frame.str("address")
+    val selected = env.str("selectedDevice").ifBlank { address }
+    val saved = if (preview) null else env.arr("savedDevices").objects().firstOrNull { it.str("address").equals(selected, true) }
+    val online = session != 0L && (preview || (phase == "connected" && address.isNotBlank() && address.equals(selected, true)))
+    val device = if (online) frame.obj("device") else JSONObject()
+    val product = device.str("product").ifBlank { saved?.str("product").orEmpty() }
+    val color = device.number("color") ?: saved?.takeIf { !preview && it.str("product") == product }?.number("color")
+    val deviceId = if (preview) (if (product == "06E010") "preview:clip2" else "preview:x3") else selected
+    val name = device.str("model").ifBlank { saved?.str("name").orEmpty() }.ifBlank { tr("我的耳机", "My earbuds") }
+    val controls = device.obj("controls")
+    val ready = online && device.optBoolean("verified") && device.optBoolean("ready") && device.optBoolean("controlsReady")
+    val keys = buildSet {
+        if (!ready) addAll(saved?.arr("controlKeys")?.strings().orEmpty())
+        addAll(controls.keys().asSequence())
+    }
+    val pending = device.arr("pendingOps").objects()
+    val busy = QuickActions.pendingKeys(device)
+    val task = QuickActions.activeTask(device) ?: pending.firstOrNull { it.str("key") in tasks && it.optInt("value") > 0 }?.str("key")
+    val parts = device.arr("parts")
+    val worn = (0..1).all { ((parts.optJSONObject(it)?.optInt("wear") ?: 0) and 2) != 0 }
+    val artwork get() = env.obj("artwork").obj(ArtworkResolver.cacheKey(product, color))
+    fun value(key: String) = controls.optJSONObject(key)?.number("value")
+    fun effective(key: String) = pending.lastOrNull { it.str("key") == key }?.number("value") ?: value(key)
+    fun options(key: String) = controls.obj(key).arr("options").ints()
+    fun canEdit(key: String) = ready && task == null && key !in busy &&
+        (key != "curve" && key != "deleteCurve" ||
+            (device.arr("bands").length() > 0 && "curve" !in busy && "deleteCurve" !in busy))
+    fun canStop(key: String) = key in tasks && device.optBoolean("verified") &&
+        ((value(key) ?: 0) > 0 || pending.any { it.str("key") == key && it.optInt("value") > 0 })
+    fun accepts(key: String, target: Int): Boolean {
+        if (target == 0 && canStop(key)) return true
+        if (!canEdit(key)) return false
+        if (key == "curve" || key == "deleteCurve") {
+            val curves = device.arr("curves")
+            if (target == -1) return key == "curve" && curves.length() < 3
+            return curves.objects().any { it.number("id") == target }
+        }
+        if (key == "eq" && device.arr("curves").objects().any { it.number("id") == target }) return true
+        return target in options(key)
+    }
+    fun shortcut(target: String): String? {
+        if (target == "find" && canStop("ring")) return "ring"
+        if (!ready) return null
+        val candidates = when (target) {
+            "find" -> listOf("ring")
+            "game" -> listOf("game", "gaming")
+            "spatial" -> listOf("spatial", "surround")
+            "anc", "wind" -> listOf(target)
+            else -> emptyList()
+        }
+        return candidates.firstOrNull { key -> value(key) != null && options(key).any { it != value(key) } }
+    }
+    fun update(event: JSONObject): PodsState {
+        if (event.has("connectedAddresses") && !event.has("phase")) return copy(env = env.merged(event))
+        val full = event.has("phase")
+        if (!full && event.optLong("id", -1) != session) return this
+        var settings = env
+        event.optJSONObject("artwork")?.let { settings = settings.merged(json("artwork" to env.obj("artwork").merged(it))) }
+        event.optJSONObject("whitelist")?.let { settings = settings.merged(json("whitelist" to it)) }
+        return PodsState(settings, if (full) event else frame.merged(event))
+    }
+}
+
+internal class PodsViewModel(private val send: (JSONObject) -> Unit = Live::action) : ViewModel() {
+    private val current = MutableStateFlow(PodsState())
+    val state = current.asStateFlow()
+    private val messages = Channel<String>(Channel.UNLIMITED)
+    val notices = messages.receiveAsFlow()
+    private val intents = Channel<String>(Channel.UNLIMITED)
+    val shortcuts = intents.receiveAsFlow()
+    private val seen = mutableSetOf<Long>()
+    private var ownedTask: String? = null
+    private var initial = true
+    fun notify(text: String) { messages.trySend(text) }
+    fun environment(env: JSONObject) {
+        val previous = current.value
+        val next = previous.copy(env = env)
+        if (next.deviceId != previous.deviceId) ownedTask = null
+        current.value = next
+        if (env.has("shortcut")) intents.trySend(env.str("shortcut"))
+    }
+    fun accept(event: JSONObject) {
+        if (event.has("shortcut")) {
+            intents.trySend(event.str("shortcut"))
+            return
+        }
+        val old = current.value
+        val next = old.update(event)
+        if (next === old) return
+        if (next.session != old.session || next.deviceId != old.deviceId) {
+            seen.clear()
+            ownedTask = null
+        }
+        ownedTask?.let { if (old.canStop(it) && !next.canStop(it)) ownedTask = null }
+        current.value = next
+        if (!event.has("phase")) return
+        val outcomes = next.device.arr("opOutcomes").objects()
+        seen.retainAll(outcomes.map { it.optLong("id") }.toSet())
+        var failed = false
+        for (op in outcomes) {
+            if (!seen.add(op.optLong("id")) || initial) continue
+            when (op.str("status")) {
+                "failed" -> {
+                    failed = true
+                    if (op.str("key") == ownedTask && !next.canStop(op.str("key"))) ownedTask = null
+                    notify(controlName(op.str("key")) + " · " + failureLabel(op.str("reason")))
+                }
+                "confirmed" -> if (op.str("key").startsWith("gesture.")) notify(tr("手势已保存", "Gesture saved"))
+            }
+        }
+        val result = next.device.str("result")
+        if (!initial && !failed && old.session == next.session && result != old.device.str("result") &&
+            result.isNotBlank() && result != "accepted") {
+            val text = failureLabel(result)
+            if (text != result) notify(text)
+        }
+        initial = false
+    }
+    fun change(origin: PodsState, key: String, value: Int, args: JSONObject = JSONObject()) {
+        val active = current.value
+        if (origin.session != active.session || origin.deviceId != active.deviceId || !active.online) return
+        // A user may leave before the first start acknowledgement reaches the UI.
+        val closing = key == ownedTask && value == 0
+        if (!closing && !active.accepts(key, value)) return
+        if (key in tasks) {
+            if (value > 0 && ownedTask != null) return
+            ownedTask = key.takeIf { value > 0 }
+        }
+        send(args.put("id", active.session).put("op", "change").put("key", key).put("value", value))
+    }
+    fun closeTask(origin: PodsState, key: String) {
+        if (key == ownedTask) change(origin, key, 0)
+    }
+}

@@ -75,7 +75,7 @@ internal object QuickActions {
         return exclusiveTasks.firstOrNull { (controls.optJSONObject(it)?.optInt("value", 0) ?: 0) > 0 }
     }
 
-    // The same set drives the OS notification and both Flutter previews. IDs are
+    // The same set drives the OS notification and the Compose action list. IDs are
     // user preferences, whereas action.key is the actual control on this model.
     fun available(snapshot: JSONObject): Map<String, QuickAction> = buildMap {
         val controls = snapshot.optJSONObject("controls")

@@ -6,24 +6,26 @@
 
 当前适配与验收范围收缩为 OPPO 和一加，共 92 个候选产品 ID。realme 暂缓；其已有型号数据、协议实现和合成测试保留，下表涉及 realme 的内容仅记录既有开发进度。
 
+## 原生 Compose 迁移
+
+本分支已切到 Jetpack Compose 与 Miuix 0.9.5-rc06。旧界面和 Dart 测试可在 [bd12606](https://github.com/pzcn/OPods/tree/bd12606) 查看。首次使用、仪表盘、控制、健康、白噪音、设置和调试页面已接入 Kotlin 服务。操作指南、活动度检测和通知设置的交互有所调整。实时通知预览已简化为三个场景。独立调试样本页和部分动效尚未复刻。真实耳机、授权、系统通知提升、GPU 渲染与长时间后台连接仍需设备回归。
+
 ## 安装与连接
 
 1. 安装 ARM64 APK。最低 Android 8.0，目标 Android 17。CI 无固定密钥时生成独立的 `dev.pedroz.opods.preview`，与正式包数据隔离。不同构建的临时签名可能不同，更新预览包可能需要先卸载旧预览包。
 2. 首次打开可预览动效、选择主题和配置权限，或从欢迎页恢复备份。附近设备和通知分别授权。先在系统蓝牙设置中配对并连接耳机，再回到 OPods 点「添加耳机」，按需允许附近设备权限，选择目标耳机。
 3. 启动后会复用已有的控制连接，或从已添加的耳机中自动连接当前使用的设备。多副同时在线时优先当前媒体输出，无法判断时在「我的耳机」中点选。手动选择时直接进入对应仪表盘，连接成功后启用耳机控制。若控制通道正被其他耳机应用占用，可先退出相应应用。音频连接成功后仍需完成独立的控制通道握手。
-4. 允许通知可查看电量和快捷操作。Android 16 及以上可在「设置 → 灵动岛」开启智能显示。新安装默认关闭，升级保留总开关。默认仅亮屏时提示，在 OPods 内隐藏，不常驻。可以单独配置电量与充电、连接与佩戴、操作反馈和特殊提醒。系统可能只显示普通通知。拒绝通知后仍可在应用内查看。Fast Pair 补充电量默认关闭，可在「设置 → 连接与后台」开启。
-5. 灵动岛展开后与普通通知共用「快捷操作」，可在「设置 → 快捷操作」调整顺序。桌面小组件和下拉快捷设置磁贴由用户在系统中添加。降噪控制、低延迟、空间音频和抗风噪四个磁贴可独立使用，不受通知按钮顺序影响。
+4. 允许通知可查看电量和快捷操作。Android 16 及以上可在「设置 → 实时通知」开启提醒。新安装默认关闭，升级保留总开关。默认仅亮屏时提示，在 OPods 内隐藏，不常驻。可以单独配置电量与充电、连接与佩戴、操作反馈和特殊提醒。系统可能只显示普通通知。拒绝通知后仍可在应用内查看。Fast Pair 补充电量默认关闭，可在「设置 → 连接与后台」开启。
+5. 实时通知展开后与普通通知共用「快捷操作」，可在「设置 → 快捷操作」调整顺序。桌面小组件和下拉快捷设置磁贴由用户在系统中添加。降噪控制、低延迟、空间音频和抗风噪四个磁贴可独立使用，不受通知按钮顺序影响。
 6. 长按桌面图标可打开「我的耳机」「降噪控制」或「查找耳机」。进入查找页不会自动响铃。请先将双耳取下并远离耳朵，再确认响铃。响铃时可从通知中停止，连接中断时指令可能无法送达。
 
 Release 构建使用网络权限按需下载设备图片，不申请蓝牙扫描或定位权限。前台服务维持当前会话。无需 Shizuku、Root 或系统签名。
 
-「设置 → 外观 → 播放动效」默认选择「自由流动」。首次引导会用无声的示例节奏演示两种模式，只有主动选择「随声波动」并点「继续」才会申请录音权限。拒绝后使用「自由流动」。日常设置中没有本机播放时，预览会标明「示例节奏」。首页不会模拟节奏。
+「设置 → 播放动效」默认选择「自由流动」。选择「随声波动」并确认后才会申请录音权限，拒绝后保留原模式。「设置 → 使用指南」可回看操作说明。「调试设置 → 首次使用引导」可重新体验首次使用流程。
 
-「设置 → 使用指南」可回看三页教程。「调试设置 → 首次使用引导」可重新体验完整流程，修改的设置会生效。升级时有已保存设备或设置的用户直接进入原来的页面。
+[Android Visualizer](https://developer.android.com/reference/android/media/audiofx/Visualizer) 需要 `RECORD_AUDIO` 和 `MODIFY_AUDIO_SETTINGS` 来读取本机输出混音频谱，同一输出中的其他声音也可能影响动效。首页只在本机正通过当前耳机播放时订阅频谱，不录制麦克风、不保存或上传音频。设置页预览用示例节奏。系统不提供频谱时保留自由流动。
 
-[Android Visualizer](https://developer.android.com/reference/android/media/audiofx/Visualizer) 需要 `RECORD_AUDIO` 和 `MODIFY_AUDIO_SETTINGS` 来读取本机输出混音频谱，同一输出中的其他声音也可能影响动效。仅在首页动效或设置预览可见、本机正通过当前耳机播放时订阅频谱，不录制麦克风、不保存或上传音频。低频到高频分为 16 段，沿耳机周围分布，每 30 秒转一圈。每股气浪沿发出时的方向扩散并自然消散。拒绝授权会保留原模式，系统不提供频谱时退回自由流动。系统开启减少动画后停止动效。
-
-## 分版本进度
+## 分版本进度（以下为迁移前历史记录）
 
 | 节点 | 已实现及验证方式 | 仍需验证或补齐 |
 | --- | --- | --- |
@@ -97,7 +99,7 @@ Release 构建使用网络权限按需下载设备图片，不申请蓝牙扫描
 | 检查 | 结果 |
 | --- | --- |
 | Rust | 25 项通过，包含 21 项[协议用例](../native/engine/tests/protocol.rs)、3 项[参数表和回放用例](../native/engine/tests/replay.rs)、1 项 [JNI 会话用例](../native/bridge/src/lib.rs)。格式及 Clippy 通过 |
-| Flutter | [4 项组件测试](../test/widget_test.dart)通过，覆盖初始空状态、确认前的界面、EQ 编辑与会话切换、小屏深色和大字。静态分析通过 |
+| Flutter | [4 项组件测试](https://github.com/pzcn/OPods/blob/bd12606/test/widget_test.dart)通过，覆盖初始空状态、确认前的界面、EQ 编辑与会话切换、小屏深色和大字。静态分析通过 |
 | Android | [2 项 JVM 单元测试](../android/app/src/test/kotlin/dev/pedroz/opods/CardLogicTest.kt)通过，覆盖状态栏短文本和降噪模式轮换 |
 | 安装包 | Release 构建成功。已检查 APK v2/v3 签名、16 KB ZIP 对齐、压缩数据完整性、ARM64 原生库和 JNI 导出符号 |
 
@@ -110,7 +112,7 @@ Release 构建使用网络权限按需下载设备图片，不申请蓝牙扫描
 GitHub Actions 在推送到 `main` 或向 `main` 提交拉取请求时并行运行两个工作流，也可以分别手动运行。
 
 - [Android Build](../.github/workflows/android.yml) 构建 ARM64 APK，校验包名和签名后上传。测试失败不会阻止 APK 生成或下载。
-- [Tests](../.github/workflows/tests.yml) 分别运行 Rust 测试和 Clippy、Flutter 静态分析和组件测试、Android 单元测试。三个任务互不依赖，不使用签名密钥。
+- [Tests](../.github/workflows/tests.yml) 运行 Rust 测试和 Clippy、版本脚本测试、Android 单元测试和 Robolectric Compose 界面测试。两个任务互不依赖，不使用签名密钥。
 
 ### 版本与文件名
 
@@ -118,29 +120,30 @@ GitHub Actions 在推送到 `main` 或向 `main` 提交拉取请求时并行运�
 
 手动在 `main` 上运行 Android Build 时，留空 `release_version` 生成开发包，填写 `0.11.0` 等三段数字版本生成固定签名的正式包，如 `OPods-0.11.0-arm64.apk`。工作流只读，不创建标签或发布 Release。后续提交从最近的主线正式标签（如 `v0.11.0`）重新计数，重建标签所在提交的开发包仍使用原开发版本号。
 
-首次计数从 `013f04e` 之后开始。`pubspec.yaml` 中的 `0.11.0-dev+120` 是计算基准。Android 版本码按基准以来的主线提交总数增长，开发版使用奇数，同一提交的正式版使用下一个偶数。打标签不重置版本码。
+首次计数从 `013f04e` 之后开始。`VERSION` 中的 `0.11.0-dev+120` 是计算基准。Android 版本码按基准以来的主线提交总数增长，开发版使用奇数，同一提交的正式版使用下一个偶数。打标签不重置版本码。
 
 ## 本地构建与测试
 
-构建环境使用 Flutter 3.50.3、Dart 3.14.3、Rust stable、JDK 21、Android SDK 37（`platforms;android-37.0`）、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1 和 Gradle 9.5.0。设置好 Android SDK、Flutter 和 Cargo 环境后，在仓库根目录执行以下命令。
+安装 JDK 21、Rust stable、Android SDK 37.2（`platforms;android-37.2`）、Build Tools 37.0.0、NDK 28.2.13676358。设置 `JAVA_HOME` 和 `ANDROID_HOME`，确保 `cargo` 在 PATH 中。仓库自带 Gradle Wrapper。以下命令从仓库根目录执行，Windows PowerShell 下将 `./android/gradlew` 换成 `.\android\gradlew.bat`。
 
 ```sh
 rustup target add aarch64-linux-android
-flutter pub get
 cargo test --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
-flutter analyze --no-pub
-flutter test --no-pub
-flutter build apk --config-only --debug --target-platform android-arm64 --no-pub
-(cd android && ./gradlew -Ptarget-platform=android-arm64 :app:testDebugUnitTest)
+python -m unittest discover -s scripts -p test_android_version.py
+./android/gradlew -p android :app:testDebugUnitTest :app:assembleDebug
 ```
 
-`--config-only` 生成 Gradle 包装脚本和本地配置，不打包 APK。Android 工程的 `preBuild` 自动调用 Cargo 构建 ARM64 原生库。
+Android 的 `preBuild` 调用 Cargo 构建 ARM64 库，测试会额外编译宿主机示例以生成两款演示设备的快照。首次执行需要联网解析 Maven 依赖和 Robolectric 的 Android 运行环境。
 
-在带完整 Git 历史和标签的仓库根目录运行 `python scripts/android_version.py` 可查看本次构建版本。加上 `--debug-apk` 会构建本地调试包，并在 `build/app/outputs/flutter-apk/` 中保留 Flutter 的 `app-debug.apk` 和带版本号的 `OPods-…-arm64-debug.apk`。若需要未签名的 Release 包，初始化 Flutter 工程后运行以下命令。
+带完整 Git 历史和标签时，`python scripts/android_version.py --debug-apk` 将带版本号的调试包写入 `android/app/build/outputs/apk/debug/`。直接调用 Gradle 时，可用 `VERSION_CODE` 和 `VERSION_NAME` 覆盖默认开发版本。
 
-```sh
-(cd android && ./gradlew -Ptarget-platform=android-arm64 :app:assembleRelease)
+在 Windows PowerShell 中构建可与正式版共存的预览包可执行
+
+```powershell
+$env:OBUDS_PREVIEW = "true"
+.\android\gradlew.bat -p android :app:assembleRelease
+Remove-Item Env:OBUDS_PREVIEW
 ```
 
-输出位于 `build/app/outputs/apk/release/app-release-unsigned.apk`。安装前需自行签名。不同签名或构建环境产生的文件摘要会不同。
+预览包在 `android/app/build/outputs/apk/release/app-release.apk`，使用本机调试密钥。若未指定 `OBUDS_PREVIEW=true`，同一任务生成 `app-release-unsigned.apk`，正式发布前需签名。

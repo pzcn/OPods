@@ -1,0 +1,158 @@
+package dev.pedroz.opods
+
+import android.view.MotionEvent
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.motionEventSpy
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
+import top.yukonga.miuix.kmp.basic.*
+import top.yukonga.miuix.kmp.preference.*
+import top.yukonga.miuix.kmp.theme.*
+import top.yukonga.miuix.kmp.window.WindowDialog
+
+internal object MiuixKit : PodsKit {
+    @Composable override fun Theme(appearance: Appearance, content: @Composable () -> Unit) {
+        val controller = remember(appearance) {
+            ThemeController(
+                colorSchemeMode = if (appearance.dark) ColorSchemeMode.MonetDark else ColorSchemeMode.MonetLight,
+                keyColor = appearance.seed,
+                paletteStyle = when (appearance.style) {
+                    "vivid" -> ThemePaletteStyle.Vibrant
+                    "tinted" -> ThemePaletteStyle.Expressive
+                    "monochrome" -> ThemePaletteStyle.Neutral
+                    else -> ThemePaletteStyle.TonalSpot
+                }
+            )
+        }
+        val scheme = controller.currentColors()
+        val font = remember(appearance.font) {
+            appearance.font.takeIf { it.isNotBlank() }?.let { FontFamily(android.graphics.Typeface.create(it, android.graphics.Typeface.NORMAL)) }
+        }
+        CompositionLocalProvider(LocalKit provides this, LocalFont provides font) {
+            MiuixTheme(colors = if (appearance.dark && appearance.black) scheme.copy(surface = Color.Black) else scheme, content = content)
+        }
+    }
+    private val LocalFont = staticCompositionLocalOf<FontFamily?> { null }
+
+    @Composable override fun palette() = with(MiuixTheme.colorScheme) {
+        Palette(surface, surfaceContainer, primary, onSurface, onSurfaceVariantSummary)
+    }
+
+    @Composable override fun Frame(title: String, back: (() -> Unit)?, actions: @Composable RowScope.() -> Unit,
+        tabs: List<Tab>, selected: Int, floating: Boolean, select: (Int) -> Unit, body: @Composable (PaddingValues) -> Unit) {
+        Scaffold(
+            topBar = {
+                SmallTopAppBar(title = title, navigationIcon = {
+                    if (back != null) {
+                        val label = tr("返回", "Back")
+                        Box(Modifier.size(48.dp).clickable(onClickLabel = label, onClick = back)
+                            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+                            Label("‹", size = 34)
+                        }
+                    }
+                }, actions = actions)
+            },
+            bottomBar = {
+                if (tabs.isNotEmpty()) {
+                    if (floating) FloatingNavigationBar {
+                        tabs.forEachIndexed { i, t -> FloatingNavigationBarItem(i == selected, { select(i) }, t.icon, t.title) }
+                    } else NavigationBar {
+                        tabs.forEachIndexed { i, t -> NavigationBarItem(i == selected, { select(i) }, t.icon, t.title) }
+                    }
+                }
+            },
+            content = body
+        )
+    }
+    @Composable override fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+        Card(modifier = modifier.fillMaxWidth(), cornerRadius = 21.dp, content = content)
+    }
+    @Composable override fun Label(text: String, modifier: Modifier, size: Int, color: Color, bold: Boolean) {
+        Text(text, modifier, color = color, fontSize = size.sp, fontFamily = LocalFont.current,
+            lineHeight = (size * 1.35f).sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
+    }
+    @Composable override fun Info(title: String, summary: String?, value: String?) {
+        BasicComponent(title = title, summary = summary, endActions = {
+            if (value != null) Text(value, color = MiuixTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        })
+    }
+    @Composable override fun Link(title: String, summary: String?, enabled: Boolean, click: () -> Unit) {
+        ArrowPreference(title = title, summary = summary, enabled = enabled, onClick = if (enabled) click else null)
+    }
+    @Composable override fun Toggle(title: String, checked: Boolean, summary: String?, enabled: Boolean, change: (Boolean) -> Unit) {
+        SwitchPreference(checked = checked, onCheckedChange = { if (enabled) change(it) }, title = title, summary = summary, enabled = enabled)
+    }
+    @Composable override fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean, select: (Int) -> Unit) {
+        if (items.isEmpty()) Info(title, null, "—")
+        else WindowDropdownPreference(items, index.coerceIn(items.indices), title, enabled = enabled,
+            onSelectedIndexChange = { if (enabled && it != index && it in items.indices) select(it) })
+    }
+    @Composable override fun Action(title: String, modifier: Modifier, enabled: Boolean, primary: Boolean, click: () -> Unit) {
+        TextButton(title, click, modifier, enabled = enabled, minWidth = 42.dp,
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            colors = if (primary) ButtonDefaults.textButtonColorsPrimary() else ButtonDefaults.textButtonColors())
+    }
+    @Suppress("DEPRECATION")
+    @Composable override fun Input(title: String, value: String, change: (String) -> Unit) {
+        TextField(value = value, onValueChange = change, label = title, singleLine = true, modifier = Modifier.fillMaxWidth())
+    }
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Composable override fun Range(title: String, index: Int, values: List<String>, enabled: Boolean, commit: (Int) -> Unit) {
+        if (values.size < 2) return Info(title, null, values.firstOrNull() ?: "—")
+        var draft by remember(values, enabled) { mutableStateOf<Int?>(null) }
+        val gesture = remember { SliderCommit() }
+        val shown = (draft ?: index).coerceIn(values.indices)
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Label(title, Modifier.weight(1f))
+                Label(values[shown], color = colors.primary, bold = true)
+            }
+            Slider(
+                value = shown.toFloat(), valueRange = 0f..values.lastIndex.toFloat(), steps = values.size - 2,
+                enabled = enabled, onValueChange = { draft = it.roundToInt() },
+                modifier = Modifier.padding(top = 10.dp).fillMaxWidth().semantics { contentDescription = title }
+                    .motionEventSpy { event ->
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> gesture.down()
+                            MotionEvent.ACTION_UP -> gesture.up()
+                            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> { gesture.cancel(); draft = null }
+                        }
+                    },
+                onValueChangeFinished = {
+                    val next = draft
+                    draft = null
+                    if (gesture.accept() && enabled && next != null && next != index) commit(next)
+                }
+            )
+        }
+    }
+    @Composable override fun Dialog(title: String, message: String?, dismiss: () -> Unit, content: @Composable () -> Unit) {
+        WindowDialog(show = true, title = title, summary = message, onDismissRequest = dismiss, content = content)
+    }
+}
+
+/** Miuix invokes the finish handler for cancelled drags too. Accessibility actions have no pointer. */
+internal class SliderCommit {
+    private var down = false
+    private var cancelled = false
+    fun down() { down = true; cancelled = false }
+    fun up() { down = false }
+    fun cancel() { cancelled = true; down = false }
+    fun accept(): Boolean {
+        val allow = !down && !cancelled
+        cancelled = false
+        return allow
+    }
+}

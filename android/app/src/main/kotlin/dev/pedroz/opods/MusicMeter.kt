@@ -7,17 +7,13 @@ import android.media.audiofx.Visualizer
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import io.flutter.plugin.common.BinaryMessenger
-import io.flutter.plugin.common.EventChannel
 import kotlin.math.exp
 import kotlin.math.sqrt
 
 /** The platform visualizer exposes a mix. Only use it while ListeningObserver
  * confirms local media playback on the headset shown on screen. */
-internal class MusicMeter(private val app: Context, messenger: BinaryMessenger) :
-    EventChannel.StreamHandler, AutoCloseable {
-    private val channel = EventChannel(messenger, "opods/music").apply { setStreamHandler(this@MusicMeter) }
-    private var sink: EventChannel.EventSink? = null
+internal class MusicMeter(private val app: Context) : AutoCloseable {
+    private var sink: ((List<Double>) -> Unit)? = null
     private var address: String? = null
     private var capture: Capture? = null
     var resumed = false
@@ -26,15 +22,13 @@ internal class MusicMeter(private val app: Context, messenger: BinaryMessenger) 
             sync()
         }
 
-    override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
-        address = arguments as? String
-        sink = events
-        sync()
-    }
-
-    override fun onCancel(arguments: Any?) {
-        sink = null
-        address = null
+    fun listen(target: String?, callback: ((List<Double>) -> Unit)?) {
+        if (target != address) {
+            capture?.close()
+            capture = null
+        }
+        address = target
+        sink = callback
         sync()
     }
 
@@ -50,16 +44,14 @@ internal class MusicMeter(private val app: Context, messenger: BinaryMessenger) 
             capture = Capture { source, levels ->
                 // A late sample from the previous route must not animate its successor.
                 if (source === capture) {
-                    if (levels == null) sink?.error("music_unavailable", null, null)
-                    else sink?.success(levels)
+                    sink?.invoke(levels.orEmpty())
                 }
             }
         }
     }
 
     override fun close() {
-        onCancel(null)
-        channel.setStreamHandler(null)
+        listen(null, null)
     }
 
     /** Keep audio server calls off the UI thread. No waveform or recording is requested. */

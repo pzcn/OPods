@@ -26,7 +26,7 @@ class AndroidVersionTest(unittest.TestCase):
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(repo.name)
         self.git("init", "-q", "-b", "main")
-        Path("pubspec.yaml").write_text("version: 0.11.0-dev+120\n", encoding="utf-8")
+        Path("VERSION").write_text("0.11.0-dev+120\n", encoding="utf-8")
         self.base = self.commit()
         self.first = self.commit()
 

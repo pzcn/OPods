@@ -127,7 +127,7 @@ object ArtworkStore {
     private fun validPath(entry: JSONObject?): String? =
         entry?.optString("path")?.takeIf { it.isNotEmpty() && File(it).length() > 0 }
 
-    // Background monitoring can start before Flutter attaches.
+    // Background monitoring can start before the activity attaches.
     internal fun notificationFile(c: Context, key: String): File? = synchronized(lock) {
         NotificationArtwork.file(dir(c), readMeta(c), key)
     }
@@ -442,7 +442,7 @@ object ArtworkStore {
         val info = result.info.put("updatedAt", System.currentTimeMillis()).put("schema", SCHEMA_VERSION)
         val status = info.optString("status")
         if (result.bytes != null) {
-            // A new path also invalidates Flutter's FileImage cache on a forced refresh.
+            // A new path also invalidates the Compose image cache on a forced refresh.
             val file = File.createTempFile(key + "_", ".img", dir(c))
             file.writeBytes(result.bytes)
             info.put("path", file.absolutePath)
