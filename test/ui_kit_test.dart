@@ -207,4 +207,68 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'Prism dropdown rows wrap both value text and picker arrow inside PopupAnchor',
+    (t) async {
+      t.view.physicalSize = const Size(400, 900);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+
+      final d = Harness()..show();
+      d.setPeers(
+        [
+          {'name': 'Phone', 'local': true, 'connected': true},
+          {'name': 'MacBook', 'connected': false},
+        ],
+        extraControls: {
+          'spatial': {
+            'value': 1,
+            'options': [0, 1, 2],
+          },
+          'priority': {
+            'value': 0,
+            'options': [-1, 0, 1],
+          },
+        },
+      );
+      await t.pumpWidget(OPods(source: d));
+      await t.pumpAndSettle();
+
+      // Control page: Master Tuning ('关闭') & Spatial Audio ('固定声场')
+      await t.tap(find.text('控制'));
+      await t.pumpAndSettle();
+      for (final valueLabel in ['关闭', '固定声场']) {
+        final anchor = find.ancestor(
+          of: find.text(valueLabel),
+          matching: find.byType(p.PopupAnchor),
+        );
+        expect(
+          anchor,
+          findsAtLeastNWidgets(1),
+          reason: '$valueLabel must morph together with picker arrow',
+        );
+      }
+
+      // Multipoint page: Preferred device ('Phone')
+      await scrollAndTap(t, find.text('多设备连接'));
+      final priorityAnchor = find.ancestor(
+        of: find.text('Phone').first,
+        matching: find.byType(p.PopupAnchor),
+      );
+      expect(priorityAnchor, findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+
+      // Settings page: Language ('跟随系统')
+      await t.tap(find.text('设置'));
+      await t.pumpAndSettle();
+      final languageAnchor = find.ancestor(
+        of: find.text('跟随系统'),
+        matching: find.byType(p.PopupAnchor),
+      );
+      expect(languageAnchor, findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
 }

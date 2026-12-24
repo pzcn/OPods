@@ -54,12 +54,14 @@ class UiPopupAnchor extends StatelessWidget {
     super.key,
     this.bare = false,
     this.placement = UiPopupPlacement.overAnchorEnd,
+    this.avoidOf,
     required this.targetBuilder,
     required this.popupBuilder,
   });
 
   final bool bare;
   final UiPopupPlacement placement;
+  final Rect? Function()? avoidOf;
   final Widget Function(UiPopupOpen open) targetBuilder;
   final WidgetBuilder popupBuilder;
 
@@ -68,6 +70,7 @@ class UiPopupAnchor extends StatelessWidget {
     context: context,
     bare: bare,
     placement: placement,
+    avoidOf: avoidOf,
     targetBuilder: targetBuilder,
     popupBuilder: popupBuilder,
   );

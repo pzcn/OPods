@@ -376,6 +376,7 @@ abstract class UiKitAdapter {
     required BuildContext context,
     required bool bare,
     required UiPopupPlacement placement,
+    Rect? Function()? avoidOf,
     required Widget Function(UiPopupOpen open) targetBuilder,
     required WidgetBuilder popupBuilder,
   });

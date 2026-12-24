@@ -1343,10 +1343,12 @@ class MiuixKitAdapter extends UiKitAdapter {
     required BuildContext context,
     required bool bare,
     required UiPopupPlacement placement,
+    Rect? Function()? avoidOf,
     required Widget Function(UiPopupOpen open) targetBuilder,
     required WidgetBuilder popupBuilder,
   }) => _MiuixPopupAnchor(
     placement: placement,
+    avoidOf: avoidOf,
     targetBuilder: targetBuilder,
     popupBuilder: popupBuilder,
   );
@@ -1832,11 +1834,13 @@ class _MiuixTextFormFieldState extends State<_MiuixTextFormField> {
 class _MiuixPopupAnchor extends StatelessWidget {
   const _MiuixPopupAnchor({
     required this.placement,
+    this.avoidOf,
     required this.targetBuilder,
     required this.popupBuilder,
   });
 
   final UiPopupPlacement placement;
+  final Rect? Function()? avoidOf;
   final Widget Function(UiPopupOpen open) targetBuilder;
   final WidgetBuilder popupBuilder;
 
@@ -1852,6 +1856,7 @@ class _MiuixPopupAnchor extends StatelessWidget {
             _MiuixPopupRoute(
               anchorOf: () => rect,
               placement: placement,
+              avoid: avoidOf?.call(),
               barrierLabel: MaterialLocalizations.of(anchorContext)
                   .modalBarrierDismissLabel,
               builder: popupBuilder,

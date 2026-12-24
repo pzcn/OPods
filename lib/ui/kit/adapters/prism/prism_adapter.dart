@@ -1,3 +1,6 @@
+import 'dart:ui' as ui show Image;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/icons/icons.dart' show Glyph, GlyphIcon, Glyphs;
 import 'package:prism_ui/prism_ui.dart' as p;
@@ -840,14 +843,26 @@ class PrismKitAdapter extends UiKitAdapter {
     required BuildContext context,
     required bool bare,
     required UiPopupPlacement placement,
+    Rect? Function()? avoidOf,
     required Widget Function(UiPopupOpen open) targetBuilder,
     required WidgetBuilder popupBuilder,
-  }) => p.PopupAnchor(
-    bare: bare,
-    placement: _toPrismPlacement(placement),
-    targetBuilder: targetBuilder,
-    popupBuilder: popupBuilder,
-  );
+  }) {
+    if (avoidOf == null) {
+      return p.PopupAnchor(
+        bare: bare,
+        placement: _toPrismPlacement(placement),
+        targetBuilder: targetBuilder,
+        popupBuilder: popupBuilder,
+      );
+    }
+    return _PrismAvoidPopupAnchor(
+      bare: bare,
+      placement: _toPrismPlacement(placement),
+      avoidOf: avoidOf,
+      targetBuilder: targetBuilder,
+      popupBuilder: popupBuilder,
+    );
+  }
 
   @override
   Widget buildPopupValueText({
@@ -907,4 +922,103 @@ class PrismKitAdapter extends UiKitAdapter {
   @override
   Widget buildSheetDragHandle(BuildContext context) =>
       const p.SheetDragHandle();
+}
+
+/// Anchored popup wrapper that preserves Prism's liquid droplet morph while
+/// honoring an explicit [avoidOf] rect (e.g. a wrapped multi-line setting row).
+class _PrismAvoidPopupAnchor extends StatefulWidget {
+  const _PrismAvoidPopupAnchor({
+    required this.bare,
+    required this.placement,
+    required this.avoidOf,
+    required this.targetBuilder,
+    required this.popupBuilder,
+  });
+
+  final bool bare;
+  final p.PopupPlacement placement;
+  final Rect? Function() avoidOf;
+  final Widget Function(UiPopupOpen open) targetBuilder;
+  final WidgetBuilder popupBuilder;
+
+  @override
+  State<_PrismAvoidPopupAnchor> createState() => _PrismAvoidPopupAnchorState();
+}
+
+class _PrismAvoidPopupAnchorState extends State<_PrismAvoidPopupAnchor> {
+  final _sourceKey = GlobalKey();
+  final _sourceHidden = ValueNotifier<bool>(false);
+  p.AnchoredPopupRoute<void>? _route;
+
+  @override
+  void dispose() {
+    _sourceHidden.dispose();
+    super.dispose();
+  }
+
+  Rect? _sourceRect() {
+    final box = _sourceKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !box.attached) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  void _captureSource(
+    p.AnchoredPopupRoute<void> route,
+    ValueNotifier<ui.Image?> snapshot,
+  ) {
+    if (!mounted || !route.isActive) return;
+    final boundary = _sourceKey.currentContext?.findRenderObject();
+    if (boundary is! RenderRepaintBoundary || !boundary.hasSize) return;
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    snapshot.value = p.LiquidGlass.withoutPanes(
+      () => boundary.toImageSync(pixelRatio: pixelRatio),
+    );
+    _sourceHidden.value = true;
+  }
+
+  void _open() {
+    if (_route != null || !mounted) return;
+    final snapshot = ValueNotifier<ui.Image?>(null);
+    final route = _route = p.AnchoredPopupRoute<void>(
+      barrierLabel: p.UiLocalizations.of(context).close,
+      builder: widget.popupBuilder,
+      anchorOf: _sourceRect,
+      placement: widget.placement,
+      elevated: p.ElevatedSurfaceTheme.isIn(context),
+      sourceColor: Colors.transparent,
+      sourceImage: snapshot,
+      bareSource: widget.bare,
+      avoid: widget.avoidOf(),
+    );
+    p.sheetNavigatorOf(context).push(route);
+    void reveal() {
+      if (mounted) _sourceHidden.value = false;
+    }
+
+    route.animation!.addStatusListener((status) {
+      if (status == AnimationStatus.dismissed) reveal();
+    });
+    route.completed.whenComplete(() {
+      if (identical(_route, route)) _route = null;
+      reveal();
+      snapshot.value?.dispose();
+      snapshot.dispose();
+    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _captureSource(route, snapshot),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: _sourceHidden,
+    builder: (_, hidden, child) => Visibility(
+      visible: !hidden,
+      maintainSize: true,
+      maintainAnimation: true,
+      maintainState: true,
+      child: child!,
+    ),
+    child: RepaintBoundary(key: _sourceKey, child: widget.targetBuilder(_open)),
+  );
 }

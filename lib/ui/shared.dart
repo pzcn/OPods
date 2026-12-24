@@ -607,10 +607,7 @@ class GlassHeaderButton extends StatelessWidget {
     );
     if (!glass) return button;
     return UiElasticPress(
-      child: UiGlassSurface(
-        role: UiGlassRole.regular,
-        child: button,
-      ),
+      child: UiGlassSurface(role: UiGlassRole.regular, child: button),
     );
   }
 }
@@ -838,8 +835,9 @@ Widget _staticGestureRow(
   );
 }
 
-/// The whole row responds to taps. When a value shares the title's layout,
-/// anchor the menu below the picker so it never covers the title.
+/// The whole row responds to taps. Keeps the selected value and picker icon
+/// together inside [UiPopupAnchor] on standard widths so every dropdown uses
+/// the same morph transition, and opens below the row so the title stays clear.
 Widget popupRow(
   BuildContext context,
   IconData? icon,
@@ -850,40 +848,48 @@ Widget popupRow(
   bool inlineValue = false,
   bool pending = false,
 }) {
-  final stacked = !inlineValue && _stackChoiceValue(context, icon);
+  final stacked = _stackChoiceValue(context, icon);
   UiPopupOpen? openMenu;
-  return row(
-    context,
-    icon,
-    title,
-    detail: stacked ? value : null,
-    value: inlineValue ? value : null,
-    tap: () => openMenu?.call(),
-    end: UiPopupAnchor(
-      bare: true,
-      placement: stacked || inlineValue || wideMenu || icon == null
-          ? UiPopupPlacement.belowPoint
-          : UiPopupPlacement.overAnchorEnd,
-      targetBuilder: (open) {
-        openMenu = open;
-        return UiButton.text(
-          onPressed: open,
-          style: UiButtonStyle(
-            padding: EdgeInsets.zero,
-            minimumSize: const Size(33, 48),
-            compactTapTarget: true,
-            foregroundColor: context.faint,
-            textStyle: _settingValueStyle(context),
-          ),
-          child: _choiceEnd(
-            context,
-            stacked || inlineValue ? null : value,
-            pending: pending,
-          ),
-        );
-      },
-      popupBuilder: popupBuilder,
-    ),
+  return Builder(
+    builder: (rowContext) {
+      Rect? rowBounds() {
+        final box = rowContext.findRenderObject() as RenderBox?;
+        if (box == null || !box.hasSize || !box.attached) return null;
+        return box.localToGlobal(Offset.zero) & box.size;
+      }
+
+      return row(
+        rowContext,
+        icon,
+        title,
+        detail: stacked ? value : null,
+        tap: () => openMenu?.call(),
+        end: UiPopupAnchor(
+          bare: true,
+          placement: UiPopupPlacement.belowPoint,
+          avoidOf: stacked && icon != null ? rowBounds : null,
+          targetBuilder: (open) {
+            openMenu = open;
+            return UiButton.text(
+              onPressed: open,
+              style: UiButtonStyle(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(33, 48),
+                compactTapTarget: true,
+                foregroundColor: rowContext.faint,
+                textStyle: _settingValueStyle(rowContext),
+              ),
+              child: _choiceEnd(
+                rowContext,
+                stacked ? null : value,
+                pending: pending,
+              ),
+            );
+          },
+          popupBuilder: popupBuilder,
+        ),
+      );
+    },
   );
 }
 
@@ -2148,7 +2154,9 @@ class _NoiseControlBodyState extends State<NoiseControlBody> {
                             ),
                           ),
                         ),
-                        SizedBox(height: context.uiKit.segmentedControlOverhangY),
+                        SizedBox(
+                          height: context.uiKit.segmentedControlOverhangY,
+                        ),
                       ],
                       DraggableSegments<int>(
                         key: ValueKey('noiseSubSegments.$activeGroup'),
@@ -2391,15 +2399,30 @@ Widget _preferredDeviceRow(BuildContext context, Devices d) {
     d.change('priority', i, expected: session);
   }
 
-  // Keep the selected name visible while the menu is open, even if it wraps.
-  void open(BuildContext target) {
-    final box = target.findRenderObject() as RenderBox;
-    final bounds = box.localToGlobal(Offset.zero) & box.size;
-    showUiPopupMenu(
-      context: target,
-      placement: UiPopupPlacement.belowPoint,
-      anchorOf: () => bounds.bottomRight & Size.zero,
-      avoid: bounds,
+  final currentLabel = labels[current] ?? '—';
+  if (!enabled) {
+    final stacked = _stackChoiceValue(context, Icons.star_outline_rounded);
+    return row(
+      context,
+      Icons.star_outline_rounded,
+      tr('优先连接', 'Preferred device'),
+      detail: stacked ? currentLabel : null,
+      end: pending
+          ? pendingIcon(context, size: 16)
+          : stacked
+          ? null
+          : Padding(
+              padding: const EdgeInsetsDirectional.only(end: 15),
+              child: Text(currentLabel, style: _settingValueStyle(context)),
+            ),
+    );
+  }
+  return popupRow(
+    context,
+    Icons.star_outline_rounded,
+    tr('优先连接', 'Preferred device'),
+    currentLabel,
+    (_) => UiPopupMenu(
       maxVisibleItems: 6,
       items: [
         for (final i in options)
@@ -2409,18 +2432,9 @@ Widget _preferredDeviceRow(BuildContext context, Devices d) {
             onPressed: () => select(i),
           ),
       ],
-    );
-  }
-
-  return Builder(
-    builder: (target) => row(
-      context,
-      Icons.star_outline_rounded,
-      tr('优先连接', 'Preferred device'),
-      value: labels[current] ?? '—',
-      tap: enabled ? () => open(target) : null,
-      end: enabled ? _choiceEnd(context, null, pending: pending) : null,
     ),
+    wideMenu: true,
+    pending: pending,
   );
 }
 
