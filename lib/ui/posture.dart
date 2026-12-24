@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
 import '../posture.dart';
+import 'kit/ui.dart';
 import 'mobility_page.dart';
 import 'mobility_results.dart';
 import 'posture_trend.dart';
@@ -151,7 +151,7 @@ class _PosturePageState extends State<PosturePage> {
     return SettingsScaffold(
       title: tr('颈椎健康', 'Cervical health'),
       actions: [
-        p.IconButton(
+        UiIconButton(
           tooltip: tr('同步耳机记录', 'Sync earbud records'),
           onPressed: state != null && d.editable && !busy
               ? () => d.syncPosture(
@@ -192,7 +192,7 @@ class _PosturePageState extends State<PosturePage> {
               children: [
                 if (snapshot.hasError) ...[
                   Center(
-                    child: p.TextButton.icon(
+                    child: UiButton.textIcon(
                       icon: const Icon(Icons.refresh_rounded),
                       label: Text(tr('重新读取本地记录', 'Reload local history')),
                       onPressed: () => setState(d.invalidatePostureHistory),
@@ -251,7 +251,7 @@ class _PosturePageState extends State<PosturePage> {
                       ? tr('已校准', 'Calibrated')
                       : null,
                   tap: toggleCalibration,
-                  end: p.TextButton(
+                  end: UiButton.text(
                     key: ValueKey(toggleCalibration != null),
                     onPressed: toggleCalibration,
                     child: Text(
@@ -287,7 +287,7 @@ class _PosturePageState extends State<PosturePage> {
               tap: state == null
                   ? null
                   : () => d.updateNotification(postureAlert: !d.postureAlert),
-              end: p.Switch(
+              end: UiSwitch(
                 semanticLabel: tr('手机通知提醒', 'Phone alerts'),
                 value: d.postureAlert,
                 onChanged: state == null
@@ -357,7 +357,7 @@ class _PosturePageState extends State<PosturePage> {
           style: context.txt(14, color: context.faint),
         ),
         const SizedBox(height: 12),
-        p.FilledButton.icon(
+        UiButton.filledIcon(
           key: ValueKey(toggle != null),
           onPressed: toggle,
           icon: Icon(
@@ -402,7 +402,7 @@ class _PosturePageState extends State<PosturePage> {
                     )
                   : null),
           value: angle == null ? '—' : '${angle.toStringAsFixed(1)}°',
-          end: p.TextButton(
+          end: UiButton.text(
             onPressed: () => d.stopTask('postureDetect'),
             child: Text(tr('停止检测', 'Stop')),
           ),

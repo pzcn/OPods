@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../app_icon.dart';
 import '../device.dart';
@@ -35,7 +35,7 @@ class AppIconSetting extends StatelessWidget {
           },
         ),
         const SizedBox(width: 6),
-        const p.DisclosureIndicator(),
+        const UiDisclosureIndicator(),
       ],
     ),
     tap: () =>
@@ -92,7 +92,7 @@ class _AppIconsPageState extends State<_AppIconsPage> {
           extendBodyBehindAppBar: false,
           actions: [
             if (widget.d.appIcon != 'default')
-              p.IconButton(
+              UiIconButton(
                 tooltip: tr('恢复默认图标', 'Restore default icon'),
                 onPressed: () => _select('default'),
                 icon: const Icon(Icons.restart_alt_rounded),
@@ -100,11 +100,11 @@ class _AppIconsPageState extends State<_AppIconsPage> {
           ],
           children: [
             if (snapshot.connectionState == ConnectionState.waiting)
-              const p.LinearProgressIndicator()
+              const UiLinearProgressIndicator()
             else if (groups.isEmpty)
               Panel([
                 Text(tr('无法加载应用图标', 'Could not load app icons')),
-                p.TextButton(
+                UiButton.text(
                   onPressed: () => setState(() {
                     _icons = widget.d.appIcons(reload: true);
                   }),
@@ -171,9 +171,9 @@ class _IconGrid extends StatelessWidget {
             SizedBox(
               key: ValueKey('app-icon-${icon.id}'),
               width: width,
-              child: p.PressSurface(
+              child: UiPressSurface(
                 fill: Colors.transparent,
-                shape: p.AppShape.all(16),
+                shape: UiShape.all(16),
                 selected: icon.id == selected,
                 onPressed: () => onSelect(icon.id),
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -195,7 +195,7 @@ class _IconGrid extends StatelessWidget {
                               ),
                               child: const Padding(
                                 padding: EdgeInsets.all(2),
-                                child: p.SelectionBadge(size: 18),
+                                child: UiSelectionBadge(size: 18),
                               ),
                             ),
                           ),
@@ -231,9 +231,11 @@ class _IconImage extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) => p.Surface(
-    shape: p.AppShape.all(size * .24)
-        .copyWith(side: BorderSide(color: context.hair, width: .7)),
+  Widget build(BuildContext context) => UiSurface(
+    shape: UiShape.all(
+      size * .24,
+      side: BorderSide(color: context.hair, width: .7),
+    ),
     clipBehavior: Clip.antiAlias,
     child: Image.memory(
       variant.preview,

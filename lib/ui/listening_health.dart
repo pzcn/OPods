@@ -1,11 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
 import '../listening_health.dart';
+import 'kit/ui.dart';
 import 'shared.dart';
 
 List<Color> _zoneColors(BuildContext context) => context.dark
@@ -147,7 +147,7 @@ class _ListeningHealthPageState extends State<ListeningHealthPage> {
       title: tr('听音健康', 'Listening health'),
       actions: [
         if (!d.mock && _address != null)
-          p.IconButton(
+          UiIconButton(
             tooltip: tr('清除记录', 'Clear history'),
             icon: const Icon(Icons.delete_outline_rounded),
             onPressed: _confirmClear,
@@ -175,7 +175,7 @@ class _ListeningHealthPageState extends State<ListeningHealthPage> {
             if (snapshot.hasError) {
               return Panel([
                 Text(tr('无法读取听音健康记录', 'Unable to load listening history')),
-                p.TextButton(
+                UiButton.text(
                   onPressed: () => setState(d.invalidateListeningHistory),
                   child: Text(tr('重试', 'Retry')),
                 ),

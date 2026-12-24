@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import 'i18n.dart';
 import 'app_info.dart';
@@ -10,9 +9,8 @@ import 'device.dart';
 import 'ui/control.dart';
 import 'ui/dashboard.dart';
 import 'ui/device_lobby.dart';
-import 'ui/glyphs.dart';
+import 'ui/kit/ui.dart';
 import 'ui/onboarding.dart';
-import 'ui/prism_strings.dart';
 import 'ui/quick_control.dart';
 import 'ui/settings.dart';
 import 'ui/shared.dart';
@@ -36,6 +34,7 @@ class OPods extends StatefulWidget {
 class _OPodsState extends State<OPods> with WidgetsBindingObserver {
   late final Devices d = widget.source ?? Devices();
   final _motion = _GlassMotion();
+  final _navigatorChildKey = GlobalKey();
   late final Widget _home;
   bool _ready = false;
 
@@ -148,13 +147,14 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
     ),
   );
 
-  // Keep Material and Prism themes stable during earbud reports. The shell
+  // Keep Material and UI kit themes stable during earbud reports. The shell
   // listens separately so battery, mode and command changes remain live.
-  Widget _themedApp(Locale locale, Color seed) => p.MemoBuilder(
+  Widget _themedApp(Locale locale, Color seed) => UiMemoBuilder(
     inputs: [
       locale,
       seed,
       d.theme,
+      d.uiStyle,
       d.colorStyle,
       d.fontFamily,
       d.fontWeightScale,
@@ -164,10 +164,9 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
       if (d.textScaleEnabled) d.textScale,
     ],
     builder: (_) {
-      final font = resolveAppFont(d.fontFamily);
+      final adapter = UiKitRegistry.adapterFor(UiStyle.fromId(d.uiStyle));
+      final font = resolveAppFont(d.fontFamily, adapter: adapter);
       final schemeVariant = schemeVariantFor(d.colorStyle);
-      final prismStyle = prismColorStyleFor(d.colorStyle);
-      final glassQuality = liquidGlassQualityFor(d.liquidGlass);
       final themeMode = switch (d.theme) {
         'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,
@@ -248,81 +247,43 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
         darkTheme: theme(Brightness.dark),
         locale: locale,
         supportedLocales: supportedLocales,
-        localizationsDelegates: const [
+        localizationsDelegates: [
           ...GlobalMaterialLocalizations.delegates,
-          PrismStringsDelegate(),
+          ...UiKitRegistry.localizationsDelegates,
         ],
         builder: (context, child) {
           final mq = MediaQuery.of(context);
           final theme = Theme.of(context);
           final brightness = theme.brightness;
-          final prismScheme =
-              p.ColorScheme.fromSeed(
-                    seedColor: seed,
-                    brightness: brightness,
-                    style: prismStyle,
-                  )
-                  .toPureBlack(d.pureBlack)
-                  .copyWith(
-                    surfaceBright: brightness == Brightness.light
-                        ? theme.cardColor
-                        : null,
-                    surfaceContainer: brightness == Brightness.dark
-                        ? theme.cardColor
-                        : null,
-                  );
           final scoped = AnnotatedRegion<SystemUiOverlayStyle>(
             value: systemBarStyleFor(brightness),
-            child: p.Theme(
-              data: p.ThemeData(
-                colorScheme: prismScheme,
-                scaffoldBackgroundColor: theme.scaffoldBackgroundColor,
-                fontFamily: font.family,
-                fontFamilyFallback:
-                    font.fallback ??
-                    p.appFontFamilyFallback(
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _motion.onScroll,
+              child: AppearanceScope(
+                filled: d.filledIcons,
+                fontWeightScale: d.fontWeightScale,
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: _motion.moving,
+                  builder: (_, moving, child) => UiAppRoot(
+                    adapter: adapter,
+                    appearance: UiAppearance(
+                      style: adapter.style,
+                      seedColor: seed,
+                      brightness: brightness,
+                      colorStyle: d.colorStyle,
+                      pureBlack: d.pureBlack,
+                      cardColor: theme.cardColor,
+                      scaffoldBackgroundColor: theme.scaffoldBackgroundColor,
+                      glassMode: d.liquidGlass,
+                      movingGlass: moving,
+                      locale: Localizations.localeOf(context),
                       platform: theme.platform,
-                      locales: [Localizations.localeOf(context)],
                       fontFamily: font.family,
+                      fontFallback: font.fallback,
                     ),
-              ),
-              child: NotificationListener<ScrollNotification>(
-                onNotification: _motion.onScroll,
-                child: p.ViewScope(
-                  size: mq.size,
-                  isMobile: true,
-                  child: Builder(
-                    builder: (ctx) => p.MeasureScope(
-                      measure: p.Measure.of(
-                        ctx,
-                        MediaQuery.textScalerOf(ctx).scale(16) / 16,
-                      ),
-                      child: AppearanceScope(
-                        filled: d.filledIcons,
-                        fontWeightScale: d.fontWeightScale,
-                        // Keep notices opaque even over a moving glass header.
-                        child: p.BannerHost(
-                          stacked: false,
-                          topInset: 8,
-                          child: ValueListenableBuilder<bool>(
-                            valueListenable: _motion.moving,
-                            builder: (_, moving, child) => p.LiquidGlassScope(
-                              enabled: glassQuality != null,
-                              quality: moving
-                                  ? p.LiquidGlassQuality.standard
-                                  : glassQuality ??
-                                        p.LiquidGlassQuality.standard,
-                              child: p.LiquidGlassHost(
-                                enabled: glassQuality != null,
-                                child: child!,
-                              ),
-                            ),
-                            child: child!,
-                          ),
-                        ),
-                      ),
-                    ),
+                    child: child!,
                   ),
+                  child: KeyedSubtree(key: _navigatorChildKey, child: child!),
                 ),
               ),
             ),
@@ -401,7 +362,7 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell>
     with SingleTickerProviderStateMixin {
   static const _chromeGroup = Object();
-  late final _tabs = p.TabController(length: 3, vsync: this);
+  late final _tabs = TabController(length: 3, vsync: this);
   int get _tab => _tabs.index;
   bool _editingDashboard = false;
   bool _draggingCard = false;
@@ -476,11 +437,12 @@ class _AppShellState extends State<AppShell>
       if (showBanner) {
         scheduleMicrotask(() {
           if (!mounted || notice != _lastNotice || taskWindowOpen(d)) return;
-          p.BannerHost.maybeOf(context)?.show(
+          showUiNotice(
+            context,
             notice.$4,
             level: phaseError != null || d.problem != null
-                ? p.BannerLevel.error
-                : p.BannerLevel.info,
+                ? UiBannerLevel.error
+                : UiBannerLevel.info,
           );
         });
       }
@@ -499,8 +461,8 @@ class _AppShellState extends State<AppShell>
 
   Widget _buildEditAction(BuildContext context) {
     final canAdd = unaddedDashboardSpecs(d).isNotEmpty;
-    return p.FilledButton.icon(
-      style: p.ButtonStyle.from(minimumSize: const Size(0, 50)),
+    return UiButton.filledIcon(
+      style: const UiButtonStyle(minimumSize: Size(0, 50)),
       icon: Icon(canAdd ? Icons.add_rounded : Icons.check_rounded),
       label: Text(canAdd ? tr('添加卡片', 'Add card') : tr('完成编辑', 'Done')),
       onPressed: canAdd
@@ -527,13 +489,31 @@ class _AppShellState extends State<AppShell>
 
   @override
   Widget build(BuildContext context) {
-    final dockInset = !d.floatingBar ? 0.0 : p.NavigationDock.insetOf(context);
+    final floating = d.floatingBar && context.uiCapabilities.supportsFloatingBar;
+    final dockInset = !floating ? 0.0 : UiNavDock.insetOf(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final showEditFab = _tab == 0 && _editingDashboard && !_draggingCard;
     final activeOp = d.pendingOps.firstOrNull;
     final Object? command = activeOp == null
         ? null
         : (activeOp.id != 0 ? activeOp.id : activeOp.key);
+    final destinations = [
+      UiNavDestination(
+        glyph: UiTabGlyph.dashboard,
+        icon: Icons.dashboard_rounded,
+        label: tr('仪表盘', 'Dashboard'),
+      ),
+      UiNavDestination(
+        glyph: UiTabGlyph.control,
+        icon: Icons.tune_rounded,
+        label: tr('控制', 'Controls'),
+      ),
+      UiNavDestination(
+        glyph: UiTabGlyph.settings,
+        icon: Icons.settings_rounded,
+        label: tr('设置', 'Settings'),
+      ),
+    ];
 
     return PopScope(
       canPop: !_editingDashboard,
@@ -545,30 +525,17 @@ class _AppShellState extends State<AppShell>
         }
       },
       child: Scaffold(
-        bottomNavigationBar: d.floatingBar
+        bottomNavigationBar: floating
             ? null
-            : p.NavigationBar(
+            : UiNavBar(
                 selectedIndex: _tab,
                 onDestinationSelected: _selectTab,
-                destinations: [
-                  p.NavigationDestination(
-                    icon: Icon(Icons.dashboard_rounded),
-                    label: tr('仪表盘', 'Dashboard'),
-                  ),
-                  p.NavigationDestination(
-                    icon: Icon(Icons.tune_rounded),
-                    label: tr('控制', 'Controls'),
-                  ),
-                  p.NavigationDestination(
-                    icon: Icon(Icons.settings_rounded),
-                    label: tr('设置', 'Settings'),
-                  ),
-                ],
+                destinations: destinations,
               ),
         body: Stack(
           fit: StackFit.expand,
           children: [
-            p.TabBarView(
+            TabBarView(
               controller: _tabs,
               physics: const NeverScrollableScrollPhysics(),
               children: [
@@ -591,7 +558,7 @@ class _AppShellState extends State<AppShell>
                   ),
                   SettingsPage(d: d),
                 ].indexed)
-                  p.KeepScope(
+                  UiKeepScope(
                     child: TickerMode(enabled: i == _tab, child: page),
                   ),
               ],
@@ -603,7 +570,7 @@ class _AppShellState extends State<AppShell>
                 right: 0,
                 child: TopEdgeFade(protectedHeight: topInset),
               ),
-            if (d.floatingBar)
+            if (floating)
               Positioned(
                 left: 0,
                 right: 0,
@@ -635,31 +602,16 @@ class _AppShellState extends State<AppShell>
                     : const SizedBox.shrink(key: ValueKey('no-fab')),
               ),
             ),
-            if (d.floatingBar)
+            if (floating)
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: p.LiquidGlassGroup(
-                  shared: _chromeGroup,
-                  child: p.NavigationDock(
-                    destinations: [
-                      p.NavigationDockDestination(
-                        glyph: OPodsGlyphs.dashboard,
-                        label: tr('仪表盘', 'Dashboard'),
-                      ),
-                      p.NavigationDockDestination(
-                        glyph: OPodsGlyphs.control,
-                        label: tr('控制', 'Controls'),
-                      ),
-                      p.NavigationDockDestination(
-                        glyph: OPodsGlyphs.settings,
-                        label: tr('设置', 'Settings'),
-                      ),
-                    ],
-                    selectedIndex: _tab,
-                    onSelected: _selectTab,
-                  ),
+                child: UiNavDock(
+                  destinations: destinations,
+                  selectedIndex: _tab,
+                  onDestinationSelected: _selectTab,
+                  glassGroup: _chromeGroup,
                 ),
               ),
             // Share one wait across both tabs without shifting the controls.
@@ -714,7 +666,7 @@ class _CommandProgressState extends State<_CommandProgress> {
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 180),
           child: _visible
-              ? const p.LinearProgressIndicator(minHeight: 2)
+              ? const UiLinearProgressIndicator(minHeight: 2)
               : null,
         ),
       ),

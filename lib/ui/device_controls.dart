@@ -1,10 +1,10 @@
 import 'dart:convert' show utf8;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
+import 'kit/ui.dart';
 import 'shared.dart';
 
 const int maxCurveNameBytes = 32;
@@ -78,7 +78,7 @@ Future<bool> renameCurveDialog(
   final initial = currentName.isEmpty
       ? curveDisplayName(curve, index)
       : currentName;
-  final picked = await p.showFloatingDialog<String>(
+  final picked = await showUiDialog<String>(
     context: context,
     child: _RenameCurveDialog(d: d, curveId: id, initialName: initial),
   );
@@ -189,15 +189,15 @@ class _RenameCurveDialogState extends State<_RenameCurveDialog> {
       );
       final bytes = curveNameByteLength(raw);
       final unchanged = trimmed == widget.initialName.trim();
-      return p.AlertDialog(
+      return UiAlertDialog(
         title: tr('重命名自定义预设', 'Rename custom preset'),
         hasFields: true,
         actions: [
-          p.TextButton(
+          UiButton.text(
             onPressed: () => Navigator.pop(context),
             child: Text(tr('取消', 'Cancel')),
           ),
-          p.TextButton(
+          UiButton.text(
             onPressed: error != null || unchanged ? null : () => _submit(error),
             child: Text(tr('保存', 'Save')),
           ),
@@ -208,12 +208,12 @@ class _RenameCurveDialogState extends State<_RenameCurveDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              p.TextField(
+              UiTextField(
                 key: const ValueKey('curve.rename.field'),
                 controller: _controller,
                 autofocus: true,
                 textInputAction: TextInputAction.done,
-                decoration: p.InputDecoration(
+                decoration: UiInputDecoration(
                   hintText: tr('请输入均衡器名称', 'Enter equalizer name'),
                   errorText: error,
                 ),
@@ -221,7 +221,7 @@ class _RenameCurveDialogState extends State<_RenameCurveDialog> {
                 onSubmitted: (_) => _submit(error),
               ),
               if (error == null)
-                p.ListFooter(
+                UiListFooter(
                   text: tr(
                     '已用 $bytes / $maxCurveNameBytes 字节',
                     '$bytes / $maxCurveNameBytes bytes',
@@ -500,7 +500,7 @@ class _EqualizerPageState extends State<EqualizerPage> {
         title: tr('自定义均衡器', 'Custom EQ'),
         actions: [
           if (_isEditing && _sameSession && _presetExists)
-            p.IconButton(
+            UiIconButton(
               key: const ValueKey('curve.delete'),
               tooltip: tr('删除预设', 'Delete preset'),
               icon: const Icon(Icons.delete_outline_rounded),
@@ -520,7 +520,7 @@ class _EqualizerPageState extends State<EqualizerPage> {
                       constraints: const BoxConstraints(maxWidth: 568),
                       child: SizedBox(
                         width: double.infinity,
-                        child: p.FilledButton(
+                        child: UiButton.filled(
                           onPressed: _canSave ? _save : null,
                           child: Text(
                             widget.presetId < 0
@@ -556,19 +556,19 @@ class _EqualizerPageState extends State<EqualizerPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    p.TextField(
+                    UiTextField(
                       key: const ValueKey('curve.name'),
                       controller: _nameController,
                       readOnly: !_editable,
                       textInputAction: TextInputAction.done,
-                      decoration: p.InputDecoration(
+                      decoration: UiInputDecoration(
                         hintText: tr('请输入均衡器名称', 'Enter equalizer name'),
                         errorText: nameError,
                       ),
                       onChanged: (_) => setState(() {}),
                     ),
                     if (nameError == null)
-                      p.ListFooter(
+                      UiListFooter(
                         text: tr(
                           '已用 $bytes / $maxCurveNameBytes 字节',
                           '$bytes / $maxCurveNameBytes bytes',
@@ -611,17 +611,22 @@ class _EqualizerPageState extends State<EqualizerPage> {
                       const SizedBox(height: 8),
                       Material(
                         type: MaterialType.transparency,
-                        child: Slider(
+                        child: UiSlider(
                           min: widget.low.toDouble(),
                           max: widget.high.toDouble(),
                           divisions: widget.high - widget.low,
                           value: _gains[i]
                               .clamp(widget.low, widget.high)
                               .toDouble(),
+                          enabled: _editable,
                           label: '${_gains[i]} dB',
                           semanticFormatterCallback: (value) =>
                               '${_frequencyLabel(hz)}，${value.round()} dB',
-                          onChanged: _editable
+                          onPreview: _editable
+                              ? (value) =>
+                                    setState(() => _gains[i] = value.round())
+                              : null,
+                          onCommit: _editable
                               ? (value) =>
                                     setState(() => _gains[i] = value.round())
                               : null,

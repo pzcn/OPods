@@ -1,11 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../i18n.dart';
 import '../device.dart';
 import '../endurance.dart';
+import 'kit/ui.dart';
 import 'shared.dart';
 
 const _minute = Duration.millisecondsPerMinute;
@@ -97,7 +97,7 @@ class _EndurancePageState extends State<EndurancePage> {
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return Center(
-                child: p.TextButton.icon(
+                child: UiButton.textIcon(
                   icon: const Icon(Icons.refresh_rounded),
                   label: Text(tr('重新读取电量记录', 'Reload battery history')),
                   onPressed: () => setState(_load),

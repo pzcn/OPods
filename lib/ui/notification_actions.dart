@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../i18n.dart';
 import '../device.dart';
@@ -43,9 +43,9 @@ class NotificationButtons extends StatelessWidget {
       runSpacing: 8,
       children: [
         for (final entry in buttons.entries)
-          p.PressSurface(
+          UiPressSurface(
             key: ValueKey('notifPreview.${entry.key}'),
-            shape: p.AppShape.full,
+            shape: UiShape.full,
             fill: color.withValues(alpha: context.dark ? .16 : .10),
             onPressed: onTap == null ? null : () => onTap!(entry.key),
             child: Padding(
@@ -101,10 +101,10 @@ class NotificationActionsPage extends StatelessWidget {
                 ? ReorderableDragStartListener(
                     key: ValueKey('notifDrag.$id'),
                     index: index,
-                    child: p.SortHandle(index: index),
+                    child: UiSortHandle(index: index),
                   )
                 : null,
-            end: p.Switch(
+            end: UiSwitch(
               semanticLabel: name,
               value: enabled,
               onChanged: (_) => d.toggleNotifAction(id),
@@ -116,7 +116,7 @@ class NotificationActionsPage extends StatelessWidget {
       return SettingsScaffold(
         title: tr('快捷操作', 'Quick actions'),
         actions: [
-          p.IconButton(
+          UiIconButton(
             tooltip: tr('恢复默认设置', 'Reset to defaults'),
             onPressed: () =>
                 d.updateNotification(actions: Devices.defaultNotifActions),

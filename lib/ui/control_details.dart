@@ -1,11 +1,11 @@
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
 import 'device_controls.dart';
 import 'feature_unlock.dart';
+import 'kit/ui.dart';
 import 'shared.dart';
 import 'task_window.dart';
 
@@ -162,10 +162,10 @@ class MasterTuning extends StatelessWidget {
       Icons.equalizer_rounded,
       tr('大师调音', 'Master tuning'),
       shownValue,
-      (_) => p.PopupMenu(
+      (_) => UiPopupMenu(
         items: [
           for (final entry in labels.entries)
-            p.PopupMenuItem(
+            UiMenuItem(
               label: entry.value,
               checked: !isCustomActive && entry.key == current,
               onPressed: () {
@@ -240,19 +240,19 @@ Future<void> openSoundSettings(
                 ? pendingIcon(rowCtx, size: 16)
                 : curveId == null
                 ? null
-                : p.PopupAnchor(
+                : UiPopupAnchor(
                     bare: true,
-                    placement: p.PopupPlacement.belowPoint,
-                    targetBuilder: (open) => p.IconButton(
+                    placement: UiPopupPlacement.belowPoint,
+                    targetBuilder: (open) => UiIconButton(
                       key: ValueKey('curve.menu.$curveId'),
                       tooltip: tr('更多操作', 'More actions'),
                       icon: const Icon(Icons.more_vert_rounded),
                       onPressed: canManage ? open : null,
                     ),
-                    popupBuilder: (_) => p.PopupMenu(
+                    popupBuilder: (_) => UiPopupMenu(
                       items: [
                         if (!active && d.canEdit('eq'))
-                          p.PopupMenuItem(
+                          UiMenuItem(
                             label: tr('启用预设', 'Apply preset'),
                             onPressed: () {
                               if (d.session == session &&
@@ -262,17 +262,17 @@ Future<void> openSoundSettings(
                               }
                             },
                           ),
-                        p.PopupMenuItem(
+                        UiMenuItem(
                           label: tr('重命名', 'Rename'),
                           onPressed: () =>
                               renameCurveDialog(rowCtx, d, curve, index: i),
                         ),
-                        p.PopupMenuItem(
+                        UiMenuItem(
                           label: tr('编辑曲线', 'Edit curve'),
                           onPressed: () =>
                               editCurve(rowCtx, d, curve, index: i),
                         ),
-                        p.PopupMenuItem(
+                        UiMenuItem(
                           label: tr('删除', 'Delete'),
                           danger: true,
                           onPressed: () =>
@@ -452,18 +452,19 @@ class _DeviceLevelSliderState extends State<DeviceLevelSlider> {
           const SizedBox(height: 2),
           Material(
             type: MaterialType.transparency,
-            child: Slider(
+            child: UiSlider(
               key: ValueKey('slider.$key'),
               min: 0,
               max: (sorted.length - 1).toDouble(),
               divisions: sorted.length - 1,
               value: index.toDouble(),
+              enabled: canEdit,
               label: shownText,
               semanticFormatterCallback: (raw) {
                 final i = raw.round().clamp(0, sorted.length - 1);
                 return '$label，${_format(sorted[i], sorted)}';
               },
-              onChanged: canEdit
+              onPreview: canEdit
                   ? (raw) {
                       final next =
                           sorted[raw.round().clamp(0, sorted.length - 1)];
@@ -476,7 +477,7 @@ class _DeviceLevelSliderState extends State<DeviceLevelSlider> {
                       }
                     }
                   : null,
-              onChangeEnd: canEdit
+              onCommit: canEdit
                   ? (raw) {
                       final next =
                           sorted[raw.round().clamp(0, sorted.length - 1)];
@@ -491,6 +492,12 @@ class _DeviceLevelSliderState extends State<DeviceLevelSlider> {
                       }
                     }
                   : null,
+              onCancel: () {
+                setState(() {
+                  _draft = null;
+                  _draftSession = null;
+                });
+              },
             ),
           ),
           Padding(

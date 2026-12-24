@@ -5,7 +5,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../app_info.dart';
 import '../artwork.dart';
@@ -13,6 +12,7 @@ import '../device.dart';
 import '../i18n.dart';
 import 'device_controls.dart';
 import 'device_lobby.dart';
+import 'kit/ui.dart';
 import 'model_preview.dart';
 import 'posture.dart';
 import 'shared.dart';
@@ -136,7 +136,7 @@ void openAddDashboardCardSheet(BuildContext context, Devices d) {
         spec.icon,
         spec.title,
         tap: add,
-        end: p.TextButton(onPressed: add, child: Text(tr('添加', 'Add'))),
+        end: UiButton.text(onPressed: add, child: Text(tr('添加', 'Add'))),
       );
     }
 
@@ -265,7 +265,9 @@ class _DashboardPageState extends State<DashboardPage> {
     final online = d.isCurrentDeviceOnline;
     final editing = widget.editing;
     final topInset = MediaQuery.paddingOf(context).top;
-    final dockInset = d.floatingBar ? p.NavigationDock.insetOf(context) : 0.0;
+    final dockInset = d.floatingBar && context.uiCapabilities.supportsFloatingBar
+        ? UiNavDock.insetOf(context)
+        : 0.0;
 
     return SafeArea(
       top: false,
@@ -315,7 +317,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   if (editing) const SizedBox(height: 10),
                   if (!editing && online && d.device['findPhone'] == true) ...[
                     constrained(
-                      p.FilledButton.icon(
+                      UiButton.filledIcon(
                         onPressed: () => d.request('silence'),
                         icon: const Icon(Icons.notifications_off_outlined),
                         label: Text(tr('停止手机响铃', 'Stop phone ringing')),
@@ -343,7 +345,7 @@ class _DashboardPageState extends State<DashboardPage> {
                               runSpacing: 6,
                               alignment: WrapAlignment.center,
                               children: [
-                                p.TextButton.icon(
+                                UiButton.textIcon(
                                   onPressed: () {
                                     widget.onEditingChanged(true);
                                     openAddDashboardCardSheet(context, d);
@@ -351,7 +353,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                   icon: const Icon(Icons.add_rounded, size: 17),
                                   label: Text(tr('添加卡片', 'Add card')),
                                 ),
-                                p.TextButton(
+                                UiButton.text(
                                   onPressed: d.resetDashboard,
                                   child: Text(tr('恢复默认', 'Reset to defaults')),
                                 ),
@@ -381,7 +383,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     if (!d.mock && d.env['notices'] != true) ...[
                       const SizedBox(height: 12),
                       constrained(
-                        p.TextButton(
+                        UiButton.text(
                           onPressed: () => d.settings('notices'),
                           child: Text(
                             tr(
@@ -407,7 +409,7 @@ class _DashboardPageState extends State<DashboardPage> {
       return _buildGridItem(
         context,
         _catalogById[rowIds[0]]!,
-        popupPlacement: p.PopupPlacement.overAnchorStart,
+        popupPlacement: UiPopupPlacement.overAnchorStart,
       );
     }
     return IntrinsicHeight(
@@ -418,7 +420,7 @@ class _DashboardPageState extends State<DashboardPage> {
             child: _buildGridItem(
               context,
               _catalogById[rowIds[0]]!,
-              popupPlacement: p.PopupPlacement.overAnchorStart,
+              popupPlacement: UiPopupPlacement.overAnchorStart,
             ),
           ),
           const SizedBox(width: 12),
@@ -426,7 +428,7 @@ class _DashboardPageState extends State<DashboardPage> {
             child: _buildGridItem(
               context,
               _catalogById[rowIds[1]]!,
-              popupPlacement: p.PopupPlacement.overAnchorEnd,
+              popupPlacement: UiPopupPlacement.overAnchorEnd,
             ),
           ),
         ],
@@ -437,7 +439,7 @@ class _DashboardPageState extends State<DashboardPage> {
   Widget _buildGridItem(
     BuildContext context,
     DashboardCardSpec spec, {
-    p.PopupPlacement popupPlacement = p.PopupPlacement.overAnchorStart,
+    UiPopupPlacement popupPlacement = UiPopupPlacement.overAnchorStart,
   }) {
     final offlineCard = d.hasCurrentDevice && !d.isCurrentDeviceOnline;
     final raw = _buildCardContent(
@@ -463,7 +465,7 @@ class _DashboardPageState extends State<DashboardPage> {
     BuildContext context,
     DashboardCardSpec spec, {
     required bool offline,
-    required p.PopupPlacement popupPlacement,
+    required UiPopupPlacement popupPlacement,
   }) {
     return switch (spec.id) {
       'anc' => Panel([
@@ -742,9 +744,9 @@ class _HeroTopSection extends StatelessWidget {
                             if (!working && needsColorPick) ...[
                               const SizedBox(height: 10),
                               Center(
-                                child: p.OutlinedButton.icon(
-                                  style: p.ButtonStyle.from(
-                                    padding: const EdgeInsets.symmetric(
+                                child: UiButton.outlinedIcon(
+                                  style: const UiButtonStyle(
+                                    padding: EdgeInsets.symmetric(
                                       horizontal: 14,
                                       vertical: 6,
                                     ),
@@ -897,7 +899,7 @@ class _DashboardHeader extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         if (editing)
-          p.LiquidGlassGroup(
+          UiGlassGroup(
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -907,7 +909,7 @@ class _DashboardHeader extends StatelessWidget {
                   onTap: onReset,
                 ),
                 const SizedBox(width: 8),
-                p.FilledButton(
+                UiButton.filled(
                   onPressed: onEditToggle,
                   child: Text(tr('完成', 'Done')),
                 ),
@@ -915,7 +917,7 @@ class _DashboardHeader extends StatelessWidget {
             ),
           )
         else
-          p.LiquidGlassGroup(
+          UiGlassGroup(
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -957,13 +959,14 @@ class _EmptyDeviceStage extends StatelessWidget {
             children: [
               SizedBox.square(
                 dimension: 78,
-                child: p.Surface(
+                child: UiSurface(
                   color: context.card.withValues(
                     alpha: context.dark ? .72 : .88,
                   ),
-                  shape: p.AppShape.all(
+                  shape: UiShape.all(
                     26,
-                  ).copyWith(side: BorderSide(color: context.hair, width: 0.8)),
+                    side: BorderSide(color: context.hair, width: 0.8),
+                  ),
                   child: Icon(
                     Icons.headphones_rounded,
                     size: 36,
@@ -986,8 +989,8 @@ class _EmptyDeviceStage extends StatelessWidget {
                 style: context.txt(13, color: context.faint),
               ),
               const SizedBox(height: 22),
-              p.FilledButton.icon(
-                style: p.ButtonStyle.from(minimumSize: const Size(0, 48)),
+              UiButton.filledIcon(
+                style: const UiButtonStyle(minimumSize: Size(0, 48)),
                 onPressed: () => chooseDevice(context, d),
                 icon: const Icon(Icons.bluetooth_rounded),
                 label: Text(tr('添加耳机', 'Add earbuds')),
@@ -1271,7 +1274,10 @@ class _EditableGridState extends State<_EditableGrid>
                   padding: badgeSpace,
                   child: DecoratedBox(
                     decoration: ShapeDecoration(
-                      shape: p.AppShape.all(22),
+                      shape: context.uiKit.shapeBorderOf(
+                        context,
+                        const UiShape.all(22),
+                      ),
                       shadows: [
                         BoxShadow(
                           blurRadius: 18,
@@ -1672,8 +1678,8 @@ class _CompactTileCard extends StatelessWidget {
       12,
       color: active ? c.primary : context.faint,
     );
-    return p.Card(
-      shape: p.AppShape.all(22),
+    return UiCard(
+      shape: const UiShape.all(22),
       inert: onTap == null,
       onPressed: onTap,
       padding: const EdgeInsets.all(12),
@@ -1687,8 +1693,8 @@ class _CompactTileCard extends StatelessWidget {
               children: [
                 SizedBox.square(
                   dimension: 32,
-                  child: p.Surface(
-                    shape: p.AppShape.all(10),
+                  child: UiSurface(
+                    shape: const UiShape.all(10),
                     color: tint.withValues(alpha: .12),
                     child: Icon(icon, size: 18, color: tint),
                   ),
@@ -1712,7 +1718,7 @@ class _CompactTileCard extends StatelessWidget {
                   if (animateSubtitle)
                     DefaultTextStyle(
                       style: subtitleStyle,
-                      child: p.PopupValueText(
+                      child: UiPopupValueText(
                         subtitle!,
                         alignment: AlignmentDirectional.centerStart,
                       ),
@@ -1767,7 +1773,7 @@ class _SwitchTileCard extends StatelessWidget {
       onTap: enabled
           ? () => requestControlChange(context, d, controlKey, on ? 0 : 1)
           : null,
-      trailing: p.Switch(
+      trailing: UiSwitch(
         semanticLabel: label,
         value: on,
         onChanged: enabled
@@ -1806,25 +1812,25 @@ class _SoundQuickCard extends StatelessWidget {
   const _SoundQuickCard({
     required this.d,
     this.offline = false,
-    this.popupPlacement = p.PopupPlacement.overAnchorStart,
+    this.popupPlacement = UiPopupPlacement.overAnchorStart,
   });
 
   final Devices d;
   final bool offline;
-  final p.PopupPlacement popupPlacement;
+  final UiPopupPlacement popupPlacement;
 
-  List<p.PopupMenuItem> _menuItems(List<int> eqOptions, List<Data> curves) {
+  List<UiMenuItem> _menuItems(List<int> eqOptions, List<Data> curves) {
     final current = d.effectiveValue('eq');
     final session = d.session;
     final canChange = d.canEdit('eq');
     final hasBoth = eqOptions.isNotEmpty && curves.isNotEmpty;
     return [
       for (final (i, v) in eqOptions.indexed)
-        p.PopupMenuItem(
+        UiMenuItem(
           label: eqLabel(d, v, i),
           checked: current == v,
           section: hasBoth && i == 0
-              ? p.PopupMenuSection(title: tr('内置预设', 'Built-in presets'))
+              ? UiMenuSection(title: tr('内置预设', 'Built-in presets'))
               : null,
           onPressed: canChange
               ? () {
@@ -1837,13 +1843,13 @@ class _SoundQuickCard extends StatelessWidget {
         ),
       for (final (i, curve) in curves.indexed)
         if (curve['id'] is int)
-          p.PopupMenuItem(
+          UiMenuItem(
             label: ((curve['name'] as String?)?.trim().isNotEmpty == true)
                 ? (curve['name'] as String).trim()
                 : tr('自定义预设 ${i + 1}', 'Custom preset ${i + 1}'),
             checked: current == curve['id'],
             section: hasBoth && i == 0
-                ? p.PopupMenuSection(title: tr('自定义预设', 'Custom presets'))
+                ? UiMenuSection(title: tr('自定义预设', 'Custom presets'))
                 : null,
             onPressed: canChange
                 ? () {
@@ -1885,10 +1891,10 @@ class _SoundQuickCard extends StatelessWidget {
     );
 
     if (!hasChoices) return card(null);
-    return p.PopupAnchor(
+    return UiPopupAnchor(
       placement: popupPlacement,
       targetBuilder: (open) => card(d.canEdit('eq') ? open : null),
-      popupBuilder: (_) => p.PopupMenu(items: _menuItems(eqOptions, curves)),
+      popupBuilder: (_) => UiPopupMenu(items: _menuItems(eqOptions, curves)),
     );
   }
 }
@@ -1897,20 +1903,20 @@ class _SpatialCard extends StatelessWidget {
   const _SpatialCard({
     required this.d,
     this.offline = false,
-    this.popupPlacement = p.PopupPlacement.overAnchorStart,
+    this.popupPlacement = UiPopupPlacement.overAnchorStart,
   });
 
   final Devices d;
   final bool offline;
-  final p.PopupPlacement popupPlacement;
+  final UiPopupPlacement popupPlacement;
 
-  List<p.PopupMenuItem> _menuItems(BuildContext context, List<int> options) {
+  List<UiMenuItem> _menuItems(BuildContext context, List<int> options) {
     final current = d.effectiveValue('spatial');
     final session = d.session;
     final canChange = d.canEdit('spatial');
     return [
       for (final v in options)
-        p.PopupMenuItem(
+        UiMenuItem(
           label: spatialNames.labelFor(v) ?? tr('选项 $v', 'Option $v'),
           checked: current == v,
           onPressed: canChange
@@ -1953,10 +1959,10 @@ class _SpatialCard extends StatelessWidget {
     );
 
     if (!canOpen) return card(null);
-    return p.PopupAnchor(
+    return UiPopupAnchor(
       placement: popupPlacement,
       targetBuilder: (open) => card(d.canEdit('spatial') ? open : null),
-      popupBuilder: (_) => p.PopupMenu(items: _menuItems(context, options)),
+      popupBuilder: (_) => UiPopupMenu(items: _menuItems(context, options)),
     );
   }
 }
@@ -2049,7 +2055,7 @@ class _GesturesCard extends StatelessWidget {
                   '$count 项手势',
                   '$count ${count == 1 ? "gesture" : "gestures"}',
                 ),
-      trailing: const p.DisclosureIndicator(),
+      trailing: const UiDisclosureIndicator(),
       onTap: offline ? null : () => openGestureSettings(context, d),
     );
   }
@@ -2070,7 +2076,7 @@ class _PostureCard extends StatelessWidget {
       subtitle: label,
       active: monitoring,
       trailing: duration == null
-          ? const p.DisclosureIndicator()
+          ? const UiDisclosureIndicator()
           : ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 68),
               child: FittedBox(

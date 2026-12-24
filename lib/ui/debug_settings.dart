@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../i18n.dart';
 import '../device.dart';
@@ -265,15 +265,15 @@ class DebugSettingsPage extends StatelessWidget {
               end: loading
                   ? const SizedBox.square(
                       dimension: 20,
-                      child: p.ActivityIndicator(size: 18),
+                      child: UiActivityIndicator(size: 18),
                     )
                   : art?['status'] == 'choose' && choices.isNotEmpty
-                  ? p.TextButton(
+                  ? UiButton.text(
                       onPressed: () => openArtworkColorSheet(context, d),
                       child: Text(tr('选择配色', 'Choose color')),
                     )
                   : known
-                  ? p.TextButton(
+                  ? UiButton.text(
                       onPressed: d.retryArtwork,
                       child: Text(tr('重新下载', 'Download again')),
                     )
@@ -322,7 +322,7 @@ class DebugSettingsPage extends StatelessWidget {
               context,
               Icons.cloud_download_outlined,
               tr('自动下载图片', 'Download images automatically'),
-              end: p.Switch(
+              end: UiSwitch(
                 semanticLabel: tr('自动下载图片', 'Download images automatically'),
                 value: d.artworkAuto,
                 onChanged: (value) => d.configureArtwork(auto: value),
@@ -462,7 +462,7 @@ class _DisplayDiagnostics extends StatelessWidget {
         ],
         SectionHeader(
           tr('系统字重', 'System font weight'),
-          trailing: p.IconButton(
+          trailing: UiIconButton(
             tooltip: tr('刷新字重读数', 'Refresh font readings'),
             icon: const Icon(Icons.refresh_rounded),
             onPressed: () => d.request('status'),
@@ -535,32 +535,32 @@ class _SettingEditorPageState extends State<_SettingEditorPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Panel([
-              p.TextFormField(
+              UiTextFormField(
                 initialValue: widget.current,
+                autocorrect: false,
                 onChanged: (value) => _value = value,
                 onFieldSubmitted: (_) => _save(),
-                autocorrect: false,
                 keyboardType: widget.keyboardType,
                 textInputAction: TextInputAction.done,
-                decoration: p.InputDecoration(
+                decoration: UiInputDecoration(
                   hintText: widget.hint,
                   errorMaxLines: 3,
                 ),
                 validator: widget.validator,
               ),
-              p.ListFooter(text: widget.helper, last: true),
+              UiListFooter(text: widget.helper, last: true),
             ], inset: 16),
             const SizedBox(height: 16),
-            p.FilledButton(onPressed: _save, child: Text(tr('保存', 'Save'))),
+            UiButton.filled(onPressed: _save, child: Text(tr('保存', 'Save'))),
             if (widget.current.isNotEmpty) ...[
               const SizedBox(height: 8),
-              p.TextButton(
+              UiButton.text(
                 onPressed: () => Navigator.pop(context, ''),
                 child: Text(tr('恢复默认', 'Reset')),
               ),
             ],
             const SizedBox(height: 8),
-            p.TextButton(
+            UiButton.text(
               onPressed: () => Navigator.pop(context),
               child: Text(tr('取消', 'Cancel')),
             ),
@@ -615,7 +615,7 @@ class _WhitelistPanel extends StatelessWidget {
         context,
         Icons.sync_rounded,
         tr('自动同步欢律白名单', 'Sync HeyMelody whitelist automatically'),
-        end: p.Switch(
+        end: UiSwitch(
           semanticLabel: tr(
             '自动同步欢律白名单',
             'Sync HeyMelody whitelist automatically',
@@ -637,9 +637,9 @@ class _WhitelistPanel extends StatelessWidget {
         end: loading
             ? const SizedBox.square(
                 dimension: 20,
-                child: p.ActivityIndicator(size: 18),
+                child: UiActivityIndicator(size: 18),
               )
-            : p.TextButton(
+            : UiButton.text(
                 onPressed: d.syncWhitelist,
                 child: Text(tr('立即同步', 'Sync now')),
               ),

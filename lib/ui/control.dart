@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
@@ -9,6 +8,7 @@ import 'device_controls.dart';
 import 'device_lobby.dart';
 import 'endurance.dart';
 import 'golden_sound.dart';
+import 'kit/ui.dart';
 import 'listening_health.dart';
 import 'posture.dart';
 import 'shared.dart';
@@ -26,7 +26,7 @@ class ControlPage extends StatelessWidget {
     final value = part['percent'] as int?;
     final charging = part['charging'] == true;
     final low = value != null && value <= 15;
-    final chip = p.TonalChip(
+    final chip = UiTonalChip(
       label: '$title ${value == null ? '—' : '$value%'}',
       color: low
           ? context.colors.errorContainer
@@ -154,15 +154,15 @@ class ControlPage extends StatelessWidget {
     Semantics(
       container: true,
       label: tr('耳机信息', 'Earbud info'),
-      child: p.PressSurface(
+      child: UiPressSurface(
         fill: Colors.transparent,
-        shape: p.AppShape.all(0),
+        shape: UiShape.zero,
         onPressed: () => openDeviceInfo(context, d),
-        child: p.ListRow(
+        child: UiListRow(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           horizontalTitleGap: 8,
           minVerticalPadding: 0,
-          trailing: const p.DisclosureIndicator(),
+          trailing: const UiDisclosureIndicator(),
           leading: settingIcon(context, Icons.headphones_rounded),
           title: Text(
             d.displayModel,
@@ -229,7 +229,10 @@ class ControlPage extends StatelessWidget {
                 16,
                 topInset + 10,
                 16,
-                (d.floatingBar ? p.NavigationDock.insetOf(context) : 0) + 24,
+                (d.floatingBar && context.uiCapabilities.supportsFloatingBar
+                        ? UiNavDock.insetOf(context)
+                        : 0) +
+                    24,
               ),
               children: [
                 Row(
@@ -248,7 +251,7 @@ class ControlPage extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    p.LiquidGlassGroup(
+                    UiGlassGroup(
                       child: GlassHeaderButton(
                         icon: Icons.devices_rounded,
                         tooltip: tr('切换耳机', 'Switch earbuds'),
@@ -264,7 +267,7 @@ class ControlPage extends StatelessWidget {
                 const SizedBox(height: 12),
                 if (d.isCurrentDeviceOnline &&
                     d.device['findPhone'] == true) ...[
-                  p.FilledButton.icon(
+                  UiButton.filledIcon(
                     onPressed: () => d.request('silence'),
                     icon: const Icon(Icons.notifications_off_outlined),
                     label: Text(tr('停止手机响铃', 'Stop phone ringing')),
@@ -284,7 +287,7 @@ class ControlPage extends StatelessWidget {
                       style: context.txt(19, weight: FontWeight.w700),
                     ),
                     const SizedBox(height: 16),
-                    p.FilledButton.icon(
+                    UiButton.filledIcon(
                       onPressed: () => chooseDevice(context, d),
                       icon: const Icon(Icons.bluetooth_rounded),
                       label: Text(tr('添加耳机', 'Add earbuds')),

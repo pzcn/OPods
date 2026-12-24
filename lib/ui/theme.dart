@@ -1,23 +1,32 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../i18n.dart';
 import '../device.dart';
+import 'kit/ui.dart';
 import 'shared.dart';
 import 'theme_preview.dart';
 
 // Both UI libraries otherwise request Roboto by name on Android. Use the
 // platform's default family alias for both rendering and the font picker.
-String get systemFontFamily => defaultTargetPlatform == TargetPlatform.android
+String systemFontFamilyFor(UiKitAdapter adapter) =>
+    defaultTargetPlatform == TargetPlatform.android
     ? 'sans-serif'
-    : p.systemFontOf(defaultTargetPlatform).family;
+    : adapter.systemFontFamily(defaultTargetPlatform);
 
-({String? family, List<String>? fallback}) resolveAppFont(String choice) {
+String get systemFontFamily =>
+    systemFontFamilyFor(UiKitRegistry.adapterFor(UiStyle.prism));
+
+({String? family, List<String>? fallback}) resolveAppFont(
+  String choice, {
+  UiKitAdapter? adapter,
+}) {
   if (defaultTargetPlatform != TargetPlatform.android) {
     return (family: choice.isEmpty ? null : choice, fallback: null);
   }
-  final system = systemFontFamily;
+  final system = adapter == null
+      ? systemFontFamily
+      : systemFontFamilyFor(adapter);
   if (choice.isEmpty || choice == system) {
     return (family: system, fallback: const <String>[]);
   }
@@ -42,19 +51,6 @@ DynamicSchemeVariant schemeVariantFor(String style) => switch (style) {
   _ => DynamicSchemeVariant.vibrant,
 };
 
-p.ColorStyle prismColorStyleFor(String style) => switch (style) {
-  'tinted' => p.ColorStyle.tinted,
-  'soft' => p.ColorStyle.soft,
-  'monochrome' => p.ColorStyle.monochrome,
-  _ => p.ColorStyle.vivid,
-};
-
-p.LiquidGlassQuality? liquidGlassQualityFor(String mode) => switch (mode) {
-  'off' => null,
-  'standard' => p.LiquidGlassQuality.standard,
-  _ => p.LiquidGlassQuality.ultra,
-};
-
 class ThemePage extends StatelessWidget {
   const ThemePage({super.key, required this.d});
 
@@ -74,7 +70,7 @@ class ThemePage extends StatelessWidget {
       return SettingsScaffold(
         title: tr('主题', 'Theme'),
         actions: [
-          p.IconButton(
+          UiIconButton(
             tooltip: tr('恢复默认主题', 'Reset theme'),
             onPressed: d.resetTheme,
             icon: const Icon(Icons.restart_alt_rounded),
@@ -97,6 +93,21 @@ class ThemePage extends StatelessWidget {
             value: d.theme,
             onChanged: d.setTheme,
           ),
+          SectionHeader(tr('界面风格', 'Interface style')),
+          Row(
+            children: [
+              for (final (i, style) in UiStyle.values.indexed) ...[
+                if (i > 0) const SizedBox(width: 10),
+                Expanded(
+                  child: _UiStyleCard(
+                    style: style,
+                    selected: d.uiStyle == style.id,
+                    onTap: () => d.setUiStyle(style.id),
+                  ),
+                ),
+              ],
+            ],
+          ),
           SectionHeader(tr('主题色', 'Accent color')),
           Panel([
             if (api >= 31) ...[
@@ -105,7 +116,7 @@ class ThemePage extends StatelessWidget {
                 Icons.wallpaper_rounded,
                 tr('跟随系统配色', 'Use system colors'),
                 tap: () => d.setDynamicColor(d.env['dynamic'] != true),
-                end: p.Switch(
+                end: UiSwitch(
                   semanticLabel: tr('跟随系统配色', 'Use system colors'),
                   value: d.env['dynamic'] == true,
                   onChanged: d.setDynamicColor,
@@ -113,7 +124,7 @@ class ThemePage extends StatelessWidget {
               ),
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 16),
-                child: p.Divider(height: 1),
+                child: UiDivider(height: 1),
               ),
             ],
             Padding(
@@ -204,31 +215,58 @@ class ThemePage extends StatelessWidget {
             ),
             if (i + 2 < colorStyleMeta.length) const SizedBox(height: 10),
           ],
-          SectionHeader(tr('液态玻璃', 'Liquid glass')),
-          Panel([
-            Padding(
-              padding: const EdgeInsets.all(15),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    tr('材质质量', 'Glass quality'),
-                    style: context.txt(14.5, weight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 12),
-                  DraggableSegments<String>(
-                    segments: [
-                      ('off', tr('关闭', 'Off')),
-                      ('standard', tr('标准', 'Standard')),
-                      ('ultra', tr('极致', 'Ultra')),
-                    ],
-                    value: d.liquidGlass,
-                    onChanged: d.setLiquidGlass,
-                  ),
-                ],
-              ),
+          if (context.uiCapabilities.supportsGlass) ...[
+            SectionHeader(
+              context.uiCapabilities.supportsGlassQuality
+                  ? tr('液态玻璃', 'Liquid glass')
+                  : tr('玻璃材质', 'Glass effects'),
             ),
-          ]),
+            if (context.uiCapabilities.supportsGlassQuality)
+              Panel([
+                Padding(
+                  padding: const EdgeInsets.all(15),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        tr('材质质量', 'Glass quality'),
+                        style: context.txt(14.5, weight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 12),
+                      DraggableSegments<String>(
+                        segments: [
+                          ('off', tr('关闭', 'Off')),
+                          ('standard', tr('标准', 'Standard')),
+                          ('ultra', tr('极致', 'Ultra')),
+                        ],
+                        value: d.liquidGlass,
+                        onChanged: d.setLiquidGlass,
+                      ),
+                    ],
+                  ),
+                ),
+              ])
+            else
+              Panel([
+                row(
+                  context,
+                  Icons.blur_on_rounded,
+                  tr('毛玻璃与半透明材质', 'Frosted glass surfaces'),
+                  detail: tr(
+                    '用于底栏、悬浮菜单与顶部栏',
+                    'Applied to the dock, floating menus and top bars',
+                  ),
+                  tap: () => d.setLiquidGlass(
+                    d.liquidGlass == 'off' ? 'ultra' : 'off',
+                  ),
+                  end: UiSwitch(
+                    semanticLabel: tr('毛玻璃与半透明材质', 'Frosted glass surfaces'),
+                    value: d.liquidGlass != 'off',
+                    onChanged: (on) => d.setLiquidGlass(on ? 'ultra' : 'off'),
+                  ),
+                ),
+              ]),
+          ],
           SectionHeader(tr('界面与字体', 'Interface and fonts')),
           Panel([
             row(
@@ -236,19 +274,20 @@ class ThemePage extends StatelessWidget {
               Icons.contrast_rounded,
               tr('纯黑模式', 'Pure black'),
               tap: () => d.setPureBlack(!d.pureBlack),
-              end: p.Switch(
+              end: UiSwitch(
                 semanticLabel: tr('纯黑模式', 'Pure black'),
                 value: d.pureBlack,
                 onChanged: d.setPureBlack,
               ),
             ),
             for (final option in [
-              (
-                Icons.dock_rounded,
-                tr('悬浮底栏', 'Floating navigation bar'),
-                d.floatingBar,
-                (bool v) => d.setAppearance(floatingBar: v),
-              ),
+              if (context.uiCapabilities.supportsFloatingBar)
+                (
+                  Icons.dock_rounded,
+                  tr('悬浮底栏', 'Floating navigation bar'),
+                  d.floatingBar,
+                  (bool v) => d.setAppearance(floatingBar: v),
+                ),
               (
                 Icons.format_paint_rounded,
                 tr('列表图标底色', 'Tint icon backgrounds'),
@@ -261,7 +300,7 @@ class ThemePage extends StatelessWidget {
                 option.$1,
                 option.$2,
                 tap: () => option.$4(!option.$3),
-                end: p.Switch(
+                end: UiSwitch(
                   semanticLabel: option.$2,
                   value: option.$3,
                   onChanged: option.$4,
@@ -278,7 +317,7 @@ class ThemePage extends StatelessWidget {
           ]),
           _TextScaleSection(d: d),
           const SizedBox(height: 12),
-          p.TextButton.icon(
+          UiButton.textIcon(
             onPressed: d.resetTheme,
             icon: const Icon(Icons.restart_alt_rounded),
             label: Text(tr('恢复默认主题', 'Reset theme')),
@@ -300,9 +339,9 @@ class ThemePage extends StatelessWidget {
           .whereType<String>(),
     }..remove(systemFontFamily);
     final current = _fontChoice;
-    final sample = p.AppTextStyle.subheadline.of(context);
+    final sample = context.uiKit.textStyleOf(context, UiTextRole.subheadline);
     TextStyle previewStyle(String name) {
-      final font = resolveAppFont(name);
+      final font = resolveAppFont(name, adapter: context.uiKit);
       return sample.copyWith(
         fontWeight: context.adjustedWeight(
           sample.fontWeight ?? FontWeight.normal,
@@ -310,7 +349,7 @@ class ThemePage extends StatelessWidget {
         fontFamily: font.family ?? systemFontFamily,
         fontFamilyFallback:
             font.fallback ??
-            p.appFontFamilyFallback(
+            context.uiKit.fontFamilyFallback(
               platform: defaultTargetPlatform,
               locales: [Localizations.localeOf(context)],
               fontFamily: font.family,
@@ -332,8 +371,7 @@ class ThemePage extends StatelessWidget {
       }
     }
 
-    final scheme = p.ColorScheme.of(context);
-    const radius = p.AppCorner.md + 8;
+    const radius = 22.0;
     final list = SizedBox(
       width: 264,
       child: ConstrainedBox(
@@ -347,10 +385,10 @@ class ThemePage extends StatelessWidget {
                 Semantics(
                   key: name == current ? selected : null,
                   checked: name == current,
-                  child: p.PressSurface(
+                  child: UiPressSurface(
                     onPressed: () => pick(name),
                     fill: Colors.transparent,
-                    shape: p.AppShape.all(p.AppCorner.md),
+                    shape: UiShape.md,
                     child: Padding(
                       padding: const EdgeInsets.all(12),
                       child: Row(
@@ -377,22 +415,22 @@ class ThemePage extends StatelessWidget {
         ),
       ),
     );
-    final glass = p.LiquidGlassScope.of(context);
-    final surface = p.Surface(
-      color: glass
-          ? Colors.transparent
-          : p.SurfaceLevel.floatingOf(scheme).colorOf(scheme),
+    final glass = context.uiKit.isGlassEnabled(context);
+    final surface = UiSurface(
+      color: glass ? Colors.transparent : null,
+      role: glass ? null : UiSurfaceRole.floating,
       clipBehavior: Clip.antiAlias,
-      shape: p.AppShape.all(radius)
-          .copyWith(side: BorderSide(color: context.hair, width: .7)),
+      shape: UiShape.all(
+        radius,
+        side: BorderSide(color: context.hair, width: .7),
+      ),
       elevation: glass ? 0 : 5,
       child: list,
     );
     return glass
-        ? p.LiquidGlass(
+        ? UiGlassSurface(
             borderRadius: BorderRadius.circular(radius),
-            style: p.LiquidGlassStyle.menu(scheme),
-            shadows: p.menuShadows(scheme),
+            role: UiGlassRole.menu,
             child: surface,
           )
         : surface;
@@ -402,7 +440,7 @@ class ThemePage extends StatelessWidget {
     BuildContext context, [
     int? previous,
   ]) async {
-    final picked = await p.showFloatingDialog<int>(
+    final picked = await showUiDialog<int>(
       context: context,
       child: _CustomColorDialog(
         initialArgb: previous ?? d.seedColor,
@@ -449,7 +487,7 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
         SectionHeader(
           tr('文本缩放', 'Text size'),
           trailing: custom && d.textScale != 1
-              ? p.IconButton(
+              ? UiIconButton(
                   tooltip: tr('重置为 100%', 'Reset to 100%'),
                   icon: const Icon(Icons.restart_alt_rounded),
                   onPressed: () => d.setTextScale(scale: 1),
@@ -467,7 +505,7 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
             d.setTextScale(enabled: enable);
           },
         ),
-        const SizedBox(height: p.segmentedControlOverhangY),
+        SizedBox(height: context.uiKit.segmentedControlOverhangY),
         Panel([
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -492,7 +530,7 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
                   ),
                 ),
               ),
-              p.TonalChip(
+              UiTonalChip(
                 label: percent,
                 color: context.colors.surfaceContainerHighest,
                 foregroundColor: context.colors.onSurfaceVariant,
@@ -513,20 +551,23 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
                 Expanded(
                   child: Listener(
                     onPointerCancel: (_) => _cancelled = true,
-                    child: Slider(
+                    child: UiSlider(
                       min: _min,
                       max: _max,
                       divisions: 10,
                       value: scale.clamp(_min, _max),
+                      enabled: custom,
                       label: percent,
                       semanticFormatterCallback: custom
                           ? _percent
                           : (_) => percent,
-                      onChangeStart: (_) => _cancelled = false,
-                      onChanged: custom
-                          ? (v) => setState(() => _preview = v)
+                      onPreview: custom
+                          ? (v) {
+                              _cancelled = false;
+                              setState(() => _preview = v);
+                            }
                           : null,
-                      onChangeEnd: custom
+                      onCommit: custom
                           ? (v) {
                               setState(() => _preview = null);
                               if (!_cancelled && v != d.textScale) {
@@ -534,6 +575,10 @@ class _TextScaleSectionState extends State<_TextScaleSection> {
                               }
                             }
                           : null,
+                      onCancel: () {
+                        _cancelled = true;
+                        setState(() => _preview = null);
+                      },
                     ),
                   ),
                 ),
@@ -581,8 +626,8 @@ class _ColorSwatchTile extends StatelessWidget {
     final c = context.colors;
     return GestureDetector(
       onLongPress: onLongPress,
-      child: p.Card(
-        radius: 16,
+      child: UiCard(
+        shape: const UiShape.all(16),
         isSelected: selected,
         onPressed: onTap,
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
@@ -620,7 +665,7 @@ class _ColorSwatchTile extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (selected) const p.SelectionBadge(),
+                  if (selected) const UiSelectionBadge(),
                 ],
               ),
             ),
@@ -650,8 +695,8 @@ class _AddColorTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => p.Card(
-    radius: 16,
+  Widget build(BuildContext context) => UiCard(
+    shape: const UiShape.all(16),
     onPressed: onTap,
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
     child: Column(
@@ -673,6 +718,67 @@ class _AddColorTile extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _UiStyleCard extends StatelessWidget {
+  const _UiStyleCard({
+    required this.style,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final UiStyle style;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final icon = switch (style) {
+      UiStyle.prism => Icons.auto_awesome_rounded,
+      UiStyle.miuix => Icons.rounded_corner_rounded,
+    };
+    return UiCard(
+      key: ValueKey('uiStyle.${style.id}'),
+      shape: const UiShape.all(20),
+      isSelected: selected,
+      onPressed: onTap,
+      padding: const EdgeInsets.all(13),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              UiSurface(
+                shape: const UiShape.all(10),
+                color: c.primary.withValues(alpha: context.dark ? .2 : .12),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(icon, size: 18, color: c.primary),
+                ),
+              ),
+              const Spacer(),
+              if (selected) const UiSelectionBadge(size: 17),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            style.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.txt(15, weight: FontWeight.w700),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            style.subtitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: context.txt(11.5, color: context.faint),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _ColorStyleCard extends StatelessWidget {
@@ -699,8 +805,8 @@ class _ColorStyleCard extends StatelessWidget {
       brightness: brightness,
       dynamicSchemeVariant: variant,
     );
-    return p.Card(
-      radius: 20,
+    return UiCard(
+      shape: const UiShape.all(20),
       isSelected: selected,
       onPressed: onTap,
       padding: const EdgeInsets.all(13),
@@ -718,7 +824,7 @@ class _ColorStyleCard extends StatelessWidget {
                 const SizedBox(width: 5),
               ],
               const Spacer(),
-              if (selected) const p.SelectionBadge(size: 17),
+              if (selected) const UiSelectionBadge(size: 17),
             ],
           ),
           const SizedBox(height: 10),
@@ -786,20 +892,20 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
   @override
   Widget build(BuildContext context) {
     final preview = _parsed == null ? context.faint : Color(_parsed!);
-    return p.AlertDialog(
+    return UiAlertDialog(
       title: tr('自定义主题色', 'Custom accent'),
       hasFields: true,
       actions: [
         if (widget.editing)
-          p.TextButton(
+          UiButton.text(
             onPressed: () => Navigator.pop(context, -1),
             child: Text(tr('删除', 'Delete')),
           ),
-        p.TextButton(
+        UiButton.text(
           onPressed: () => Navigator.pop(context),
           child: Text(tr('取消', 'Cancel')),
         ),
-        p.TextButton(
+        UiButton.text(
           onPressed: _parsed == null
               ? null
               : () => Navigator.pop(context, _parsed),
@@ -861,26 +967,22 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
                 ),
               ),
             ),
-            p.Theme(
-              data: p.Theme.of(context).copyWith(
-                colorScheme: p.ColorScheme.of(context).copyWith(
-                  primary: HSVColor.fromAHSV(1, hsv.hue, 1, 1).toColor(),
-                ),
-              ),
-              child: p.Slider(
-                value: hsv.hue,
-                max: 360,
-                label: tr('色相', 'Hue'),
-                onChanged: (v) => pick(hsv.withHue(v)),
-              ),
+            UiSlider(
+              value: hsv.hue,
+              max: 360,
+              label: tr('色相', 'Hue'),
+              activeColor: HSVColor.fromAHSV(1, hsv.hue, 1, 1).toColor(),
+              useNativeTrack: true,
+              onPreview: (v) => pick(hsv.withHue(v)),
+              onCommit: (v) => pick(hsv.withHue(v)),
             ),
             CircleAvatar(radius: 27, backgroundColor: preview),
             const SizedBox(height: 16),
-            p.TextField(
+            UiTextField(
               controller: _controller,
               maxLength: 7,
               textCapitalization: TextCapitalization.characters,
-              decoration: p.InputDecoration(
+              decoration: UiInputDecoration(
                 prefixText: '#',
                 hintText: '006D61',
                 errorText: _parsed == null
@@ -893,7 +995,7 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
               onChanged: _onChanged,
             ),
             if (_parsed != null)
-              p.ListFooter(
+              UiListFooter(
                 text: tr('十六进制颜色 (HEX)', 'Hex color (HEX)'),
                 last: true,
               ),

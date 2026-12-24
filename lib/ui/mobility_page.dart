@@ -1,11 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
 import '../posture.dart';
+import 'kit/ui.dart';
 import 'mobility_results.dart';
 import 'shared.dart';
 import 'task_illustration.dart';
@@ -280,12 +280,12 @@ class _MobilityPageState extends State<MobilityPage> {
           style: context.txt(14, color: context.faint),
         ),
         const SizedBox(height: 14),
-        p.FilledButton(
+        UiButton.filled(
           key: ValueKey(_canStart),
           onPressed: _canStart ? () => _measure(next) : null,
           child: Text(tr('开始检测${next.label}', 'Test ${next.label}')),
         ),
-        p.TextButton(
+        UiButton.text(
           key: ValueKey(('skip', _canStart)),
           onPressed: _canStart
               ? () => setState(() => _skipped.add(next.step))
@@ -313,7 +313,7 @@ class _MobilityPageState extends State<MobilityPage> {
     runSpacing: 4,
     crossAxisAlignment: WrapCrossAlignment.center,
     children: [
-      p.TextButton(
+      UiButton.text(
         key: ValueKey(('reset', _saving)),
         onPressed: _saving ? null : _reset,
         child: Text(
@@ -322,7 +322,7 @@ class _MobilityPageState extends State<MobilityPage> {
         ),
       ),
       if (_address != null && _sessionPeaks.isNotEmpty)
-        p.TextButton(
+        UiButton.text(
           key: ValueKey(('save', _saving)),
           onPressed: _saving ? null : _save,
           child: Text(
@@ -417,7 +417,7 @@ class _MobilityPageState extends State<MobilityPage> {
         ],
       ),
       const SizedBox(height: 16),
-      p.FilledButton.icon(
+      UiButton.filledIcon(
         key: ValueKey(_canStart),
         onPressed: _canStart ? () => _measure(direction) : null,
         icon: const Icon(Icons.play_arrow_rounded, size: 20),
@@ -439,14 +439,14 @@ class _MobilityPageState extends State<MobilityPage> {
     return Semantics(
       selected: selected,
       button: true,
-      child: p.PressSurface(
+      child: UiPressSurface(
         fill: Color.alphaBlend(
           selected
               ? c.primary.withValues(alpha: .15)
               : c.onSurface.withValues(alpha: .055),
           context.card,
         ),
-        shape: p.AppShape.all(14),
+        shape: const UiShape.all(14),
         onPressed: onTap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 46),

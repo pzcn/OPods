@@ -7,7 +7,7 @@ import 'package:prism_ui/prism_ui.dart' as p;
 import 'package:opods/device.dart';
 import 'package:opods/listening_health.dart';
 import 'package:opods/ui/listening_health.dart';
-import 'package:opods/ui/prism_strings.dart';
+import 'package:opods/ui/kit/adapters/prism/prism_strings.dart';
 
 class _ListeningHarness extends Devices {
   void seedPreview() {

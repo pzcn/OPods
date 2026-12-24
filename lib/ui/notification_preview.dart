@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../i18n.dart';
 import '../app_info.dart';
@@ -358,11 +358,11 @@ class _NotificationPreviewState extends State<NotificationPreview> {
             excludeFromSemantics: true,
             errorBuilder: (_, _, _) => const SizedBox.shrink(),
           );
-    return p.Surface(
+    return UiSurface(
       color: context.colors.surfaceContainerHighest.withValues(
         alpha: context.dark ? .52 : .62,
       ),
-      shape: p.AppShape.all(20),
+      shape: UiShape.all(20),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
         child: Column(

@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../device.dart';
 import '../i18n.dart';
@@ -122,8 +122,8 @@ class _BackupActionsState extends State<BackupActions> {
     // A restore may change the language while this route remains open.
     Localizations.localeOf(context);
     if (widget.onRestored != null) {
-      return p.TextButton(
-        style: p.ButtonStyle.from(foregroundColor: context.faint),
+      return UiButton.text(
+        style: UiButtonStyle(foregroundColor: context.faint),
         onPressed: () => _run(restore: true),
         child: Text(tr('恢复备份', 'Restore backup')),
       );

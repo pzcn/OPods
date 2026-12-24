@@ -3,12 +3,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
 import '../white_noise.dart';
 import 'device_controls.dart';
+import 'kit/ui.dart';
 import 'shared.dart';
 
 Future<void> openWhiteNoise(BuildContext context, Devices d) =>
@@ -168,7 +168,7 @@ class _WhiteNoisePageState extends State<WhiteNoisePage> {
     return SettingsScaffold(
       title: tr('白噪音与专注', 'White noise & focus'),
       actions: [
-        p.IconButton(
+        UiIconButton(
           tooltip: tr('同步欢律白噪音列表', 'Sync HeyMelody catalog'),
           icon: state.syncing
               ? pendingIcon(context, size: 18)
@@ -209,14 +209,14 @@ class _WhiteNoisePageState extends State<WhiteNoisePage> {
                     Expanded(
                       child: Material(
                         type: MaterialType.transparency,
-                        child: Slider(
+                        child: UiSlider(
                           key: const ValueKey('whitenoise.volume'),
                           min: 0.05,
                           max: 1.0,
                           value: volume,
                           activeColor: palette[1],
-                          onChanged: (v) => setState(() => _draftVolume = v),
-                          onChangeEnd: (v) {
+                          onPreview: (v) => setState(() => _draftVolume = v),
+                          onCommit: (v) {
                             setState(() => _draftVolume = null);
                             if (_current) d.setWhiteNoiseVolume(v);
                           },
@@ -296,7 +296,7 @@ class _WhiteNoisePageState extends State<WhiteNoisePage> {
         if (supportsFocus) ...[
           SectionHeader(tr('耳机手势联动', 'Earbud gesture trigger')),
           Panel([
-            p.ListRow(
+            UiListRow(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               leading: settingIcon(context, Icons.touch_app_outlined),
               title: Text(
@@ -317,7 +317,7 @@ class _WhiteNoisePageState extends State<WhiteNoisePage> {
                       ),
                 style: context.txt(12.5, color: context.faint),
               ),
-              trailing: p.Switch(
+              trailing: UiSwitch(
                 value: state.gestureEnabled,
                 onChanged: (v) {
                   HapticFeedback.selectionClick();
@@ -423,33 +423,33 @@ class _WhiteNoisePageState extends State<WhiteNoisePage> {
                     size: 19,
                     color: palette[1],
                   ),
-                p.PopupAnchor(
+                UiPopupAnchor(
                   bare: true,
-                  placement: p.PopupPlacement.belowPoint,
-                  targetBuilder: (open) => p.IconButton(
+                  placement: UiPopupPlacement.belowPoint,
+                  targetBuilder: (open) => UiIconButton(
                     key: ValueKey('whitenoise.menu.${track.id}'),
                     tooltip: tr('更多操作', 'More options'),
                     icon: const Icon(Icons.more_vert_rounded),
                     onPressed: open,
                   ),
-                  popupBuilder: (_) => p.PopupMenu(
+                  popupBuilder: (_) => UiPopupMenu(
                     items: [
                       if (!track.downloaded)
-                        p.PopupMenuItem(
+                        UiMenuItem(
                           label: tr('下载到本地', 'Download'),
                           onPressed: () {
                             if (_current) d.downloadWhiteNoise(track.id);
                           },
                         ),
                       if (!isSelected)
-                        p.PopupMenuItem(
+                        UiMenuItem(
                           label: tr('设为手势默认', 'Set as gesture default'),
                           onPressed: () {
                             if (_current) d.selectWhiteNoise(track.id);
                           },
                         ),
                       if (track.downloaded)
-                        p.PopupMenuItem(
+                        UiMenuItem(
                           label: track.custom
                               ? tr('删除本地音频', 'Delete audio')
                               : tr('清除缓存', 'Delete cache'),

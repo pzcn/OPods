@@ -1,7 +1,7 @@
 import 'dart:async' show unawaited;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../device.dart';
 import '../discovery.dart';
@@ -832,16 +832,16 @@ class _FeatureUnlockPage extends StatelessWidget {
       d.selectFeatures(keys, next);
     }
 
-    final switchWidget = p.Switch(
+    final switchWidget = UiSwitch(
       key: ValueKey('unlock.${f.entry.id}'),
       semanticLabel: f.title,
       value: f.checked,
       onChanged: canToggle ? toggle : null,
     );
 
-    return p.PressSurface(
+    return UiPressSurface(
       fill: Colors.transparent,
-      shape: p.AppShape.all(0),
+      shape: UiShape.all(0),
       onPressed: canToggle ? () => toggle(!f.checked) : null,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -910,7 +910,7 @@ class _FeatureUnlockPage extends StatelessWidget {
               !scanning)
             Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: p.TextButton(
+              child: UiButton.text(
                 onPressed: () => d.selectFeature('*', false),
                 child: Text(tr('恢复默认', 'Reset')),
               ),
@@ -962,10 +962,10 @@ class _FeatureUnlockPage extends StatelessWidget {
                 thickness: 0.6,
                 color: ctx.hair,
               ),
-              p.PressSurface(
+              UiPressSurface(
                 key: const ValueKey('unlock.disclaimer'),
                 fill: Colors.transparent,
-                shape: p.AppShape.all(0),
+                shape: UiShape.all(0),
                 onPressed: canToggleDisclaimer
                     ? () => _toggleDisclaimer(ctx, !accepted)
                     : null,
@@ -973,7 +973,7 @@ class _FeatureUnlockPage extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(6, 4, 16, 4),
                   child: Row(
                     children: [
-                      p.Checkbox(
+                      UiCheckbox(
                         value: accepted,
                         onChanged: canToggleDisclaimer
                             ? (next) => _toggleDisclaimer(ctx, next == true)
@@ -1025,7 +1025,7 @@ class _FeatureUnlockPage extends StatelessWidget {
                           child: pendingIcon(ctx, size: 16),
                         )
                       else
-                        p.TextButton(
+                        UiButton.text(
                           key: const ValueKey('unlock.scan'),
                           onPressed: d.canDiscover ? () => d.discover() : null,
                           child: Text(

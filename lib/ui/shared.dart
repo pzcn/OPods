@@ -3,11 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/icons/icons.dart' show GlyphIcon, Glyphs;
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
+import 'kit/ui.dart';
 
 extension ControlLabels<K> on Map<K, (String, String)> {
   String? labelFor(Object? key) {
@@ -342,17 +341,14 @@ class SettingsScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final insets = MediaQuery.paddingOf(context);
-    const idle = AlwaysStoppedAnimation(false);
     return Scaffold(
       extendBodyBehindAppBar: extendBodyBehindAppBar,
       bottomNavigationBar: bottomNavigationBar,
-      appBar: p.ScaffoldBar(
-        isCompact: false,
-        listenable: idle,
-        loading: idle,
+      appBar: uiScaffoldBar(
+        context: context,
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        builder: (context) => p.AppBar(
-          leading: p.IconButton(
+        builder: (context) => UiAppBar(
+          leading: UiIconButton(
             tooltip: MaterialLocalizations.of(context).backButtonTooltip,
             onPressed: () => Navigator.of(context).maybePop(),
             icon: const Icon(Icons.arrow_back_rounded),
@@ -384,7 +380,7 @@ class SettingsScaffold extends StatelessWidget {
                   padding: EdgeInsets.fromLTRB(
                     16,
                     extendBodyBehindAppBar
-                        ? insets.top + p.pageToolbarHeight + 8
+                        ? insets.top + context.uiKit.pageToolbarHeight + 8
                         : 8,
                     16,
                     insets.bottom + 36,
@@ -414,7 +410,7 @@ class TopEdgeFade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-    child: p.FloatingHeader(
+    child: UiFloatingHeader(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       fadeStart: .74,
       overhang: 28,
@@ -441,7 +437,7 @@ class BottomEdgeFade extends StatelessWidget {
     return IgnorePointer(
       child: RotatedBox(
         quarterTurns: 2,
-        child: p.FloatingHeader(
+        child: UiFloatingHeader(
           backgroundColor:
               backgroundColor ?? Theme.of(context).scaffoldBackgroundColor,
           fadeStart: fadeStart,
@@ -498,14 +494,15 @@ class Panel extends StatelessWidget {
   final Color? borderColor;
 
   @override
-  Widget build(BuildContext context) => p.Surface(
+  Widget build(BuildContext context) => UiSurface(
     color: color ?? context.card,
-    shape: p.AppShape.all(radius).copyWith(
+    shape: UiShape.all(
+      radius,
       side: BorderSide(color: borderColor ?? context.hair, width: 0.7),
     ),
     clipBehavior: Clip.antiAlias,
-    child: p.SurfaceScope(
-      level: p.SurfaceLevel.card,
+    child: UiSurfaceScope(
+      role: UiSurfaceRole.card,
       child: Padding(
         padding: EdgeInsets.all(inset),
         child: Column(
@@ -563,7 +560,7 @@ class DashboardCardHeading extends StatelessWidget {
   final VoidCallback? onPressed;
 
   @override
-  Widget build(BuildContext context) => p.ListRow(
+  Widget build(BuildContext context) => UiListRow(
     padding: EdgeInsets.zero,
     horizontalTitleGap: 8,
     minHeight: 36,
@@ -582,7 +579,7 @@ class DashboardCardHeading extends StatelessWidget {
             tr('未连接', 'Disconnected'),
             style: context.txt(12, color: context.faint),
           )
-        : p.TextButton(onPressed: onPressed, child: Text(action)),
+        : UiButton.text(onPressed: onPressed, child: Text(action)),
   );
 }
 
@@ -600,28 +597,26 @@ class GlassHeaderButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final glass = p.LiquidGlassScope.of(context);
-    final scheme = p.ColorScheme.of(context);
-    final button = p.IconButton(
+    final glass = context.uiKit.isGlassEnabled(context);
+    final button = UiIconButton(
       icon: Icon(icon),
       iconSize: 20,
       tooltip: tooltip,
       onPressed: onTap,
-      style: glass ? null : p.ButtonStyle.from(backgroundColor: context.card),
+      style: glass ? null : UiButtonStyle(backgroundColor: context.card),
     );
     if (!glass) return button;
-    return p.ElasticPress(
-      child: p.LiquidGlass(
-        style: p.LiquidGlassStyle.regular(scheme),
-        shadows: p.dockShadows(scheme),
+    return UiElasticPress(
+      child: UiGlassSurface(
+        role: UiGlassRole.regular,
         child: button,
       ),
     );
   }
 }
 
-/// Prism handles thumb movement, glass and hit testing. Ignore the release
-/// callback Flutter can emit when an accepted drag is canceled.
+/// Active UI kit handles thumb movement, glass and hit testing. Ignore the
+/// release callback Flutter can emit when an accepted drag is canceled.
 class DraggableSegments<T extends Object> extends StatefulWidget {
   const DraggableSegments({
     super.key,
@@ -647,14 +642,17 @@ class _DraggableSegmentsState<T extends Object>
   @override
   Widget build(BuildContext context) {
     final onChanged = widget.onChanged;
+    final c = context.colors;
     Widget control = Listener(
       onPointerCancel: (_) {
         _cancelled = true;
         Future.microtask(() => _cancelled = false);
       },
-      child: p.SegmentedControl<T>(
+      child: UiSegmentedControl<T>(
         segments: widget.segments,
         value: widget.value,
+        selectedBackgroundColor: widget.tonal ? c.primaryContainer : null,
+        selectedForegroundColor: widget.tonal ? c.onPrimaryContainer : null,
         onChanged: (value) {
           if (_cancelled || onChanged == null || value == widget.value) return;
           HapticFeedback.selectionClick();
@@ -664,19 +662,6 @@ class _DraggableSegmentsState<T extends Object>
     );
     if (onChanged == null) {
       control = IgnorePointer(child: control);
-    }
-    if (widget.tonal) {
-      final theme = p.Theme.of(context);
-      final scheme = theme.colorScheme;
-      control = p.Theme(
-        data: theme.copyWith(
-          colorScheme: scheme.copyWith(
-            primary: scheme.primaryContainer,
-            onPrimary: scheme.onPrimaryContainer,
-          ),
-        ),
-        child: control,
-      );
     }
     return control;
   }
@@ -707,11 +692,11 @@ class PrismPill extends StatelessWidget {
     if (icon == null) {
       return Opacity(
         opacity: onTap == null ? .5 : 1,
-        child: p.Chip(label: label, selected: selected, onPressed: action),
+        child: UiChip(label: label, selected: selected, onPressed: action),
       );
     }
-    return p.Card(
-      shape: p.AppShape.full,
+    return UiCard(
+      shape: UiShape.full,
       isSelected: selected,
       fillsSelection: true,
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -738,13 +723,10 @@ class SectionHeader extends StatelessWidget {
   final double top;
 
   @override
-  Widget build(BuildContext context) => p.ListTextScope(
-    scale: p.ListTextScale.compact,
-    child: p.ListHeader(
-      title: title,
-      padding: EdgeInsets.fromLTRB(16, top + 3, 16, 8),
-      trailing: trailing,
-    ),
+  Widget build(BuildContext context) => UiListHeader(
+    title: title,
+    padding: EdgeInsets.fromLTRB(16, top + 3, 16, 8),
+    trailing: trailing,
   );
 }
 
@@ -760,8 +742,8 @@ Widget settingsLink(
   VoidCallback onTap,
 ) => row(context, icon, title, value: value, tap: onTap);
 
-TextStyle _settingValueStyle(BuildContext context) => p.AppTextStyle.subheadline
-    .of(context)
+TextStyle _settingValueStyle(BuildContext context) => context.uiKit
+    .textStyleOf(context, UiTextRole.subheadline)
     .copyWith(
       fontSize: 14,
       height: 20 / 14,
@@ -778,7 +760,7 @@ bool _stackChoiceValue(BuildContext context, IconData? icon) => icon != null
 
 Widget pendingBadge(BuildContext context, {bool compact = false}) => Semantics(
   label: tr('处理中', 'Updating'),
-  child: p.TonalChip(
+  child: UiTonalChip(
     label: tr('处理中…', 'Updating…'),
     color: context.colors.primary.withValues(alpha: context.dark ? .2 : .1),
     foregroundColor: context.colors.primary,
@@ -812,7 +794,7 @@ Widget _choiceEnd(
             constraints: const BoxConstraints(maxWidth: 160),
             child: DefaultTextStyle(
               style: _settingValueStyle(context),
-              child: p.PopupValueText(
+              child: UiPopupValueText(
                 value,
                 alignment: AlignmentDirectional.centerEnd,
               ),
@@ -829,7 +811,7 @@ Widget _choiceEnd(
       else if (pending)
         pendingIcon(context, size: 18)
       else
-        const GlyphIcon(Glyphs.picker, size: 18),
+        const UiPickerIndicator(size: 18),
     ],
   ),
 );
@@ -869,7 +851,7 @@ Widget popupRow(
   bool pending = false,
 }) {
   final stacked = !inlineValue && _stackChoiceValue(context, icon);
-  p.PopupOpen? openMenu;
+  UiPopupOpen? openMenu;
   return row(
     context,
     icon,
@@ -877,19 +859,19 @@ Widget popupRow(
     detail: stacked ? value : null,
     value: inlineValue ? value : null,
     tap: () => openMenu?.call(),
-    end: p.PopupAnchor(
+    end: UiPopupAnchor(
       bare: true,
       placement: stacked || inlineValue || wideMenu || icon == null
-          ? p.PopupPlacement.belowPoint
-          : p.PopupPlacement.overAnchorEnd,
+          ? UiPopupPlacement.belowPoint
+          : UiPopupPlacement.overAnchorEnd,
       targetBuilder: (open) {
         openMenu = open;
-        return p.TextButton(
+        return UiButton.text(
           onPressed: open,
-          style: p.ButtonStyle.from(
+          style: UiButtonStyle(
             padding: EdgeInsets.zero,
             minimumSize: const Size(33, 48),
-            tapTargetSize: p.TapTargetSize.shrinkWrap,
+            compactTapTarget: true,
             foregroundColor: context.faint,
             textStyle: _settingValueStyle(context),
           ),
@@ -943,10 +925,10 @@ Widget choiceRow<T extends Object>(
     icon,
     title,
     current,
-    (_) => p.PopupMenu(
+    (_) => UiPopupMenu(
       items: [
         for (final entry in labels.entries)
-          p.PopupMenuItem(
+          UiMenuItem(
             label: entry.value,
             checked: entry.key == value,
             onPressed: () {
@@ -962,15 +944,15 @@ Widget choiceRow<T extends Object>(
   );
 }
 
-// Prism reserves a 16 dp gap after the visible leading. Use the same
-// footprint for plain icons, tinted icons and controls with their own header.
+// Reserve a 16 dp gap after the visible leading. Use the same footprint for
+// plain icons, tinted icons and controls with their own header.
 Widget settingIcon(BuildContext context, IconData icon, {Color? color}) {
   final tint = color ?? context.colors.primary;
   return SizedBox.square(
     dimension: 34,
     child: AppearanceScope.filledOf(context)
-        ? p.Surface(
-            shape: p.AppShape.all(11),
+        ? UiSurface(
+            shape: const UiShape.all(11),
             color: tint.withValues(alpha: context.dark ? .14 : .095),
             child: Icon(icon, color: tint, size: 19),
           )
@@ -1010,14 +992,13 @@ Widget row(
           ],
         )
       : Text(label + (qualifier ?? ''), style: titleStyle);
-  final item = p.ListRow(
+  final item = UiListRow(
     minHeight: 56,
     minVerticalPadding: 8,
-    // Prism's switch is 60 dp wide, its disclosure indicator is 48 dp.
-    // Keep their centers on the same line without shrinking the hit areas.
+    // Keep switch and disclosure centers aligned without shrinking hit areas.
     padding: EdgeInsetsDirectional.only(
       start: 16,
-      end: end is p.Switch ? 10 : 16,
+      end: end is UiSwitch ? 10 : 16,
     ),
     horizontalTitleGap: 8,
     leading:
@@ -1052,12 +1033,12 @@ Widget row(
               fontWeight: context.adjustedWeight(FontWeight.w500),
             ),
           ),
-    trailing: end ?? (tap == null ? null : const p.DisclosureIndicator()),
+    trailing: end ?? (tap == null ? null : const UiDisclosureIndicator()),
   );
   if (tap == null) return item;
-  return p.PressSurface(
+  return UiPressSurface(
     fill: Colors.transparent,
-    shape: p.AppShape.all(0),
+    shape: UiShape.zero,
     onPressed: tap,
     child: item,
   );
@@ -1067,7 +1048,7 @@ Widget row(
 // its text paints and lets the next card cover that text.
 Widget hint(BuildContext c, String s) => Padding(
   padding: const EdgeInsets.only(bottom: 8),
-  child: p.ListFooter(text: s, last: true),
+  child: UiListFooter(text: s, last: true),
 );
 
 class DisabledControls extends StatelessWidget {
@@ -1199,7 +1180,7 @@ Widget _sheetLayout(
   final header = Column(
     mainAxisSize: MainAxisSize.min,
     children: [
-      const p.SheetDragHandle(),
+      const UiSheetDragHandle(),
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 2, 12, 8),
         child: Row(
@@ -1217,7 +1198,7 @@ Widget _sheetLayout(
               ),
             ),
             const SizedBox(width: 8),
-            p.IconButton(
+            UiIconButton(
               tooltip: tr('关闭', 'Close'),
               onPressed: () => Navigator.of(context).maybePop(),
               icon: const Icon(Icons.close_rounded),
@@ -1419,18 +1400,18 @@ Future<bool?> confirmAction(
   required String message,
   required String action,
   bool destructive = false,
-}) => p.showFloatingDialog<bool>(
+}) => showUiDialog<bool>(
   context: context,
   child: Builder(
-    builder: (ctx) => p.AlertDialog(
+    builder: (ctx) => UiAlertDialog(
       title: title,
       destructive: destructive,
       actions: [
-        p.TextButton(
+        UiButton.text(
           onPressed: () => Navigator.pop(ctx),
           child: Text(tr('取消', 'Cancel')),
         ),
-        p.TextButton(
+        UiButton.text(
           onPressed: () => Navigator.pop(ctx, true),
           child: Text(action),
         ),
@@ -1519,7 +1500,7 @@ Widget feature(BuildContext c, Devices d, String key, {String? detail}) {
     (null, true) => tr('只读', 'Read only'),
     (null, false) => null,
   };
-  final toggle = p.Switch(
+  final toggle = UiSwitch(
     semanticLabel: label,
     value: value,
     onChanged: enabled
@@ -1680,7 +1661,7 @@ class _CycleModeControlState extends State<CycleModeControl> {
       key: ValueKey('cycleControl.$key'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        p.ListRow(
+        UiListRow(
           minHeight: 54,
           minVerticalPadding: 10,
           leading: settingIcon(context, Icons.loop_rounded),
@@ -1691,8 +1672,8 @@ class _CycleModeControlState extends State<CycleModeControl> {
           ),
           subtitle: AnimatedDefaultTextStyle(
             duration: const Duration(milliseconds: 180),
-            style: p.AppTextStyle.footnote
-                .of(context)
+            style: context.uiKit
+                .textStyleOf(context, UiTextRole.footnote)
                 .copyWith(
                   fontSize: 12.5,
                   fontWeight: context.adjustedWeight(
@@ -1821,11 +1802,12 @@ class CheckOptionTile extends StatelessWidget {
       enabled: enabled,
       button: true,
       label: label,
-      child: p.Card(
+      child: UiCard(
         fill: fill,
         inert: inert,
         isSelected: checked,
-        shape: p.AppShape.all(14).copyWith(
+        shape: UiShape.all(
+          14,
           side: BorderSide(color: border, width: checked ? 1 : 0.7),
         ),
         onPressed: onPressed,
@@ -2166,7 +2148,7 @@ class _NoiseControlBodyState extends State<NoiseControlBody> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: p.segmentedControlOverhangY),
+                        SizedBox(height: context.uiKit.segmentedControlOverhangY),
                       ],
                       DraggableSegments<int>(
                         key: ValueKey('noiseSubSegments.$activeGroup'),
@@ -2245,7 +2227,7 @@ void hearingSheet(BuildContext c, Devices d) {
                           child: Stack(
                             alignment: Alignment.center,
                             children: [
-                              const p.Divider(),
+                              const UiDivider(),
                               Positioned(
                                 top: gain >= 0
                                     ? 42 - (gain * 3.0).clamp(0.0, 40.0)
@@ -2253,8 +2235,8 @@ void hearingSheet(BuildContext c, Devices d) {
                                 child: SizedBox(
                                   width: 14,
                                   height: (gain.abs() * 3.0).clamp(2.0, 40.0),
-                                  child: p.Surface(
-                                    shape: p.AppShape.full,
+                                  child: UiSurface(
+                                    shape: UiShape.full,
                                     color: side == 0
                                         ? ctx.colors.primary
                                         : ctx.colors.tertiary,
@@ -2413,24 +2395,20 @@ Widget _preferredDeviceRow(BuildContext context, Devices d) {
   void open(BuildContext target) {
     final box = target.findRenderObject() as RenderBox;
     final bounds = box.localToGlobal(Offset.zero) & box.size;
-    Navigator.of(target).push(
-      p.AnchoredPopupRoute<void>(
-        placement: p.PopupPlacement.belowPoint,
-        barrierLabel: MaterialLocalizations.of(target).modalBarrierDismissLabel,
-        anchorOf: () => bounds.bottomRight & Size.zero,
-        avoid: bounds,
-        builder: (_) => p.PopupMenu(
-          maxVisibleItems: 6,
-          items: [
-            for (final i in options)
-              p.PopupMenuItem(
-                label: labels[i]!,
-                checked: i == current,
-                onPressed: () => select(i),
-              ),
-          ],
-        ),
-      ),
+    showUiPopupMenu(
+      context: target,
+      placement: UiPopupPlacement.belowPoint,
+      anchorOf: () => bounds.bottomRight & Size.zero,
+      avoid: bounds,
+      maxVisibleItems: 6,
+      items: [
+        for (final i in options)
+          UiMenuItem(
+            label: labels[i]!,
+            checked: i == current,
+            onPressed: () => select(i),
+          ),
+      ],
     );
   }
 
@@ -2526,7 +2504,7 @@ class MultipointCard extends StatelessWidget {
           ],
         )
       else if (visible.isEmpty)
-        p.ListRow(
+        UiListRow(
           padding: EdgeInsets.zero,
           horizontalTitleGap: 12,
           leading: _peerAvatar(context, Icons.devices_rounded, radius: 22),
@@ -2536,7 +2514,7 @@ class MultipointCard extends StatelessWidget {
                 : tr('多设备连接已关闭', 'Multipoint is off'),
           ),
           trailing: !dualOn && d.options('dual').contains(1)
-              ? p.TextButton(
+              ? UiButton.text(
                   onPressed: d.editable ? () => d.change('dual', 1) : null,
                   child: Text(tr('开启', 'Turn on')),
                 )
@@ -2691,9 +2669,9 @@ class _PeerCircleNode extends StatelessWidget {
 
     return Tooltip(
       message: tooltip,
-      child: p.PressSurface(
+      child: UiPressSurface(
         fill: Colors.transparent,
-        shape: p.AppShape.all(18),
+        shape: const UiShape.all(18),
         onPressed: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -2809,8 +2787,8 @@ class _PairedDevicesState extends State<_PairedDevices> {
         SectionHeader(
           tr('已配对设备', 'Paired devices'),
           trailing: canEdit || _editing
-              ? p.TextButton(
-                  style: p.ButtonStyle.from(
+              ? UiButton.text(
+                  style: UiButtonStyle(
                     foregroundColor: context.colors.primary,
                     minimumSize: const Size(48, 36),
                     padding: EdgeInsets.zero,
@@ -2878,7 +2856,7 @@ class _PeerManageRow extends StatelessWidget {
     Widget? action;
     if (editing) {
       if (_canForgetPeer(d, index, peer)) {
-        action = p.IconButton(
+        action = UiIconButton(
           tooltip: tr('删除 $name', 'Forget $name'),
           onPressed: d.canEdit(forgetKey)
               ? () => _confirmForgetPeer(context, d, index, name)
@@ -2889,9 +2867,9 @@ class _PeerManageRow extends StatelessWidget {
         );
       }
     } else if (canChange) {
-      action = p.TextButton(
+      action = UiButton.text(
         onPressed: d.canEdit(peerKey) ? () => d.change(peerKey, next) : null,
-        style: p.ButtonStyle.from(
+        style: UiButtonStyle(
           foregroundColor: connected ? c.onSurfaceVariant : c.primary,
           backgroundColor: connected
               ? c.surfaceContainerHighest
@@ -2899,8 +2877,8 @@ class _PeerManageRow extends StatelessWidget {
           minimumSize: const Size(64, 34),
           fixedSize: Size.fromWidth(isEnglish ? 108 : 64),
           padding: const EdgeInsets.symmetric(horizontal: 10),
-          textStyle: p.AppTextStyle.subheadline
-              .of(context)
+          textStyle: context.uiKit
+              .textStyleOf(context, UiTextRole.subheadline)
               .copyWith(
                 fontSize: 13.5,
                 fontWeight: context.adjustedWeight(FontWeight.w600),
@@ -2918,7 +2896,7 @@ class _PeerManageRow extends StatelessWidget {
         ),
       );
     }
-    return p.ListRow(
+    return UiListRow(
       minHeight: 68,
       minVerticalPadding: 10,
       horizontalTitleGap: 8,
@@ -3037,8 +3015,8 @@ void openArtworkColorSheet(BuildContext context, Devices d) {
                                 currentColorName == name);
                         return SizedBox(
                           width: itemWidth,
-                          child: p.Card(
-                            radius: 18,
+                          child: UiCard(
+                            shape: const UiShape.all(18),
                             isSelected: isSelected,
                             padding: const EdgeInsets.fromLTRB(10, 12, 10, 10),
                             onPressed: product == null || url.isEmpty
@@ -3082,7 +3060,7 @@ void openArtworkColorSheet(BuildContext context, Devices d) {
                                         const Positioned(
                                           top: 0,
                                           right: 0,
-                                          child: p.SelectionBadge(size: 18),
+                                          child: UiSelectionBadge(size: 18),
                                         ),
                                     ],
                                   ),
@@ -3128,7 +3106,7 @@ void openArtworkColorSheet(BuildContext context, Devices d) {
       if (snippet != null && !verified)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: p.OutlinedButton.icon(
+          child: UiButton.outlinedIcon(
             onPressed: () {
               Clipboard.setData(ClipboardData(text: snippet));
               Navigator.of(ctx).pop();

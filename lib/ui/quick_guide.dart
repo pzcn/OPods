@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../i18n.dart';
 import 'live_glyph.dart';
@@ -97,7 +97,7 @@ class _QuickGuideState extends State<QuickGuide> {
                   padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
                   child: SizedBox(
                     height: 54,
-                    child: p.FilledButton(
+                    child: UiButton.filled(
                       onPressed: last ? widget.onDone : () => _go(_index + 1),
                       child: Text(
                         last ? tr('完成', 'Done') : tr('下一步', 'Next'),
@@ -133,7 +133,7 @@ class _QuickGuideState extends State<QuickGuide> {
           child: Row(
             children: [
               if (back != null)
-                p.IconButton(
+                UiIconButton(
                   tooltip: MaterialLocalizations.of(context).backButtonTooltip,
                   onPressed: back,
                   icon: const Icon(Icons.arrow_back_rounded),
@@ -149,8 +149,8 @@ class _QuickGuideState extends State<QuickGuide> {
                 ),
               ),
               if (!widget.standalone && !last)
-                p.TextButton(
-                  style: p.ButtonStyle.from(foregroundColor: context.faint),
+                UiButton.text(
+                  style: UiButtonStyle(foregroundColor: context.faint),
                   onPressed: widget.onDone,
                   child: Text(tr('跳过', 'Skip')),
                 ),

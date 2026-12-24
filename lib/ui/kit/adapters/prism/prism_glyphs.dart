@@ -1,7 +1,7 @@
 import 'package:prism_ui/icons/icons.dart';
 
 /// Custom 24×24 stroke/fill glyphs for Prism UI's floating [NavigationDock].
-abstract final class OPodsGlyphs {
+abstract final class PrismGlyphs {
   static const dashboard = Glyph([
     GlyphBox(3.5, 3.5, 10.75, 12.25, 2.2),
     GlyphBox(13.25, 3.5, 20.5, 9.25, 2.2),

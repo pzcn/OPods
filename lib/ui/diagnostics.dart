@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../i18n.dart';
 import '../device.dart';
@@ -118,7 +118,7 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
       return SettingsScaffold(
         title: tr('连接与后台', 'Connections & background'),
         actions: [
-          p.IconButton(
+          UiIconButton(
             tooltip: tr('刷新诊断', 'Refresh diagnostics'),
             onPressed: () => d.request('status'),
             icon: const Icon(Icons.refresh_rounded),
@@ -134,7 +134,7 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
                   ? tr('在后台连接已授权的耳机', 'Reconnect in the background')
                   : tr('打开应用时仍会尝试连接', 'Still tries on launch'),
               tap: () => d.setAutoConnect(!d.autoConnect),
-              end: p.Switch(
+              end: UiSwitch(
                 semanticLabel: autoTitle,
                 value: d.autoConnect,
                 onChanged: d.setAutoConnect,
@@ -146,7 +146,7 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
               fastTitle,
               detail: tr('通过快速配对获取，限部分机型', 'Via Fast Pair where supported'),
               tap: () => d.setFastPair(!fast),
-              end: p.Switch(
+              end: UiSwitch(
                 semanticLabel: fastTitle,
                 value: fast,
                 onChanged: d.setFastPair,
@@ -337,7 +337,7 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
           if (record.isEmpty)
             hint(ctx, tr('暂无后台记录', 'No background activity yet'))
           else ...[
-            const p.Divider(height: 1),
+            const UiDivider(height: 1),
             if (record['wake'] != null)
               row(
                 ctx,

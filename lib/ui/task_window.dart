@@ -3,12 +3,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
 import '../posture.dart';
 import 'calibration_wear.dart';
+import 'kit/ui.dart';
 import 'shared.dart';
 import 'task_illustration.dart';
 
@@ -45,11 +45,11 @@ Widget taskRow(
     task.title,
     detail: detail,
     tap: action,
-    end: p.TextButton(
-      style: p.ButtonStyle.from(
-        minimumSize: const Size(48, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        tapTargetSize: p.TapTargetSize.shrinkWrap,
+    end: UiButton.text(
+      style: const UiButtonStyle(
+        minimumSize: Size(48, 48),
+        padding: EdgeInsets.symmetric(horizontal: 4),
+        compactTapTarget: true,
       ),
       onPressed: action,
       child: Text(active ? tr('停止', 'Stop') : tr('开始', 'Start')),
@@ -83,7 +83,7 @@ Future<double?> openTaskWindow(
   double? peak;
   _openTasks[d] = true;
   try {
-    await p.showFloatingDialog<void>(
+    await showUiDialog<void>(
       context: context,
       child: _TaskWindow(
         d: d,
@@ -674,7 +674,7 @@ class _TaskWindowState extends State<_TaskWindow> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
-                        p.IconButton(
+                        UiIconButton(
                           key: const ValueKey('taskClose'),
                           tooltip: tr('关闭', 'Close'),
                           onPressed: _close,
@@ -769,7 +769,7 @@ class _TaskWindowState extends State<_TaskWindow> with WidgetsBindingObserver {
                                 _stage != _Stage.stopping) ...[
                               CalibrationWear(d),
                               if (!bothWorn(d))
-                                p.TextButton(
+                                UiButton.text(
                                   onPressed: d.editable
                                       ? d.refreshCurrentDevice
                                       : null,
@@ -787,7 +787,7 @@ class _TaskWindowState extends State<_TaskWindow> with WidgetsBindingObserver {
                   Padding(
                     key: const ValueKey('taskAction'),
                     padding: const EdgeInsets.all(20),
-                    child: p.FilledButton(
+                    child: UiButton.filled(
                       key: ValueKey(disconnected || canPress),
                       onPressed: disconnected
                           ? _close
@@ -899,7 +899,7 @@ class _IllustrationState extends State<_Illustration>
                       Positioned(
                         right: 0,
                         bottom: 0,
-                        child: p.IconButton(
+                        child: UiIconButton(
                           tooltip: tr('重播示意动画', 'Replay demonstration'),
                           onPressed: _play,
                           icon: const Icon(Icons.replay_rounded, size: 20),

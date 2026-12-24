@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../i18n.dart';
 import '../device.dart';
@@ -20,7 +20,7 @@ class NotificationSettingsPage extends StatelessWidget {
       return SettingsScaffold(
         title: tr('通知栏', 'Notifications'),
         actions: [
-          p.IconButton(
+          UiIconButton(
             tooltip: tr('恢复默认设置', 'Reset to defaults'),
             onPressed: d.resetNotifications,
             icon: const Icon(Icons.restart_alt_rounded),
@@ -96,7 +96,7 @@ class NotificationSettingsPage extends StatelessWidget {
               Icons.battery_alert_rounded,
               tr('低电量提醒', 'Low battery alert'),
               tap: () => d.updateNotification(low: !d.lowAlert),
-              end: p.Switch(
+              end: UiSwitch(
                 semanticLabel: tr('低电量提醒', 'Low battery alert'),
                 value: d.lowAlert,
                 onChanged: (v) => d.updateNotification(low: v),
@@ -133,13 +133,15 @@ class NotificationSettingsPage extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 6),
-                    Slider(
+                    UiSlider(
                       min: 10,
                       max: 30,
                       divisions: 4,
                       value: d.lowThreshold.toDouble(),
                       label: '${d.lowThreshold}%',
-                      onChanged: (v) =>
+                      onPreview: (v) =>
+                          d.updateNotification(lowThreshold: v.round()),
+                      onCommit: (v) =>
                           d.updateNotification(lowThreshold: v.round()),
                     ),
                     Padding(
@@ -155,9 +157,9 @@ class NotificationSettingsPage extends StatelessWidget {
                           ].indexed)
                             Expanded(
                               flex: i == 0 || i == 4 ? 1 : 2,
-                              child: p.PressSurface(
+                              child: UiPressSurface(
                                 fill: Colors.transparent,
-                                shape: p.AppShape.all(8),
+                                shape: UiShape.all(8),
                                 onPressed: () =>
                                     d.updateNotification(lowThreshold: mark),
                                 child: Padding(
@@ -198,14 +200,14 @@ class NotificationSettingsPage extends StatelessWidget {
               ),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
-              child: p.Divider(height: 1),
+              child: UiDivider(height: 1),
             ),
             row(
               context,
               Icons.notification_important_outlined,
               tr('耳机掉落提醒', 'Earbud drop alert'),
               tap: () => d.updateNotification(fallAlert: !d.fallAlert),
-              end: p.Switch(
+              end: UiSwitch(
                 semanticLabel: tr('耳机掉落提醒', 'Earbud drop alert'),
                 value: d.fallAlert,
                 onChanged: (v) => d.updateNotification(fallAlert: v),
@@ -213,14 +215,14 @@ class NotificationSettingsPage extends StatelessWidget {
             ),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
-              child: p.Divider(height: 1),
+              child: UiDivider(height: 1),
             ),
             row(
               context,
               Icons.accessibility_new_rounded,
               tr('颈椎健康提醒', 'Cervical posture alerts'),
               tap: () => d.updateNotification(postureAlert: !d.postureAlert),
-              end: p.Switch(
+              end: UiSwitch(
                 semanticLabel: tr('颈椎健康提醒', 'Cervical posture alerts'),
                 value: d.postureAlert,
                 onChanged: (v) => d.updateNotification(postureAlert: v),
@@ -228,7 +230,7 @@ class NotificationSettingsPage extends StatelessWidget {
             ),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
-              child: p.Divider(height: 1),
+              child: UiDivider(height: 1),
             ),
             row(
               context,
@@ -253,7 +255,7 @@ class NotificationSettingsPage extends StatelessWidget {
     icon,
     title,
     tap: () => onChanged(!value),
-    end: p.Switch(semanticLabel: title, value: value, onChanged: onChanged),
+    end: UiSwitch(semanticLabel: title, value: value, onChanged: onChanged),
   );
 }
 
@@ -264,15 +266,15 @@ Widget _previewHeader(
   String? model,
 ) {
   final colors = context.colors;
-  return p.ListRow(
+  return UiListRow(
     padding: EdgeInsets.zero,
     minVerticalPadding: 0,
     horizontalTitleGap: 12,
     leading: SizedBox.square(
       dimension: 36,
-      child: p.Surface(
+      child: UiSurface(
         color: colors.primaryContainer,
-        shape: p.AppShape.all(12),
+        shape: UiShape.all(12),
         child: Icon(icon, size: 20, color: colors.onPrimaryContainer),
       ),
     ),

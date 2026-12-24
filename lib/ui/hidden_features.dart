@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../i18n.dart';
 import '../device.dart';
@@ -476,7 +476,7 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
               ? tr('优先连接与移除设备', 'Connection priority and device removal')
               : null),
       tap: d.canDiscover ? () => change(!enabled) : null,
-      end: p.Switch(
+      end: UiSwitch(
         semanticLabel: title,
         value: enabled,
         onChanged: d.canDiscover ? change : null,
@@ -521,8 +521,8 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
     return Panel([
       Row(
         children: [
-          p.Surface(
-            shape: p.AppShape.all(14),
+          UiSurface(
+            shape: UiShape.all(14),
             color: colors.primary.withValues(alpha: .1),
             child: SizedBox.square(
               dimension: 46,
@@ -552,7 +552,7 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
       Text(title, style: context.txt(16, weight: FontWeight.w600)),
       if (running) ...[
         const SizedBox(height: 12),
-        p.LinearProgressIndicator(
+        UiLinearProgressIndicator(
           value: report.total == 0 ? 0 : report.done / report.total,
           minHeight: 6,
         ),
@@ -587,12 +587,12 @@ class _HiddenFeaturesPageState extends State<HiddenFeaturesPage> {
           runSpacing: 6,
           children: [
             if (retry.isNotEmpty)
-              p.FilledButton(
+              UiButton.filled(
                 onPressed: () => d.discover(keys: retry),
                 child: Text(tr('重试无响应项', 'Retry timeouts')),
               ),
-            p.OutlinedButton.icon(
-              style: p.ButtonStyle.from(foregroundColor: colors.onSurface),
+            UiButton.outlinedIcon(
+              style: UiButtonStyle(foregroundColor: colors.onSurface),
               onPressed: () => d.discover(),
               icon: const Icon(Icons.refresh_rounded),
               label: Text(
@@ -685,7 +685,7 @@ class _ResultsPage extends StatelessWidget {
               hint(context, tr('此分类已无项目', 'No results left in this group.'))
             else ...[
               if (retryable) ...[
-                p.OutlinedButton.icon(
+                UiButton.outlinedIcon(
                   onPressed: d.canDiscover
                       ? () => d.discover(keys: [for (final i in items) i.key])
                       : null,
@@ -942,13 +942,13 @@ class _ProtocolObserverPage extends StatelessWidget {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        p.OutlinedButton(
+                        UiButton.outlined(
                           onPressed: d.editable
                               ? () => d.queryVendor(oppo: false)
                               : null,
                           child: const Text('0x0102 · FF FF'),
                         ),
-                        p.FilledButton(
+                        UiButton.filled(
                           onPressed: d.editable
                               ? () => d.queryVendor(oppo: true)
                               : null,
@@ -982,7 +982,7 @@ class _ProtocolObserverPage extends StatelessWidget {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          p.OutlinedButton(
+                          UiButton.outlined(
                             onPressed: d.editable
                                 ? () => d.queryPosture(history: false)
                                 : null,
@@ -990,7 +990,7 @@ class _ProtocolObserverPage extends StatelessWidget {
                               tr('开关 22/23/24 + 校准', 'Switches 22/23/24 + cal'),
                             ),
                           ),
-                          p.FilledButton(
+                          UiButton.filled(
                             onPressed: d.editable
                                 ? () => d.queryPosture(history: true)
                                 : null,
@@ -1010,13 +1010,13 @@ class _ProtocolObserverPage extends StatelessWidget {
               trailing: Wrap(
                 spacing: 4,
                 children: [
-                  p.IconButton(
+                  UiIconButton(
                     tooltip: tr('复制观测记录', 'Copy observation JSON'),
                     icon: const Icon(Icons.copy_rounded),
                     onPressed: () => _copy(context),
                   ),
                   if (log.isNotEmpty)
-                    p.IconButton(
+                    UiIconButton(
                       tooltip: tr('清空事件流', 'Clear log'),
                       icon: const Icon(Icons.delete_outline_rounded),
                       onPressed: d.clearProtocolLog,
@@ -1057,7 +1057,7 @@ class _ProtocolObserverPage extends StatelessWidget {
               tr('经典蓝牙通道（SDP UUID）', 'Bluetooth SDP UUIDs'),
               trailing: d.mock
                   ? null
-                  : p.IconButton(
+                  : UiIconButton(
                       tooltip: tr('刷新蓝牙通道', 'Refresh SDP UUIDs'),
                       icon: const Icon(Icons.refresh_rounded),
                       onPressed: d.refreshSdp,

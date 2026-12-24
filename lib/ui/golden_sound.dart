@@ -3,11 +3,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../golden.dart';
 import '../i18n.dart';
+import 'kit/ui.dart';
 import 'shared.dart';
 
 Color _goldAccent(BuildContext context) =>
@@ -892,27 +892,27 @@ class _GoldenSoundPageState extends State<GoldenSoundPage> {
 
   Future<void> _renameProfile(GoldenProfile profile) async {
     final controller = TextEditingController(text: profile.name);
-    final nextName = await p.showFloatingDialog<String>(
+    final nextName = await showUiDialog<String>(
       context: context,
       child: Builder(
-        builder: (dialogCtx) => p.AlertDialog(
+        builder: (dialogCtx) => UiAlertDialog(
           title: tr('重命名听感档案', 'Rename profile'),
           hasFields: true,
           actions: [
-            p.TextButton(
+            UiButton.text(
               onPressed: () => Navigator.of(dialogCtx).pop(),
               child: Text(tr('取消', 'Cancel')),
             ),
-            p.TextButton(
+            UiButton.text(
               onPressed: () => Navigator.of(dialogCtx).pop(controller.text),
               child: Text(tr('保存', 'Save')),
             ),
           ],
-          child: p.TextField(
+          child: UiTextField(
             controller: controller,
             autofocus: true,
             textInputAction: TextInputAction.done,
-            decoration: p.InputDecoration(
+            decoration: UiInputDecoration(
               hintText: tr('输入档案名称', 'Profile name'),
             ),
             onSubmitted: (v) => Navigator.of(dialogCtx).pop(v),
@@ -1066,7 +1066,7 @@ class _GoldenSoundPageState extends State<GoldenSoundPage> {
                   ),
                 ],
                 const SizedBox(height: 16),
-                p.FilledButton.icon(
+                UiButton.filledIcon(
                   onPressed: canTest ? _startTest : null,
                   icon: const Icon(Icons.auto_awesome_rounded, size: 18),
                   label: Text(
@@ -1149,27 +1149,27 @@ class _GoldenSoundPageState extends State<GoldenSoundPage> {
       profile.name,
       detail: subtitleParts.join(' · '),
       tap: _editable ? () => _applyProfile(profile) : null,
-      end: p.PopupAnchor(
+      end: UiPopupAnchor(
         bare: true,
-        placement: p.PopupPlacement.belowPoint,
-        targetBuilder: (open) => p.IconButton(
+        placement: UiPopupPlacement.belowPoint,
+        targetBuilder: (open) => UiIconButton(
           key: ValueKey('golden.profile.menu.${profile.id}'),
           tooltip: tr('更多操作', 'More options'),
           icon: const Icon(Icons.more_vert_rounded),
           onPressed: _editable ? open : null,
         ),
-        popupBuilder: (_) => p.PopupMenu(
+        popupBuilder: (_) => UiPopupMenu(
           items: [
-            p.PopupMenuItem(
+            UiMenuItem(
               label: tr('应用到耳机', 'Apply to earbuds'),
               onPressed: () => _applyProfile(profile),
             ),
-            p.PopupMenuItem(
+            UiMenuItem(
               label: tr('重命名', 'Rename'),
               onPressed: () => _renameProfile(profile),
             ),
             if (!profile.fromDeviceOnly)
-              p.PopupMenuItem(
+              UiMenuItem(
                 label: tr('删除', 'Delete'),
                 danger: true,
                 onPressed: () => _deleteProfile(profile),
@@ -1720,7 +1720,7 @@ class _GoldenTestPageState extends State<GoldenTestPage>
                   ),
                 ],
                 const SizedBox(height: 18),
-                p.FilledButton(
+                UiButton.filled(
                   onPressed: d.editable && d.hasGolden
                       ? (canScan ? _startEarScan : _enterToneStage)
                       : null,
@@ -1732,7 +1732,7 @@ class _GoldenTestPageState extends State<GoldenTestPage>
                 ),
                 if (canScan) ...[
                   const SizedBox(height: 8),
-                  p.TextButton(
+                  UiButton.text(
                     onPressed: d.editable && d.hasGolden
                         ? _enterToneStage
                         : null,
@@ -1811,13 +1811,13 @@ class _GoldenTestPageState extends State<GoldenTestPage>
                 ],
                 const SizedBox(height: 18),
                 if (_scanTimedOut) ...[
-                  p.FilledButton(
+                  UiButton.filled(
                     onPressed: _startEarScan,
                     child: Text(tr('重新扫描', 'Retry scan')),
                   ),
                   const SizedBox(height: 8),
                 ],
-                p.OutlinedButton(
+                UiButton.outlined(
                   onPressed: _enterToneStage,
                   child: Text(tr('跳过扫描，进入听感测试', 'Skip to hearing test')),
                 ),
@@ -1999,14 +1999,15 @@ class _GoldenTestPageState extends State<GoldenTestPage>
                           Expanded(
                             child: Material(
                               type: MaterialType.transparency,
-                              child: Slider(
+                              child: UiSlider(
                                 key: const ValueKey('golden.tone.slider'),
                                 min: 0,
                                 max: (goldenSliderStops.length - 1).toDouble(),
                                 divisions: goldenSliderStops.length - 1,
                                 value: _currentStopIndex.toDouble(),
                                 activeColor: sideColor,
-                                onChanged: (raw) => _setStopIndex(raw.round()),
+                                onPreview: (raw) => _setStopIndex(raw.round()),
+                                onCommit: (raw) => _setStopIndex(raw.round()),
                               ),
                             ),
                           ),
@@ -2060,7 +2061,7 @@ class _GoldenTestPageState extends State<GoldenTestPage>
                 Row(
                   children: [
                     Expanded(
-                      child: p.OutlinedButton(
+                      child: UiButton.outlined(
                         onPressed: _step > 0
                             ? () => _goToStep(_step - 1)
                             : () {
@@ -2075,7 +2076,7 @@ class _GoldenTestPageState extends State<GoldenTestPage>
                     const SizedBox(width: 10),
                     Expanded(
                       flex: 2,
-                      child: p.FilledButton(
+                      child: UiButton.filled(
                         key: const ValueKey('golden.tone.next'),
                         onPressed: () {
                           if (_step < 11) {
@@ -2156,16 +2157,16 @@ class _GoldenTestPageState extends State<GoldenTestPage>
                   style: context.txt(13, weight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),
-                p.TextField(
+                UiTextField(
                   key: const ValueKey('golden.result.name'),
                   controller: _nameController,
                   textInputAction: TextInputAction.done,
-                  decoration: p.InputDecoration(
+                  decoration: UiInputDecoration(
                     hintText: tr('输入听感档案名称', 'Enter profile name'),
                   ),
                 ),
                 const SizedBox(height: 18),
-                p.FilledButton(
+                UiButton.filled(
                   key: const ValueKey('golden.result.apply'),
                   onPressed: _saving ? null : _saveAndApply,
                   child: Text(
@@ -2175,7 +2176,7 @@ class _GoldenTestPageState extends State<GoldenTestPage>
                   ),
                 ),
                 const SizedBox(height: 8),
-                p.OutlinedButton(
+                UiButton.outlined(
                   onPressed: _saving
                       ? null
                       : () => setState(() {

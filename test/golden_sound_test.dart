@@ -6,7 +6,7 @@ import 'package:prism_ui/prism_ui.dart' as p;
 import 'package:opods/device.dart';
 import 'package:opods/golden.dart';
 import 'package:opods/ui/golden_sound.dart';
-import 'package:opods/ui/prism_strings.dart';
+import 'package:opods/ui/kit/adapters/prism/prism_strings.dart';
 
 class _GoldenHarness extends Devices {
   final calls = <(String, Data)>[];

@@ -1,9 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/icons/icons.dart' show GlyphIcon;
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../i18n.dart';
-import 'glyphs.dart';
+import 'kit/ui.dart';
 import 'shared.dart';
 
 /// A miniature of the three tabs. It only reads appearance settings and
@@ -26,9 +24,9 @@ class ThemePreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
     final c = context.colors;
-    Widget chip(Widget icon, String text) => p.Surface(
+    Widget chip(Widget icon, String text) => UiSurface(
       color: context.card,
-      shape: p.AppShape.full,
+      shape: UiShape.full,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
         child: Row(
@@ -137,9 +135,9 @@ class _PhoneState extends State<_Phone> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final tabs = [
-      (OPodsGlyphs.dashboard, tr('预览仪表盘', 'Preview dashboard')),
-      (OPodsGlyphs.control, tr('预览控制', 'Preview controls')),
-      (OPodsGlyphs.settings, tr('预览设置', 'Preview settings')),
+      (UiTabGlyph.dashboard, tr('预览仪表盘', 'Preview dashboard')),
+      (UiTabGlyph.control, tr('预览控制', 'Preview controls')),
+      (UiTabGlyph.settings, tr('预览设置', 'Preview settings')),
     ];
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
@@ -152,9 +150,11 @@ class _PhoneState extends State<_Phone> {
         clipBehavior: Clip.antiAlias,
         decoration: ShapeDecoration(
           color: Theme.of(context).scaffoldBackgroundColor,
-          shape: p.AppShape.all(20)
-              .copyWith(side: BorderSide(color: context.hair, width: .7)),
-          shadows: p.dockShadows(p.ColorScheme.of(context)),
+          shape: context.uiKit.shapeBorderOf(
+            context,
+            UiShape.all(20, side: BorderSide(color: context.hair, width: .7)),
+          ),
+          shadows: context.uiKit.dockShadowsOf(context),
         ),
         child: Stack(
           fit: StackFit.expand,
@@ -196,10 +196,10 @@ class _PhoneState extends State<_Phone> {
                                 widget.floating ? (1 - index) * .48 : 0,
                                 widget.floating ? 0 : .48,
                               ),
-                              child: GlyphIcon(
+                              child: UiTabIcon(
                                 tab.$1,
                                 size: 12,
-                                fill: index == _page ? 1 : 0,
+                                selected: index == _page,
                                 color: index == _page
                                     ? c.primary
                                     : context.faint,

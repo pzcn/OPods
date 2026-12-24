@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../i18n.dart';
 import '../device.dart';
@@ -146,7 +146,7 @@ class LiveNotificationSettingsPage extends StatelessWidget {
       return SettingsScaffold(
         title: tr('实时通知', 'Live Updates'),
         actions: [
-          p.IconButton(
+          UiIconButton(
             tooltip: tr('恢复实时通知默认设置', 'Reset Live Updates'),
             onPressed: d.resetLiveNotification,
             icon: const Icon(Icons.restart_alt_rounded),
@@ -163,7 +163,7 @@ class LiveNotificationSettingsPage extends StatelessWidget {
               tap: supported
                   ? () => d.updateNotification(live: !d.liveEnabled)
                   : null,
-              end: p.Switch(
+              end: UiSwitch(
                 semanticLabel: tr('启用实时通知', 'Enable Live Updates'),
                 value: supported && d.liveEnabled,
                 onChanged: supported
@@ -426,7 +426,7 @@ Widget _toggle(BuildContext context, Devices d, _Event event) {
     icon,
     title,
     tap: () => change(!value),
-    end: p.Switch(semanticLabel: title, value: value, onChanged: change),
+    end: UiSwitch(semanticLabel: title, value: value, onChanged: change),
   );
 }
 
@@ -624,7 +624,7 @@ class _LivePreviewState extends State<_LivePreview> {
                   style: context.txt(13, color: context.faint),
                 ),
               ),
-              p.IconButton(
+              UiIconButton(
                 tooltip: toggle,
                 icon: Icon(
                   _expanded
@@ -634,7 +634,7 @@ class _LivePreviewState extends State<_LivePreview> {
                 onPressed: _toggleCard,
               ),
               if (widget.scenes.length > 1)
-                p.IconButton(
+                UiIconButton(
                   iconSize: 19,
                   tooltip: _last
                       ? tr('重新演示', 'Replay')
@@ -677,7 +677,7 @@ class _LivePreviewState extends State<_LivePreview> {
                     ],
                   ),
           ),
-          const p.Divider(height: 1),
+          const UiDivider(height: 1),
         ],
       ),
     );
@@ -702,9 +702,9 @@ class _StatusBar extends StatelessWidget {
         }.contains(icon)
         ? Colors.white
         : c.onPrimary;
-    return p.Surface(
+    return UiSurface(
       color: const Color(0xff12151a),
-      shape: p.AppShape.all(14),
+      shape: UiShape.all(14),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
         child: Row(
@@ -728,14 +728,14 @@ class _StatusBar extends StatelessWidget {
                       : ConstrainedBox(
                           key: ValueKey((text, icon)),
                           constraints: const BoxConstraints(maxWidth: 96),
-                          child: p.Surface(
+                          child: UiSurface(
                             color: switch (icon) {
                               LiveGlyph.alert => const Color(0xffba342d),
                               LiveGlyph.ring => const Color(0xffa85b00),
                               LiveGlyph.charging => const Color(0xff167444),
                               _ => c.primary,
                             },
-                            shape: p.AppShape.full,
+                            shape: UiShape.full,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 9,

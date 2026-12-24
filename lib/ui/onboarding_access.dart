@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
+import 'kit/ui.dart';
 import 'live_status.dart';
 import 'shared.dart';
 
@@ -132,7 +132,7 @@ class _OnboardingAccessState extends State<OnboardingAccess> {
                 liveLabel,
                 detail: tr('在状态栏显示耳机动态', 'Show updates in the status bar'),
                 tap: () => d.updateNotification(live: !d.liveEnabled),
-                end: p.Switch(
+                end: UiSwitch(
                   semanticLabel: liveLabel,
                   value: d.liveEnabled,
                   onChanged: (v) => d.updateNotification(live: v),
@@ -152,7 +152,7 @@ class _OnboardingAccessState extends State<OnboardingAccess> {
               autoLabel,
               detail: tr('在后台连接已授权的耳机', 'Reconnect in the background'),
               tap: () => d.setAutoConnect(!d.autoConnect),
-              end: p.Switch(
+              end: UiSwitch(
                 semanticLabel: autoLabel,
                 value: d.autoConnect,
                 onChanged: d.setAutoConnect,

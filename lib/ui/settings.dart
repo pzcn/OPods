@@ -1,6 +1,5 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../i18n.dart';
 import '../app_info.dart';
@@ -10,6 +9,7 @@ import 'app_mark.dart';
 import 'backup.dart';
 import 'debug_settings.dart';
 import 'diagnostics.dart';
+import 'kit/ui.dart';
 import 'live_status.dart';
 import 'notification_actions.dart';
 import 'notifications.dart';
@@ -48,8 +48,9 @@ class SettingsPage extends StatelessWidget {
               16,
               (standalone
                       ? MediaQuery.paddingOf(context).bottom
-                      : d.floatingBar
-                      ? p.NavigationDock.insetOf(context)
+                      : d.floatingBar &&
+                            context.uiCapabilities.supportsFloatingBar
+                      ? UiNavDock.insetOf(context)
                       : 0) +
                   24,
             ),
@@ -100,7 +101,7 @@ class SettingsPage extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 6),
-                      const p.DisclosureIndicator(),
+                      const UiDisclosureIndicator(),
                     ],
                   ),
                   tap: () => open(ThemePage(d: d)),
@@ -350,10 +351,10 @@ class _AboutHeader extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 8,
             children: [
-              p.PressSurface(
+              UiPressSurface(
                 onPressed: onVersionTap,
                 fill: colors.primary,
-                shape: p.AppShape.full,
+                shape: UiShape.full,
                 padding: padding,
                 tapTarget: const Size(44, 44),
                 child: DefaultTextStyle.merge(
@@ -373,10 +374,10 @@ class _AboutHeader extends StatelessWidget {
                   '© PedroZ。可按 GPLv3 再分发，不提供担保。点击查看许可。',
                   '© PedroZ. Redistributable under GPLv3, without warranty. Tap to view the license.',
                 ),
-                child: p.PressSurface(
+                child: UiPressSurface(
                   onPressed: onLicenseTap,
                   fill: context.card,
-                  shape: p.AppShape.full,
+                  shape: UiShape.full,
                   padding: padding,
                   tapTarget: const Size(44, 44),
                   child: Row(

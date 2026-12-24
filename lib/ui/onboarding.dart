@@ -1,7 +1,6 @@
 import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../app_info.dart';
 import '../device.dart';
@@ -9,6 +8,7 @@ import '../i18n.dart';
 import 'app_mark.dart';
 import 'backup.dart';
 import 'intro_mist.dart';
+import 'kit/ui.dart';
 import 'onboarding_access.dart';
 import 'playback_effects.dart';
 import 'quick_guide.dart';
@@ -284,7 +284,7 @@ class _OnboardingState extends State<Onboarding>
         ignoring: reveal < 1,
         child: Opacity(
           opacity: reveal,
-          child: p.IconButton(
+          child: UiIconButton(
             tooltip: MaterialLocalizations.of(context).backButtonTooltip,
             onPressed: _back,
             icon: const Icon(Icons.arrow_back_rounded),
@@ -302,8 +302,8 @@ class _OnboardingState extends State<Onboarding>
           ),
         ),
       ),
-      p.TextButton(
-        style: p.ButtonStyle.from(foregroundColor: context.faint),
+      UiButton.text(
+        style: UiButtonStyle(foregroundColor: context.faint),
         onPressed: onSkip,
         child: Text(tr('跳过', 'Skip')),
       ),
@@ -313,7 +313,7 @@ class _OnboardingState extends State<Onboarding>
   Widget _primary(String label, VoidCallback action) => SizedBox(
     height: 54,
     width: double.infinity,
-    child: p.FilledButton(
+    child: UiButton.filled(
       onPressed: _busy ? null : action,
       child: Text(
         label,
@@ -624,21 +624,21 @@ class _OnboardingState extends State<Onboarding>
                   offset: Offset(0, reduced ? 0 : -16 * topExit),
                   child: Align(
                     alignment: Alignment.centerRight,
-                    child: p.PopupAnchor(
+                    child: UiPopupAnchor(
                       bare: true,
-                      placement: p.PopupPlacement.belowPoint,
-                      targetBuilder: (open) => p.TextButton.icon(
-                        style: p.ButtonStyle.from(
+                      placement: UiPopupPlacement.belowPoint,
+                      targetBuilder: (open) => UiButton.textIcon(
+                        style: UiButtonStyle(
                           foregroundColor: context.faint,
                         ),
                         icon: const Icon(Icons.translate_rounded, size: 18),
                         label: Text(isEnglish ? 'English' : '简体中文'),
                         onPressed: open,
                       ),
-                      popupBuilder: (_) => p.PopupMenu(
+                      popupBuilder: (_) => UiPopupMenu(
                         items: [
                           for (final e in labels.entries)
-                            p.PopupMenuItem(
+                            UiMenuItem(
                               label: e.value,
                               checked: e.key == d.language,
                               onPressed: () => d.setLanguage(e.key),
@@ -810,10 +810,10 @@ class _ThemeChoice extends StatelessWidget {
     final c = context.colors;
     return Semantics(
       selected: selected,
-      child: p.PressSurface(
+      child: UiPressSurface(
         onPressed: onTap,
         fill: Colors.transparent,
-        shape: p.AppShape.all(18),
+        shape: const UiShape.all(18),
         child: Column(
           spacing: 7,
           children: [

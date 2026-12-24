@@ -1,10 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../app_info.dart';
 import '../device.dart';
 import '../i18n.dart';
+import 'kit/ui.dart';
 import 'model_preview.dart';
 import 'settings.dart';
 import 'shared.dart';
@@ -225,7 +225,7 @@ class _DeviceLobbyState extends State<DeviceLobby> {
                 .copyWith(letterSpacing: -.6),
           ),
         ),
-        p.LiquidGlassGroup(
+        UiGlassGroup(
           child: GlassHeaderButton(
             icon: Icons.settings_outlined,
             tooltip: tr('设置', 'Settings'),
@@ -249,8 +249,8 @@ class _DeviceLobbyState extends State<DeviceLobby> {
                 style: context.txt(19, weight: FontWeight.w700),
               ),
             ),
-            p.TextButton(
-              style: p.ButtonStyle.from(
+            UiButton.text(
+              style: UiButtonStyle(
                 foregroundColor: context.colors.primary,
               ),
               onPressed: _toggleEdit,
@@ -311,7 +311,7 @@ class _DeviceLobbyState extends State<DeviceLobby> {
           ),
         if (!_editing)
           Center(
-            child: p.FilledButton.icon(
+            child: UiButton.filledIcon(
               onPressed: () => chooseDevice(context, d),
               icon: const Icon(Icons.add_rounded),
               label: Text(tr('添加耳机', 'Add earbuds')),
@@ -398,7 +398,7 @@ class _HelpButton extends StatelessWidget {
   final String label;
   final VoidCallback onPressed;
   @override
-  Widget build(BuildContext context) => p.TextButton.icon(
+  Widget build(BuildContext context) => UiButton.textIcon(
     icon: const Icon(Icons.bluetooth_rounded),
     label: Text(label),
     onPressed: onPressed,
@@ -466,18 +466,18 @@ class _DeviceRow extends StatelessWidget {
         style: context.txt(14, color: context.faint),
       );
     }
-    return p.TextButton(
+    return UiButton.text(
       onPressed: () => d.associateCompanion(address),
-      style: p.ButtonStyle.from(
+      style: UiButtonStyle(
         minimumSize: const Size(0, 40),
-        textStyle: p.AppTextStyle.subheadline
-            .of(context)
+        textStyle: context.uiKit
+            .textStyleOf(context, UiTextRole.subheadline)
             .copyWith(
               fontSize: 14,
               fontWeight: context.adjustedWeight(FontWeight.w600),
             ),
         padding: EdgeInsets.zero,
-        tapTargetSize: p.TapTargetSize.shrinkWrap,
+        compactTapTarget: true,
         foregroundColor: context.colors.primary,
       ),
       child: Text(tr('授权后台连接', 'Allow background access')),
@@ -574,7 +574,7 @@ class _DeviceRow extends StatelessWidget {
           ),
           const SizedBox(width: 4),
           if (editing)
-            p.IconButton(
+            UiIconButton(
               tooltip: tr('移除 $name', 'Remove $name'),
               onPressed: () => onRemove!(address, name),
               icon: Icon(
@@ -588,9 +588,9 @@ class _DeviceRow extends StatelessWidget {
       ),
     );
     if (editing) return content;
-    return p.PressSurface(
+    return UiPressSurface(
       fill: Colors.transparent,
-      shape: p.AppShape.all(0),
+      shape: const UiShape.all(0),
       onPressed: () => onSelect(address),
       child: content,
     );

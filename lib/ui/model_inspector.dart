@@ -302,7 +302,7 @@ class _InspectorState extends State<_Inspector> with TickerProviderStateMixin {
       spacing: 4,
       children: [
         if (model.hasModel) ...[
-          p.IconButton(
+          UiIconButton(
             tooltip: playing
                 ? tr('暂停旋转', 'Pause rotation')
                 : tr('旋转一周', 'Rotate once'),
@@ -312,7 +312,7 @@ class _InspectorState extends State<_Inspector> with TickerProviderStateMixin {
               playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
             ),
           ),
-          p.IconButton(
+          UiIconButton(
             tooltip: tr('回到正面', 'Reset view'),
             onPressed: _resetPose,
             icon: const Icon(Icons.restart_alt_rounded),
@@ -320,15 +320,15 @@ class _InspectorState extends State<_Inspector> with TickerProviderStateMixin {
         ] else if (model.loading)
           const Padding(
             padding: EdgeInsets.all(14),
-            child: p.ActivityIndicator(),
+            child: UiActivityIndicator(),
           )
         else if (model._canRetry)
-          p.TextButton(
+          UiButton.text(
             onPressed: () => model._load(force: true),
             child: Text(tr('重新加载模型', 'Reload model')),
           ),
         if (route.hasColors)
-          p.IconButton(
+          UiIconButton(
             tooltip: tr('切换配色', 'Change color'),
             onPressed: () => Navigator.of(context).pop(true),
             icon: const Icon(Icons.palette_outlined),
@@ -336,7 +336,6 @@ class _InspectorState extends State<_Inspector> with TickerProviderStateMixin {
       ],
     );
     if (actions.children.isEmpty) return const SizedBox.shrink();
-    final scheme = p.ColorScheme.of(context);
     final content = Padding(
       padding: EdgeInsets.symmetric(
         horizontal: vertical ? 5 : 8,
@@ -344,15 +343,15 @@ class _InspectorState extends State<_Inspector> with TickerProviderStateMixin {
       ),
       child: actions,
     );
-    return p.LiquidGlassScope.of(context)
-        ? p.LiquidGlass(
-            style: p.LiquidGlassStyle.menu(scheme),
-            shadows: p.dockShadows(scheme),
+    return context.uiKit.isGlassEnabled(context)
+        ? UiGlassSurface(
+            role: UiGlassRole.menu,
+            shadows: context.uiKit.dockShadowsOf(context),
             child: content,
           )
-        : p.Surface(
-            shape: p.AppShape.full,
-            color: p.SurfaceLevel.floatingOf(scheme).colorOf(scheme),
+        : UiSurface(
+            shape: UiShape.full,
+            role: UiSurfaceRole.floating,
             elevation: 3,
             child: content,
           );

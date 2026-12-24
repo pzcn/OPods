@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/prism_ui.dart' as p;
 import 'package:opods/device.dart';
-import 'package:opods/ui/prism_strings.dart';
+import 'package:opods/ui/kit/adapters/prism/prism_strings.dart';
 import 'package:opods/ui/white_noise.dart';
 import 'package:opods/white_noise.dart';
 

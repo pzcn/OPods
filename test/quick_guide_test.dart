@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opods/i18n.dart';
-import 'package:opods/ui/prism_strings.dart';
+import 'package:opods/ui/kit/adapters/prism/prism_strings.dart';
 import 'package:opods/ui/quick_guide.dart';
 
 Future<void> _open(

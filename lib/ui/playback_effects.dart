@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
+import 'kit/ui.dart';
 
 import '../artwork.dart';
 import '../device.dart';
@@ -56,7 +56,7 @@ class PlaybackEffectsPage extends StatelessWidget {
             value: mode,
             onChanged: (m) => _select(context, m),
           ),
-          const SizedBox(height: p.segmentedControlOverhangY),
+          SizedBox(height: context.uiKit.segmentedControlOverhangY),
           hint(
             context,
             tr(
@@ -71,8 +71,8 @@ class PlaybackEffectsPage extends StatelessWidget {
               children: [
                 for (final (index, style) in styles.indexed)
                   Expanded(
-                    child: p.Card(
-                      radius: 20,
+                    child: UiCard(
+                      shape: const UiShape.all(20),
                       isSelected: d.mistStyle == index,
                       fill: d.mistStyle == index
                           ? context.colors.primary.withValues(alpha: .13)

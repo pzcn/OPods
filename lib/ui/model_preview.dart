@@ -8,11 +8,11 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../device.dart';
 import '../i18n.dart';
 import '../turntable.dart';
+import 'kit/ui.dart';
 import 'shared.dart';
 
 part 'model_inspector.dart';

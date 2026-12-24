@@ -2,10 +2,10 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:prism_ui/prism_ui.dart' as p;
 
 import '../i18n.dart';
 import '../turntable.dart';
+import 'kit/ui.dart';
 
 /// Local WebP preview for the debug settings. Drag one width for a full turn.
 class TurntableView extends StatefulWidget {
@@ -161,7 +161,7 @@ class _TurntableViewState extends State<TurntableView>
                     _fling(d.velocity.pixelsPerSecond.dx / bounds.maxWidth),
                 child: RepaintBoundary(
                   child: _image == null
-                      ? const Center(child: p.ActivityIndicator())
+                      ? const Center(child: UiActivityIndicator())
                       : RawImage(image: _image, fit: BoxFit.contain),
                 ),
               ),
@@ -172,7 +172,7 @@ class _TurntableViewState extends State<TurntableView>
           mainAxisAlignment: MainAxisAlignment.center,
           spacing: 16,
           children: [
-            p.IconButton.filled(
+            UiIconButton.filled(
               tooltip: playing
                   ? tr('暂停旋转', 'Pause rotation')
                   : tr('旋转一周', 'Rotate once'),
@@ -182,7 +182,7 @@ class _TurntableViewState extends State<TurntableView>
                 playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
               ),
             ),
-            p.IconButton(
+            UiIconButton(
               tooltip: tr('回到正面', 'Reset view'),
               iconSize: 24,
               onPressed: _reset,
