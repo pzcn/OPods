@@ -68,41 +68,48 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
         Page.Peers -> Peers()
         Page.EQ -> Equalizer()
         else -> {
-            kit.Panel {
-                kit.Link(s.name, s.device.str("firmware").ifBlank { s.product }) { go(Page.Device) }
-                kit.Link(Page.Power.title, remaining(s)) { go(Page.Power) }
-                kit.Link(tr("刷新耳机设置", "Refresh settings"), enabled = s.ready && !s.device.optBoolean("refreshing")) { command("refresh") }
-            }
-            val sound = (noiseKeys + listOf("eq", "spatial", "hires", "surround")).filter(keys::contains)
+            ControlOverview()
+            if ("anc" in keys) NoiseCard()
+            val sound = (noiseKeys - "anc" + listOf("eq", "spatial", "hires", "surround")).filter(keys::contains)
             if (sound.isNotEmpty() || audioKeys.any(keys::contains) || "bands" in keys || s.device.arr("bands").length() > 0) {
                 Section(tr("声音", "Sound"))
                 kit.Panel {
-                    sound.forEach { Setting(it) }
-                    kit.Link(Page.EQ.title) { go(Page.EQ) }
+                    sound.forEach { Setting(it, icon = controlIcon(it)) }
+                    kit.Link(Page.EQ.title, icon = R.drawable.ic_card_sound) { go(Page.EQ) }
                     if (s.device.has("golden") || s.device.optJSONArray("hearing") != null || "hearing" in keys)
-                        kit.Link(Page.Golden.title, enabled = s.online) { go(Page.Golden) }
+                        kit.Link(Page.Golden.title, icon = R.drawable.ic_dash_stars, enabled = s.online) { go(Page.Golden) }
                 }
             }
             Section(tr("设备与手势", "Device and gestures"))
             kit.Panel {
-                if (keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }) kit.Link(Page.Gestures.title) { go(Page.Gestures) }
-                if ("dual" in keys || "peers" in keys || s.device.arr("peers").length() > 0) kit.Link(Page.Peers.title) { go(Page.Peers) }
+                if (keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }) kit.Link(Page.Gestures.title, icon = R.drawable.ic_card_gestures) { go(Page.Gestures) }
+                if ("dual" in keys || "peers" in keys || s.device.arr("peers").length() > 0) kit.Link(Page.Peers.title, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
                 val skip = audioKeys + noiseKeys + listOf("dual", "priority", "codec", "codecs", "golden", "fitLeft", "fitRight", "personalSaved", "peers",
                     "bands", "curves", "hearing", "posture", "cycle", "cycleRight")
-                keys.filter { it !in skip && !it.contains('.') && !it.startsWith("posture") }.sorted().forEach { Setting(it) }
-                kit.Link(Page.White.title, enabled = s.online) { go(Page.White) }
+                keys.filter { it !in skip && !it.contains('.') && !it.startsWith("posture") }.sorted().forEach { Setting(it, icon = controlIcon(it)) }
+                kit.Link(Page.White.title, icon = R.drawable.ic_card_codec, enabled = s.online) { go(Page.White) }
             }
             Section(tr("健康", "Health"))
             kit.Panel {
-                kit.Link(Page.Listening.title) { go(Page.Listening) }
+                kit.Link(Page.Listening.title, icon = R.drawable.ic_card_wear) { go(Page.Listening) }
                 if (s.device.has("posture") || "posture" in keys || s.saved != null)
-                    kit.Link(Page.Posture.title) { go(Page.Posture) }
+                    kit.Link(Page.Posture.title, icon = R.drawable.ic_card_posture) { go(Page.Posture) }
             }
         }
     }
 }
 
-@Composable internal fun Screen.Setting(k: String, title: String = controlName(k)) = key(k, s.deviceId, s.session) {
+private fun controlIcon(key: String) = when (key) {
+    "eq", "gameEq" -> R.drawable.ic_card_sound
+    "game", "gaming" -> R.drawable.ic_card_game
+    "windPlus" -> R.drawable.ic_tile_wind
+    "spatial", "surround" -> R.drawable.ic_tile_spatial
+    "wear", "lost", "hires", "wind", "fit" -> cardIcon(key)
+    "ring" -> R.drawable.ic_live_ring
+    else -> R.drawable.ic_dash_sliders
+}
+
+@Composable internal fun Screen.Setting(k: String, title: String = controlName(k), icon: Int? = null) = key(k, s.deviceId, s.session) {
     val actual = s.effective(k)
     val values = s.options(k)
     var requested by remember { mutableStateOf<Int?>(null) }
@@ -124,7 +131,7 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
         }
     }
     when {
-        k in tasks && (actual != null || s.canStop(k)) -> Task(k)
+        k in tasks && (actual != null || s.canStop(k)) -> Task(k, icon)
         actual == null -> kit.Info(label, value = "—")
         k == "anc" -> Noise(actual, values)
         k == "codec" || values.isEmpty() -> kit.Info(label, value = s.optionName(k, actual))
@@ -141,11 +148,11 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
                 }
             }
         }
-        values.toSet() == setOf(0, 1) && !k.startsWith("gesture.") && k != "eq" -> kit.Toggle(label, actual == 1, enabled = editable) { choose(if (it) 1 else 0) }
+        values.toSet() == setOf(0, 1) && !k.startsWith("gesture.") && k != "eq" -> kit.Toggle(label, actual == 1, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
         else -> {
             val custom = if (k == "eq") s.device.arr("curves").objects().mapNotNull { it.number("id") } else emptyList()
             val options = (values + custom + actual).distinct()
-            kit.Choice(label, options.map { s.optionName(k, it) }, options.indexOf(actual), editable && options.size > 1) {
+            kit.Choice(label, options.map { s.optionName(k, it) }, options.indexOf(actual), editable && options.size > 1, icon = icon) {
                 choose(options[it])
             }
         }
@@ -176,7 +183,7 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
     }
 }
 
-@Composable internal fun Screen.Task(k: String) {
+@Composable internal fun Screen.Task(k: String, icon: Int? = null) {
     var asking by remember(s.session, k) { mutableStateOf(false) }
     var countdown by remember(s.session, k) { mutableIntStateOf(0) }
     androidx.lifecycle.compose.LifecycleResumeEffect(s.session, s.deviceId, k) {
@@ -194,7 +201,7 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
         k == "ring" -> tr("摘下双耳后响铃", "Remove both earbuds first")
         else -> tr("请佩戴双耳", "Wear both earbuds")
     }
-    kit.Link(title, info, active || s.canEdit(k)) {
+    kit.Link(title, info, active || s.canEdit(k), icon = icon) {
         when {
             active -> write(k, 0)
             countdown > 0 -> countdown = 0

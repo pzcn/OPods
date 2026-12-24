@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -20,43 +20,24 @@ internal fun remaining(s: PodsState): String? {
     return tr("预计可播放 $mins 分钟", "Estimated playback · $mins min")
 }
 
-private fun PodsState.cards() = buildList {
-    if ("anc" in keys && product != "06E010") add("anc")
-    if ("dual" in keys || device.arr("peers").length() > 0) add("dual")
-    for (key in listOf("spatial", "hires", "game", "codec", "wear", "posture", "gestures", "lost", "wind", "finder", "fit", "sound")) {
-        if (when (key) {
-            "game" -> "game" in keys || "gaming" in keys
-            "finder" -> "ring" in keys
-            "sound" -> "eq" in keys || "bands" in keys
-            "posture" -> device.has("posture") || "posture" in keys
-            "gestures" -> keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }
-            else -> key in keys
-        }) add(key)
-    }
-}
-private fun cardTitle(key: String) = when (key) {
-    "finder" -> controlName("ring")
-    "sound" -> Page.EQ.title
-    "dual" -> Page.Peers.title
-    else -> controlName(key)
-}
-
 @Composable internal fun Screen.Dashboard(page: Page) {
-    val available = s.cards()
+    val available = s.dashboardCards()
     val layouts = env.obj("dashboards")
     val stored = layouts.optJSONArray(s.deviceId.ifBlank { "default" })?.strings()
-    val default = available.take(6)
-    val shown = (stored ?: default).filter { it in available }.distinct()
+    val default = available.take(if ("anc" in available) 5 else 4)
+    val layout = dashboardLayout(stored ?: default)
+    val shown = layout.filter { it in available }
     when (page) {
         Page.Board -> {
-            var order by remember(s.deviceId, s.ready) { mutableStateOf(shown) }
+            var order by remember(s.deviceId, s.ready) { mutableStateOf(layout) }
+            val visible = order.filter { it in available }
             Hint(tr("长按拖动卡片排序，或点按移除与添加。", "Hold to reorder. Tap to add or remove."))
             val rowHeight = with(LocalDensity.current) { 63.dp.toPx() }
-            kit.Panel {
-                order.forEach { k ->
+            if (visible.isNotEmpty()) kit.Panel {
+                visible.forEach { k ->
                     key(k) {
                         var offset by remember { mutableFloatStateOf(0f) }
-                        Row(Modifier.fillMaxWidth().height(63.dp).pointerInput(k) {
+                        Row(Modifier.fillMaxWidth().height(63.dp).pointerInput(k, available, rowHeight) {
                             var original = order
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { original = order },
@@ -64,23 +45,30 @@ private fun cardTitle(key: String) = when (key) {
                                 onDrag = { change, distance ->
                                     change.consume()
                                     offset += distance.y
-                                    val i = order.indexOf(k)
-                                    val target = (i + (offset / rowHeight).roundToInt()).coerceIn(order.indices)
+                                    val current = order.filter { it in available }
+                                    val i = current.indexOf(k)
+                                    val target = (i + (offset / rowHeight).roundToInt()).coerceIn(current.indices)
                                     if (i != target) {
-                                        order = order.toMutableList().apply { add(target, removeAt(i)) }
+                                        order = reorderDashboard(order, available, i, target)
                                         offset -= (target - i) * rowHeight
                                     }
                                 })
                         }.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            kit.Label("≡   " + cardTitle(k), Modifier.weight(1f))
+                            Glyph(R.drawable.ic_dash_drag, colors.muted)
+                            Spacer(Modifier.width(12.dp))
+                            Glyph(cardIcon(k), colors.primary)
+                            kit.Label(cardTitle(k), Modifier.weight(1f).padding(horizontal = 10.dp))
                             kit.Action(tr("移除", "Remove")) { order = order - k }
                         }
                     }
                 }
             }
             val hidden = available - order.toSet()
-            if (hidden.isNotEmpty()) kit.Panel {
-                hidden.forEach { k -> kit.Link("+   " + cardTitle(k)) { order = order + k } }
+            if (hidden.isNotEmpty()) {
+                Section(tr("添加卡片", "Add cards"))
+                kit.Panel {
+                    hidden.forEach { k -> kit.Link(cardTitle(k), icon = cardIcon(k)) { order = order + k } }
+                }
             }
             kit.Action(tr("保存布局", "Save layout"), Modifier.fillMaxWidth(), enabled = s.ready, primary = true) {
                 command("dashboard", "deviceId" to s.deviceId, "cards" to order)
@@ -114,55 +102,57 @@ private fun cardTitle(key: String) = when (key) {
     if (!s.preview && s.product.isNotBlank()) LaunchedEffect(s.product, s.color) {
         command("artworkFetch", "product" to s.product, "color" to s.color)
     }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        kit.Label(s.name, Modifier.clickable { go(Page.Device) }.padding(top = 10.dp), 25, bold = true)
-        val detail = listOfNotNull(s.device.str("firmware").ifBlank { null }, codec(s.value("codec")).takeUnless { it == "—" })
-        if (detail.isNotEmpty()) kit.Label(detail.joinToString("  ·  "), size = 13, color = colors.muted)
-        Box(Modifier.fillMaxWidth().height(222.dp).clickable { go(if (s.color != null) Page.Model else Page.Device) },
-            contentAlignment = Alignment.Center) {
-            if (s.online && s.frame.optBoolean("playing") && env.optBoolean("playbackEffects", true)) Mist(env, false, s.address)
-            ProductPhoto()
+    if (s.deviceId.isBlank()) {
+        kit.Panel {
+            kit.Info(tr("尚未选择耳机", "Choose your earbuds"), tr("添加耳机或选择一款演示机型。", "Add earbuds or try a demo."))
+            kit.Link(Page.Lobby.title) { root(Page.Lobby) }
         }
-        Row(Modifier.fillMaxWidth().clickable { go(Page.Power) }.padding(bottom = 12.dp)) {
-            listOf(tr("左耳", "Left"), tr("充电盒", "Case"), tr("右耳", "Right")).forEachIndexed { i, title ->
-                val part = s.parts.optJSONObject(listOf(0, 2, 1)[i])
-                val current = part?.number("percent")?.takeIf { it in 0..100 }
-                var lastCase by remember(s.deviceId) { mutableStateOf<Int?>(null) }
-                if (i == 1 && current != null && current > 0) SideEffect { lastCase = current }
-                val previous = if (i == 1) lastCase ?: s.saved?.number("lastCasePercent")?.takeIf { it in 1..100 } else null
-                val n = current ?: previous
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    kit.Label(if (n == null) "—" else "$n%", size = 22, bold = true)
-                    val status = when {
-                        current == null && previous != null -> tr("上次", "Last known")
-                        part?.optBoolean("charging") == true -> tr("充电中", "Charging")
-                        part != null && part.optInt("wear") and 2 != 0 -> tr("已戴", "Worn")
-                        else -> ""
-                    }
-                    kit.Label("$title  $status".trim(), size = 12, color = colors.muted)
-                }
+        return
+    }
+    val size = LocalWindowInfo.current.containerSize
+    val width = with(LocalDensity.current) { size.width.toDp() }
+    val compact = "anc" in shown && with(LocalDensity.current) { size.height.toDp() } < 900.dp
+    EarbudOverview(compact)
+    val columns = if (width < 300.dp || LocalDensity.current.fontScale > 1.45f) 1 else 2
+    dashboardRows(shown, columns).forEach { ids ->
+        if (ids.first() == "anc") NoiseCard()
+        else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ids.forEach { id ->
+                DashboardTile(id, Modifier.weight(1f).fillMaxHeight(), compact)
             }
         }
     }
-    if (s.deviceId.isBlank()) kit.Action(Page.Lobby.title, Modifier.fillMaxWidth(), primary = true) { root(Page.Lobby) }
-    if ("anc" in shown) kit.Panel { Setting("anc") }
-    val columns = if (NativeLanguage.english || LocalDensity.current.fontScale > 1.12f) 1 else 2
-    shown.filter { it != "anc" }.chunked(columns).forEach { pair ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            pair.forEach { id ->
-                val k = when (id) { "finder" -> "ring"; "game" -> if ("game" in s.keys) "game" else "gaming"; else -> id }
-                kit.Panel(Modifier.weight(1f)) {
-                    when (id) {
-                        "spatial", "hires" -> kit.Link(controlName(k), s.value(k)?.let { s.optionName(k, it) }) { go(Page.EQ) }
-                        "sound" -> kit.Link(Page.EQ.title, s.value("eq")?.let { s.optionName("eq", it) }) { go(Page.EQ) }
-                        "posture" -> kit.Link(Page.Posture.title) { go(Page.Posture) }
-                        "gestures" -> kit.Link(Page.Gestures.title) { go(Page.Gestures) }
-                        "dual" -> kit.Link(Page.Peers.title, s.device.arr("peers").objects().count { it.optBoolean("connected") }.toString() + tr(" 台在线", " online")) { go(Page.Peers) }
-                        "codec" -> kit.Link(controlName(k), codec(s.value(k))) { go(Page.Device) }
-                        else -> Setting(k)
-                    }
-                }
-            }
+    if (shown.isEmpty() && s.ready) kit.Panel { kit.Link(Page.Board.title) { go(Page.Board) } }
+}
+
+/** Wide controls break the grid at their saved position, including after reordering. */
+internal fun dashboardRows(cards: List<String>, columns: Int): List<List<String>> = buildList {
+    val row = mutableListOf<String>()
+    fun flush() {
+        if (row.isNotEmpty()) add(row.toList())
+        row.clear()
+    }
+    for (id in cards) {
+        if (id == "anc") {
+            flush()
+            add(listOf(id))
+        } else {
+            row.add(id)
+            if (row.size == columns) flush()
         }
     }
+    flush()
+}
+
+internal fun dashboardLayout(saved: List<String>): List<String> =
+    saved.map { if (it == "peers") "dual" else it }
+        .filterNot { it == "device" || it == "battery" }.distinct()
+
+/** A partial device snapshot should never erase or move currently unsupported cards. */
+internal fun reorderDashboard(order: List<String>, available: List<String>, from: Int, to: Int): List<String> {
+    val visible = order.filter { it in available }.toMutableList()
+    if (from !in visible.indices || to !in visible.indices) return order
+    visible.add(to, visible.removeAt(from))
+    val moved = visible.iterator()
+    return order.map { if (it in available) moved.next() else it }
 }

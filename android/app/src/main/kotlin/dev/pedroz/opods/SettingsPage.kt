@@ -29,23 +29,25 @@ import org.json.JSONObject
         Page.Settings -> {
             Section(tr("常规", "General"))
             kit.Panel {
-                kit.Link(Page.Connect.title) { go(Page.Connect) }
-                kit.Link(Page.Notices.title) { go(Page.Notices) }
-                if (env.optBoolean("liveSupported")) kit.Link(Page.LiveSettings.title) { go(Page.LiveSettings) }
-                kit.Link(Page.Actions.title) { go(Page.Actions) }
+                kit.Link(Page.Connect.title, icon = R.drawable.ic_dash_bluetooth) { go(Page.Connect) }
+                kit.Link(Page.Notices.title, icon = R.drawable.ic_dash_bell) { go(Page.Notices) }
+                if (env.optBoolean("liveSupported")) kit.Link(Page.LiveSettings.title, icon = R.drawable.ic_dash_devices) { go(Page.LiveSettings) }
+                kit.Link(Page.Actions.title, icon = R.drawable.ic_dash_bolt) { go(Page.Actions) }
             }
-            Section(Page.Theme.title)
+            Section(tr("个性化", "Personalization"))
             kit.Panel {
-                kit.Link(Page.Theme.title) { go(Page.Theme) }
-                kit.Link(Page.Icons.title) { go(Page.Icons) }
-                kit.Link(Page.Effects.title) { go(Page.Effects) }
+                kit.Link(Page.Theme.title, icon = R.drawable.ic_dash_theme) { go(Page.Theme) }
+                kit.Link(Page.Icons.title, icon = R.drawable.ic_dash_grid) { go(Page.Icons) }
+                kit.Link(Page.Effects.title, icon = R.drawable.ic_dash_stars) { go(Page.Effects) }
                 val langs = listOf("system", "zh", "en")
                 kit.Choice(tr("语言", "Language"), listOf(tr("跟随系统", "System"), "简体中文", "English"),
-                    langs.indexOf(env.str("language"))) { command("language", "value" to langs[it]) }
+                    langs.indexOf(env.str("language")), icon = R.drawable.ic_dash_language) { command("language", "value" to langs[it]) }
             }
             Section(tr("更多", "More"))
             kit.Panel {
-                for (p in listOf(Page.Backup, Page.Guide, Page.About)) kit.Link(p.title) { go(p) }
+                kit.Link(Page.Backup.title, icon = R.drawable.ic_dash_backup) { go(Page.Backup) }
+                kit.Link(Page.Guide.title, icon = R.drawable.ic_dash_guide) { go(Page.Guide) }
+                kit.Link(Page.About.title, icon = R.drawable.ic_dash_info) { go(Page.About) }
             }
         }
         Page.Theme -> ThemeSettings()

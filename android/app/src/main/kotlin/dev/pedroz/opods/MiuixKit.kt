@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,7 +42,16 @@ internal object MiuixKit : PodsKit {
             appearance.font.takeIf { it.isNotBlank() }?.let { FontFamily(android.graphics.Typeface.create(it, android.graphics.Typeface.NORMAL)) }
         }
         CompositionLocalProvider(LocalKit provides this, LocalFont provides font) {
-            MiuixTheme(colors = if (appearance.dark && appearance.black) scheme.copy(surface = Color.Black) else scheme, content = content)
+            // A very light tint keeps white cards distinct even with a custom seed.
+            val dark = appearance.dark
+            val accent = if (dark && appearance.seed == Color(0xFF006D61)) Color(0xFF23D3BF) else scheme.primary
+            val background = when {
+                dark && appearance.black -> Color.Black
+                dark -> lerp(Color(0xFF101313), accent, .042f)
+                else -> lerp(Color(0xFFF7F8F9), accent, .038f)
+            }
+            val panel = if (dark) lerp(Color(0xFF1F2122), accent, .025f) else Color.White
+            MiuixTheme(colors = scheme.copy(surface = background, surfaceContainer = panel, primary = accent), content = content)
         }
     }
     private val LocalFont = staticCompositionLocalOf<FontFamily?> { null }
@@ -54,7 +64,8 @@ internal object MiuixKit : PodsKit {
         tabs: List<Tab>, selected: Int, floating: Boolean, select: (Int) -> Unit, body: @Composable (PaddingValues) -> Unit) {
         Scaffold(
             topBar = {
-                SmallTopAppBar(title = title, navigationIcon = {
+                if (tabs.isNotEmpty()) PodsHeader(title, selected == 0, actions)
+                else SmallTopAppBar(title = title, navigationIcon = {
                     if (back != null) {
                         val label = tr("返回", "Back")
                         Box(Modifier.size(48.dp).clickable(onClickLabel = label, onClick = back)
@@ -66,9 +77,8 @@ internal object MiuixKit : PodsKit {
             },
             bottomBar = {
                 if (tabs.isNotEmpty()) {
-                    if (floating) FloatingNavigationBar {
-                        tabs.forEachIndexed { i, t -> FloatingNavigationBarItem(i == selected, { select(i) }, t.icon, t.title) }
-                    } else NavigationBar {
+                    if (floating) PodsDock(tabs, selected, select)
+                    else NavigationBar {
                         tabs.forEachIndexed { i, t -> NavigationBarItem(i == selected, { select(i) }, t.icon, t.title) }
                     }
                 }
@@ -88,15 +98,28 @@ internal object MiuixKit : PodsKit {
             if (value != null) Text(value, color = MiuixTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         })
     }
-    @Composable override fun Link(title: String, summary: String?, enabled: Boolean, click: () -> Unit) {
-        ArrowPreference(title = title, summary = summary, enabled = enabled, onClick = if (enabled) click else null)
+    private fun leadingIcon(icon: Int?): (@Composable () -> Unit)? {
+        if (icon == null) return null
+        return {
+            val tint = colors.primary
+            Box(Modifier.padding(end = 12.dp).size(32.dp)
+                .background(tint.copy(.11f), androidx.compose.foundation.shape.RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center) { Glyph(icon, tint, 19.dp) }
+        }
     }
-    @Composable override fun Toggle(title: String, checked: Boolean, summary: String?, enabled: Boolean, change: (Boolean) -> Unit) {
-        SwitchPreference(checked = checked, onCheckedChange = { if (enabled) change(it) }, title = title, summary = summary, enabled = enabled)
+
+    @Composable override fun Link(title: String, summary: String?, enabled: Boolean, icon: Int?, click: () -> Unit) {
+        ArrowPreference(title = title, summary = summary, startAction = leadingIcon(icon), enabled = enabled, onClick = if (enabled) click else null)
     }
-    @Composable override fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean, select: (Int) -> Unit) {
+    @Composable override fun Thumb(checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+        Switch(checked = checked, enabled = enabled, onCheckedChange = { if (enabled) change(it) })
+    }
+    @Composable override fun Toggle(title: String, checked: Boolean, summary: String?, enabled: Boolean, icon: Int?, change: (Boolean) -> Unit) {
+        SwitchPreference(checked = checked, startAction = leadingIcon(icon), onCheckedChange = { if (enabled) change(it) }, title = title, summary = summary, enabled = enabled)
+    }
+    @Composable override fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean, icon: Int?, select: (Int) -> Unit) {
         if (items.isEmpty()) Info(title, null, "—")
-        else WindowDropdownPreference(items, index.coerceIn(items.indices), title, enabled = enabled,
+        else WindowDropdownPreference(items, index.coerceIn(items.indices), title, enabled = enabled, startAction = leadingIcon(icon),
             onSelectedIndexChange = { if (enabled && it != index && it in items.indices) select(it) })
     }
     @Composable override fun Action(title: String, modifier: Modifier, enabled: Boolean, primary: Boolean, click: () -> Unit) {

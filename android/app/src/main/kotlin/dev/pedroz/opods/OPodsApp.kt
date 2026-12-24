@@ -10,6 +10,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -127,32 +128,34 @@ internal class Screen(
     }
     val tabs = listOf(Page.Home, Page.Control, Page.Settings)
     val main = stack.size == 1 && page in tabs
+    val floating = main && s.env.optBoolean("floatingBar", true)
     val canBack = stack.size > 1 || main && page != Page.Home
     BackHandler(enabled = canBack) { back() }
     val holder = rememberSaveableStateHolder()
-    val tabIcons = listOf(R.drawable.ic_pods_buds, R.drawable.ic_tile_noise, R.drawable.ic_pods_settings)
+    val tabIcons = listOf(R.drawable.ic_dash_grid, R.drawable.ic_dash_sliders, R.drawable.ic_dash_settings)
     kit.Frame(
         title = if (page == Page.Home) "OPods" else page.title,
         back = if (!main && canBack) ::back else null,
         actions = {
-            if (page == Page.Home) HeaderAction(tr("编辑", "Edit")) { screen.go(Page.Board) }
-            if (main && page != Page.Settings) HeaderAction(tr("切换", "Switch")) { screen.go(Page.Lobby) }
+            if (main && page != Page.Settings) HeaderIcon(R.drawable.ic_dash_devices, tr("切换耳机", "Switch earbuds")) { screen.go(Page.Lobby) }
+            if (page == Page.Home) HeaderIcon(R.drawable.ic_dash_edit, tr("编辑", "Edit")) { screen.go(Page.Board) }
             if (page == Page.Lobby) HeaderAction(Page.Settings.title) { screen.go(Page.Settings) }
         },
         tabs = if (main) tabs.mapIndexed { i, p -> Tab(p.title, ImageVector.vectorResource(tabIcons[i])) } else emptyList(),
-        selected = tabs.indexOf(page), floating = s.env.optBoolean("floatingBar", true),
+        selected = tabs.indexOf(page), floating = floating,
         select = { root(tabs[it]) }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
             holder.SaveableStateProvider(page.name) {
                 val scroll = rememberScrollState()
                 Column(
-                    Modifier.widthIn(max = 720.dp).fillMaxSize().verticalScroll(scroll)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    Modifier.widthIn(max = 600.dp).fillMaxSize().verticalScroll(scroll)
+                        .padding(start = 16.dp, end = 16.dp, top = if (main) 3.dp else 8.dp,
+                            bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(11.dp)
                 ) {
                     with(screen) {
-                        if (main && page != Page.Settings || page == Page.Quick && !expired) SessionBar()
+                        if (main && page != Page.Settings || page == Page.Quick && !expired) SessionBar(showStatus = !main)
                         when (page) {
                             Page.Welcome, Page.Guide, Page.Lobby, Page.Connect -> ConnectionPage(page)
                             Page.Home, Page.Board, Page.Device, Page.Model -> Dashboard(page)
@@ -165,7 +168,10 @@ internal class Screen(
                             else -> SettingsPage(page)
                         }
                     }
-                    Spacer(Modifier.height(22.dp))
+                }
+                if (floating && scroll.canScrollForward) {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(20.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, colors.surface))))
                 }
             }
         }
@@ -176,13 +182,13 @@ internal class Screen(
     kit.Label(title, Modifier.clickable(onClick = click).padding(horizontal = 12.dp, vertical = 14.dp), 15, colors.primary, true)
 }
 
-@Composable private fun Screen.SessionBar() {
+@Composable private fun Screen.SessionBar(showStatus: Boolean) {
     val running = tasks.firstOrNull(s::canStop)
     if (running != null) kit.Action(tr("停止", "Stop") + " · " + controlName(running), Modifier.fillMaxWidth(), primary = true) {
         write(running, 0)
     }
     if (s.device.optBoolean("findPhone")) kit.Action(tr("停止手机响铃", "Silence phone")) { command("silence") }
-    if (!s.ready || s.preview || s.device.optBoolean("refreshing")) {
+    if (showStatus && (!s.ready || s.preview || s.device.optBoolean("refreshing"))) {
         val msg = when {
             s.preview -> tr("模拟耳机", "Simulated earbuds")
             s.online -> tr("正在同步耳机设置…", "Syncing settings…")
