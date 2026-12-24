@@ -190,4 +190,36 @@ void main() {
     expect(find.byType(EndurancePage, skipOffstage: false), findsNothing);
     expect(t.takeException(), isNull);
   });
+
+  testWidgets('tapping either dashboard earbud battery ring opens battery page', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final d = _Source()
+      ..activeAddress = 'a'
+      ..phase = 'connected'
+      ..session = 2;
+    d.device['parts'] = [
+      {'percent': 82, 'wear': 2, 'charging': false},
+      {'percent': 76, 'wear': 2, 'charging': false},
+      {'percent': 60, 'charging': true},
+    ];
+    await t.pumpWidget(OPods(source: d));
+    await t.pumpAndSettle();
+
+    await t.tap(find.text('L'));
+    await t.pumpAndSettle();
+    expect(find.byType(EndurancePage), findsOneWidget);
+
+    Navigator.of(t.element(find.byType(EndurancePage))).pop();
+    await t.pumpAndSettle();
+    expect(find.byType(EndurancePage), findsNothing);
+
+    await t.tap(find.text('R'));
+    await t.pumpAndSettle();
+    expect(find.byType(EndurancePage), findsOneWidget);
+  });
 }

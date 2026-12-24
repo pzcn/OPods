@@ -12,6 +12,7 @@ import '../device.dart';
 import '../i18n.dart';
 import 'device_controls.dart';
 import 'device_lobby.dart';
+import 'endurance.dart';
 import 'kit/ui.dart';
 import 'model_preview.dart';
 import 'posture.dart';
@@ -627,6 +628,14 @@ class _HeroTopSection extends StatelessWidget {
                             ? () => openArtworkColorSheet(context, d)
                             : null;
 
+                        final VoidCallback? onBatteryTap =
+                            (d.enduranceAddress != null || d.mock)
+                            ? () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => EndurancePage(d: d),
+                                ),
+                              )
+                            : null;
                         final textScale =
                             (MediaQuery.textScalerOf(context).scale(14) / 14)
                                 .clamp(1.0, 1.35);
@@ -693,32 +702,30 @@ class _HeroTopSection extends StatelessWidget {
                                       Positioned(
                                         left: 0,
                                         bottom: 0,
-                                        child: IgnorePointer(
-                                          child: SizedBox(
-                                            width: podWidth,
-                                            child: _EarPod(
-                                              label: 'L',
-                                              part: online
-                                                  ? d.part(0)
-                                                  : const {},
-                                              online: online,
-                                            ),
+                                        child: SizedBox(
+                                          width: podWidth,
+                                          child: _EarPod(
+                                            label: 'L',
+                                            part: online
+                                                ? d.part(0)
+                                                : const {},
+                                            online: online,
+                                            onTap: onBatteryTap,
                                           ),
                                         ),
                                       ),
                                       Positioned(
                                         right: 0,
                                         bottom: 0,
-                                        child: IgnorePointer(
-                                          child: SizedBox(
-                                            width: podWidth,
-                                            child: _EarPod(
-                                              label: 'R',
-                                              part: online
-                                                  ? d.part(1)
-                                                  : const {},
-                                              online: online,
-                                            ),
+                                        child: SizedBox(
+                                          width: podWidth,
+                                          child: _EarPod(
+                                            label: 'R',
+                                            part: online
+                                                ? d.part(1)
+                                                : const {},
+                                            online: online,
+                                            onTap: onBatteryTap,
                                           ),
                                         ),
                                       ),
@@ -1506,11 +1513,13 @@ class _EarPod extends StatelessWidget {
     required this.label,
     required this.part,
     required this.online,
+    this.onTap,
   });
 
   final String label;
   final Data part;
   final bool online;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1545,7 +1554,7 @@ class _EarPod extends StatelessWidget {
 
     final liftFraction = worn ? -0.1 : (inCase ? 0.08 : 0.0);
 
-    return Column(
+    final content = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         AnimatedSlide(
@@ -1647,6 +1656,13 @@ class _EarPod extends StatelessWidget {
           ),
         ),
       ],
+    );
+    if (onTap == null) return content;
+    return UiPressSurface(
+      fill: Colors.transparent,
+      shape: const UiShape.all(18),
+      onPressed: onTap,
+      child: content,
     );
   }
 }
