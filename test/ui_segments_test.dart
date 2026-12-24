@@ -5,17 +5,15 @@ import 'package:opods/ui/shared.dart';
 
 Future<void> _pumpSegments(
   WidgetTester t,
-  UiStyle style,
   ValueChanged<int>? onChanged, {
   TextDirection direction = TextDirection.ltr,
 }) async {
   await t.pumpWidget(
     MaterialApp(
-      localizationsDelegates: UiKitRegistry.localizationsDelegates,
+      localizationsDelegates: UiKitScope.defaultAdapter.localizationsDelegates,
       home: UiAppRoot(
-        adapter: UiKitRegistry.adapterFor(style),
-        appearance: UiAppearance(
-          style: style,
+        adapter: UiKitScope.defaultAdapter,
+        appearance: const UiAppearance(
           seedColor: Colors.teal,
           brightness: Brightness.light,
           colorStyle: 'vivid',
@@ -24,7 +22,7 @@ Future<void> _pumpSegments(
           scaffoldBackgroundColor: Colors.white,
           glassMode: 'off',
           movingGlass: false,
-          locale: const Locale('en'),
+          locale: Locale('en'),
           platform: TargetPlatform.android,
         ),
         child: Center(
@@ -57,75 +55,50 @@ Future<TestGesture> _dragAcross(WidgetTester t) async {
 }
 
 void main() {
-  testWidgets('Miuix thumb follows a partial RTL drag and resets on cancel', (
-    t,
-  ) async {
-    final changes = <int>[];
-    await _pumpSegments(
-      t,
-      UiStyle.miuix,
-      changes.add,
-      direction: TextDirection.rtl,
-    );
-    final thumb = find.byType(AnimatedPositionedDirectional);
-    final start = t.getCenter(find.text('one'));
-    expect(t.getCenter(thumb).dx, closeTo(start.dx, 1));
-    final gesture = await t.startGesture(start);
-    await gesture.moveBy(const Offset(-70, 0));
-    await t.pump();
-    expect(t.getCenter(thumb).dx, closeTo(start.dx - 70, 1));
-    await gesture.cancel();
-    await t.pumpAndSettle();
-    expect(t.getCenter(thumb).dx, closeTo(start.dx, 1));
-    expect(changes, isEmpty);
-  });
+  group('DraggableSegments', () {
+    testWidgets('tapping only reports a changed selection', (t) async {
+      final changes = <int>[];
+      await _pumpSegments(t, changes.add);
+      await t.tap(find.text('one'));
+      await t.tap(find.text('two'));
+      await t.pumpAndSettle();
+      expect(changes, [20]);
+    });
 
-  for (final style in UiStyle.values) {
-    group('${style.id} segments', () {
-      testWidgets('tapping only reports a changed selection', (t) async {
+    for (final direction in TextDirection.values) {
+      testWidgets('drag in ${direction.name} commits once on release', (
+        t,
+      ) async {
         final changes = <int>[];
-        await _pumpSegments(t, style, changes.add);
-        await t.tap(find.text('one'));
-        await t.tap(find.text('two'));
-        await t.pumpAndSettle();
-        expect(changes, [20]);
-      });
-
-      for (final direction in TextDirection.values) {
-        testWidgets('drag in ${direction.name} commits once on release', (
-          t,
-        ) async {
-          final changes = <int>[];
-          await _pumpSegments(t, style, changes.add, direction: direction);
-          final gesture = await _dragAcross(t);
-          expect(changes, isEmpty);
-          await gesture.up();
-          await t.pumpAndSettle();
-          expect(changes, [30]);
-        });
-      }
-
-      testWidgets('cancelled drag leaves the selection unchanged', (t) async {
-        final changes = <int>[];
-        await _pumpSegments(t, style, changes.add);
+        await _pumpSegments(t, changes.add, direction: direction);
         final gesture = await _dragAcross(t);
-        await gesture.cancel();
-        await t.pumpAndSettle();
         expect(changes, isEmpty);
-        await t.tap(find.text('two'));
-        await t.pumpAndSettle();
-        expect(changes, [20]);
-      });
-
-      testWidgets('disabled segments ignore taps and drags', (t) async {
-        await _pumpSegments(t, style, null);
-        expect(find.text('two').hitTestable(), findsNothing);
-        await t.tapAt(t.getCenter(find.text('two')));
-        final gesture = await _dragAcross(t);
         await gesture.up();
         await t.pumpAndSettle();
-        expect(t.takeException(), isNull);
+        expect(changes, [30]);
       });
+    }
+
+    testWidgets('cancelled drag leaves the selection unchanged', (t) async {
+      final changes = <int>[];
+      await _pumpSegments(t, changes.add);
+      final gesture = await _dragAcross(t);
+      await gesture.cancel();
+      await t.pumpAndSettle();
+      expect(changes, isEmpty);
+      await t.tap(find.text('two'));
+      await t.pumpAndSettle();
+      expect(changes, [20]);
     });
-  }
+
+    testWidgets('disabled segments ignore taps and drags', (t) async {
+      await _pumpSegments(t, null);
+      expect(find.text('two').hitTestable(), findsNothing);
+      await t.tapAt(t.getCenter(find.text('two')));
+      final gesture = await _dragAcross(t);
+      await gesture.up();
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    });
+  });
 }

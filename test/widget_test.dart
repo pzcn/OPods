@@ -12,7 +12,7 @@ import 'package:opods/ui/control.dart';
 import 'package:opods/ui/dashboard.dart';
 import 'package:opods/ui/debug_settings.dart';
 import 'package:opods/ui/device_controls.dart';
-import 'package:opods/ui/kit/ui.dart' show UiStyle, UiTextFormField;
+import 'package:opods/ui/kit/ui.dart' show UiTextFormField;
 import 'package:opods/ui/settings.dart';
 import 'package:opods/ui/shared.dart';
 import 'package:opods/ui/theme.dart';
@@ -2625,59 +2625,55 @@ void main() {
     },
   );
 
-  for (final style in UiStyle.values) {
-    testWidgets(
-      '[${style.id}] debug settings display HeyMelody status and custom key dialog',
-      (t) async {
-        final d = Harness()..show();
-        d.setUiStyle(style.id);
-        d.phase = 'connected';
-        d.setArtworkEntries({
-          '067410_1': {
-            'status': 'ready',
-            'path': 'assets/devices/enco_x3.webp',
-            'source': 'heymelody',
-            'verifiedColor': true,
-            'defaultImage': false,
-          },
-        });
-        await t.pumpWidget(OPods(source: d));
-        await t.pumpAndSettle();
-
-        await t.tap(find.text('设置'));
-        await t.pumpAndSettle();
-        await openDebugSettingsFromSettings(t);
-
-        expect(find.text('欢律官方图已缓存'), findsOneWidget);
-        expect(find.text('欢律云端（官网兜底）'), findsOneWidget);
-        expect(find.text('默认内置'), findsOneWidget);
-
-        await scrollAndTap(t, find.text('欢律接口密钥'));
-        final field = find.byType(UiTextFormField);
-        final editor = find.descendant(
-          of: field,
-          matching: find.byType(EditableText),
-        );
-        expect(t.widget<EditableText>(editor).autocorrect, isFalse);
-        await t.enterText(field, 'x' * 257);
-        await t.tap(find.text('保存'));
-        await t.pumpAndSettle();
-        expect(find.text('密钥过长'), findsOneWidget);
-        expect(d.calls.where((call) => call.$1 == 'artworkConfig'), isEmpty);
-
-        await t.enterText(field, '  custom-hm-key  ');
-        await t.testTextInput.receiveAction(TextInputAction.done);
-        await t.pumpAndSettle();
-        expect(
-          d.calls.any(
-            (c) => c.$1 == 'artworkConfig' && c.$2['key'] == 'custom-hm-key',
-          ),
-          isTrue,
-        );
-        expect(t.takeException(), isNull);
+  testWidgets('debug settings display HeyMelody status and custom key dialog', (
+    t,
+  ) async {
+    final d = Harness()..show();
+    d.phase = 'connected';
+    d.setArtworkEntries({
+      '067410_1': {
+        'status': 'ready',
+        'path': 'assets/devices/enco_x3.webp',
+        'source': 'heymelody',
+        'verifiedColor': true,
+        'defaultImage': false,
       },
+    });
+    await t.pumpWidget(OPods(source: d));
+    await t.pumpAndSettle();
+
+    await t.tap(find.text('设置'));
+    await t.pumpAndSettle();
+    await openDebugSettingsFromSettings(t);
+
+    expect(find.text('欢律官方图已缓存'), findsOneWidget);
+    expect(find.text('欢律云端（官网兜底）'), findsOneWidget);
+    expect(find.text('默认内置'), findsOneWidget);
+
+    await scrollAndTap(t, find.text('欢律接口密钥'));
+    final field = find.byType(UiTextFormField);
+    final editor = find.descendant(
+      of: field,
+      matching: find.byType(EditableText),
     );
-  }
+    expect(t.widget<EditableText>(editor).autocorrect, isFalse);
+    await t.enterText(field, 'x' * 257);
+    await t.tap(find.text('保存'));
+    await t.pumpAndSettle();
+    expect(find.text('密钥过长'), findsOneWidget);
+    expect(d.calls.where((call) => call.$1 == 'artworkConfig'), isEmpty);
+
+    await t.enterText(field, '  custom-hm-key  ');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(
+      d.calls.any(
+        (c) => c.$1 == 'artworkConfig' && c.$2['key'] == 'custom-hm-key',
+      ),
+      isTrue,
+    );
+    expect(t.takeException(), isNull);
+  });
 
   testWidgets(
     'debug settings show HeyMelody whitelist status, sync and reset',

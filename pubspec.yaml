@@ -12,7 +12,6 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   prism_ui: 0.2.0
-  flutter_miuix: 1.4.0
   material_ui: 1.13.0
 dev_dependencies:
   flutter_test:

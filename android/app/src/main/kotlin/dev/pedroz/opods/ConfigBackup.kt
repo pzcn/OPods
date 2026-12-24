@@ -28,7 +28,6 @@ internal object BackupCodec {
         "theme" to setOf("system", "light", "dark"),
         "colorStyle" to setOf("vivid", "tinted", "soft", "monochrome"),
         "liquidGlass" to setOf("off", "standard", "ultra"),
-        "uiStyle" to setOf("prism", "miuix"),
     )
     val keys = switches + choices.keys + setOf(
         "seedColor", "customColors", "textScale", "fontFamily", "mistStyle", "lowThreshold", "notifActions", "liveOptions",

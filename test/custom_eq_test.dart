@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opods/device.dart';
 import 'package:opods/main.dart';
-import 'package:opods/ui/kit/ui.dart' show UiStyle;
 
 import 'widget_test.dart' show Harness, scrollAndTap;
 
@@ -52,63 +51,61 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  for (final style in UiStyle.values) {
-    testWidgets(
-      '[${style.id}] renames custom EQ from Sound Settings menu with validation and duplicate check',
-      (t) async {
-        final d = eqHarness(activeEq: 4)..setUiStyle(style.id);
-        await openSoundPage(t, d);
+  testWidgets(
+    'renames custom EQ from Sound Settings menu with validation and duplicate check',
+    (t) async {
+      final d = eqHarness(activeEq: 4);
+      await openSoundPage(t, d);
 
-        expect(find.text('OPods 1'), findsOneWidget);
-        expect(find.text('当前预设'), findsOneWidget);
-        expect(find.text('Vocal'), findsOneWidget);
+      expect(find.text('OPods 1'), findsOneWidget);
+      expect(find.text('当前预设'), findsOneWidget);
+      expect(find.text('Vocal'), findsOneWidget);
 
-        await t.tap(find.byKey(const ValueKey('curve.menu.4')));
-        await t.pumpAndSettle();
-        await t.tap(find.text('重命名'));
-        await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('curve.menu.4')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('重命名'));
+      await t.pumpAndSettle();
 
-        final field = find.byKey(const ValueKey('curve.rename.field'));
-        expect(field, findsOneWidget);
-        final editor = find.descendant(
-          of: field,
-          matching: find.byType(EditableText),
-        );
-        final focus = t.widget<EditableText>(editor).focusNode;
+      final field = find.byKey(const ValueKey('curve.rename.field'));
+      expect(field, findsOneWidget);
+      final editor = find.descendant(
+        of: field,
+        matching: find.byType(EditableText),
+      );
+      final focus = t.widget<EditableText>(editor).focusNode;
 
-        // Empty name shows error and blocks save.
-        await t.enterText(field, '   ');
-        await t.pumpAndSettle();
-        expect(find.text('请输入预设名称'), findsOneWidget);
-        expect(focus.hasFocus, isTrue);
+      // Empty name shows error and blocks save.
+      await t.enterText(field, '   ');
+      await t.pumpAndSettle();
+      expect(find.text('请输入预设名称'), findsOneWidget);
+      expect(focus.hasFocus, isTrue);
 
-        // Duplicate name with preset 5 shows error.
-        await t.enterText(field, 'Vocal');
-        await t.pumpAndSettle();
-        expect(find.text('已存在同名的自定义预设'), findsOneWidget);
+      // Duplicate name with preset 5 shows error.
+      await t.enterText(field, 'Vocal');
+      await t.pumpAndSettle();
+      expect(find.text('已存在同名的自定义预设'), findsOneWidget);
 
-        // >32 UTF-8 bytes (11 Chinese chars = 33 bytes) shows byte limit error.
-        await t.enterText(field, '一二三四五六七八九十一');
-        await t.pumpAndSettle();
-        expect(find.textContaining('名称不能超过 32 字节'), findsOneWidget);
+      // >32 UTF-8 bytes (11 Chinese chars = 33 bytes) shows byte limit error.
+      await t.enterText(field, '一二三四五六七八九十一');
+      await t.pumpAndSettle();
+      expect(find.textContaining('名称不能超过 32 字节'), findsOneWidget);
 
-        // Valid rename submits curve update with existing gains and new trimmed name.
-        await t.enterText(field, '  摇滚低音  ');
-        await t.pumpAndSettle();
-        expect(focus.hasFocus, isTrue);
-        await t.tap(find.text('保存'));
-        await t.pumpAndSettle();
+      // Valid rename submits curve update with existing gains and new trimmed name.
+      await t.enterText(field, '  摇滚低音  ');
+      await t.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+      await t.tap(find.text('保存'));
+      await t.pumpAndSettle();
 
-        expect(d.calls.last.$1, 'change');
-        expect(d.calls.last.$2, {
-          'key': 'curve',
-          'value': 4,
-          'gains': [2, 1, 0, -1, 1, 2],
-          'name': '摇滚低音',
-        });
-      },
-    );
-  }
+      expect(d.calls.last.$1, 'change');
+      expect(d.calls.last.$2, {
+        'key': 'curve',
+        'value': 4,
+        'gains': [2, 1, 0, -1, 1, 2],
+        'name': '摇滚低音',
+      });
+    },
+  );
 
   testWidgets(
     'deletes custom EQ from Sound Settings menu with confirmation and cancel safety',

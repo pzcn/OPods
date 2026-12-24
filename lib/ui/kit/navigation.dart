@@ -18,9 +18,8 @@ class UiNavDestination {
   final String label;
 }
 
-/// Root wrapper installed inside [MaterialApp.builder] that mounts the active
-/// [UiKitAdapter]'s theme, overlay hosts, and glass scopes without rebuilding
-/// the [Navigator] route stack when switching [UiStyle].
+/// Mounts the adapter's theme, overlay hosts and glass scopes around the
+/// [Navigator] in [MaterialApp.builder].
 class UiAppRoot extends StatelessWidget {
   const UiAppRoot({
     super.key,

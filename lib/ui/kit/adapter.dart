@@ -5,11 +5,10 @@ import 'overlays.dart';
 import 'style.dart';
 import 'tokens.dart';
 
-/// Contract implemented by every UI backend (Prism, Miuix, future Material/etc.).
+/// Contract for rendering OPods components with a UI library.
 abstract class UiKitAdapter {
   const UiKitAdapter();
 
-  UiStyle get style;
   UiCapabilities get capabilities;
 
   List<LocalizationsDelegate<dynamic>> get localizationsDelegates => const [];

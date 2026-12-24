@@ -19,16 +19,8 @@ class PrismKitAdapter extends UiKitAdapter {
   const PrismKitAdapter();
 
   @override
-  UiStyle get style => UiStyle.prism;
-
-  @override
-  UiCapabilities get capabilities => const UiCapabilities(
-    supportsFloatingBar: true,
-    supportsGlass: true,
-    supportsGlassQuality: true,
-    supportsColorStyles: true,
-    usesSquircleCorners: false,
-  );
+  UiCapabilities get capabilities =>
+      const UiCapabilities(supportsFloatingBar: true, supportsGlass: true);
 
   @override
   List<LocalizationsDelegate<dynamic>> get localizationsDelegates => const [

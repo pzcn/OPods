@@ -7,15 +7,13 @@ import 'kit/ui.dart';
 import 'shared.dart';
 import 'theme_preview.dart';
 
-// Both UI libraries otherwise request Roboto by name on Android. Use the
-// platform's default family alias for both rendering and the font picker.
+// Use Android's default family alias for both rendering and the font picker.
 String systemFontFamilyFor(UiKitAdapter adapter) =>
     defaultTargetPlatform == TargetPlatform.android
     ? 'sans-serif'
     : adapter.systemFontFamily(defaultTargetPlatform);
 
-String get systemFontFamily =>
-    systemFontFamilyFor(UiKitRegistry.adapterFor(UiStyle.prism));
+String get systemFontFamily => systemFontFamilyFor(UiKitScope.defaultAdapter);
 
 ({String? family, List<String>? fallback}) resolveAppFont(
   String choice, {
@@ -92,21 +90,6 @@ class ThemePage extends StatelessWidget {
             ],
             value: d.theme,
             onChanged: d.setTheme,
-          ),
-          SectionHeader(tr('界面风格', 'Interface style')),
-          Row(
-            children: [
-              for (final (i, style) in UiStyle.values.indexed) ...[
-                if (i > 0) const SizedBox(width: 10),
-                Expanded(
-                  child: _UiStyleCard(
-                    style: style,
-                    selected: d.uiStyle == style.id,
-                    onTap: () => d.setUiStyle(style.id),
-                  ),
-                ),
-              ],
-            ],
           ),
           SectionHeader(tr('主题色', 'Accent color')),
           Panel([
@@ -216,56 +199,31 @@ class ThemePage extends StatelessWidget {
             if (i + 2 < colorStyleMeta.length) const SizedBox(height: 10),
           ],
           if (context.uiCapabilities.supportsGlass) ...[
-            SectionHeader(
-              context.uiCapabilities.supportsGlassQuality
-                  ? tr('液态玻璃', 'Liquid glass')
-                  : tr('玻璃材质', 'Glass effects'),
-            ),
-            if (context.uiCapabilities.supportsGlassQuality)
-              Panel([
-                Padding(
-                  padding: const EdgeInsets.all(15),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        tr('材质质量', 'Glass quality'),
-                        style: context.txt(14.5, weight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 12),
-                      DraggableSegments<String>(
-                        segments: [
-                          ('off', tr('关闭', 'Off')),
-                          ('standard', tr('标准', 'Standard')),
-                          ('ultra', tr('极致', 'Ultra')),
-                        ],
-                        value: d.liquidGlass,
-                        onChanged: d.setLiquidGlass,
-                      ),
-                    ],
-                  ),
+            SectionHeader(tr('液态玻璃', 'Liquid glass')),
+            Panel([
+              Padding(
+                padding: const EdgeInsets.all(15),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      tr('材质质量', 'Glass quality'),
+                      style: context.txt(14.5, weight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 12),
+                    DraggableSegments<String>(
+                      segments: [
+                        ('off', tr('关闭', 'Off')),
+                        ('standard', tr('标准', 'Standard')),
+                        ('ultra', tr('极致', 'Ultra')),
+                      ],
+                      value: d.liquidGlass,
+                      onChanged: d.setLiquidGlass,
+                    ),
+                  ],
                 ),
-              ])
-            else
-              Panel([
-                row(
-                  context,
-                  Icons.blur_on_rounded,
-                  tr('毛玻璃与半透明材质', 'Frosted glass surfaces'),
-                  detail: tr(
-                    '用于底栏、悬浮菜单与顶部栏',
-                    'Applied to the dock, floating menus and top bars',
-                  ),
-                  tap: () => d.setLiquidGlass(
-                    d.liquidGlass == 'off' ? 'ultra' : 'off',
-                  ),
-                  end: UiSwitch(
-                    semanticLabel: tr('毛玻璃与半透明材质', 'Frosted glass surfaces'),
-                    value: d.liquidGlass != 'off',
-                    onChanged: (on) => d.setLiquidGlass(on ? 'ultra' : 'off'),
-                  ),
-                ),
-              ]),
+              ),
+            ]),
           ],
           SectionHeader(tr('界面与字体', 'Interface and fonts')),
           Panel([
@@ -705,67 +663,6 @@ class _AddColorTile extends StatelessWidget {
       ],
     ),
   );
-}
-
-class _UiStyleCard extends StatelessWidget {
-  const _UiStyleCard({
-    required this.style,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final UiStyle style;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final icon = switch (style) {
-      UiStyle.prism => Icons.auto_awesome_rounded,
-      UiStyle.miuix => Icons.rounded_corner_rounded,
-    };
-    return UiCard(
-      key: ValueKey('uiStyle.${style.id}'),
-      shape: const UiShape.all(20),
-      isSelected: selected,
-      onPressed: onTap,
-      padding: const EdgeInsets.all(13),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              UiSurface(
-                shape: const UiShape.all(10),
-                color: c.primary.withValues(alpha: context.dark ? .2 : .12),
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: Icon(icon, size: 18, color: c.primary),
-                ),
-              ),
-              const Spacer(),
-              if (selected) const UiSelectionBadge(size: 17),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            style.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.txt(15, weight: FontWeight.w700),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            style.subtitle,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: context.txt(11.5, color: context.faint),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _ColorStyleCard extends StatelessWidget {

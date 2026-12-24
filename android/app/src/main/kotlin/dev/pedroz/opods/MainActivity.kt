@@ -829,11 +829,6 @@ class MainActivity : FlutterActivity() {
                                 require(glass in setOf("off", "standard", "ultra"))
                                 editor.putString("liquidGlass", glass)
                             }
-                            if (j.has("uiStyle")) {
-                                val ui = j.getString("uiStyle")
-                                require(ui in setOf("prism", "miuix"))
-                                editor.putString("uiStyle", ui)
-                            }
                             editor.apply()
                         }
                         "modelAvailable", "modelFetch" -> {
@@ -962,7 +957,6 @@ class MainActivity : FlutterActivity() {
         out.put("fontFamily", prefs().getString("fontFamily", "")?.takeIf { it in fontFamilies }.orEmpty())
         out.put("customColors", JSONArray(prefs().getString("customColors", "[]") ?: "[]"))
         out.put("liquidGlass", prefs().getString("liquidGlass", "ultra"))
-        out.put("uiStyle", prefs().getString("uiStyle", "prism"))
         val notif = Cards.config(this)
         out.put("liveOptions", LiveOptions.read(this).toJson())
         out.put("notifTitleAnc", notif.titleAnc)

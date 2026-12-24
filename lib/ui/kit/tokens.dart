@@ -1,13 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'style.dart';
-
-/// Unified appearance configuration owned by OPods, translated independently
-/// by each [UiKitAdapter] into its native theme structures.
+/// App appearance settings used to build the adapter's native theme.
 @immutable
 class UiAppearance {
   const UiAppearance({
-    required this.style,
     required this.seedColor,
     required this.brightness,
     required this.colorStyle,
@@ -22,7 +18,6 @@ class UiAppearance {
     this.fontFallback,
   });
 
-  final UiStyle style;
   final Color seedColor;
   final Brightness brightness;
   final String colorStyle;
@@ -35,8 +30,6 @@ class UiAppearance {
   final TargetPlatform platform;
   final String? fontFamily;
   final List<String>? fontFallback;
-
-  bool get glassEnabled => glassMode != 'off';
 }
 
 /// Semantic surface elevation / role.
@@ -51,8 +44,7 @@ enum UiBannerLevel { info, error }
 /// Semantic text style roles used across settings and picker rows.
 enum UiTextRole { headline, subheadline, body, footnote }
 
-/// Semantic corner / shape specification translated by each adapter into
-/// either rounded rectangles (`p.AppShape`) or squircles (`MiuixSquircleBorder`).
+/// Corner and border settings translated into the adapter's native shape.
 @immutable
 class UiShape {
   const UiShape.all(this.radius, {this.side = BorderSide.none})
@@ -133,6 +125,5 @@ class UiInputDecoration {
 /// Semantic popup anchor placement hints.
 enum UiPopupPlacement { overAnchorEnd, overAnchorStart, belowPoint }
 
-/// Semantic tab identifiers so each adapter can render its own native icon
-/// style (e.g., Prism's morphing vector glyphs vs Miuix's HyperOS icons).
+/// Semantic tab identifiers used by the adapter to select navigation icons.
 enum UiTabGlyph { dashboard, control, settings }

@@ -154,7 +154,6 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
       locale,
       seed,
       d.theme,
-      d.uiStyle,
       d.colorStyle,
       d.fontFamily,
       d.fontWeightScale,
@@ -164,7 +163,7 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
       if (d.textScaleEnabled) d.textScale,
     ],
     builder: (_) {
-      final adapter = UiKitRegistry.adapterFor(UiStyle.fromId(d.uiStyle));
+      const adapter = UiKitScope.defaultAdapter;
       final font = resolveAppFont(d.fontFamily, adapter: adapter);
       final schemeVariant = schemeVariantFor(d.colorStyle);
       final themeMode = switch (d.theme) {
@@ -249,7 +248,7 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
         supportedLocales: supportedLocales,
         localizationsDelegates: [
           ...GlobalMaterialLocalizations.delegates,
-          ...UiKitRegistry.localizationsDelegates,
+          ...adapter.localizationsDelegates,
         ],
         builder: (context, child) {
           final mq = MediaQuery.of(context);
@@ -267,7 +266,6 @@ class _OPodsState extends State<OPods> with WidgetsBindingObserver {
                   builder: (_, moving, child) => UiAppRoot(
                     adapter: adapter,
                     appearance: UiAppearance(
-                      style: adapter.style,
                       seedColor: seed,
                       brightness: brightness,
                       colorStyle: d.colorStyle,
@@ -489,7 +487,8 @@ class _AppShellState extends State<AppShell>
 
   @override
   Widget build(BuildContext context) {
-    final floating = d.floatingBar && context.uiCapabilities.supportsFloatingBar;
+    final floating =
+        d.floatingBar && context.uiCapabilities.supportsFloatingBar;
     final dockInset = !floating ? 0.0 : UiNavDock.insetOf(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final showEditFab = _tab == 0 && _editingDashboard && !_draggingCard;

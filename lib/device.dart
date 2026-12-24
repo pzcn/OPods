@@ -355,7 +355,6 @@ class Devices extends ChangeNotifier {
   String _appIcon = 'default';
   Future<List<AppIconVariant>>? _appIcons;
   String _theme = 'system';
-  String _uiStyle = 'prism';
   String _colorStyle = 'vivid';
   int _seedColor = defaultSeedColor;
   bool _pureBlack = false;
@@ -974,7 +973,6 @@ class Devices extends ChangeNotifier {
   String get language => _language;
   String get appIcon => _appIcon;
   String get theme => _theme;
-  String get uiStyle => _uiStyle;
   String get colorStyle => _colorStyle;
   int get seedColor => _seedColor;
   bool get pureBlack => _pureBlack;
@@ -1672,10 +1670,6 @@ class Devices extends ChangeNotifier {
         if (mode is String &&
             const ['system', 'light', 'dark'].contains(mode)) {
           _theme = mode;
-        }
-        final ui = env['uiStyle'];
-        if (ui is String && const ['prism', 'miuix'].contains(ui)) {
-          _uiStyle = ui;
         }
         final style = env['colorStyle'];
         if (style is String &&
@@ -2478,13 +2472,6 @@ class Devices extends ChangeNotifier {
     request('theme', {'liquidGlass': mode});
   }
 
-  void setUiStyle(String style) {
-    if (!const ['prism', 'miuix'].contains(style) || _uiStyle == style) return;
-    _uiStyle = style;
-    if (_alive) notifyListeners();
-    request('theme', {'uiStyle': style});
-  }
-
   void updateNotification({
     bool? live,
     LiveOptions? liveOptions,
@@ -2614,7 +2601,6 @@ class Devices extends ChangeNotifier {
     _floatingBar = _filledIcons = true;
     _fontFamily = '';
     _theme = 'system';
-    _uiStyle = 'prism';
     _colorStyle = 'vivid';
     _seedColor = defaultSeedColor;
     _pureBlack = false;
@@ -2629,7 +2615,6 @@ class Devices extends ChangeNotifier {
       'fontFamily': '',
       'customColors': _customColors,
       'value': 'system',
-      'uiStyle': 'prism',
       'style': 'vivid',
       'seed': defaultSeedColor,
       'pureBlack': false,
