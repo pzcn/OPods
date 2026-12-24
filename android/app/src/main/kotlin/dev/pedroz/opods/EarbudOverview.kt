@@ -1,83 +1,178 @@
 package dev.pedroz.opods
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseOutCubic
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
-@Composable private fun DevicePanel(content: @Composable BoxScope.() -> Unit) {
-    val c = colors
-    val dark = c.surface.luminance() < .35f
-    val shape = RoundedCornerShape(26.dp)
-    val fill = Brush.linearGradient(listOf(
-        lerp(c.card, c.primary, if (dark) .19f else .12f),
-        c.card,
-        lerp(c.card, c.primary, if (dark) .075f else .06f),
-    ))
-    Box(Modifier.fillMaxWidth().clip(shape).background(fill)
-        .border(1.dp, c.text.copy(.05f), shape), content = content)
-}
-
-@Composable internal fun Screen.EarbudOverview(compact: Boolean) {
-    DevicePanel {
-        if (s.online && s.frame.optBoolean("playing") && env.optBoolean("playbackEffects", true)) {
-            Box(Modifier.matchParentSize()) { Mist(env, false, s.address) }
-        }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 12.dp else 14.dp)) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ConnectionChip()
-                ModeChip()
+@Composable internal fun Screen.EarbudOverview() {
+    val localPlaying = s.online && s.frame.optBoolean("playing")
+    val playing = localPlaying || s.device.arr("peers").objects().any {
+        !it.optBoolean("local") && it.optBoolean("connected") && it.optBoolean("playing")
+    }
+    val choose = s.artwork.str("status") == "choose" && s.artwork.arr("choices").length() > 0
+    val hasVisual = s.preview || s.artwork.str("path").isNotBlank() || s.artwork.str("modelPath").isNotBlank()
+    val accent = secondaryAccent(colors.primary)
+    Box(Modifier.fillMaxWidth()) {
+        Box(Modifier.matchParentSize()) { HeroGlow(accent, localPlaying) }
+        Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+            DeviceHeader(playing, accent)
+            Spacer(Modifier.height(if (hasVisual) 2.dp else 10.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val side = (maxWidth * .21f).coerceIn(54.dp, 72.dp)
+                val model = if (hasVisual) (maxWidth * .68f).coerceIn(192.dp, 248.dp) else 116.dp
+                val caseBand = 26.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
+                Box(Modifier.fillMaxWidth().height(model + caseBand)) {
+                    key(s.deviceId) {
+                        Box(Modifier.align(Alignment.TopCenter).size(model)) { ProductStage(hasVisual, choose) }
+                        BatteryRing(0, Modifier.align(Alignment.BottomStart).width(side))
+                        BatteryRing(1, Modifier.align(Alignment.BottomEnd).width(side))
+                    }
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .padding(horizontal = side + 4.dp).padding(bottom = 2.dp),
+                        contentAlignment = Alignment.Center) { CaseCharge() }
+                }
             }
-            val detail = listOfNotNull(
-                codec(s.value("codec")).takeUnless { it == "—" },
-                s.device.str("firmware").takeIf { it.isNotBlank() }?.let { "FW $it" },
-                s.product.takeIf { it.isNotBlank() }?.let { "ID $it" },
-            )
-            Column(Modifier.fillMaxWidth().clickable { go(Page.Device) }.padding(top = 13.dp)) {
-                kit.Label(s.name, size = 24, bold = true)
-                if (detail.isNotEmpty()) kit.Label(detail.joinToString("  ·  "), size = 12, color = colors.muted)
+            if (choose && s.phase !in connectingPhases) {
+                Spacer(Modifier.height(10.dp))
+                kit.Action(tr("选择你的配色", "Choose your color"), Modifier.align(Alignment.CenterHorizontally)) {
+                    go(Page.Device)
+                }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                BatteryRing(0, Modifier.weight(1f))
-                Box(Modifier.weight(2.15f).height(if (compact) 146.dp else 158.dp).clickable {
-                    go(if (s.color != null) Page.Model else Page.Device)
-                }, contentAlignment = Alignment.Center) { ProductPhoto() }
-                BatteryRing(1, Modifier.weight(1f))
-            }
-            CaseCharge()
         }
     }
 }
 
-@Composable private fun Screen.ConnectionChip() {
+private val chargingColor = Color(0xFFE59819)
+private val connectingPhases = setOf("connecting", "identifying", "reconnecting")
+
+/** Shift the seed toward its neighboring hue, retaining neutral themes. */
+private fun secondaryAccent(primary: Color): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(primary.toArgb(), hsv)
+    return Color.hsv((hsv[0] + 35f) % 360f, hsv[1] * .72f, hsv[2])
+}
+
+@Composable private fun Screen.HeroGlow(secondary: Color, localPlaying: Boolean) {
     val c = colors
-    val label = when {
-        s.preview -> tr("模拟耳机", "Demo earbuds")
-        s.device.optBoolean("refreshing") || s.online && !s.ready -> tr("同步中", "Syncing")
-        s.online && s.frame.optBoolean("playing") -> tr("播放中", "Playing")
+    val (intensity, tint) = when {
+        !s.online -> .36f to .28f
+        else -> when (s.effective("anc")) {
+            2, 6 -> .96f to .68f
+            7, 10 -> 1f to .52f
+            4 -> 1f to .28f
+            3, 5, 8 -> .92f to .34f
+            else -> .88f to .44f
+        }
+    }
+    val alpha = (if (c.surface.luminance() < .35f) .28f else .20f) * intensity
+    val left by animateColorAsState(lerp(c.primary, secondary, tint * .32f).copy(alpha),
+        tween(520, easing = EaseOutCubic), label = "Left glow")
+    val right by animateColorAsState(lerp(secondary, c.primary, (1f - tint) * .30f).copy(alpha),
+        tween(520, easing = EaseOutCubic), label = "Right glow")
+    Canvas(Modifier.fillMaxSize()) {
+        val radius = size.minDimension * .78f
+        drawRect(Brush.radialGradient(listOf(left, left.copy(0f)),
+            Offset(.21f * size.width, .44f * size.height), radius))
+        drawRect(Brush.radialGradient(listOf(right, right.copy(0f)),
+            Offset(.82f * size.width, .56f * size.height), radius))
+    }
+    var inView by remember { mutableStateOf(true) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { inView = it.boundsInWindow().height > 0f }) {
+        if (inView && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            AnimatedVisibility(localPlaying && env.optBoolean("playbackEffects", true),
+                enter = fadeIn(tween(720)), exit = fadeOut(tween(520))) {
+                Mist(env, false, s.address)
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+        .62f to c.surface.copy(0f), 1f to c.surface)))
+}
+
+@Composable private fun Screen.ProductStage(hasVisual: Boolean, choose: Boolean) {
+    val dark = colors.surface.luminance() < .35f
+    val entrance = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(390, easing = EaseOutCubic)) }
+    val opacity by animateFloatAsState(if (s.online) 1f else .76f, tween(260), label = "Device opacity")
+    if (hasVisual) Canvas(Modifier.fillMaxSize()) {
+        val position = Offset(center.x, size.height * .95f - 2.dp.toPx())
+        scale(1f, .14f, position) {
+            val radius = size.width * .36f
+            drawCircle(Brush.radialGradient(listOf(Color.Black.copy(if (dark) .44f else .18f), Color.Transparent),
+                position, radius), radius, position, alpha = entrance.value)
+        }
+    }
+    HeroProduct(Modifier.fillMaxSize().graphicsLayer {
+        alpha = entrance.value * opacity
+        translationY = (1f - entrance.value) * 12.dp.toPx()
+        scaleX = .92f + .08f * entrance.value
+        scaleY = scaleX
+    }) { go(if (choose || s.color == null) Page.Device else Page.Model) }
+}
+
+@Composable private fun Screen.DeviceHeader(playing: Boolean, secondary: Color) {
+    val c = colors
+    val working = !s.online && s.phase in connectingPhases
+    val charging = (0..2).any { s.parts.optJSONObject(it)?.optBoolean("charging") == true }
+    val led by animateColorAsState(when {
+        playing && (s.effective("anc") in listOf(2, 6) || s.product == "06E010") -> secondary
+        playing -> c.primary
+        charging -> chargingColor
+        s.preview -> secondary
+        s.online -> c.primary
+        else -> c.muted
+    }, tween(260), label = "Connection light")
+    val status = when {
+        playing -> tr("正在播放", "Playing")
+        s.preview -> tr("模拟预览", "Demo")
         s.online -> tr("已连接", "Connected")
-        s.phase in listOf("connecting", "identifying", "reconnecting") -> tr("连接中", "Connecting")
-        s.saved != null -> tr("重新连接", "Reconnect")
-        else -> tr("耳机离线", "Offline")
+        working -> tr("正在连接", "Connecting")
+        else -> tr("未连接", "Disconnected")
     }
     val action = when {
         s.preview -> tr("退出演示", "Exit demo")
-        !s.online && s.saved != null -> tr("重新连接", "Reconnect")
+        !s.online && !working && s.saved != null -> tr("重新连接", "Reconnect")
         else -> null
     }
     val tap = if (action == null) Modifier else Modifier.semantics { contentDescription = action }
@@ -87,31 +182,49 @@ import androidx.compose.ui.unit.dp
                 root(Page.Lobby)
             } else command("selectDevice", "address" to s.selected)
         }
-    Row(Modifier.clip(CircleShape).background(c.card.copy(.79f)).then(tap)
-        .padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(8.dp).background(if (s.online) c.primary else c.muted, CircleShape))
-        kit.Label(label, size = 12, bold = true)
-        if (s.preview) Glyph(R.drawable.ic_dash_close, c.muted, 12.dp)
+    val fontName = env.str("fontFamily")
+    val font = remember(fontName) {
+        fontName.takeIf { it.isNotBlank() }?.let {
+            FontFamily(android.graphics.Typeface.create(it, android.graphics.Typeface.NORMAL))
+        }
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            BasicText(s.name.removePrefix("OPPO "), Modifier.clickable { go(Page.Device) },
+                style = TextStyle(color = c.text, fontFamily = font, fontSize = 23.sp, lineHeight = 30.sp,
+                    fontWeight = FontWeight.ExtraBold, letterSpacing = (-.6).sp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(2.dp))
+            Row(tap.fitWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (playing) Glyph(R.drawable.ic_card_sound, led, 14.dp)
+                else Box(Modifier.size(7.5.dp).background(led, CircleShape))
+                Spacer(Modifier.width(5.dp))
+                kit.Label(status, size = 12, bold = true,
+                    color = when { playing -> led; s.online -> c.text.copy(.82f); else -> c.muted })
+                if (s.preview) {
+                    Spacer(Modifier.width(4.dp))
+                    Glyph(R.drawable.ic_dash_close, c.muted, 12.dp)
+                } else if (!s.online && !working && !env.optBoolean("autoConnect", true)) {
+                    kit.Label(tr(" · 后台自动感知已关闭", " · Background detection off"), size = 11, color = c.muted)
+                }
+            }
+        }
+        HeaderIcon(R.drawable.ic_dash_devices, tr("切换耳机", "Switch earbuds")) { go(Page.Lobby) }
+        Spacer(Modifier.width(6.dp))
+        HeaderIcon(R.drawable.ic_dash_edit, tr("编辑", "Edit")) { go(Page.Board) }
     }
 }
 
-@Composable private fun Screen.ModeChip() {
-    val mode = s.effective("anc")?.takeIf { s.product != "06E010" }
-    val label = when (mode) {
-        null -> codec(s.value("codec")).takeUnless { it == "—" } ?: return
-        7 -> tr("智能降噪", "Smart ANC")
-        1 -> tr("降噪关闭", "ANC off")
-        3, 4, 8, 10 -> noiseName(mode) + tr("降噪", " ANC")
-        else -> noiseName(mode)
-    }
-    val tint = colors.primary
-    Row(Modifier.clip(CircleShape).background(tint.copy(.12f))
-        .clickable { go(if (mode != null) Page.Noise else Page.Device) }
-        .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Glyph(if (mode == null) R.drawable.ic_card_hires else R.drawable.ic_dash_stars, tint, 14.dp)
-        kit.Label(label, size = 12, color = tint, bold = true)
+/** Keep short battery values on one line without shrinking normal text. */
+private fun Modifier.fitWidth() = layout { measurable, constraints ->
+    val p = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+    val factor = (constraints.maxWidth.toFloat() / p.width.coerceAtLeast(1)).coerceAtMost(1f)
+    layout((p.width * factor).roundToInt(), (p.height * factor).roundToInt()) {
+        p.placeWithLayer(0, 0) {
+            transformOrigin = TransformOrigin(0f, 0f)
+            scaleX = factor
+            scaleY = factor
+        }
     }
 }
 
@@ -119,33 +232,58 @@ import androidx.compose.ui.unit.dp
     val part = s.parts.optJSONObject(index)
     val state = LivePart.read(part)
     val percent = part?.number("percent")?.takeIf { it in 0..100 }
+    val charging = part?.optBoolean("charging") == true
+    val docked = !charging && state.docked
     val c = colors
-    val tint = when {
-        percent == null -> c.muted
-        state.charging -> if (c.surface.luminance() < .35f) Color(0xFFFFC453) else Color(0xFFA06000)
-        percent <= 15 -> if (c.surface.luminance() < .35f) Color(0xFFFF8783) else Color(0xFFC82E28)
+    val dark = c.surface.luminance() < .35f
+    val tint by animateColorAsState(when {
+        percent == null -> c.muted.copy(.25f)
+        charging -> chargingColor
+        percent <= 15 -> if (dark) Color(0xFFFF8783) else Color(0xFFC82E28)
+        percent <= 30 -> Color(0xFFD9820B)
         else -> c.primary
-    }
+    }, tween(260), label = "Battery color")
     val status = when {
-        state.charging -> tr("充电中", "Charging")
-        state.worn -> tr("佩戴", "Worn")
-        state.docked -> tr("入盒", "In case")
-        state.wear != null -> tr("取出", "Out")
-        else -> ""
+        !s.online -> "—"
+        charging -> tr("充电中", "Charging")
+        state.worn -> tr("佩戴", "In ear")
+        docked -> tr("入盒", "In case")
+        state.wear != null -> tr("取出", "Out of case")
+        else -> tr("在线", "Online")
     }
     val side = if (index == 0) tr("左耳", "Left") else tr("右耳", "Right")
-    Column(modifier.clip(RoundedCornerShape(16.dp)).clickable { go(Page.Power) }
-        .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize().padding(1.5.dp)) {
-                val stroke = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
-                drawCircle(tint.copy(.13f), style = stroke)
-                if (percent != null) drawArc(tint, -90f, percent * 3.6f, false, style = stroke)
+    val lift by animateFloatAsState(when { state.worn -> -.1f; docked -> .08f; else -> 0f },
+        tween(360, easing = EaseOutCubic), label = "Wearing position")
+    val opacity by animateFloatAsState(when { !s.online -> .58f; docked -> .72f; else -> 1f },
+        tween(260), label = "Earbud opacity")
+    val charge = remember { Animatable(0f) }
+    LaunchedEffect(percent) {
+        charge.animateTo((percent ?: 0) * 3.6f, tween(400, easing = EaseOutCubic))
+    }
+    Column(modifier.clickable { go(Page.Power) }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(46.dp).graphicsLayer {
+            translationY = size.height * lift
+            alpha = opacity
+        }, contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stroke = Stroke(3.5.dp.toPx(), cap = StrokeCap.Round)
+                drawCircle(c.muted.copy(.16f), style = stroke)
+                if (charge.value > 0f) drawArc(tint, -90f, charge.value, false, style = stroke)
             }
-            kit.Label(if (index == 0) "L" else "R", Modifier.semantics { contentDescription = side }, 14, bold = true)
+            val fill = if (state.worn) c.primary.copy(.14f) else c.card.copy(if (dark) .78f else .90f)
+            Box(Modifier.size(34.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+                BasicText(if (index == 0) "L" else "R", Modifier.semantics { contentDescription = side },
+                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold,
+                        color = when { !s.online -> c.muted; state.worn -> c.primary; else -> c.text }))
+            }
+            if (charging) Box(Modifier.align(Alignment.TopEnd).size(16.dp).background(chargingColor, CircleShape),
+                contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_dash_bolt, Color.White, 10.dp) }
         }
-        kit.Label(percent?.let { "$it%" } ?: "—", Modifier.padding(top = 9.dp), 14, bold = true)
-        if (status.isNotEmpty()) kit.Label(status, size = 11, color = tint, bold = true)
+        Spacer(Modifier.height(6.dp))
+        if (s.online) kit.Label(percent?.let { "$it%" } ?: "—", Modifier.fitWidth(), 13, bold = true,
+            color = when { percent == null -> c.muted; charging || percent <= 15 -> tint; else -> c.text })
+        kit.Label(status, Modifier.fitWidth(), 11, bold = state.worn || charging,
+            color = when { charging -> chargingColor; state.worn -> c.primary; else -> c.muted })
     }
 }
 
@@ -155,62 +293,105 @@ import androidx.compose.ui.unit.dp
     var lastCase by remember(s.deviceId) { mutableStateOf<Int?>(null) }
     if (current != null && current > 0) SideEffect { lastCase = current }
     val percent = current ?: lastCase ?: s.saved?.number("lastCasePercent")?.takeIf { it in 1..100 }
-    Row(Modifier.fillMaxWidth().clickable { go(Page.Power) }.padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically) {
-        Glyph(R.drawable.ic_dash_case, colors.muted, 16.dp)
-        kit.Label(tr("充电盒", "Case"), size = 12, color = colors.muted)
-        if (current == null && percent != null) kit.Label(tr("上次", "Last known"), size = 12, color = colors.muted)
-        kit.Label(percent?.let { "$it%" } ?: "—", size = 12, bold = true)
-        if (current != null && part.optBoolean("charging")) Glyph(R.drawable.ic_dash_bolt, colors.primary, 13.dp)
-    }
-}
-
-@Composable internal fun Screen.ControlOverview() {
-    DevicePanel {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ConnectionChip()
-                    kit.Label(s.name, Modifier.clickable { go(Page.Device) }, 20, bold = true)
-                }
-                Row(Modifier.clickable { go(Page.Device) }, verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(78.dp), contentAlignment = Alignment.Center) { ProductPhoto() }
-                    Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
-                }
-            }
-            FlowRow(Modifier.fillMaxWidth().clickable { go(Page.Power) },
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((index, label) in listOf(0 to tr("左", "L"), 2 to tr("盒", "Case"), 1 to tr("右", "R"))) {
-                    val part = s.parts.optJSONObject(index)
-                    val percent = part?.number("percent")?.takeIf { it in 0..100 }
-                    Row(Modifier.background(colors.card.copy(.8f), CircleShape)
-                        .padding(horizontal = 11.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        kit.Label(label, size = 12, color = colors.muted)
-                        kit.Label(percent?.let { "$it%" } ?: "—", size = 13, bold = true)
-                        if (percent != null && part.optBoolean("charging")) Glyph(R.drawable.ic_dash_bolt, colors.primary, 13.dp)
-                    }
-                }
-            }
-            remaining(s)?.let { kit.Label(it, size = 13, color = colors.muted) }
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ControlButton(Page.Power.title, R.drawable.ic_dash_power) { go(Page.Power) }
-                ControlButton(tr("刷新耳机设置", "Refresh settings"), R.drawable.ic_dash_refresh,
-                    s.ready && !s.device.optBoolean("refreshing")) { command("refresh") }
-            }
+    val charging = current != null && part.optBoolean("charging")
+    val cached = current == null && percent != null
+    val c = colors
+    val labelColor = if (charging) chargingColor else c.muted
+    Row(Modifier.clickable { go(Page.Power) }.fitWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (charging || cached) {
+            Glyph(if (charging) R.drawable.ic_dash_bolt else R.drawable.ic_dash_history, labelColor, 15.dp)
+            Spacer(Modifier.width(2.dp))
+        }
+        kit.Label(tr("充电盒", "Case"), size = 12, color = labelColor, bold = charging)
+        if (charging || cached) {
+            kit.Label(" · ", size = 12, color = labelColor)
+            kit.Label(if (charging) tr("充电中", "Charging") else tr("上次", "Last known"),
+                size = 12, color = labelColor, bold = charging)
+        }
+        if (percent != null || s.online) {
+            Spacer(Modifier.width(6.dp))
+            kit.Label(percent?.let { "$it%" } ?: "—", size = 14, bold = true, color = when {
+                current == null -> c.muted
+                charging -> chargingColor
+                current <= 15 -> if (c.surface.luminance() < .35f) Color(0xFFFF8783) else Color(0xFFC82E28)
+                else -> c.text
+            })
         }
     }
 }
 
-@Composable private fun RowScope.ControlButton(label: String, icon: Int, enabled: Boolean = true, click: () -> Unit) {
-    val tint = if (enabled) colors.primary else colors.muted
-    Row(Modifier.weight(1f).fillMaxHeight().heightIn(min = 44.dp).clip(RoundedCornerShape(15.dp))
-        .background(tint.copy(.105f)).clickable(enabled = enabled, role = Role.Button, onClick = click)
-        .padding(horizontal = 6.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically) {
-        Glyph(icon, tint, 18.dp)
-        kit.Label(label, size = 13, color = tint, bold = true)
+@Composable internal fun Screen.ControlOverview() {
+    kit.Panel {
+        val refreshing = s.device.optBoolean("refreshing")
+        val working = !s.online && s.phase in connectingPhases
+        val reconnect = !s.online && !working && s.saved != null
+        val enabled = reconnect || (s.ready && !refreshing)
+        val action = if (reconnect) tr("重新连接", "Reconnect") else tr("刷新耳机设置", "Refresh settings")
+        Row(Modifier.fillMaxWidth().clickable { go(Page.Device) }
+            .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).background(colors.primary.copy(.1f), RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_control_phones, colors.primary) }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    kit.Label(s.name.removePrefix("OPPO "), Modifier.weight(1f, fill = false).clickable { go(Page.Device) }, 17, bold = true, maxLines = 1)
+                    if (s.preview) {
+                        val exit = tr("退出演示", "Exit demo")
+                        Box(Modifier.padding(start = 6.dp).size(22.dp).clip(CircleShape)
+                            .semantics { contentDescription = exit }.clickable(role = Role.Button) {
+                                command("endPreview")
+                                root(Page.Lobby)
+                            }, contentAlignment = Alignment.Center) {
+                            Glyph(R.drawable.ic_dash_close, colors.muted, 14.dp)
+                        }
+                    }
+                }
+                when {
+                    !s.online -> kit.Label(if (working) tr("正在连接…", "Connecting…") else tr("未连接", "Disconnected"),
+                        size = 12, color = colors.muted)
+                    !s.ready || refreshing -> kit.Label(tr("正在同步…", "Syncing…"), size = 12, color = colors.muted)
+                    else -> Row(Modifier.fitWidth().clickable { go(Page.Power) },
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MiniBattery(0, tr("左", "L"))
+                        MiniBattery(2, tr("盒", "Case"))
+                        MiniBattery(1, tr("右", "R"))
+                    }
+                }
+            }
+            Box(Modifier.size(42.dp).clip(CircleShape).semantics { contentDescription = action }
+                .clickable(enabled = enabled, role = Role.Button) {
+                    if (reconnect) command("selectDevice", "address" to s.selected) else command("refresh")
+                }, contentAlignment = Alignment.Center) {
+                Glyph(R.drawable.ic_dash_refresh, if (enabled) colors.primary else colors.muted.copy(.5f), 19.dp)
+            }
+            Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)
+        }
+        kit.Link(Page.Power.title, remaining(s), icon = R.drawable.ic_control_trend) { go(Page.Power) }
+        kit.Link(Page.Listening.title, icon = R.drawable.ic_card_wear) { go(Page.Listening) }
+        if (s.device.has("posture") || "posture" in s.keys || s.saved != null)
+            kit.Link(Page.Posture.title, icon = R.drawable.ic_card_posture) { go(Page.Posture) }
+        val white = s.frame.obj("whiteNoise")
+        val track = if (white.str("deviceKey") == s.deviceId.uppercase()) {
+            val id = white.str("activeTrackId").ifBlank { white.str("selectedTrackId") }
+            white.arr("tracks").objects().firstOrNull { it.str("id") == id }?.str("name")
+        } else null
+        val summary = if (track != null && white.optBoolean("playing")) tr("播放中 · $track", "Playing · $track") else track
+        kit.Link(Page.White.title, summary, enabled = s.online, icon = R.drawable.ic_control_lotus) { go(Page.White) }
+        if ("eco" in s.keys) Setting("eco", icon = R.drawable.ic_dash_power)
+    }
+}
+
+@Composable private fun Screen.MiniBattery(index: Int, label: String) {
+    val part = s.parts.optJSONObject(index)
+    val percent = part?.number("percent")?.takeIf { it in 0..100 }
+    val low = percent != null && percent <= 15
+    val tint = if (low) {
+        if (colors.surface.luminance() < .35f) Color(0xFFFF8783) else Color(0xFFB42424)
+    } else colors.primary
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (part?.optBoolean("charging") == true) Glyph(R.drawable.ic_dash_bolt, colors.primary, 12.dp)
+        val value = percent?.let { "$it%" } ?: "—"
+        kit.Label("$label $value", Modifier.background(tint.copy(.14f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 6.dp, vertical = 1.dp), 12, if (low) tint else colors.text.copy(.8f), true)
     }
 }

@@ -1,6 +1,7 @@
 package dev.pedroz.opods
 
 import android.app.Application
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
@@ -19,42 +20,91 @@ class NoiseCardTest {
     @get:Rule val ui = createComposeRule()
     private val sent = mutableListOf<Int>()
     private val options = listOf(5, 7, 4, 8, 3, 1, 2, 6)
+    private val vm = PodsViewModel { sent.add(it.getInt("value")) }
+
+    private fun report(mode: Int, available: List<Int> = options) {
+        val anc = json("value" to mode, "options" to available)
+        vm.accept(json("phase" to "preview", "id" to 12L, "device" to json(
+            "ready" to true, "verified" to true, "controlsReady" to true, "controls" to json("anc" to anc))))
+    }
 
     private fun show() {
         NativeLanguage.resolve("zh", "zh")
-        val vm = PodsViewModel { sent.add(it.getInt("value")) }
-        val anc = json("value" to 7, "options" to options)
-        vm.accept(json("phase" to "preview", "id" to 12L, "device" to json(
-            "ready" to true, "verified" to true, "controlsReady" to true, "controls" to json("anc" to anc))))
-        val screen = Screen(vm.state.value, vm, { _, _, _ -> }, {}, {}, {})
+        report(7)
         ui.setContent {
+            val screen = Screen(vm.state.collectAsState().value, vm, { _, _, _ -> }, {}, {}, {})
             MiuixKit.Theme(Appearance(false, Color(0xff006d61), "vivid", false, "")) {
                 screen.NoiseCard()
             }
         }
     }
 
-    @Test fun railOrdersOnlySupportedManualModes() {
-        assertEquals(listOf(2, 1, 3, 8, 4), noiseStops(options))
-        assertEquals(listOf(6, 1, 5), noiseStops(listOf(5, 1, 6)))
-        assertEquals(listOf(2, 1), noiseStops(listOf(10, 1, 2)))
+    @Test fun familyEntryPreservesTheHeadsetSetting() {
+        assertEquals(5, noiseTarget(5, options, 8))
+        assertEquals(8, noiseTarget(5, options - 5, 8))
+        assertEquals(7, noiseTarget(5, options - 5, null))
+        assertEquals(2, noiseTarget(2, options, null))
+        assertEquals(6, noiseTarget(2, options - 2, null))
+        assertEquals(null, noiseTarget(10, options, null))
     }
 
     @Test fun onlyReleasedHorizontalDragCommits() {
         show()
-        val slider = ui.onNodeWithContentDescription("降噪档位")
-        slider.performTouchInput {
-            down(center)
-            moveTo(Offset(width * .1f, center.y))
+        val segments = ui.onNodeWithContentDescription("降噪档位")
+        segments.performTouchInput {
+            down(Offset(width / 6f, center.y))
+            moveTo(Offset(width * .85f, center.y))
             cancel()
         }
-        slider.performTouchInput {
-            down(center)
-            moveTo(Offset(width * .9f, center.y))
+        segments.performTouchInput {
+            down(Offset(width / 6f, center.y))
+            moveTo(Offset(width * .85f, center.y))
         }
         ui.runOnIdle { assertTrue(sent.isEmpty()) }
-        slider.performTouchInput { up() }
-        ui.runOnIdle { assertEquals(listOf(4), sent) }
+        segments.performTouchInput { up() }
+        ui.runOnIdle { assertEquals(listOf(2), sent) }
+    }
+
+    @Test fun switchingFamiliesReplacesOnlyTheSecondRow() {
+        show()
+        ui.onNodeWithText("智能").assertIsSelected()
+        ui.onNodeWithText("降噪").performClick()
+        ui.onNodeWithText("深度").performClick()
+        ui.runOnIdle {
+            assertEquals(listOf(4), sent)
+            report(1)
+        }
+        ui.onNodeWithText("降噪强度").assertDoesNotExist()
+        ui.onNodeWithText("通透").performClick()
+        ui.runOnIdle {
+            assertEquals(listOf(4, 2), sent)
+            report(2)
+        }
+        ui.onNodeWithText("通透模式").assertExists()
+        ui.onNodeWithText("标准").assertIsSelected()
+        ui.onNodeWithText("人声增强").performClick()
+        ui.runOnIdle { assertEquals(listOf(4, 2, 6), sent) }
+    }
+
+    @Test fun detailsFadeOutInsteadOfDisappearingOnTheFirstFrame() {
+        show()
+        ui.onNodeWithText("降噪强度").assertExists()
+        ui.mainClock.autoAdvance = false
+        ui.runOnIdle { report(1) }
+        ui.mainClock.advanceTimeBy(80)
+        ui.onNodeWithText("降噪强度").assertExists()
+        ui.mainClock.advanceTimeBy(220)
+        ui.onNodeWithText("降噪强度").assertDoesNotExist()
+        ui.mainClock.autoAdvance = true
+    }
+
+    @Test fun adaptiveAndAdditionalModesFollowReportedCapabilities() {
+        show()
+        ui.onNodeWithText("自适应").assertDoesNotExist()
+        ui.runOnIdle { report(1, listOf(1, 2, 5, 10, 13)) }
+        ui.onNodeWithText("自适应").performClick()
+        ui.onNodeWithText("模式 13").performClick()
+        ui.runOnIdle { assertEquals(listOf(10, 13), sent) }
     }
 
     @Test fun voiceBoostIsReachableFromModeList() {

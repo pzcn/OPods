@@ -27,24 +27,24 @@ import org.json.JSONObject
 @Composable internal fun Screen.SettingsPage(page: Page) {
     when (page) {
         Page.Settings -> {
-            Section(tr("常规", "General"))
+            Section(tr("外观", "Appearance"))
             kit.Panel {
-                kit.Link(Page.Connect.title, icon = R.drawable.ic_dash_bluetooth) { go(Page.Connect) }
-                kit.Link(Page.Notices.title, icon = R.drawable.ic_dash_bell) { go(Page.Notices) }
-                if (env.optBoolean("liveSupported")) kit.Link(Page.LiveSettings.title, icon = R.drawable.ic_dash_devices) { go(Page.LiveSettings) }
-                kit.Link(Page.Actions.title, icon = R.drawable.ic_dash_bolt) { go(Page.Actions) }
-            }
-            Section(tr("个性化", "Personalization"))
-            kit.Panel {
-                kit.Link(Page.Theme.title, icon = R.drawable.ic_dash_theme) { go(Page.Theme) }
-                kit.Link(Page.Icons.title, icon = R.drawable.ic_dash_grid) { go(Page.Icons) }
                 kit.Link(Page.Effects.title, icon = R.drawable.ic_dash_stars) { go(Page.Effects) }
+                kit.Link(tr("主题", "Theme"), icon = R.drawable.ic_dash_theme) { go(Page.Theme) }
+                kit.Link(Page.Icons.title, icon = R.drawable.ic_dash_grid) { go(Page.Icons) }
                 val langs = listOf("system", "zh", "en")
                 kit.Choice(tr("语言", "Language"), listOf(tr("跟随系统", "System"), "简体中文", "English"),
                     langs.indexOf(env.str("language")), icon = R.drawable.ic_dash_language) { command("language", "value" to langs[it]) }
             }
-            Section(tr("更多", "More"))
+            Section(tr("通知与提醒", "Notifications & alerts"))
             kit.Panel {
+                if (env.optBoolean("liveSupported")) kit.Link(Page.LiveSettings.title, icon = R.drawable.ic_dash_devices) { go(Page.LiveSettings) }
+                kit.Link(tr("通知栏", "Notifications"), icon = R.drawable.ic_dash_bell) { go(Page.Notices) }
+                kit.Link(Page.Actions.title, icon = R.drawable.ic_dash_bolt) { go(Page.Actions) }
+            }
+            Section(tr("通用", "General"))
+            kit.Panel {
+                kit.Link(Page.Connect.title, icon = R.drawable.ic_dash_bluetooth) { go(Page.Connect) }
                 kit.Link(Page.Backup.title, icon = R.drawable.ic_dash_backup) { go(Page.Backup) }
                 kit.Link(Page.Guide.title, icon = R.drawable.ic_dash_guide) { go(Page.Guide) }
                 kit.Link(Page.About.title, icon = R.drawable.ic_dash_info) { go(Page.About) }

@@ -2,6 +2,7 @@ package dev.pedroz.opods
 
 import android.view.MotionEvent
 import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -44,9 +45,15 @@ internal object MiuixKit : PodsKit {
         CompositionLocalProvider(LocalKit provides this, LocalFont provides font) {
             // A very light tint keeps white cards distinct even with a custom seed.
             val dark = appearance.dark
-            val accent = if (dark && appearance.seed == Color(0xFF006D61)) Color(0xFF23D3BF) else scheme.primary
+            val defaultPalette = appearance.seed == Color(0xFF006D61) && appearance.style !in listOf("monochrome", "tinted")
+            val accent = when {
+                !defaultPalette -> scheme.primary
+                dark -> Color(0xFF10D4BF)
+                else -> appearance.seed
+            }
             val background = when {
                 dark && appearance.black -> Color.Black
+                defaultPalette -> if (dark) Color(0xFF0E1A19) else Color(0xFFEEF4F3)
                 dark -> lerp(Color(0xFF101313), accent, .042f)
                 else -> lerp(Color(0xFFF7F8F9), accent, .038f)
             }
@@ -64,8 +71,7 @@ internal object MiuixKit : PodsKit {
         tabs: List<Tab>, selected: Int, floating: Boolean, select: (Int) -> Unit, body: @Composable (PaddingValues) -> Unit) {
         Scaffold(
             topBar = {
-                if (tabs.isNotEmpty()) PodsHeader(title, selected == 0, actions)
-                else SmallTopAppBar(title = title, navigationIcon = {
+                if (tabs.isEmpty()) SmallTopAppBar(title = title, navigationIcon = {
                     if (back != null) {
                         val label = tr("返回", "Back")
                         Box(Modifier.size(48.dp).clickable(onClickLabel = label, onClick = back)
@@ -86,11 +92,18 @@ internal object MiuixKit : PodsKit {
             content = body
         )
     }
-    @Composable override fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-        Card(modifier = modifier.fillMaxWidth(), cornerRadius = 21.dp, content = content)
+    @Composable override fun Refresh(enabled: Boolean, refreshing: Boolean, refresh: () -> Unit, content: @Composable () -> Unit) {
+        if (enabled) PullToRefresh(isRefreshing = refreshing, onRefresh = refresh,
+            contentPadding = WindowInsets.statusBars.asPaddingValues(), content = content)
+        else content()
     }
-    @Composable override fun Label(text: String, modifier: Modifier, size: Int, color: Color, bold: Boolean) {
-        Text(text, modifier, color = color, fontSize = size.sp, fontFamily = LocalFont.current,
+    @Composable override fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+        val shape = RoundedCornerShape(21.dp)
+        Card(modifier = modifier.fillMaxWidth().border(1.dp, colors.text.copy(.055f), shape),
+            cornerRadius = 21.dp, content = content)
+    }
+    @Composable override fun Label(text: String, modifier: Modifier, size: Int, color: Color, bold: Boolean, maxLines: Int) {
+        Text(text, modifier, color = color, fontSize = size.sp, maxLines = maxLines, overflow = TextOverflow.Ellipsis, fontFamily = LocalFont.current,
             lineHeight = (size * 1.35f).sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
     }
     @Composable override fun Info(title: String, summary: String?, value: String?) {
@@ -98,28 +111,30 @@ internal object MiuixKit : PodsKit {
             if (value != null) Text(value, color = MiuixTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         })
     }
+    private val rowInsets = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+
     private fun leadingIcon(icon: Int?): (@Composable () -> Unit)? {
         if (icon == null) return null
         return {
             val tint = colors.primary
-            Box(Modifier.padding(end = 12.dp).size(32.dp)
-                .background(tint.copy(.11f), androidx.compose.foundation.shape.RoundedCornerShape(10.dp)),
+            Box(Modifier.padding(end = 6.dp).size(34.dp)
+                .background(tint.copy(.11f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center) { Glyph(icon, tint, 19.dp) }
         }
     }
 
     @Composable override fun Link(title: String, summary: String?, enabled: Boolean, icon: Int?, click: () -> Unit) {
-        ArrowPreference(title = title, summary = summary, startAction = leadingIcon(icon), enabled = enabled, onClick = if (enabled) click else null)
+        ArrowPreference(title = title, summary = summary, startAction = leadingIcon(icon), insideMargin = rowInsets, enabled = enabled, onClick = if (enabled) click else null)
     }
     @Composable override fun Thumb(checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
         Switch(checked = checked, enabled = enabled, onCheckedChange = { if (enabled) change(it) })
     }
     @Composable override fun Toggle(title: String, checked: Boolean, summary: String?, enabled: Boolean, icon: Int?, change: (Boolean) -> Unit) {
-        SwitchPreference(checked = checked, startAction = leadingIcon(icon), onCheckedChange = { if (enabled) change(it) }, title = title, summary = summary, enabled = enabled)
+        SwitchPreference(checked = checked, startAction = leadingIcon(icon), insideMargin = rowInsets, onCheckedChange = { if (enabled) change(it) }, title = title, summary = summary, enabled = enabled)
     }
     @Composable override fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean, icon: Int?, select: (Int) -> Unit) {
         if (items.isEmpty()) Info(title, null, "—")
-        else WindowDropdownPreference(items, index.coerceIn(items.indices), title, enabled = enabled, startAction = leadingIcon(icon),
+        else WindowDropdownPreference(items, index.coerceIn(items.indices), title, enabled = enabled, startAction = leadingIcon(icon), insideMargin = rowInsets,
             onSelectedIndexChange = { if (enabled && it != index && it in items.indices) select(it) })
     }
     @Composable override fun Action(title: String, modifier: Modifier, enabled: Boolean, primary: Boolean, click: () -> Unit) {

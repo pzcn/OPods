@@ -6,7 +6,10 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,6 +18,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -28,12 +33,13 @@ import java.nio.ByteOrder
 import kotlin.math.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
-@Composable internal fun Screen.ProductPhoto() {
+@Composable internal fun Screen.ProductPhoto(fullBleed: Boolean = false) {
     if (s.preview) {
         val asset = if (s.deviceId == "preview:clip2") R.drawable.enco_clip2 else R.drawable.enco_x3
-        Image(painterResource(asset), s.name, Modifier.fillMaxSize().padding(6.dp))
+        Image(painterResource(asset), s.name, Modifier.fillMaxSize().padding(if (fullBleed) 0.dp else 6.dp))
         return
     }
     val file = s.artwork.str("modelPath").ifBlank { s.artwork.str("path") }
@@ -42,8 +48,88 @@ import org.json.JSONObject
         if (file.isNotBlank()) value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file) }
     }
     val current = bitmap
-    if (current != null) Image(current.asImageBitmap(), s.name, Modifier.fillMaxSize().padding(12.dp))
-    else Image(painterResource(R.drawable.ic_pods_buds), s.name, Modifier.size(118.dp), colorFilter = ColorFilter.tint(colors.primary))
+    if (current != null) Image(current.asImageBitmap(), s.name, Modifier.fillMaxSize().padding(if (fullBleed) 0.dp else 12.dp))
+    else Image(painterResource(R.drawable.ic_pods_buds), s.name, Modifier.size(if (fullBleed) 46.dp else 118.dp), colorFilter = ColorFilter.tint(colors.primary))
+}
+
+/** Same ramp and friction as the original turntable. Angular speeds are in turns per second. */
+internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
+    val t = (elapsed / .65).coerceIn(0.0, 1.0)
+    return 2 * PI * speed * dt.coerceIn(0.0, .1) * (3 - 2 * t) * t * t
+}
+
+@Composable internal fun Screen.HeroProduct(modifier: Modifier, onClick: () -> Unit) = key(s.deviceId, s.product, s.color) {
+    var paths by remember { mutableStateOf(emptyList<String>()) }
+    var index by remember { mutableIntStateOf(0) }
+    val color = s.color
+    val auto = env.optBoolean("artworkAuto", true)
+    LaunchedEffect(auto) {
+        if (color != null && s.product.isNotBlank()) {
+            request("modelFetch", json("product" to s.product, "color" to color)) { result ->
+                paths = (result as? List<*>)?.filterIsInstance<String>().orEmpty()
+                index = 0
+            }
+        }
+    }
+    val path = paths.getOrNull(index)
+    val owner = LocalLifecycleOwner.current
+    var visible by remember { mutableStateOf(true) }
+    var width by remember { mutableFloatStateOf(1f) }
+    var angle by remember(path) { mutableDoubleStateOf(0.0) }
+    var speed by remember(path) { mutableDoubleStateOf(1.0 / 18) }
+    var loaded by remember(path) { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    var release by remember { mutableStateOf<Float?>(null) }
+    val drag = rememberDraggableState { dx -> angle += dx / width * 2 * PI }
+    LaunchedEffect(owner, path, loaded, visible, s.online, dragging) {
+        if (!loaded || !visible || dragging || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            release?.let { velocity ->
+                release = null
+                var v = (velocity / width).coerceIn(-3f, 3f).toDouble()
+                if (abs(v) >= .15) {
+                    var last = withFrameNanos { it }
+                    while (abs(v) > .01) {
+                        val now = withFrameNanos { it }
+                        val dt = ((now - last) * 1e-9).coerceAtMost(.1)
+                        last = now
+                        val next = v * .002.pow(dt)
+                        angle += (next - v) / ln(.002) * 2 * PI
+                        v = next
+                    }
+                }
+                delay(2200)
+            }
+            if (s.online) {
+                var last = withFrameNanos { it }
+                val start = last
+                while (true) {
+                    val now = withFrameNanos { it }
+                    angle = (angle + spinStep((now - start) * 1e-9, (now - last) * 1e-9, speed)) % (2 * PI)
+                    last = now
+                }
+            }
+        }
+    }
+    Box(modifier.onGloballyPositioned {
+        width = it.size.width.coerceAtLeast(1).toFloat()
+        visible = !it.boundsInWindow().isEmpty
+    }.clickable(onClick = onClick)
+        .draggable(drag, Orientation.Horizontal, enabled = loaded,
+            onDragStarted = { dragging = true }, onDragStopped = { release = it; dragging = false }),
+        contentAlignment = Alignment.Center) {
+        if (!loaded) ProductPhoto(fullBleed = true)
+        if (path != null) key(path) {
+            val fail = { if (paths.getOrNull(index) == path) index++ }
+            if (path.endsWith(".mesh")) {
+                AndroidView(factory = { ctx ->
+                    ModelTexture(ctx, File(path), onFirstFrame = { loaded = true }, onError = fail)
+                }, modifier = Modifier.fillMaxSize(), update = { it.pose(angle, FilamentModel.HOME_PITCH) })
+            } else {
+                Turntable(path, { angle }, width.roundToInt(), ready = { rate -> speed = rate; loaded = true }, fail = fail)
+            }
+        }
+    }
 }
 
 @Composable internal fun Screen.ModelViewer() = key(s.deviceId, s.color) {
@@ -73,7 +159,7 @@ import org.json.JSONObject
                 AndroidView(factory = { ctx -> ModelTexture(ctx, File(path)) { index++ } },
                     modifier = Modifier.fillMaxSize(), update = { it.pose(yaw, pitch) })
             }
-            else -> Turntable(path, yaw) { index++ }
+            else -> Turntable(path, { yaw }) { index++ }
         }
     }
     Hint(when {
@@ -96,6 +182,12 @@ internal class TurntableFrames(private val data: ByteArray) {
     val height: Int
     private val frames = mutableListOf<Pair<Int, Int>>()
     val count get() = frames.size
+    private var durationMs = 0L
+    val spinRate: Double get() {
+        val smooth = 16.0 / count
+        val authored = if (durationMs > 0) 1000.0 / (durationMs * 1.4) else smooth
+        return min(smooth, authored).coerceIn(1.0 / 12, 1.0 / 3.5)
+    }
     init {
         require(data.size in 44..24*1024*1024 && tag(0) == "RIFF" && bytes.getInt(4) == data.size - 8)
         require(tag(8) == "WEBP" && tag(12) == "VP8X" && bytes.getInt(16) == 10 && data[20].toInt() and 2 != 0)
@@ -116,6 +208,7 @@ internal class TurntableFrames(private val data: ByteArray) {
                 "ANMF" -> {
                     require(animated && count < 720 && length >= 24 && data[body + 15].toInt() and 2 != 0)
                     require(2 * u24(body) + u24(body + 6) < width && 2 * u24(body + 3) + u24(body + 9) < height)
+                    durationMs += u24(body + 12)
                     frames.add(body to length)
                 }
             }
@@ -124,25 +217,38 @@ internal class TurntableFrames(private val data: ByteArray) {
         require(count >= 2)
     }
 
-    fun decode(index: Int): Bitmap {
+    fun decode(index: Int, displaySize: Int = 0): Bitmap {
         val (body, length) = frames[index]
         val size = length - 16
         val image = ByteBuffer.allocate(30 + size).order(ByteOrder.LITTLE_ENDIAN)
         image.put(data, 0, 30).put(data, body + 16, size)
         image.putInt(4, image.capacity() - 8).put(20, (data[20].toInt() and 16).toByte())
         data.copyInto(image.array(), 24, body + 6, body + 12)
-        val frame = checkNotNull(BitmapFactory.decodeByteArray(image.array(), 0, image.capacity()))
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        android.graphics.Canvas(bitmap).drawBitmap(frame, 2f * u24(body), 2f * u24(body + 3), null)
+        // The dashboard is much smaller than the inspector. Decode only the resolution
+        // the card can show, keeping the WebP rectangle and canvas at the same scale.
+        var sample = 1
+        if (displaySize > 1) {
+            while (max(width, height) / (sample * 2) >= displaySize) sample *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val frame = checkNotNull(BitmapFactory.decodeByteArray(image.array(), 0, image.capacity(), options))
+        val w = (width + sample - 1) / sample
+        val h = (height + sample - 1) / sample
+        if (frame.width == w && frame.height == h && u24(body) == 0 && u24(body + 3) == 0) return frame
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(bitmap).drawBitmap(frame, 2f * u24(body) / sample, 2f * u24(body + 3) / sample, null)
         frame.recycle()
         return bitmap
     }
 }
 
-@Composable private fun Turntable(path: String, yaw: Double, fail: () -> Unit) {
+@Composable private fun Turntable(
+    path: String, yaw: () -> Double, displaySize: Int = 0, ready: (Double) -> Unit = {}, fail: () -> Unit,
+) {
     val app = LocalContext.current.applicationContext
     var frame by remember(path) { mutableStateOf<Bitmap?>(null) }
     val angle by rememberUpdatedState(yaw)
+    val targetSize by rememberUpdatedState(displaySize)
     LaunchedEffect(path) {
         val file = File(path)
         val frames = withContext(Dispatchers.IO) {
@@ -151,11 +257,15 @@ internal class TurntableFrames(private val data: ByteArray) {
                 TurntableFrames(file.readBytes())
             }.getOrNull()
         } ?: return@LaunchedEffect fail()
-        snapshotFlow { Math.floorMod((angle / (2 * PI) * frames.count).roundToInt(), frames.count) }.collect { index ->
-            val image = withContext(Dispatchers.Default) { runCatching { frames.decode(index) }.getOrNull() }
-            if (image == null) fail() else {
+        var first = true
+        snapshotFlow { Math.floorMod((angle() / (2 * PI) * frames.count).roundToInt(), frames.count) }.collect { index ->
+            val size = targetSize
+            val image = withContext(Dispatchers.Default) { runCatching { frames.decode(index, size) }.getOrNull() }
+            if (image == null) { fail(); return@collect } else {
                 frame = image
-                if (index == 0) ArtworkStore.saveStill(app, ModelStill(file)) { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                if (first) ready(frames.spinRate)
+                if (first && index == 0) ArtworkStore.saveStill(app, ModelStill(file)) { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                first = false
             }
         }
     }

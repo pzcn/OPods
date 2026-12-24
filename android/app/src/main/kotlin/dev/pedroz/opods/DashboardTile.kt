@@ -1,22 +1,42 @@
 package dev.pedroz.opods
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import java.time.ZonedDateTime
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterIsInstance
+import org.json.JSONObject
 
 /** Catalog order also defines the layout on a device with no saved customization. */
 internal fun PodsState.dashboardCards(): List<String> = buildList {
@@ -35,7 +55,6 @@ internal fun PodsState.dashboardCards(): List<String> = buildList {
 }
 
 internal fun cardTitle(key: String): String = when (key) {
-    "game" -> tr("低延迟模式", "Low latency")
     "dual" -> Page.Peers.title
     "codec" -> tr("编码与固件", "Codec & firmware")
     "sound" -> tr("音效", "Sound")
@@ -61,134 +80,459 @@ internal fun cardIcon(id: String): Int = when (id) {
     else -> R.drawable.ic_tile_noise
 }
 
-private fun PodsState.cardStatus(id: String, key: String, active: Boolean): String {
+private fun PodsState.cardStatus(id: String, key: String, active: Boolean): String? {
     if (!online) return tr("未连接", "Disconnected")
-    if (key in busy) return tr("处理中…", "Updating…")
+    if (key in busy && !canStop(key)) return tr("处理中…", "Updating…")
     if (!ready && !canStop(key)) return tr("同步中…", "Syncing…")
     return when (id) {
         "codec" -> device.str("firmware").takeIf(String::isNotBlank)
             ?.let { tr("固件 $it", "Firmware $it") } ?: tr("固件未上报", "Firmware unavailable")
-        "finder" -> if (active) tr("正在响铃", "Ringing") else tr("摘下双耳后响铃", "Remove earbuds first")
+        "finder" -> if (active) tr("正在响铃", "Ringing") else tr("摘下双耳后响铃", "Remove earbuds before ringing")
         "fit" -> when {
             active -> tr("正在检测…", "Testing…")
             value("fitLeft") == null -> tr("未检测", "Not tested")
-            value("fitLeft") == 1 && value("fitRight") == 1 -> tr("贴合良好", "Good fit")
-            else -> tr("请调整佩戴", "Adjust fit")
+            else -> {
+                fun fit(k: String) = when (value(k)) {
+                    1 -> tr("良好", "Good")
+                    0 -> tr("一般", "Fair")
+                    6 -> tr("需要调整", "Adjust fit")
+                    else -> tr("暂无结果", "No result")
+                }
+                tr("左", "L ") + fit("fitLeft") + tr(" · 右", " · R ") + fit("fitRight")
+            }
         }
         "gestures" -> {
             val count = keys.count { it.startsWith("gesture.") }
-            if (count > 0) tr("$count 项手势", "$count gestures") else controlName("cycle")
+            val left = value("cycle")
+            val right = value("cycleRight")
+            if (left != null && right != null && left != right) tr("左右耳独立设置", "Separate settings per ear")
+            else (left ?: right)?.let { optionName("cycle", it) }?.takeIf { it.isNotBlank() }
+                ?: tr("$count 项手势", "$count gestures")
         }
-        "sound" -> effective("eq")?.let { optionName("eq", it) } ?: Page.EQ.title
+        "sound" -> effective("eq")?.let { optionName("eq", it) } ?: tr("选择音效", "Choose preset")
         "spatial" -> effective(key)?.let { optionName(key, it) } ?: "—"
-        "posture" -> if (active) tr("监测中", "Monitoring") else tr("查看记录", "View history")
-        "dual" -> if (value(key) == null) {
-            val count = device.arr("peers").objects().count { it.optBoolean("connected") }
-            tr("$count 台在线", "$count online")
-        } else enabledLabel(active)
-        else -> if (value(key) == null) "—" else enabledLabel(active)
+        else -> if (options(key).isEmpty()) tr("只读", "Read only") else null
     }
 }
 
-private fun enabledLabel(active: Boolean) = if (active) tr("已开启", "On") else tr("已关闭", "Off")
-
-@Composable internal fun Screen.DashboardTile(id: String, modifier: Modifier, compact: Boolean) = key(s.deviceId, s.session, id) {
-    val control = when (id) {
-        "game" -> if ("game" in s.keys) "game" else "gaming"
-        "finder" -> "ring"
-        "posture" -> "postureMonitor"
-        "sound" -> "eq"
-        else -> id
+@Composable private fun Screen.postureCardText(): Pair<String, String?> {
+    val posture = s.device.obj("posture")
+    when {
+        !s.online && s.saved == null -> return tr("未连接", "Disconnected") to null
+        posture.optBoolean("calibrating") -> return tr("正在校准", "Calibrating") to null
+        posture.number("activeStep") != null -> return tr("正在检测活动度", "Measuring mobility") to null
+        posture.opt("calibrated") == false -> return tr("待校准", "Not calibrated") to null
+        s.value("postureMonitor") == 0 -> return tr("监测已关闭", "Tracking off") to null
     }
-    val task = id == "finder" || id == "fit"
-    val toggle = id in setOf("wear", "game", "dual", "hires", "wind", "lost") && (id != "dual" || "dual" in s.keys)
+    val revision = s.frame.optLong("postureRevision")
+    var stored by remember { mutableStateOf(emptyList<JSONObject>()) }
+    LaunchedEffect(revision, s.saved != null) {
+        if (s.saved != null && !s.preview) request("postureHistory", json("address" to s.selected)) { result ->
+            val latest = vm.state.value
+            if (result is String && latest.deviceId == s.deviceId && latest.frame.optLong("postureRevision") == revision) {
+                stored = JSONObject(result).arr("buckets").objects()
+            }
+        }
+    }
+    // Same UTC bucket can be present both in the database and the live device report.
+    val now = ZonedDateTime.now()
+    val start = now.toLocalDate().atStartOfDay(now.zone).toEpochSecond()
+    val live = posture.optJSONArray("buckets")
+    val (total, bent) = remember(stored, live, start) {
+        val today = (stored + live?.objects().orEmpty()).associateBy { it.optLong("utc") }
+            .filterKeys { it in start..now.toEpochSecond() }.values
+        val down = today.sumOf { it.optInt("mild") + it.optInt("bad") }
+        (down + today.sumOf { it.optInt("normal") }) to down
+    }
+    if (total <= 0) {
+        val label = if (s.value("postureMonitor") == 1) tr("监测已开启", "Tracking on")
+            else tr("今日暂无记录", "No records today")
+        return label to null
+    }
+    val percentage = (100.0 * bent / total).roundToInt()
+    val minutes = (total / 60.0).roundToInt()
+    val h = minutes / 60
+    val m = minutes % 60
+    val duration = when {
+        total < 60 -> tr("不足 1 分钟", "< 1 min")
+        h == 0 -> tr("$m 分钟", "$m min")
+        m == 0 -> tr("$h 小时", "$h hr")
+        else -> tr("$h 小时 $m 分", "${h}h ${m}m")
+    }
+    return tr("今日低头 $percentage%", "Head down $percentage% today") to duration
+}
+
+@Composable internal fun Screen.DashboardTile(id: String, modifier: Modifier, compact: Boolean) =
+    key(s.deviceId, s.session, id) {
+        val control = when (id) {
+            "game" -> if ("gaming" in s.keys && "game" !in s.keys) "gaming" else "game"
+            "finder" -> "ring"
+            "posture" -> "postureMonitor"
+            "sound" -> "eq"
+            else -> id
+        }
+        val task = id == "finder" || id == "fit"
+        val enabled = s.ready || id == "posture" && s.saved != null || task && s.canStop(control)
+        val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(200), label = "Device readiness")
+        val card = modifier.graphicsLayer { alpha = opacity }
+        if (id == "dual") MultipointCard(card)
+        else QuickCard(card, id, control, compact, task, enabled)
+    }
+
+@Composable private fun Screen.QuickCard(
+    modifier: Modifier, id: String, control: String, compact: Boolean, task: Boolean, enabled: Boolean,
+) {
+    val toggle = id in listOf("wear", "game", "hires", "wind", "lost")
+    val picker = id == "sound" || id == "spatial"
     val active = when {
         task -> s.canStop(control)
         id == "codec" -> codec(s.value("codec")) != "—"
         id == "sound" -> s.effective("eq") != null
         else -> (s.effective(control) ?: 0) > 0
     }
-    val title = if (id == "codec" && active) codec(s.value("codec")) else cardTitle(id)
-    val status = s.cardStatus(id, control, active)
+    val title = when (id) {
+        "codec" -> if (active) codec(s.value("codec")) else tr("音频编码", "Audio codec")
+        "game" -> controlName(control)
+        else -> cardTitle(id)
+    }
+    val (status, duration) = if (id == "posture") postureCardText() else s.cardStatus(id, control, active) to null
     val next = if (active) 0 else 1
     val canToggle = toggle && s.value(control) != null && s.accepts(control, next)
-    var confirm by remember { mutableStateOf(false) }
+    val choices = when (id) {
+        "sound" -> (s.options("eq") + s.device.arr("curves").objects().mapNotNull { it.number("id") }).distinct()
+        "spatial" -> s.options(control).distinct()
+        else -> emptyList()
+    }
+    var showChoices by remember(choices, s.canEdit(control)) { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<Int?>(null) }
     val affected = conflicts[control].orEmpty().filter { (s.effective(it) ?: 0) > 0 }
-    fun toggleValue(checked: Boolean) {
-        if (!canToggle || checked == active) return
-        if (checked && affected.isNotEmpty()) confirm = true else write(control, next)
+    fun requestValue(target: Int) {
+        if (target == s.effective(control) || !s.accepts(control, target)) return
+        if (target > 0 && (task || affected.isNotEmpty())) confirm = target else write(control, target)
     }
     if (task) LifecycleResumeEffect(control, s.session) {
         onPauseOrDispose {
-            confirm = false
+            confirm = null
             vm.closeTask(s, control)
         }
     }
-    if (confirm) {
+    confirm?.let { target ->
         val warning = when (id) {
             "finder" -> tr("两只耳机将同时响铃。请先摘下耳机，放到远离耳朵的桌面上。",
                 "Both earbuds will ring. Take them out and place them on a table away from your ears.")
             "fit" -> tr("请戴好左右耳机并保持安静。", "Wear both earbuds and stay quiet.")
             else -> tr("将同时关闭 ", "This also turns off ") + affected.joinToString("、", transform = ::controlName)
         }
-        Confirm(title, warning, { confirm = false }) {
-            if (s.accepts(control, 1) && affected.all { s.accepts(it, 0) }) {
+        Confirm(title, warning, { confirm = null }) {
+            if (s.accepts(control, target) && affected.all { s.accepts(it, 0) }) {
                 affected.forEach { write(it, 0) }
-                write(control, 1)
+                write(control, target)
             }
         }
     }
     val open: (() -> Unit)? = when {
-        id == "dual" -> { { go(Page.Peers) } }
+        !enabled -> null
+        picker && choices.isEmpty() -> { { go(Page.EQ) } }
+        picker && s.canEdit(control) -> { { showChoices = true } }
         id == "codec" -> { { go(Page.Device) } }
-        id == "sound" || id == "spatial" -> { { go(Page.EQ) } }
         id == "gestures" -> { { go(Page.Gestures) } }
         id == "posture" -> { { go(Page.Posture) } }
         task && active -> { { write(control, 0) } }
-        task && s.accepts(control, 1) -> { { confirm = true } }
-        canToggle -> { { toggleValue(!active) } }
+        task && s.accepts(control, 1) -> { { requestValue(1) } }
+        canToggle -> { { requestValue(next) } }
         else -> null
     }
-    CompactCard(modifier.heightIn(min = if (compact) 112.dp else 122.dp), cardIcon(id), title, status, active, open) {
-        if (toggle) {
-            Box(Modifier.semantics(mergeDescendants = true) { contentDescription = title }) {
-                kit.Thumb(active, canToggle, ::toggleValue)
+    Box(modifier, propagateMinConstraints = true) {
+        CompactCard(cardIcon(id), title, status, active, compact, open) {
+            when {
+                toggle -> Box(Modifier.semantics(mergeDescendants = true) { contentDescription = title }) {
+                    kit.Thumb(active, canToggle) { checked -> if (canToggle && checked != active) requestValue(next) }
+                }
+                duration != null -> Column(Modifier.widthIn(max = 68.dp), horizontalAlignment = Alignment.End) {
+                    kit.Label(tr("监测时长", "Tracked"), size = 11, color = colors.muted, maxLines = 1)
+                    kit.Label(duration, size = 13, bold = true, maxLines = 1)
+                }
+                task -> Glyph(if (active) R.drawable.ic_card_stop else R.drawable.ic_card_play,
+                    if (active) colors.primary else colors.muted, 20.dp)
+                picker -> Glyph(R.drawable.ic_card_choices, colors.muted, 18.dp)
+                else -> Glyph(if (id == "codec") R.drawable.ic_card_chip else R.drawable.ic_card_go, colors.muted, 18.dp)
             }
-        } else {
-            val icon = if (id == "codec") R.drawable.ic_card_chip else R.drawable.ic_card_go
-            Glyph(icon, colors.muted, 18.dp)
+        }
+        if (picker && choices.isNotEmpty() && s.canEdit(control)) {
+            TileOptions(control, choices, showChoices, { showChoices = false }, ::requestValue)
         }
     }
 }
 
+private object CardMenuPosition : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize,
+    ): IntOffset {
+        val x = if (anchorBounds.center.x > windowSize.width / 2) anchorBounds.right - popupContentSize.width
+            else anchorBounds.left
+        return IntOffset(
+            x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+            anchorBounds.top.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+        )
+    }
+}
+
+@Composable private fun Screen.TileOptions(
+    control: String, choices: List<Int>, open: Boolean, close: () -> Unit, choose: (Int) -> Unit,
+) {
+    val visible = remember { MutableTransitionState(false) }
+    visible.targetState = open
+    if (!open && visible.isIdle) return
+    val haptics = LocalHapticFeedback.current
+    Popup(popupPositionProvider = CardMenuPosition, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
+        AnimatedVisibility(visibleState = visible,
+            enter = fadeIn(tween(160)) + scaleIn(tween(230), initialScale = .87f),
+            exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .92f)) {
+            val shape = RoundedCornerShape(19.dp)
+            Column(Modifier.padding(8.dp).width(222.dp).heightIn(max = 308.dp).shadow(7.dp, shape)
+                .background(colors.card).verticalScroll(rememberScrollState()).padding(6.dp)) {
+                choices.forEach { value ->
+                    val selected = s.effective(control) == value
+                    val tint = if (selected) colors.primary else colors.text
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) tint.copy(.10f) else Color.Transparent)
+                        .clickable(enabled = open) {
+                            close()
+                            if (!selected) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                choose(value)
+                            }
+                        }.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        kit.Label(s.optionName(control, value), Modifier.weight(1f), 15, tint, selected, maxLines = 2)
+                        if (selected) Glyph(R.drawable.ic_card_check, tint, 17.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A tap inside a scroll container can deliver press and release in the same frame.
+// Always play the short release animation, even when the device immediately goes busy.
+@Composable private fun Modifier.tilePress(
+    click: (() -> Unit)?, label: String? = null, shape: RoundedCornerShape = RoundedCornerShape(12.dp),
+    fill: Color = Color.Transparent,
+): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val press = remember { Animatable(0f) }
+    val tint = colors.text
+    LaunchedEffect(source) {
+        source.interactions.filterIsInstance<PressInteraction>().collectLatest { event ->
+            when (event) {
+                is PressInteraction.Press -> press.animateTo(1f, tween(105))
+                is PressInteraction.Release -> {
+                    press.snapTo(1f)
+                    press.animateTo(0f, tween(250))
+                }
+                is PressInteraction.Cancel -> press.animateTo(0f, tween(115))
+            }
+        }
+    }
+    val feedback = graphicsLayer { scaleX = 1f - .026f * press.value; scaleY = scaleX }
+        .clip(shape).background(fill).drawBehind { drawRect(tint.copy(.075f * press.value)) }
+    return if (click == null) feedback else feedback.clickable(
+        interactionSource = source, indication = null, role = Role.Button,
+        onClickLabel = label, onClick = click)
+}
+
 @Composable private fun CompactCard(
-    modifier: Modifier, icon: Int, title: String, status: String, active: Boolean,
+    icon: Int, title: String, status: String?, active: Boolean, compact: Boolean,
     onClick: (() -> Unit)?, trailing: @Composable () -> Unit,
 ) {
-    val c = colors
-    val dark = c.surface.luminance() < .35f
-    val tint by animateColorAsState(if (active) c.primary else c.muted, label = "Card accent")
-    val background by animateColorAsState(
-        if (active) lerp(c.card, c.primary, if (dark) .13f else .055f) else c.card,
-        label = "Card surface"
-    )
+    val tint by animateColorAsState(if (active) colors.primary else colors.muted, tween(220), label = "Card accent")
     val shape = RoundedCornerShape(22.dp)
-    Column(
-        modifier.clip(shape).background(background)
-            .border(1.dp, tint.copy(alpha = if (active) .20f else .055f), shape)
-            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
-            .padding(13.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
+    val scale = remember { Animatable(1f) }
+    var last by remember { mutableStateOf(active) }
+    LaunchedEffect(active) {
+        if (last != active) {
+            last = active
+            scale.animateTo(if (active) 1.12f else .9f, tween(105))
+            scale.animateTo(1f, spring(dampingRatio = .55f, stiffness = 380f))
+        }
+    }
+    val lines = if (NativeLanguage.english && compact) 2 else 1
+    Column(Modifier.fillMaxWidth().heightIn(min = 108.dp)
+        .tilePress(onClick, shape = shape, fill = colors.card).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(32.dp).background(tint.copy(alpha = .12f), RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center) { Glyph(icon, tint, 18.dp) }
+            Box(Modifier.size(32.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
+                .background(tint.copy(.12f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                Glyph(icon, tint, 18.dp)
+            }
             Spacer(Modifier.weight(1f))
             trailing()
         }
         Column(Modifier.padding(top = 12.dp)) {
-            kit.Label(title, size = 15, color = c.text, bold = true)
-            kit.Label(status, size = 12, color = tint)
+            kit.Label(title, size = 15, color = colors.text, bold = true, maxLines = lines)
+            AnimatedContent(status, transitionSpec = {
+                (fadeIn(tween(160)) + slideInVertically { it / 2 }) togetherWith
+                    (fadeOut(tween(100)) + slideOutVertically { -it / 2 })
+            }, label = "Card value") { value ->
+                if (value != null) kit.Label(value, Modifier.padding(top = 2.dp), 12, tint, maxLines = lines)
+            }
         }
+    }
+}
+
+private fun JSONObject.peerRank(priority: Boolean) = when {
+    optBoolean("connected") && optBoolean("local") -> 0
+    optBoolean("connected") && optBoolean("playing") -> 1
+    optBoolean("connected") -> 2
+    priority -> 3
+    else -> 4
+}
+
+private fun JSONObject.peerIcon(): Int {
+    val name = str("name").lowercase()
+    val type = optInt("deviceType")
+    return when {
+        type == 1 -> R.drawable.ic_card_phone
+        type == 2 -> R.drawable.ic_card_laptop
+        type == 3 -> R.drawable.ic_card_tablet
+        type == 4 -> R.drawable.ic_card_watch
+        optBoolean("local") -> R.drawable.ic_card_phone
+        Regex("mac|book|pc|win|laptop|desktop|surface|thinkpad|xps|rog|legion|电脑|笔记本").containsMatchIn(name) -> R.drawable.ic_card_laptop
+        Regex("pad|tab|平板").containsMatchIn(name) -> R.drawable.ic_card_tablet
+        Regex("watch|band|手表|手环").containsMatchIn(name) -> R.drawable.ic_card_watch
+        Regex("tv|电视|投影").containsMatchIn(name) -> R.drawable.ic_card_tv
+        Regex("phone|oneplus|oppo|realme|find|reno|ace|pixel|galaxy|xiaomi|redmi|huawei|vivo|iqoo|honor|手机").containsMatchIn(name) -> R.drawable.ic_card_phone
+        else -> R.drawable.ic_card_dual
+    }
+}
+
+@Composable private fun Screen.MultipointCard(modifier: Modifier) {
+    val peers = s.device.arr("peers")
+    val entries = (0 until peers.length()).mapNotNull { i -> peers.optJSONObject(i)?.let { i to it } }
+    val count = entries.count { it.second.optBoolean("connected") }
+    val off = s.value("dual") == 0
+    val status = when {
+        !s.online -> null
+        off && count == 0 -> tr("已关闭", "Off")
+        off -> tr("已关闭 · 已连 $count 台", "Off · $count connected")
+        entries.isEmpty() -> if (s.value("dual") == 1) tr("已开启", "On") else null
+        count == 0 -> tr("未连接", "No devices connected")
+        else -> tr("已连接 $count 台", "$count connected")
+    }
+    fun priority(i: Int, peer: JSONObject) = s.value("priority") == i || peer.optBoolean("priority")
+    val visible = entries.sortedBy { (i, p) -> p.peerRank(priority(i, p)) }.take(3)
+    val details: (() -> Unit)? = if (s.ready) ({ go(Page.Peers) }) else null
+    kit.Panel(modifier) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).tilePress(details),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Glyph(R.drawable.ic_card_dual, if (s.online) colors.primary else colors.muted, 19.dp)
+                    Column(Modifier.padding(horizontal = 8.dp)) {
+                        kit.Label(Page.Peers.title, size = 16, bold = true)
+                        if (status != null) kit.Label(status, size = 13, color = colors.muted, maxLines = 1)
+                    }
+                }
+                if (s.online) kit.Label(tr("详情", "Details"),
+                    Modifier.tilePress(details).padding(10.dp),
+                    15, colors.primary, true)
+                else kit.Label(tr("未连接", "Disconnected"), size = 12, color = colors.muted)
+            }
+            Spacer(Modifier.height(14.dp))
+            when {
+                !s.online -> Row(Modifier.fillMaxWidth()) {
+                    PeerNode(Modifier.weight(1f), R.drawable.ic_card_phone, tr("手机", "Phone"))
+                    PeerNode(Modifier.weight(1f), R.drawable.ic_card_laptop, tr("电脑", "Computer"))
+                }
+                visible.isEmpty() -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).background(colors.muted.copy(.14f), CircleShape),
+                        contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_card_dual, colors.muted, 21.dp) }
+                    kit.Label(if (off) tr("多设备连接已关闭", "Multipoint is off") else tr("暂无配对设备", "No paired devices"),
+                        Modifier.weight(1f).padding(horizontal = 12.dp))
+                    if (off && s.accepts("dual", 1)) kit.Label(tr("开启", "Turn on"),
+                        Modifier.tilePress({ write("dual", 1) }).padding(10.dp),
+                        15, colors.primary, true)
+                }
+                else -> {
+                    Row(Modifier.fillMaxWidth()) {
+                        visible.forEach { (i, peer) ->
+                            val name = peer.str("name").trim().ifBlank { tr("设备", "Device") + " " + (i + 1) }
+                            key(i, name) {
+                                val icon = remember(name, peer.optInt("deviceType"), peer.optBoolean("local")) { peer.peerIcon() }
+                                PeerNode(Modifier.weight(1f), icon, name, peer, i, priority(i, peer))
+                            }
+                        }
+                    }
+                    if (entries.size > 3) kit.Label(tr("共 ${entries.size} 台设备", "${entries.size} devices"),
+                        Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp), 11, colors.muted)
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun Screen.PeerNode(
+    modifier: Modifier, icon: Int, name: String, peer: JSONObject? = null, index: Int = -1, priority: Boolean = false,
+) {
+    val local = peer?.optBoolean("local") == true
+    val connected = peer?.optBoolean("connected") == true
+    val playing = peer?.optBoolean("playing") == true
+    val key = "peer.$index"
+    val pending = key in s.busy
+    val target = if (connected) 0 else 1
+    val label = when {
+        pending -> tr("处理中…", "Updating…")
+        local && playing -> tr("本机 · 播放中", "This device · Playing")
+        local -> tr("本机", "This device")
+        playing -> tr("播放中", "Playing")
+        connected -> tr("已连接", "Connected")
+        priority -> tr("优先 · 未连", "Preferred · Offline")
+        else -> tr("未连接", "Disconnected")
+    }
+    val action = when {
+        local -> Page.Peers.title
+        connected -> tr("断开 $name", "Disconnect $name")
+        else -> tr("连接 $name", "Connect $name")
+    }
+    val haptics = LocalHapticFeedback.current
+    val tap: (() -> Unit)? = when {
+        local && s.ready -> { { go(Page.Peers) } }
+        !local && peer != null && s.accepts(key, target) -> { {
+            // Peer controls use the original protocol index, even when sorted for display.
+            val latest = vm.state.value.device.arr("peers").optJSONObject(index)
+            if (latest != null && latest.str("name") == peer.str("name") && !latest.optBoolean("local") &&
+                latest.optBoolean("connected") == connected) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                write(key, target)
+            }
+        } }
+        else -> null
+    }
+    val c = colors
+    val fill by animateColorAsState(if (connected) c.primary else lerp(c.card, c.muted, .16f),
+        tween(240), label = "Peer connection")
+    val foreground = if (c.primary.luminance() > .4f) Color.Black else Color.White
+    val shape = RoundedCornerShape(18.dp)
+    Column(modifier.tilePress(tap, action, shape).padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(52.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+                Glyph(icon, if (connected) foreground else c.muted, 24.dp)
+            }
+            if (playing && connected) {
+                Box(Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(20.dp)
+                    .background(c.text, CircleShape), contentAlignment = Alignment.Center) {
+                    Glyph(R.drawable.ic_card_sound, c.card, 12.dp)
+                }
+            }
+            if (priority) {
+                val description = tr("优先连接", "Preferred device")
+                Box(Modifier.align(Alignment.TopEnd).offset(2.dp, (-2).dp).size(20.dp)
+                    .background(c.text, CircleShape).semantics { contentDescription = description },
+                    contentAlignment = Alignment.Center) {
+                    Glyph(R.drawable.ic_card_priority, c.card, 12.dp)
+                }
+            }
+        }
+        kit.Label(name, Modifier.padding(top = 7.dp), 13, if (connected) c.text else c.muted, connected, maxLines = 1)
+        kit.Label(label, Modifier.padding(top = 2.dp), 11, if (connected) c.primary else c.muted, connected, maxLines = 1)
     }
 }

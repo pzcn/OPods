@@ -3,6 +3,9 @@ package dev.pedroz.opods
 import android.app.Activity
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -127,7 +130,7 @@ internal class Screen(
         if (s.ready && !s.preview) screen.command("status")
     }
     val tabs = listOf(Page.Home, Page.Control, Page.Settings)
-    val main = stack.size == 1 && page in tabs
+    val main = stack.size == 1 && page in tabs || page == Page.Board
     val floating = main && s.env.optBoolean("floatingBar", true)
     val canBack = stack.size > 1 || main && page != Page.Home
     BackHandler(enabled = canBack) { back() }
@@ -137,44 +140,97 @@ internal class Screen(
         title = if (page == Page.Home) "OPods" else page.title,
         back = if (!main && canBack) ::back else null,
         actions = {
-            if (main && page != Page.Settings) HeaderIcon(R.drawable.ic_dash_devices, tr("切换耳机", "Switch earbuds")) { screen.go(Page.Lobby) }
-            if (page == Page.Home) HeaderIcon(R.drawable.ic_dash_edit, tr("编辑", "Edit")) { screen.go(Page.Board) }
             if (page == Page.Lobby) HeaderAction(Page.Settings.title) { screen.go(Page.Settings) }
         },
         tabs = if (main) tabs.mapIndexed { i, p -> Tab(p.title, ImageVector.vectorResource(tabIcons[i])) } else emptyList(),
-        selected = tabs.indexOf(page), floating = floating,
+        selected = tabs.indexOf(page).coerceAtLeast(0), floating = floating,
         select = { root(tabs[it]) }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
-            holder.SaveableStateProvider(page.name) {
-                val scroll = rememberScrollState()
-                Column(
-                    Modifier.widthIn(max = 600.dp).fillMaxSize().verticalScroll(scroll)
-                        .padding(start = 16.dp, end = 16.dp, top = if (main) 3.dp else 8.dp,
-                            bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(11.dp)
-                ) {
-                    with(screen) {
-                        if (main && page != Page.Settings || page == Page.Quick && !expired) SessionBar(showStatus = !main)
-                        when (page) {
-                            Page.Welcome, Page.Guide, Page.Lobby, Page.Connect -> ConnectionPage(page)
-                            Page.Home, Page.Board, Page.Device, Page.Model -> Dashboard(page)
-                            Page.Quick -> if (expired) Hint(tr("耳机连接已变化", "Earbuds changed")) else Controls(page, shortcut)
-                            Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Peers -> Controls(page, shortcut)
-                            Page.Unlock, Page.Features, Page.Debug -> DebugPage(page)
-                            Page.Golden -> GoldenPage()
-                            Page.White -> WhitePage()
-                            Page.Power, Page.Listening, Page.Posture, Page.Mobility -> HealthPage(page)
-                            else -> SettingsPage(page)
+        val dir = LocalLayoutDirection.current
+        val edgeInsets = PaddingValues(
+            start = padding.calculateStartPadding(dir), end = padding.calculateEndPadding(dir),
+        )
+        Box(Modifier.fillMaxSize().padding(edgeInsets).imePadding(), contentAlignment = Alignment.TopCenter) {
+            AnimatedContent(page to stack.size, Modifier.fillMaxSize(), contentKey = { it.first },
+                transitionSpec = {
+                    val (from, before) = initialState
+                    val (to, after) = targetState
+                    when {
+                        from == Page.Board || to == Page.Board ->
+                            (fadeIn(tween(190)) + scaleIn(tween(240), initialScale = .96f)) togetherWith fadeOut(tween(130))
+                        from in tabs && to in tabs && before == after -> {
+                            val direction = if (tabs.indexOf(to) > tabs.indexOf(from)) 1 else -1
+                            slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { direction * it } togetherWith
+                                slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -direction * it }
                         }
+                        after < before -> (slideInHorizontally(tween(240)) { -it / 5 } + fadeIn(tween(200))) togetherWith
+                            (slideOutHorizontally(tween(240)) { it } + fadeOut(tween(220)))
+                        else -> (slideInHorizontally(tween(280)) { it } + fadeIn(tween(190))) togetherWith
+                            (slideOutHorizontally(tween(250)) { -it / 5 } + fadeOut(tween(180)))
+                    }.using(null)
+                }, label = "Navigation") { (destination, depth) ->
+                holder.SaveableStateProvider(destination.name) {
+                    val primary = depth == 1 && destination in tabs || destination == Page.Board
+                    val dashboard = destination == Page.Home && s.deviceId.isNotBlank()
+                    val overlay = primary && destination == Page.Home && s.env.optBoolean("floatingBar", true)
+                    // Retain the outgoing page's measurements as the scaffold changes bars.
+                    val measured = PaddingValues(top = if (primary) 0.dp else padding.calculateTopPadding(),
+                        bottom = if (overlay) 0.dp else padding.calculateBottomPadding())
+                    var lastInsets by remember { mutableStateOf(measured) }
+                    val leaving = destination != page
+                    if (!leaving && lastInsets != measured) SideEffect { lastInsets = measured }
+                    val pageInsets = if (leaving) lastInsets else measured
+                    val margin = if (dashboard) 0.dp else 16.dp
+                    val scroll = rememberScrollState()
+                    val dockHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 83.dp
+                    val bottom = if (overlay) dockHeight + 24.dp else 12.dp
+                    val top = if (primary && !dashboard) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
+                    val refreshable = destination == Page.Home || destination == Page.Control
+                    Box(Modifier.fillMaxSize().padding(pageInsets)) {
+                        if (destination == Page.Board) {
+                            Box(Modifier.fillMaxSize().padding(top = top + 8.dp), contentAlignment = Alignment.TopCenter) {
+                                screen.Dashboard(destination)
+                            }
+                        } else kit.Refresh(refreshable, s.device.optBoolean("refreshing"), {
+                            if (s.ready) screen.command("refresh")
+                        }) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                Column(Modifier.widthIn(max = 600.dp).fillMaxSize().verticalScroll(scroll)
+                                    .padding(start = margin, end = margin, top = if (dashboard) 0.dp else top + 8.dp, bottom = bottom),
+                                    verticalArrangement = Arrangement.spacedBy(if (destination == Page.Control) 10.dp else 9.dp)) {
+                                    with(screen) {
+                                        if (primary && !dashboard) PodsHeader(destination)
+                                        if (destination == Page.Control || destination == Page.Quick && !expired)
+                                            SessionBar(showStatus = !primary)
+                                        PageBody(destination, expired, shortcut)
+                                    }
+                                }
+                                if (primary && s.env.optBoolean("floatingBar", true) && scroll.canScrollForward) {
+                                    val fade = if (destination == Page.Home) dockHeight + 16.dp else 23.dp
+                                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(fade)
+                                        .background(Brush.verticalGradient(listOf(Color.Transparent, colors.surface))))
+                                }
+                            }
+                        }
+                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                     }
-                }
-                if (floating && scroll.canScrollForward) {
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(20.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, colors.surface))))
                 }
             }
         }
+    }
+}
+
+@Composable private fun Screen.PageBody(page: Page, expired: Boolean, shortcut: String) {
+    when (page) {
+        Page.Welcome, Page.Guide, Page.Lobby, Page.Connect -> ConnectionPage(page)
+        Page.Home, Page.Board, Page.Device, Page.Model -> Dashboard(page)
+        Page.Quick -> if (expired) Hint(tr("耳机连接已变化", "Earbuds changed")) else Controls(page, shortcut)
+        Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Peers -> Controls(page, shortcut)
+        Page.Unlock, Page.Features, Page.Debug -> DebugPage(page)
+        Page.Golden -> GoldenPage()
+        Page.White -> WhitePage()
+        Page.Power, Page.Listening, Page.Posture, Page.Mobility -> HealthPage(page)
+        else -> SettingsPage(page)
     }
 }
 
@@ -182,7 +238,7 @@ internal class Screen(
     kit.Label(title, Modifier.clickable(onClick = click).padding(horizontal = 12.dp, vertical = 14.dp), 15, colors.primary, true)
 }
 
-@Composable private fun Screen.SessionBar(showStatus: Boolean) {
+@Composable internal fun Screen.SessionBar(showStatus: Boolean) {
     val running = tasks.firstOrNull(s::canStop)
     if (running != null) kit.Action(tr("停止", "Stop") + " · " + controlName(running), Modifier.fillMaxWidth(), primary = true) {
         write(running, 0)

@@ -1,122 +1,156 @@
 package dev.pedroz.opods
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** The device's numeric modes are not ordered by attenuation. */
-internal fun noiseStops(options: List<Int>): List<Int> = buildList {
-    listOf(2, 6).firstOrNull(options::contains)?.let(::add)
-    if (1 in options) add(1)
-    val levels = listOf(3, 8, 4).filter(options::contains)
-    if (levels.isEmpty() && 5 in options) add(5) else addAll(levels)
+private val levels = listOf(3, 8, 4, 7)
+private val transparency = listOf(2, 6)
+private val families = listOf(5, 10, 1, 2)
+
+private fun noiseFamily(mode: Int) = when (mode) {
+    in levels -> 5
+    in transparency -> 2
+    else -> mode
 }
 
-private fun positionFor(mode: Int?, stops: List<Int>): Int {
-    if (mode != null && mode in stops) return stops.indexOf(mode)
-    if (mode == 6) return stops.indexOf(2)
-    // Smart and adaptive ANC do not report a manual level. Place the idle
-    // thumb in the ANC range without selecting or sending a manual setting.
-    if (mode == 7 || mode == 10 || mode == 5) {
-        val levels = stops.filter { it in listOf(3, 8, 4, 5) }
-        if (levels.isNotEmpty()) return stops.indexOf(levels[levels.size / 2])
+/** Enter a family without overriding the strength or the transparency variant stored on the earbuds. */
+internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? = when (group) {
+    5 -> when {
+        5 in options -> 5
+        lastLevel != null && lastLevel in options -> lastLevel
+        else -> listOf(7, 4, 8, 3).firstOrNull(options::contains)
     }
-    return -1
+    2 -> transparency.firstOrNull(options::contains)
+    else -> group.takeIf(options::contains)
 }
 
-@Composable internal fun Screen.NoiseCard() {
+@Composable internal fun Screen.NoiseCard(
+    compactHeading: Boolean = true,
+    extra: (@Composable () -> Unit)? = null,
+) = key(s.deviceId, s.session) {
     val mode = s.effective("anc")
     val options = s.options("anc").distinct()
-    val stops = noiseStops(options)
+    val group = mode?.let(::noiseFamily)
     val enabled = mode != null && s.canEdit("anc")
-    val primary = colors.primary
-    val muted = colors.muted
     val title = controlName("anc")
-    var choose by remember(s.session, s.deviceId, enabled) { mutableStateOf(false) }
-    var draft by remember(s.session, s.deviceId, mode, options, enabled) { mutableStateOf<Int?>(null) }
-    val status = when {
-        draft != null -> noiseName(draft!!)
-        !s.online -> tr("未连接", "Disconnected")
-        mode == null -> "—"
-        "anc" in s.busy -> noiseName(mode) + " …"
-        else -> noiseName(mode)
-    }
+    val haptic = LocalHapticFeedback.current
+    var choose by remember(enabled) { mutableStateOf(false) }
+    var lastLevel by remember { mutableStateOf<Int?>(null) }
+    if (mode in levels) SideEffect { lastLevel = mode }
+
+    val primary = if (mode == null) listOf(5, 1, 2) else families.filter { noiseTarget(it, options, lastLevel) != null }
+    val secondary = when (group) {
+        5 -> levels.filter(options::contains)
+        2 -> transparency.filter(options::contains)
+        else -> emptyList()
+    }.takeIf { it.size >= 2 && primary.size >= 2 }.orEmpty()
+    val other = if (primary.size < 2) options else options.filter { noiseFamily(it) !in families }
     fun commit(target: Int) {
-        if (enabled && target != mode && target in options) write("anc", target)
+        if (!enabled || target == mode || target !in options) return
+        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        write("anc", target)
     }
-    kit.Panel {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clickable(enabled = enabled && options.isNotEmpty(),
+
+    val density = LocalDensity.current
+    val narrow = LocalWindowInfo.current.containerSize.width < with(density) { 380.dp.toPx() } || density.fontScale > 1.21f
+    val opacity by animateFloatAsState(if (s.ready) 1f else .48f, tween(200), label = "Noise readiness")
+    kit.Panel(Modifier.alpha(opacity)) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp,
+            top = if (compactHeading) 16.dp else 12.dp, bottom = if (extra == null) 16.dp else 6.dp)) {
+            Row(Modifier.fillMaxWidth().clickable(enabled = enabled && options.isNotEmpty(),
                 onClickLabel = tr("全部模式", "All modes")) { choose = true },
-                verticalAlignment = Alignment.CenterVertically) {
-                Canvas(Modifier.size(19.dp)) {
-                    listOf(.25f, .55f, .85f, .55f, .25f).forEachIndexed { index, height ->
-                        val x = size.width * (.1f + index * .2f)
-                        val y = size.height * height / 2
-                        drawLine(if (enabled) primary else muted, Offset(x, center.y - y),
-                            Offset(x, center.y + y), 1.7.dp.toPx(), StrokeCap.Round)
-                    }
-                }
-                Column(Modifier.padding(horizontal = 8.dp)) {
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compactHeading) 8.dp else 16.dp)) {
+                val tint = if (mode == null) colors.muted else colors.primary
+                if (compactHeading) Glyph(R.drawable.ic_card_sound, tint, 19.dp)
+                else Box(Modifier.size(34.dp).background(tint.copy(.1f), RoundedCornerShape(11.dp)),
+                    contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_card_sound, tint, 19.dp) }
+                Column(Modifier.weight(1f)) {
                     kit.Label(title, size = 16, bold = true)
-                    kit.Label(status, size = 12, color = if (enabled) primary else muted, bold = true)
+                    if (mode == null) kit.Label(if (s.online) tr("同步中", "Syncing") else tr("未连接", "Disconnected"),
+                        size = 12, color = colors.muted)
                 }
-            }
-            if (7 in options) {
-                val active = mode == 7 && draft == null
-                val ink = if (active) {
-                    if (primary.luminance() > .4f) Color.Black else Color.White
-                } else primary
-                Box(Modifier.heightIn(min = 42.dp).clickable(enabled && !active, role = Role.Button) { commit(7) }
-                    .semantics { selected = active }, contentAlignment = Alignment.Center) {
-                    Row(Modifier.clip(CircleShape).background(primary.copy(alpha = if (active) 1f else .12f))
-                        .padding(horizontal = 11.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Glyph(R.drawable.ic_dash_stars, ink, 15.dp)
-                        Spacer(Modifier.width(4.dp))
-                        kit.Label(noiseName(7), size = 13, color = ink, bold = true)
+                if ("anc" in s.busy) {
+                    val updating = tr("处理中", "Updating")
+                    Box(Modifier.semantics { contentDescription = updating }) {
+                        Glyph(R.drawable.ic_dash_refresh, colors.primary, 16.dp)
                     }
                 }
             }
-        }
-        if (stops.size >= 2) {
-            val index = positionFor(draft ?: mode, stops)
-            key(s.session, s.deviceId, options, mode, enabled) {
-                NoiseRail(stops, index, enabled, status, { draft = it }, ::commit)
+            if (primary.size >= 2) {
+                Spacer(Modifier.height(12.dp))
+                NoiseSegments(tr("降噪档位", "Noise level"), primary,
+                    primary.map { if (it == 2 && (10 in primary || narrow)) tr("通透", "Ambient") else noiseName(it) },
+                    group ?: 1, enabled, tonal = false) { family ->
+                    noiseTarget(family, options, lastLevel)?.let(::commit)
+                }
+                AnimatedContent(targetState = secondary, contentAlignment = Alignment.TopCenter,
+                    transitionSpec = {
+                        (fadeIn(tween(180, easing = EaseOutCubic)) togetherWith
+                            fadeOut(tween(180, easing = EaseInCubic))).using(
+                            SizeTransform(clip = false) { _, _ -> tween(200, easing = EaseOutCubic) })
+                    }, label = "Noise detail") { modes ->
+                    if (modes.isEmpty()) Spacer(Modifier.fillMaxWidth())
+                    else Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                        val label = if (modes.first() in transparency) tr("通透模式", "Transparency mode")
+                            else tr("降噪强度", "ANC level")
+                        kit.Label(label, Modifier.padding(start = 4.dp, bottom = 10.dp), 12, colors.muted, true)
+                        NoiseSegments(label, modes, modes.map {
+                            when {
+                                it == 2 -> tr("标准", "Standard")
+                                it == 8 && narrow && modes.size >= 4 -> tr("中度", "Med")
+                                else -> noiseName(it)
+                            }
+                        }, mode, enabled && modes == secondary, tonal = true, ::commit)
+                    }
+                }
+            }
+            if (other.isNotEmpty()) FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                other.forEach { option ->
+                    val active = option == mode
+                    val label = if (noiseFamily(option) in families) noiseName(option) else tr("模式 $option", "Mode $option")
+                    kit.Label(label, Modifier.background(if (active) colors.primary.copy(.16f) else colors.surface, CircleShape)
+                        .selectable(active, enabled, Role.RadioButton) { commit(option) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp), 14, if (active) colors.primary else colors.text, active)
+                }
             }
         }
-        val tip = when {
-            !s.online -> tr("连接耳机后可调节降噪", "Connect your earbuds to adjust noise control")
-            !enabled -> tr("正在同步耳机设置…", "Syncing settings…")
-            stops.size < 2 -> tr("点按标题查看可用模式", "Tap the title for available modes")
-            mode == 7 -> tr("智能模式自动调节降噪深度，拖动或点按档位可切回手动",
-                "Smart adjusts ANC automatically. Tap or drag to switch to manual.")
-            mode in listOf(2, 6) && 6 in options -> tr("点按标题可切换通透模式和人声增强", "Tap the title to switch between ambient and voice boost.")
-            else -> tr("拖动或点按切换档位，点按标题查看全部模式", "Tap or drag to adjust. Tap the title for all modes.")
-        }
-        kit.Label(tip, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 13.dp), 12, muted)
+        extra?.invoke()
     }
     if (choose && enabled) kit.Dialog(title, null, { choose = false }) {
         Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
@@ -130,73 +164,92 @@ private fun positionFor(mode: Int?, stops: List<Int>): Int {
     }
 }
 
-@Composable private fun NoiseRail(
-    stops: List<Int>, index: Int, enabled: Boolean, status: String,
-    preview: (Int?) -> Unit, commit: (Int) -> Unit,
+@Composable private fun NoiseSegments(
+    title: String, modes: List<Int>, labels: List<String>, value: Int?, enabled: Boolean, tonal: Boolean,
+    commit: (Int) -> Unit,
 ) {
-    val primary = if (enabled) colors.primary else colors.muted
-    val edge = colors.text
-    val title = tr("降噪档位", "Noise level")
-    Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp).semantics(mergeDescendants = true) {
-        contentDescription = title
-        stateDescription = status
-        progressBarRangeInfo = ProgressBarRangeInfo(index.coerceAtLeast(0).toFloat(),
-            0f..stops.lastIndex.toFloat(), stops.size - 2)
-        if (enabled) setProgress { value ->
-            commit(stops[value.roundToInt().coerceIn(stops.indices)])
-            true
-        } else disabled()
-    }.pointerInput(stops, enabled) {
-        if (!enabled) return@pointerInput
-        awaitEachGesture {
-            val start = awaitFirstDown()
-            var dragging = false
-            try {
-                while (true) {
-                    val change = awaitPointerEvent().changes.singleOrNull() ?: break
-                    if (change.id != start.id || change.isConsumed) break
-                    val delta = change.position - start.position
-                    if (!dragging && abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) >= abs(delta.x)) break
-                    val slot = (change.position.x * stops.size / size.width).toInt().coerceIn(stops.indices)
-                    if (change.changedToUp()) {
-                        change.consume()
-                        commit(stops[slot])
-                        break
+    val selected = value?.let(modes::indexOf) ?: -1
+    val c = colors
+    val dark = c.card.luminance() < .4f
+    val track = lerp(c.card, c.text, if (dark) .085f else .075f)
+    val fill = if (!tonal) c.primary else remember(c) {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(c.primary.toArgb(), hsv)
+        Color.hsv(hsv[0], hsv[1].coerceAtMost(if (dark) .76f else .35f), if (dark) .34f else .95f)
+    }
+    val ink = if (tonal) c.text else if (fill.luminance() > .4f) Color.Black else Color.White
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val send by rememberUpdatedState(commit)
+    val position by animateFloatAsState(drag ?: selected.coerceAtLeast(0).toFloat(),
+        spring(if (drag == null) .85f else .88f, if (drag == null) 240f else 500f), label = "Noise thumb")
+    val lift by animateFloatAsState(if (drag != null || selected >= 0 && abs(position - selected) > .35f) 1f else 0f,
+        spring(.98f, 600f), label = "Noise lift")
+    val thumb = remember { Path() }
+    Box(Modifier.fillMaxWidth().background(track, CircleShape).padding(4.dp)
+        .selectableGroup().semantics { contentDescription = title }
+        .pointerInput(enabled, modes, value) {
+            if (!enabled) return@pointerInput
+            awaitEachGesture {
+                val start = awaitFirstDown(requireUnconsumed = false)
+                val step = size.width.coerceAtLeast(1).toFloat() / modes.size
+                val origin = (start.position.x / step).toInt().coerceIn(modes.indices)
+                val grab = if (origin == selected) start.position.x - (selected + .5f) * step else 0f
+                if (origin == selected) drag = selected.toFloat()
+                var dragging = false
+                try {
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                        if (change.id != start.id || change.isConsumed) break
+                        val delta = change.position - start.position
+                        if (!dragging && abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) >= abs(delta.x)) break
+                        if (!dragging && abs(delta.x) > viewConfiguration.touchSlop) dragging = true
+                        if (dragging) {
+                            val edge = 12.dp.toPx() / step
+                            val x = ((change.position.x - grab) / step - .5f).coerceIn(-edge, modes.lastIndex + edge)
+                            val release = change.changedToUp()
+                            change.consume()
+                            if (release) {
+                                val target = x.roundToInt().coerceIn(modes.indices)
+                                if (target != selected) send(modes[target])
+                                break
+                            }
+                            drag = x
+                        }
+                        if (!change.pressed) break
                     }
-                    if (!change.pressed) break
-                    if (dragging || abs(delta.x) > viewConfiguration.touchSlop) {
-                        dragging = true
-                        change.consume()
-                        preview(stops[slot])
-                    }
+                } finally {
+                    drag = null
                 }
-            } finally {
-                preview(null)
+            }
+        }) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            labels.forEachIndexed { i, label ->
+                val interaction = remember { MutableInteractionSource() }
+                val pressed by interaction.collectIsPressedAsState()
+                val alpha by animateFloatAsState(if (pressed && selected != i) .2f else 1f, spring(1f, 169f), label = "Noise press")
+                Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 36.dp)
+                    .selectable(selected == i, interactionSource = interaction, indication = null,
+                        enabled = enabled, role = Role.RadioButton) { if (selected != i) send(modes[i]) },
+                    contentAlignment = Alignment.Center) { kit.Label(label, Modifier.alpha(alpha), 15, c.text.copy(.8f), maxLines = 1) }
             }
         }
-    }) {
-        Canvas(Modifier.fillMaxWidth().height(40.dp)) {
-            val step = size.width / stops.size
-            fun at(i: Int) = Offset((i + .5f) * step, center.y)
-            val stroke = 5.dp.toPx()
-            drawLine(primary.copy(alpha = .14f), at(0), at(stops.lastIndex), stroke, StrokeCap.Round)
-            if (index > 0) drawLine(primary.copy(alpha = .38f), at(0), at(index), stroke, StrokeCap.Round)
-            stops.indices.forEach { drawCircle(primary.copy(alpha = .38f), 1.3.dp.toPx(), at(it)) }
-            if (index >= 0) {
-                drawCircle(primary, 10.dp.toPx(), at(index))
-                drawCircle(edge, 10.dp.toPx(), at(index), style = Stroke(1.7.dp.toPx()))
+        // Keep text contrast correct even while the thumb is between two labels.
+        Row(Modifier.matchParentSize().clearAndSetSemantics { }.drawWithContent {
+            if (selected != -1 || drag != null) {
+                val width = size.width / modes.size
+                val x = (position + .5f) * width
+                val rx = width / 2 + 12.dp.toPx() * lift
+                val ry = size.height / 2 + 8.dp.toPx() * lift
+                val y = size.height / 2
+                thumb.reset()
+                thumb.addRoundRect(RoundRect(x - rx, y - ry, x + rx, y + ry, CornerRadius(ry)))
+                drawPath(thumb, fill)
+                clipPath(thumb) { this@drawWithContent.drawContent() }
             }
-        }
-        Row(Modifier.fillMaxWidth()) {
-            stops.forEach { value ->
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    val label = when (value) {
-                        2 -> tr("通透", "Ambient")
-                        6 -> tr("人声", "Voice")
-                        8 -> tr("中度", "Med")
-                        else -> noiseName(value)
-                    }
-                    kit.Label(label, size = 12, color = colors.muted)
+        }) {
+            labels.forEach { label ->
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    kit.Label(label, size = 15, color = ink, bold = true, maxLines = 1)
                 }
             }
         }

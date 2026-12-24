@@ -12,9 +12,10 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Each texture owns one render queue. Release the texture only after Filament detaches. */
-internal class ModelTexture(context: Context, private val file: File, private val onError: () -> Unit) :
+internal class ModelTexture(context: Context, private val file: File, private val onFirstFrame: () -> Unit = {}, private val onError: () -> Unit) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var renderer: Renderer? = null
+    private var firstFrame = true
 
     init {
         isOpaque = false
@@ -38,7 +39,12 @@ internal class ModelTexture(context: Context, private val file: File, private va
         return false
     }
     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
-    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+        if (firstFrame) {
+            firstFrame = false
+            onFirstFrame()
+        }
+    }
 
     private class Renderer(app: Context, private val texture: SurfaceTexture, file: File, size: Int,
         rate: Float, private val error: (Renderer) -> Unit) {

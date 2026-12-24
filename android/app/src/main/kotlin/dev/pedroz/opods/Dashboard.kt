@@ -1,16 +1,12 @@
 package dev.pedroz.opods
 
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 
 internal fun remaining(s: PodsState): String? {
     if (!s.online) return null
@@ -24,57 +20,19 @@ internal fun remaining(s: PodsState): String? {
     val available = s.dashboardCards()
     val layouts = env.obj("dashboards")
     val stored = layouts.optJSONArray(s.deviceId.ifBlank { "default" })?.strings()
-    val default = available.take(if ("anc" in available) 5 else 4)
+    val cold = !s.ready && s.saved?.has("controlKeys") != true
+    val default = if (cold) {
+        val common = listOf("hires", "game", "codec")
+        if (s.product == "06E010") listOf("dual") + common + "wear"
+        else listOf("anc", "dual", "spatial") + common
+    } else defaultDashboard(available)
     val layout = dashboardLayout(stored ?: default)
-    val shown = layout.filter { it in available }
+    val shown = layout.filter { it in available || cold && it in dashboardPriority && !(s.product == "06E010" && it == "anc") }
+    val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val columns = if (width < 300.dp || LocalDensity.current.fontScale > 1.45f) 1 else 2
     when (page) {
         Page.Board -> {
-            var order by remember(s.deviceId, s.ready) { mutableStateOf(layout) }
-            val visible = order.filter { it in available }
-            Hint(tr("长按拖动卡片排序，或点按移除与添加。", "Hold to reorder. Tap to add or remove."))
-            val rowHeight = with(LocalDensity.current) { 63.dp.toPx() }
-            if (visible.isNotEmpty()) kit.Panel {
-                visible.forEach { k ->
-                    key(k) {
-                        var offset by remember { mutableFloatStateOf(0f) }
-                        Row(Modifier.fillMaxWidth().height(63.dp).pointerInput(k, available, rowHeight) {
-                            var original = order
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { original = order },
-                                onDragCancel = { order = original; offset = 0f }, onDragEnd = { offset = 0f },
-                                onDrag = { change, distance ->
-                                    change.consume()
-                                    offset += distance.y
-                                    val current = order.filter { it in available }
-                                    val i = current.indexOf(k)
-                                    val target = (i + (offset / rowHeight).roundToInt()).coerceIn(current.indices)
-                                    if (i != target) {
-                                        order = reorderDashboard(order, available, i, target)
-                                        offset -= (target - i) * rowHeight
-                                    }
-                                })
-                        }.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Glyph(R.drawable.ic_dash_drag, colors.muted)
-                            Spacer(Modifier.width(12.dp))
-                            Glyph(cardIcon(k), colors.primary)
-                            kit.Label(cardTitle(k), Modifier.weight(1f).padding(horizontal = 10.dp))
-                            kit.Action(tr("移除", "Remove")) { order = order - k }
-                        }
-                    }
-                }
-            }
-            val hidden = available - order.toSet()
-            if (hidden.isNotEmpty()) {
-                Section(tr("添加卡片", "Add cards"))
-                kit.Panel {
-                    hidden.forEach { k -> kit.Link(cardTitle(k), icon = cardIcon(k)) { order = order + k } }
-                }
-            }
-            kit.Action(tr("保存布局", "Save layout"), Modifier.fillMaxWidth(), enabled = s.ready, primary = true) {
-                command("dashboard", "deviceId" to s.deviceId, "cards" to order)
-                back()
-            }
-            kit.Action(tr("恢复默认", "Restore defaults"), Modifier.fillMaxWidth()) { order = default }
+            DashboardEditor(layout, available, default, columns)
             return
         }
         Page.Device -> {
@@ -109,20 +67,41 @@ internal fun remaining(s: PodsState): String? {
         }
         return
     }
-    val size = LocalWindowInfo.current.containerSize
-    val width = with(LocalDensity.current) { size.width.toDp() }
-    val compact = "anc" in shown && with(LocalDensity.current) { size.height.toDp() } < 900.dp
-    EarbudOverview(compact)
-    val columns = if (width < 300.dp || LocalDensity.current.fontScale > 1.45f) 1 else 2
-    dashboardRows(shown, columns).forEach { ids ->
-        if (ids.first() == "anc") NoiseCard()
-        else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ids.forEach { id ->
-                DashboardTile(id, Modifier.weight(1f).fillMaxHeight(), compact)
+    Column(Modifier.fillMaxWidth()) {
+        EarbudOverview()
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SessionBar(showStatus = false)
+            dashboardRows(shown, columns).forEach { ids ->
+                key(ids) { DashboardRow(ids) }
             }
+            if (shown.isEmpty() && s.ready) kit.Panel { kit.Link(Page.Board.title) { go(Page.Board) } }
         }
     }
-    if (shown.isEmpty() && s.ready) kit.Panel { kit.Link(Page.Board.title) { go(Page.Board) } }
+}
+
+private val wideCards = listOf("anc", "dual")
+private val priority = listOf("spatial", "hires", "game", "codec", "wear", "posture", "gestures", "lost", "wind", "finder", "fit")
+private val dashboardPriority = wideCards + priority + "sound"
+
+internal fun defaultDashboard(available: List<String>): List<String> {
+    val small = priority.filter(available::contains)
+    val count = when {
+        small.size >= 4 -> 4
+        small.size >= 2 -> 2
+        else -> small.size
+    }
+    return wideCards.filter(available::contains) + small.take(count)
+}
+
+@Composable private fun Screen.DashboardRow(ids: List<String>) {
+    if (ids.size == 1) {
+        if (ids.first() == "anc") NoiseCard() else DashboardTile(ids.first(), Modifier.fillMaxWidth(), false)
+    } else {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ids.forEach { id -> DashboardTile(id, Modifier.weight(1f).fillMaxHeight(), true) }
+        }
+    }
 }
 
 /** Wide controls break the grid at their saved position, including after reordering. */
@@ -133,7 +112,7 @@ internal fun dashboardRows(cards: List<String>, columns: Int): List<List<String>
         row.clear()
     }
     for (id in cards) {
-        if (id == "anc") {
+        if (id in wideCards) {
             flush()
             add(listOf(id))
         } else {
@@ -146,7 +125,7 @@ internal fun dashboardRows(cards: List<String>, columns: Int): List<List<String>
 
 internal fun dashboardLayout(saved: List<String>): List<String> =
     saved.map { if (it == "peers") "dual" else it }
-        .filterNot { it == "device" || it == "battery" }.distinct()
+        .filter { it in dashboardPriority }.distinct()
 
 /** A partial device snapshot should never erase or move currently unsupported cards. */
 internal fun reorderDashboard(order: List<String>, available: List<String>, from: Int, to: Int): List<String> {

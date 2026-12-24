@@ -4,6 +4,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -67,33 +69,94 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
         }
         Page.Peers -> Peers()
         Page.EQ -> Equalizer()
-        else -> {
-            ControlOverview()
-            if ("anc" in keys) NoiseCard()
-            val sound = (noiseKeys - "anc" + listOf("eq", "spatial", "hires", "surround")).filter(keys::contains)
-            if (sound.isNotEmpty() || audioKeys.any(keys::contains) || "bands" in keys || s.device.arr("bands").length() > 0) {
-                Section(tr("声音", "Sound"))
-                kit.Panel {
-                    sound.forEach { Setting(it, icon = controlIcon(it)) }
-                    kit.Link(Page.EQ.title, icon = R.drawable.ic_card_sound) { go(Page.EQ) }
-                    if (s.device.has("golden") || s.device.optJSONArray("hearing") != null || "hearing" in keys)
-                        kit.Link(Page.Golden.title, icon = R.drawable.ic_dash_stars, enabled = s.online) { go(Page.Golden) }
-                }
-            }
-            Section(tr("设备与手势", "Device and gestures"))
-            kit.Panel {
-                if (keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }) kit.Link(Page.Gestures.title, icon = R.drawable.ic_card_gestures) { go(Page.Gestures) }
-                if ("dual" in keys || "peers" in keys || s.device.arr("peers").length() > 0) kit.Link(Page.Peers.title, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
-                val skip = audioKeys + noiseKeys + listOf("dual", "priority", "codec", "codecs", "golden", "fitLeft", "fitRight", "personalSaved", "peers",
-                    "bands", "curves", "hearing", "posture", "cycle", "cycleRight")
-                keys.filter { it !in skip && !it.contains('.') && !it.startsWith("posture") }.sorted().forEach { Setting(it, icon = controlIcon(it)) }
-                kit.Link(Page.White.title, icon = R.drawable.ic_card_codec, enabled = s.online) { go(Page.White) }
-            }
-            Section(tr("健康", "Health"))
-            kit.Panel {
-                kit.Link(Page.Listening.title, icon = R.drawable.ic_card_wear) { go(Page.Listening) }
-                if (s.device.has("posture") || "posture" in keys || s.saved != null)
-                    kit.Link(Page.Posture.title, icon = R.drawable.ic_card_posture) { go(Page.Posture) }
+        else -> ControlSections()
+    }
+}
+
+@Composable private fun Screen.NoiseExtras(keys: List<String>) {
+    keys.forEach { Setting(it, icon = controlIcon(it)) }
+}
+
+private val soundRows = listOf("spatial", "surround", "hires", "game", "gaming", "gameAudio", "gameEq")
+private val fitRows = listOf("wear", "adaptiveEar", "holdVolume", "nod", "answer", "voiceCall", "callMic",
+    "camera", "sleep", "prompt", "fit")
+private val connectionRows = listOf("ring", "phone", "lost", "swift")
+
+@Composable private fun Screen.ControlSections() {
+    if (s.deviceId.isBlank()) {
+        kit.Panel {
+            kit.Info(tr("尚未添加耳机", "No earbuds added yet"))
+            kit.Link(Page.Lobby.title, icon = R.drawable.ic_dash_bluetooth) { root(Page.Lobby) }
+        }
+        return
+    }
+    ControlOverview()
+    val keys = s.keys
+    val noise = (noiseKeys - "anc").filter(keys::contains)
+    val sound = soundRows.filter(keys::contains)
+    val equalizer = audioKeys.any(keys::contains) || "bands" in keys || "curves" in keys ||
+        s.device.arr("bands").length() > 0 || s.device.arr("curves").length() > 0
+    val golden = s.device.has("golden") || s.device.optJSONArray("hearing") != null || "hearing" in keys || "golden" in keys
+    val showSound = equalizer || golden || sound.isNotEmpty()
+    if ("anc" in keys || noise.isNotEmpty() || showSound) Section(tr("声音", "Sound"))
+    when {
+        "anc" in keys && noise.isNotEmpty() -> NoiseCard(compactHeading = false) { NoiseExtras(noise) }
+        "anc" in keys -> NoiseCard(compactHeading = false)
+        noise.isNotEmpty() -> kit.Panel { NoiseExtras(noise) }
+    }
+
+    if (showSound) kit.Panel {
+        if ("eq" in keys) MasterTuning()
+        if (equalizer) {
+            val current = s.effective("eq")?.takeIf { it !in s.options("eq") }
+            kit.Link(Page.EQ.title, current?.let { s.optionName("eq", it) }, icon = R.drawable.ic_dash_sliders) { go(Page.EQ) }
+        }
+        if (golden) kit.Link(Page.Golden.title, icon = R.drawable.ic_dash_stars, enabled = s.online) { go(Page.Golden) }
+        sound.forEach { Setting(it, icon = controlIcon(it)) }
+    }
+
+    val gestures = keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }
+    val peers = "dual" in keys || "peers" in keys || s.device.arr("peers").length() > 0
+    val known = audioKeys + noiseKeys + soundRows + fitRows + connectionRows + listOf("eco", "dual", "priority",
+        "codec", "codecs", "fitLeft", "fitRight", "personalSaved", "peers", "bands", "curves", "hearing")
+    // Keep new controls accessible even before they are assigned a dedicated position.
+    val other = keys.filter { it !in known && !it.contains('.') && !it.startsWith("posture") && !it.startsWith("cycle") }
+    val fit = fitRows.filter(keys::contains) + other.sorted()
+    if (gestures || fit.isNotEmpty()) {
+        Section(tr("操控与佩戴", "Controls and fit"))
+        kit.Panel {
+            if (gestures) kit.Link(Page.Gestures.title, icon = R.drawable.ic_card_gestures) { go(Page.Gestures) }
+            fit.forEach { Setting(it, icon = controlIcon(it)) }
+        }
+    }
+    val connection = connectionRows.filter(keys::contains)
+    if (peers || connection.isNotEmpty()) {
+        Section(tr("连接与查找", "Connect and find"))
+        kit.Panel {
+            if (peers) kit.Link(Page.Peers.title, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
+            connection.forEach { Setting(it, icon = controlIcon(it)) }
+        }
+    }
+}
+
+/** Slot zero disables master tuning. Custom curves remain available under EQ & sound effects. */
+@Composable private fun Screen.MasterTuning() = key(s.session, s.deviceId) {
+    val current = s.effective("eq")
+    val presets = s.options("eq").distinct().sortedBy { it != 0 }
+    val title = controlName("eq") + if ("eq" in s.busy) " …" else ""
+    val icon = R.drawable.ic_control_tuning
+    if (current == null || presets.isEmpty()) {
+        kit.Link(title, enabled = false, icon = icon) {}
+    } else {
+        // A custom curve is not slot 0. An explicit final entry keeps Off selectable.
+        val choices = if (current in presets) presets else presets + current
+        val labels = choices.map { if (it == 0) tr("关闭", "Off") else s.optionName("eq", it) }
+        val haptics = LocalHapticFeedback.current
+        kit.Choice(title, labels, choices.indexOf(current), enabled = s.canEdit("eq") && choices.size > 1, icon = icon) {
+            val target = choices[it]
+            if (target != current && target in presets && s.accepts("eq", target)) {
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                write("eq", target)
             }
         }
     }
@@ -103,6 +166,10 @@ private fun controlIcon(key: String) = when (key) {
     "eq", "gameEq" -> R.drawable.ic_card_sound
     "game", "gaming" -> R.drawable.ic_card_game
     "windPlus" -> R.drawable.ic_tile_wind
+    "conversation", "freeTalk" -> R.drawable.ic_control_chat
+    "personal", "personalized" -> R.drawable.ic_dash_stars
+    "swift" -> R.drawable.ic_dash_bluetooth
+    "phone" -> R.drawable.ic_card_phone
     "spatial", "surround" -> R.drawable.ic_tile_spatial
     "wear", "lost", "hires", "wind", "fit" -> cardIcon(key)
     "ring" -> R.drawable.ic_live_ring
@@ -148,7 +215,10 @@ private fun controlIcon(key: String) = when (key) {
                 }
             }
         }
-        values.toSet() == setOf(0, 1) && !k.startsWith("gesture.") && k != "eq" -> kit.Toggle(label, actual == 1, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
+        values.toSet() == setOf(0, 1) && !k.startsWith("gesture.") && k != "eq" -> {
+            val detail = if (k == "hires" && actual == 1) codec(s.value("codec")).takeUnless { it == "—" } else null
+            kit.Toggle(label, actual == 1, detail, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
+        }
         else -> {
             val custom = if (k == "eq") s.device.arr("curves").objects().mapNotNull { it.number("id") } else emptyList()
             val options = (values + custom + actual).distinct()

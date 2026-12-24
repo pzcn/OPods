@@ -18,8 +18,9 @@ internal interface PodsKit {
     @Composable fun palette(): Palette
     @Composable fun Frame(title: String, back: (() -> Unit)?, actions: @Composable RowScope.() -> Unit,
         tabs: List<Tab>, selected: Int, floating: Boolean, select: (Int) -> Unit, body: @Composable (PaddingValues) -> Unit)
+    @Composable fun Refresh(enabled: Boolean, refreshing: Boolean, refresh: () -> Unit, content: @Composable () -> Unit)
     @Composable fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit)
-    @Composable fun Label(text: String, modifier: Modifier = Modifier, size: Int = 15, color: Color = Color.Unspecified, bold: Boolean = false)
+    @Composable fun Label(text: String, modifier: Modifier = Modifier, size: Int = 15, color: Color = Color.Unspecified, bold: Boolean = false, maxLines: Int = Int.MAX_VALUE)
     @Composable fun Info(title: String, summary: String? = null, value: String? = null)
     @Composable fun Link(title: String, summary: String? = null, enabled: Boolean = true, icon: Int? = null, click: () -> Unit)
     @Composable fun Thumb(checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit)
