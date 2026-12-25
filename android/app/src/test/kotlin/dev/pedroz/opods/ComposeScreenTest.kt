@@ -1113,6 +1113,63 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals(listOf("gameSound" to 3), writes) }
     }
 
+    @Config(qualifiers = "w390dp-h580dp-xhdpi")
+    @Test fun restoredNavigationKeepsAboutAndPreviousSettingsPositions() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev", "liquidGlass" to "off"))
+        vm.accept(demoFrame())
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(ui)
+        restoration.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        fun top(text: String) = ui.onNodeWithText(text).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("关于").performScrollTo()
+        ui.onRoot().performTouchInput { swipeUp() }
+        val settingsY = top("关于")
+        ui.onNodeWithText("关于").performClick()
+        ui.onRoot().performTouchInput { swipeUp() }
+        val creditsY = top("HeyMelody for Windows")
+        restoration.emulateSavedInstanceStateRestore()
+        assertEquals("Restored About", creditsY, top("HeyMelody for Windows"), 2f)
+        ui.onNodeWithContentDescription("返回").performClick()
+        assertEquals("Restored Settings", settingsY, top("关于"), 2f)
+    }
+
+    @Test fun predictiveBackPreservesScrolledPreviousPage() = checkScrolledBackPreview(floating = true)
+
+    @Test fun predictiveBackKeepsPositionAboveFixedDock() = checkScrolledBackPreview(floating = false)
+
+    private fun checkScrolledBackPreview(floating: Boolean) {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev", "floatingBar" to floating))
+        vm.accept(demoFrame())
+        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        ui.setContent {
+            dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            OPodsApp(vm, dispatch, MiuixKit)
+        }
+        if (floating) ui.onNodeWithContentDescription("设置").performClick()
+        else ui.onNodeWithText("设置").performClick()
+        ui.onRoot().performTouchInput { swipeUp(startY = height * .68f, endY = height * .14f) }
+        ui.mainClock.advanceTimeBy(900)
+        // Use the same text bounds throughout, even when preview semantics are hidden.
+        fun rowY() = ui.onNodeWithText("备份与恢复", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        val beforeY = rowY()
+        ui.onNodeWithText("关于").performClick()
+        ui.mainClock.advanceTimeBy(450)
+        ui.onNodeWithText("OPods").assertIsDisplayed()
+        val gesture = androidx.activity.BackEventCompat(0f, 400f, 0.65f, androidx.activity.BackEventCompat.EDGE_LEFT)
+        ui.runOnIdle {
+            dispatcher.dispatchOnBackStarted(gesture)
+            dispatcher.dispatchOnBackProgressed(gesture)
+        }
+        ui.mainClock.advanceTimeBy(64)
+        capture(if (floating) "predictive-back-mid" else "predictive-back-fixed", settle = false)
+        val previewY = rowY()
+        ui.runOnIdle { dispatcher.onBackPressed() }
+        ui.mainClock.advanceTimeBy(400)
+        val afterY = rowY()
+        assertEquals("Before $beforeY preview $previewY after $afterY", beforeY, previewY, 2f)
+        assertEquals("Returned page should keep scrolled position", beforeY, afterY, 2f)
+    }
+
     @Test fun aboutVersionAndLicenseHaveIndependentTapTargets() {
         val urls = mutableListOf<String>()
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.44-preview"))

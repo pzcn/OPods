@@ -44,6 +44,12 @@ internal data class Tab(val title: String, val icon: ImageVector)
 
 internal enum class HeaderStyle { None, Large, Compact }
 
+/** A renderer owns its collapsing header. Back previews must never mutate the live header. */
+internal interface PageBarState {
+    fun snapshot(): PageBarState
+    @Composable fun Provide(content: @Composable () -> Unit)
+}
+
 /** Only this contract is visible to features. Renderers do not own device state, navigation or writes. */
 internal interface PodsKit {
     @Composable fun Theme(appearance: Appearance, content: @Composable () -> Unit)
@@ -56,6 +62,7 @@ internal interface PodsKit {
         bannerText: String? = null,
         body: @Composable (PaddingValues) -> Unit,
     )
+    @Composable fun rememberPageBarState(): PageBarState
     @Composable fun PageFrame(
         title: String,
         headerStyle: HeaderStyle,

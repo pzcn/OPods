@@ -136,6 +136,33 @@ internal class Screen(
 internal val LocalPageLeaving = staticCompositionLocalOf { false }
 private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
+private class PagePosition(
+    val scroll: ScrollState,
+    val bar: PageBarState,
+    val bottomInset: MutableFloatState,
+) {
+    fun snapshot() = PagePosition(ScrollState(scroll.value), bar.snapshot(), mutableFloatStateOf(bottomInset.floatValue))
+}
+
+private data class PeekSnapshot(val page: Page, val depth: Int, val position: PagePosition)
+
+// Keep saveable state for tabs and the stack, including pages not currently composed.
+// A page opened from the device lobby can also exist as a separate root tab.
+@Composable
+private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pair<Page, Int>, PagePosition> {
+    val routes = remember(stack, tabs) {
+        (tabs.map { it to 1 } + stack.mapIndexed { index, name -> Page.valueOf(name) to index + 1 }).distinct()
+    }
+    val positions = mutableMapOf<Pair<Page, Int>, PagePosition>()
+    for (route in routes) key(route.first.name, route.second) {
+        val scroll = rememberScrollState()
+        val bar = kit.rememberPageBarState()
+        val bottom = rememberSaveable { mutableFloatStateOf(0f) }
+        positions[route] = remember(scroll, bar, bottom) { PagePosition(scroll, bar, bottom) }
+    }
+    return positions
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable private fun Navigation(vm: PodsViewModel, dispatch: Dispatch, s: PodsState, bannerText: String?) {
     val initial = when {
@@ -187,6 +214,8 @@ private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     var backCommitting by remember { mutableStateOf(false) }
     var settledStack by remember { mutableStateOf<List<String>?>(null, referentialEqualityPolicy()) }
+    val positions = rememberPagePositions(stack, tabs)
+    var peeking by remember { mutableStateOf<PeekSnapshot?>(null) }
     val previousPage = remember(stack, page) {
         when {
             stack.size > 1 -> Page.valueOf(stack[stack.size - 2])
@@ -195,6 +224,11 @@ private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
         }
     }
     val previousDepth = if (stack.size > 1) stack.size - 1 else 1
+    fun capturePeek(): PeekSnapshot? {
+        val prev = previousPage ?: return null
+        val position = positions[prev to previousDepth] ?: return null
+        return PeekSnapshot(prev, previousDepth, position.snapshot())
+    }
     PredictiveBackHandler(enabled = canBack && !backCommitting) { events ->
         val origin = stack
         var moved = false
@@ -202,7 +236,10 @@ private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
             events.collect { event ->
                 backEdge = event.swipeEdge
                 val p = event.progress.coerceIn(0f, 1f)
-                if (p > 0.001f) moved = true
+                if (p > 0.001f) {
+                    if (!moved) peeking = capturePeek()
+                    moved = true
+                }
                 // Miuix / HyperOS predictive curve: follow swipe smoothly up to ~48% width before release.
                 backProgress.snapTo(p * 0.48f)
             }
@@ -215,15 +252,23 @@ private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
                         settledStack = stack
                     }
                     backProgress.snapTo(0f)
+                    // Keep peeking snapshot underneath for 2 frames while AnimatedContent draws its first frame.
+                    withFrameNanos { }
+                    withFrameNanos { }
                 } finally {
+                    peeking = null
                     backCommitting = false
                 }
             } else {
                 backProgress.snapTo(0f)
+                peeking = null
                 if (stack === origin) back()
             }
         } catch (_: CancellationException) {
-            backScope.launch { backProgress.animateTo(0f, spring(0.86f, 480f)) }
+            backScope.launch {
+                backProgress.animateTo(0f, spring(0.86f, 480f))
+                if (!backCommitting) peeking = null
+            }
         }
     }
     val holder = rememberSaveableStateHolder()
@@ -244,7 +289,13 @@ private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
                 end = shellPadding.calculateEndPadding(dir),
             )
             @Composable
-            fun DestinationContent(screen: Screen, destination: Page, depth: Int, leaving: Boolean) {
+            fun DestinationContent(
+                screen: Screen,
+                destination: Page,
+                depth: Int,
+                leaving: Boolean,
+                position: PagePosition,
+            ) = position.bar.Provide {
                 val primary = depth == 1 && destination in tabs || destination == Page.Board
                 val dashboard = destination == Page.Home && s.deviceId.isNotBlank()
                 val lobbyView = destination == Page.Lobby || (destination == Page.Home && s.deviceId.isBlank())
@@ -263,10 +314,18 @@ private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
                     else -> destination.title
                 }
                 val shellBottom = if (overlay) 0.dp else shellPadding.calculateBottomPadding()
-                var lastBottom by remember { mutableStateOf(shellBottom) }
-                if (!leaving && lastBottom != shellBottom) SideEffect { lastBottom = shellBottom }
-                val effectiveBottom = if (leaving) lastBottom else shellBottom
+                // The shell can still report the detail page's inset on the first return frame.
+                // Measuring without the fixed dock would clamp the saved scroll to a smaller range.
+                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val awaitingDock = primary && !overlay && shellBottom <= navBottom
+                val effectiveBottom = when {
+                    leaving -> position.bottomInset.floatValue.dp
+                    awaitingDock -> maxOf(shellBottom, position.bottomInset.floatValue.dp)
+                    else -> shellBottom
+                }
+                if (!leaving && !awaitingDock) SideEffect { position.bottomInset.floatValue = shellBottom.value }
 
+                val scroll = position.scroll
                 if (destination == Page.Welcome) {
                     Box(Modifier.fillMaxSize()) {
                         with(screen) { ConnectionPage(Page.Welcome) }
@@ -274,13 +333,13 @@ private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
                     }
                 } else if (destination == Page.About) {
                     Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
-                        screen.AboutScreen()
+                        screen.AboutScreen(scroll = scroll)
                         if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                     }
                 } else kit.PageFrame(
                     title = destTitle,
                     headerStyle = headerStyle,
-                    back = if (!primary && !lobbyView && destCanBack) ::back else null,
+                    back = if (!primary && !lobbyView && destCanBack) screen.back else null,
                     overScroll = !((destination == Page.Home || destination == Page.Control) && s.deviceId.isNotBlank()),
                     actions = {
                         if (destination == Page.Control) {
@@ -313,8 +372,7 @@ private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
                     },
                 ) { framePadding, scrollModifier ->
                     val margin = if (dashboard) 0.dp else 16.dp
-                    val scroll = rememberScrollState()
-                    val dockHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 80.dp
+                    val dockHeight = navBottom + 80.dp
                     val bottom = if (overlay) dockHeight + 24.dp else 20.dp
                     val topPad = when {
                         dashboard -> 0.dp
@@ -361,31 +419,39 @@ private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
             SharedTransitionLayout(Modifier.fillMaxSize().padding(edgeInsets).imePadding()) {
                 CompositionLocalProvider(LocalSharedScope provides this) {
-                    val prev = previousPage
-                    val swipingBack by remember(prev) {
-                        derivedStateOf { backProgress.value > 0.001f && prev != null }
+                    val snap = peeking
+                    val swipingBack by remember(snap) {
+                        derivedStateOf { backProgress.value > 0.001f && snap != null }
                     }
                     Box(Modifier.fillMaxSize()) {
-                        // Miuix / HyperOS underlying previous page with 25% parallax + dynamic dim scrim
-                        if (swipingBack && prev != null) {
+                        // Miuix / HyperOS underlying previous page with exact saved scroll & top-bar state
+                        if (snap != null) {
                             val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
                             Box(
                                 Modifier
                                     .fillMaxSize()
                                     .clearAndSetSemantics {}
                                     .graphicsLayer {
-                                        translationX = -sign * size.width * 0.25f * (1f - backProgress.value)
+                                        val effectiveBp = if (backCommitting && backProgress.value <= 0.001f) 1f else backProgress.value
+                                        translationX = -sign * size.width * 0.25f * (1f - effectiveBp)
                                     }
                                     .drawWithContent {
                                         drawContent()
-                                        val scrimAlpha = (0.26f * (1f - backProgress.value)).coerceIn(0f, 0.26f)
+                                        val effectiveBp = if (backCommitting && backProgress.value <= 0.001f) 1f else backProgress.value
+                                        val scrimAlpha = (0.26f * (1f - effectiveBp)).coerceIn(0f, 0.26f)
                                         if (scrimAlpha > 0.002f) {
                                             drawRect(Color.Black.copy(alpha = scrimAlpha))
                                         }
                                     },
                             ) {
                                 CompositionLocalProvider(LocalPageLeaving provides true) {
-                                    DestinationContent(remember(screen) { screen.backPreview() }, prev, previousDepth, leaving = true)
+                                    DestinationContent(
+                                        remember(screen) { screen.backPreview() },
+                                        snap.page,
+                                        snap.depth,
+                                        leaving = true,
+                                        position = snap.position,
+                                    )
                                 }
                             }
                         }
@@ -469,7 +535,15 @@ private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
                                 LocalPageLeaving provides leaving,
                             ) {
                                 holder.SaveableStateProvider(destination.name) {
-                                    DestinationContent(screen, destination, depth, leaving)
+                                    // A popped page can still be visible during its exit animation.
+                                    val current = positions[destination to depth]
+                                    val retained = remember { current }
+                                    val position = current ?: retained ?: return@SaveableStateProvider
+                                    // Remeasuring a departing page without its dock must not clamp its saved scroll.
+                                    val displayed = remember(position, leaving) {
+                                        if (leaving) position.snapshot() else position
+                                    }
+                                    DestinationContent(screen, destination, depth, leaving, displayed)
                                 }
                             }
                         }

@@ -8,9 +8,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,14 +43,13 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @Composable
-internal fun Screen.AboutScreen() {
+internal fun Screen.AboutScreen(scroll: ScrollState) {
     val c = colors
     val dark = c.surface.luminance() < .35f
-    val scroll = rememberScrollState()
     val haptic = LocalHapticFeedback.current
     var heroHeight by remember { mutableIntStateOf(0) }
     var taps by remember { mutableIntStateOf(0) }
-    val scrollProgress by remember {
+    val scrollProgress by remember(scroll) {
         derivedStateOf { (scroll.value.toFloat() / heroHeight.coerceAtLeast(1)).coerceIn(0f, 1f) }
     }
 
@@ -94,7 +93,7 @@ internal fun Screen.AboutScreen() {
             ) {
                 // On short screens let the header scroll naturally so its links stay reachable.
                 val topPx = with(LocalDensity.current) { topPad.roundToPx() }
-                val pinned by remember(topPx) {
+                val pinned by remember(topPx, scroll) {
                     derivedStateOf { heroHeight > 0 && heroHeight + topPx <= scroll.viewportSize }
                 }
                 AboutHeader(

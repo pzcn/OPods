@@ -80,6 +80,16 @@ internal val glassAvailable get() = Build.VERSION.SDK_INT >= 33
 internal val LocalGlassMode = staticCompositionLocalOf { GlassMode.Ultra }
 internal val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 internal val LocalPageBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+private val LocalPageBarState = staticCompositionLocalOf<TopAppBarState?> { null }
+
+private class MiuixBarState(private val bar: TopAppBarState) : PageBarState {
+    override fun snapshot() = MiuixBarState(TopAppBarState(bar.heightOffsetLimit, bar.heightOffset, bar.contentOffset))
+
+    @Composable override fun Provide(content: @Composable () -> Unit) {
+        CompositionLocalProvider(LocalPageBarState provides bar, content = content)
+    }
+}
+
 internal val bionicGlassStyle get() = GlassStyles.BionicMediumThin
 
 internal object MiuixKit : PodsKit {
@@ -272,6 +282,11 @@ internal object MiuixKit : PodsKit {
         }
     }
 
+    @Composable override fun rememberPageBarState(): PageBarState {
+        val bar = rememberTopAppBarState()
+        return remember(bar) { MiuixBarState(bar) }
+    }
+
     @Composable override fun PageFrame(
         title: String,
         headerStyle: HeaderStyle,
@@ -285,7 +300,8 @@ internal object MiuixKit : PodsKit {
             body(PaddingValues(0.dp), Modifier)
             return
         }
-        val scrollBehavior = MiuixScrollBehavior(canScroll = { compactTitleAlpha == null })
+        val barState = LocalPageBarState.current ?: rememberTopAppBarState()
+        val scrollBehavior = MiuixScrollBehavior(state = barState, canScroll = { compactTitleAlpha == null })
         val scrollModifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
         val pageBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
             rememberLayerBackdrop(backgroundColor = colors.surface)
