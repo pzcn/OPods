@@ -128,6 +128,7 @@ pub struct Oplus {
     posture_support: PostureSupport,
     golden_scan_id: u32,
     golden_write: Option<golden::ProfileWrite>,
+    pending_golden: Option<golden::PendingGolden>,
     focus_trigger_seq: u32,
     last_focus_trigger_ms: Option<u64>,
     spatial_v2_rejected: bool,
@@ -182,6 +183,7 @@ impl Oplus {
             posture_support: PostureSupport::Unknown,
             golden_scan_id: 0,
             golden_write: None,
+            pending_golden: None,
             focus_trigger_seq: 0,
             last_focus_trigger_ms: None,
             spatial_v2_rejected: false,
@@ -265,6 +267,7 @@ impl Oplus {
         // Finish writes/readbacks and retain the old task controls until their
         // stop has completed. Never reinterpret an in-flight reply with new rules.
         if self.golden_write.is_some()
+            || self.pending_golden.is_some()
             || self.waiting.is_some()
             || self.pending.is_some()
             || self.stop.is_some()
@@ -344,6 +347,13 @@ impl Oplus {
     pub(super) fn can_spatial(&self) -> bool {
         self.bit(47)
             && ((self.bit(43) && self.has("spatial")) || self.probe.enabled.contains("spatial"))
+    }
+    pub(super) fn can_game_sound(&self) -> bool {
+        self.bit(49)
+            && self
+                .profile
+                .as_deref()
+                .is_some_and(|p| !p.game_sound_types.is_empty())
     }
     pub(super) fn can_posture(&self) -> bool {
         self.profile.is_some()
@@ -465,6 +475,7 @@ impl Oplus {
             (30, 0x11e, self.can_golden() && self.bit(19)),
             (37, 0x123, true),
             (47, 0x12a, self.can_spatial()),
+            (49, 0x12b, self.can_game_sound()),
             (57, 0x130, true),
             (38, 0x124, self.can_boost()),
             (54, 0x12c, self.can_bands()),
@@ -677,6 +688,11 @@ impl Oplus {
         self.state.active_task = self
             .stop
             .map(|(_, task)| task.to_owned())
+            .or_else(|| {
+                self.pending_golden
+                    .as_ref()
+                    .map(|pg| pg.task_name().to_owned())
+            })
             .or_else(|| self.golden_write.as_ref().map(|_| "goldenApply".to_owned()));
         let mut ops = Vec::with_capacity(
             usize::from(self.pending.is_some())
@@ -850,6 +866,8 @@ impl Oplus {
                 self.log_protocol(now, cmd, None, &waiting.q.data, &[]);
             } else if self.golden_failure(&waiting.q, None) {
                 // The pending tone and its test have been stopped together.
+            } else if cmd == 0x109 && self.pending_golden.is_some() {
+                self.golden_wear_failed();
             } else if cmd == 0x109 && self.pending.is_some() {
                 self.finish("timeout");
             } else if self.pending.is_some() {
@@ -1196,6 +1214,10 @@ impl Oplus {
                     return;
                 }
             }
+            if q.cmd == 0x109 && self.pending_golden.is_some() {
+                self.golden_wear_failed();
+                return;
+            }
             if self.pending.is_some() {
                 self.finish(match status {
                     _ if q.cmd == 0x108
@@ -1242,6 +1264,14 @@ impl Oplus {
             0x100 | 0x103 => self.fatal = Some("handshake"),
             0x200 => self.subscribe(body),
             0x400..=0x4ff => self.ack(&q, body, now),
+            0x109 if self.pending_golden.is_some() => {
+                self.wear_seen = None;
+                if self.apply(q.cmd, body, now) && self.wear_seen == Some(now) {
+                    self.resume_pending_golden(now);
+                } else {
+                    self.golden_wear_failed();
+                }
+            }
             0x109 if self.pending.as_ref().is_some_and(|p| p.read.cmd == q.cmd) => {
                 let pending = self.pending.take().unwrap();
                 let id = pending.id;

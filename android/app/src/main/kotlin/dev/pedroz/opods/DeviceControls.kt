@@ -34,6 +34,12 @@ internal fun PodsState.optionName(key: String, target: Int): String {
         key == "spatial" -> when (target) {
             0 -> tr("关闭", "Off"); 1 -> tr("固定声场", "Fixed"); 2 -> tr("头部追踪", "Head tracking"); else -> "$target"
         }
+        key == "gameSound" -> when (target) {
+            0 -> tr("关闭", "Off")
+            1 -> tr("和平精英音效", "Peacekeeper Elite")
+            3 -> tr("射击游戏音效", "FPS shooter")
+            else -> tr("游戏音效 $target", "Game sound $target")
+        }
         key == "priority" -> device.arr("peers").optJSONObject(target)?.str("name") ?: tr("自动", "Auto")
         options(key).toSet() == setOf(0, 1) -> if (target == 1) tr("开启", "On") else tr("关闭", "Off")
         key.startsWith("cycle") -> cycleBits.filter { target and it != 0 }.joinToString(" · ", transform = ::cycleLabel)
@@ -54,9 +60,10 @@ internal fun cycleLabel(bit: Int) = when (bit) {
 
 private val levels = listOf("low", "mid", "high", "boost", "prompt")
 internal val audioKeys = listOf("eq", "spatial", "surround", "hires", "bass", "boost", "low", "mid", "high", "voice",
-    "autoVolume", "smartVolume", "virtualBass", "hearingAid", "golden", "gameEq", "gameAudio")
-private val soundRows = listOf("spatial", "surround", "hires", "game", "gaming", "gameAudio", "gameEq")
-internal val equalizerAudioKeys = audioKeys - (soundRows + listOf("eq", "golden")).toSet()
+    "autoVolume", "smartVolume", "virtualBass", "hearingAid", "golden", "gameEq", "gameAudio", "gameSound")
+private val gameKeys = listOf("gaming", "game", "gameAudio", "gameSound", "gameEq")
+private val soundRows = listOf("spatial", "surround", "hires")
+internal val equalizerAudioKeys = audioKeys - (soundRows + gameKeys + listOf("eq", "golden")).toSet()
 private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conversation", "freeTalk", "personal")
 
 @Composable internal fun Screen.Controls(page: Page, quick: String) {
@@ -74,6 +81,7 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
         Page.Gestures -> DeviceGestures()
         Page.Peers -> Peers()
         Page.EQ -> Equalizer()
+        Page.Game -> GameModePage()
         else -> ControlSections()
     }
 }
@@ -103,10 +111,11 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     val keys = s.keys
     val noise = noiseKeys.any(keys::contains)
     val sound = soundRows.filter(keys::contains)
+    val game = gameKeys.filter(keys::contains)
     val equalizer = equalizerAudioKeys.any(keys::contains) || "bands" in keys || "curves" in keys ||
         s.device.arr("bands").length() > 0 || s.device.arr("curves").length() > 0
     val golden = s.device.has("golden") || s.device.optJSONArray("hearing") != null || "hearing" in keys || "golden" in keys
-    val showSound = "eq" in keys || equalizer || golden || sound.isNotEmpty()
+    val showSound = "eq" in keys || equalizer || golden || sound.isNotEmpty() || game.isNotEmpty()
     if (noise || showSound) Section(tr("声音", "Sound"))
     NoiseSettings()
 
@@ -118,11 +127,24 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         }
         if (golden) kit.Link(Page.Golden.title, icon = R.drawable.ic_dash_stars, enabled = s.online) { go(Page.Golden) }
         sound.forEach { Setting(it, icon = controlIcon(it)) }
+        when {
+            game.size == 1 && game.first() == "game" -> Setting("game", icon = R.drawable.ic_card_game)
+            game.isNotEmpty() -> {
+                val summary = buildList {
+                    if (s.effective("gaming") == 1) add(tr("已开启", "On"))
+                    else if (s.effective("game") == 1) add(tr("低延迟已开", "Low latency"))
+                    val soundType = s.effective("gameSound")?.takeIf { it > 0 }
+                    if (soundType != null) add(s.optionName("gameSound", soundType))
+                    else if (s.effective("gameAudio") == 1) add(tr("音效强化", "Enhanced audio"))
+                }.joinToString(" · ").ifEmpty { null }
+                kit.Link(Page.Game.title, summary, icon = R.drawable.ic_card_game) { go(Page.Game) }
+            }
+        }
     }
 
     val gestures = keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }
     val peers = "dual" in keys || "peers" in keys || s.device.arr("peers").length() > 0
-    val known = audioKeys + noiseKeys + soundRows + fitRows + connectionRows + listOf("eco", "dual", "priority",
+    val known = audioKeys + noiseKeys + soundRows + gameKeys + fitRows + connectionRows + listOf("eco", "dual", "priority",
         "codec", "codecs", "fitLeft", "fitRight", "personalSaved", "peers", "bands", "curves", "hearing")
     // Keep new controls accessible even before they are assigned a dedicated position.
     val other = keys.filter { it !in known && !it.contains('.') && !it.startsWith("posture") && !it.startsWith("cycle") }
@@ -144,6 +166,35 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     }
 }
 
+@Composable private fun Screen.GameModePage() {
+    val keys = s.keys
+    val core = listOf("gaming", "game").filter(keys::contains)
+    val audio = listOf("gameAudio", "gameSound", "gameEq").filter(keys::contains)
+    if (core.isEmpty() && audio.isEmpty()) {
+        Hint(tr("当前耳机不支持游戏模式设置", "Game mode settings are unavailable for these earbuds"))
+        return
+    }
+    if (core.isNotEmpty()) {
+        Section(tr("模式与延迟", "Mode & latency"))
+        kit.Panel {
+            if ("gaming" in core) Setting("gaming", tr("游戏模式", "Game mode"), R.drawable.ic_card_game)
+            if ("game" in core) Setting("game", tr("低延迟模式", "Low latency mode"), R.drawable.ic_dash_bolt)
+        }
+    }
+    if (audio.isNotEmpty()) {
+        Section(tr("游戏音效", "Game audio"))
+        kit.Panel {
+            if ("gameAudio" in audio) Setting("gameAudio", icon = R.drawable.ic_card_sound)
+            if ("gameSound" in audio) Setting("gameSound", icon = R.drawable.ic_detail_eq)
+            if ("gameEq" in audio) Setting("gameEq", icon = R.drawable.ic_card_sound)
+        }
+    }
+    if ("game" in core) Hint(tr(
+        "低延迟模式可单独开启以降低游戏和影音延迟，但会略微增加功耗并降低复杂环境抗干扰能力，日常听歌建议关闭。",
+        "Low latency can be toggled independently for gaming and video, with slightly higher power use and less interference margin.",
+    ))
+}
+
 /** Slot zero disables master tuning. Custom curves remain available under EQ & sound effects. */
 @Composable private fun Screen.MasterTuning() = key(s.session, s.deviceId) {
     val current = s.effective("eq")
@@ -158,7 +209,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         val labels = choices.map { if (it == 0) tr("关闭", "Off") else s.optionName("eq", it) }
         val haptics = LocalHapticFeedback.current
         kit.Choice(title, labels, choices.indexOf(current), enabled = s.canEdit("eq") && choices.size > 1,
-            icon = icon, style = ChoiceStyle.List) {
+            icon = icon, style = ChoiceStyle.Menu) {
             val target = choices[it]
             if (target != current && target in presets && s.accepts("eq", target)) {
                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -215,7 +266,7 @@ internal fun controlIcon(key: String) = when (key) {
             }
         }
         values.toSet() == setOf(0, 1) && actual in values && !k.startsWith("gesture.") &&
-            k !in listOf("eq", "priority", "spatial", "anc") -> {
+            k !in listOf("eq", "priority", "spatial", "anc", "gameSound") -> {
             kit.Toggle(label, actual == 1, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
         }
         else -> {
@@ -223,7 +274,7 @@ internal fun controlIcon(key: String) = when (key) {
             val options = (values + custom + actual).distinct()
             val style = when {
                 k == "spatial" && options.size in 2..3 -> ChoiceStyle.Inline
-                k.startsWith("gesture.") || k == "priority" || options.size > 5 -> ChoiceStyle.List
+                k.startsWith("gesture.") || k == "priority" || options.size > 6 -> ChoiceStyle.List
                 else -> ChoiceStyle.Menu
             }
             kit.Choice(label, options.map { s.optionName(k, it) }, options.indexOf(actual), editable, icon, style) {
@@ -253,6 +304,13 @@ internal fun controlIcon(key: String) = when (key) {
     }
     kit.Dialog(controlName("ring"), null, ::cancelFinder) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            TaskIllustration(
+                task = "ring",
+                active = hardwareActive || ringSide.isNotEmpty(),
+                ringSide = if (hardwareActive) "" else ringSide,
+                height = 136.dp,
+            )
+            Spacer(Modifier.height(12.dp))
             if (wearBanner != null) {
                 kit.Label(
                     wearBanner,
@@ -366,7 +424,7 @@ internal fun controlIcon(key: String) = when (key) {
     androidx.lifecycle.compose.LifecycleResumeEffect(s.session, s.deviceId, k) {
         onPauseOrDispose {
             countdown = 0
-            vm.closeTask(s, k)
+            closeTask(k)
             if (k == "ring") command("stopRingSide")
         }
     }
@@ -404,20 +462,12 @@ internal fun controlIcon(key: String) = when (key) {
         else tr("未检测到双耳佩戴", "Wear both earbuds to continue")
         val guide = when (k) {
             "postureCalibrate" -> tr("请戴好两只耳机，坐直并平视前方。确认后 3 秒自动开始校准。", "Wear both earbuds and look ahead. Calibration starts in 3 seconds.")
-            else -> tr("请戴好左右耳机并保持周围安静，检测约需数秒。", "Wear both earbuds and stay quiet for a few seconds.")
-        }
-        val heroIcon = when (k) {
-            "postureCalibrate" -> R.drawable.ic_health_ruler
-            else -> R.drawable.ic_card_fit
+            "personal" -> tr("在安静环境中戴好双耳，校准时不要说话或调整耳机。", "Wear both earbuds in a quiet place. Avoid talking or adjusting them.")
+            else -> tr("请戴好左右耳机，轻轻旋转耳塞使其贴合耳道并保持安静。", "Wear both earbuds, twist gently for a snug seal and stay quiet.")
         }
         kit.Dialog(title, null, { asking = false }) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(64.dp).background(colors.primarySoft, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Glyph(heroIcon, colors.primary, 30.dp)
-                }
+                TaskIllustration(task = k, active = false, height = 150.dp)
                 Spacer(Modifier.height(12.dp))
                 kit.Label(
                     statusPill,
@@ -429,9 +479,9 @@ internal fun controlIcon(key: String) = when (key) {
                     color = if (s.worn) colors.primary else colors.muted,
                     bold = true,
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 kit.Label(guide, size = 14, color = colors.muted)
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { asking = false }
                     kit.Action(tr("确认", "Confirm"), Modifier.weight(1f), enabled = true, primary = true) {
@@ -442,6 +492,24 @@ internal fun controlIcon(key: String) = when (key) {
                     }
                 }
             }
+        }
+    }
+    if (k != "ring" && (active || countdown > 0)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            TaskIllustration(task = k, active = true, height = 142.dp)
+            Spacer(Modifier.height(8.dp))
+            kit.Label(
+                if (countdown > 0) tr("$countdown 秒后开始校准，请坐直平视前方…", "Starting in $countdown s. Look straight ahead…")
+                else if (k == "postureCalibrate") tr("正在校准姿态，请保持头部静止…", "Calibrating posture. Keep your head still…")
+                else if (k == "personal") tr("正在校准个性化降噪，请保持安静…", "Calibrating personalized ANC. Stay quiet…")
+                else tr("正在检测耳塞贴合度，请保持安静…", "Testing ear tip seal. Stay quiet…"),
+                size = 13,
+                color = colors.primary,
+                bold = true,
+            )
         }
     }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle

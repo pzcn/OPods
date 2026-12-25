@@ -833,15 +833,16 @@ private val scanErrors = setOf(
     }
     val captured = g.newScan(record, scanSeqBefore)
     val status = s.device.str("result")
-    LaunchedEffect(stage, captured, g.optBoolean("scanning"), g.optBoolean("testing"), status, canTest) {
+    val goldenPending = s.task == "goldenScan" || s.task == "goldenTest"
+    LaunchedEffect(stage, captured, g.optBoolean("scanning"), g.optBoolean("testing"), status, canTest, goldenPending) {
         if (stage == "scan" && captured != null) {
             scan = captured
             beginTest()
-        } else if (stage == "scan" && !g.optBoolean("scanning") && status in scanErrors) {
+        } else if (stage == "scan" && !g.optBoolean("scanning") && s.task != "goldenScan" && status in scanErrors) {
             stage = "idle"
-        } else if (stage == "tone" && (!canTest || !g.optBoolean("testing"))) {
+        } else if (stage == "tone" && (!canTest || (!g.optBoolean("testing") && s.task != "goldenTest"))) {
             delay(450)
-            if (!canTest || !g.optBoolean("testing")) stop()
+            if (!canTest || (!g.optBoolean("testing") && s.task != "goldenTest")) stop()
         }
     }
     LaunchedEffect(stage, playing, step, levels, g.optBoolean("testing")) {
@@ -852,33 +853,32 @@ private val scanErrors = setOf(
 
     when (stage) {
         "scan" -> {
-            val pulse = rememberInfiniteTransition(label = "EarScanPulse")
-            val wave by pulse.animateFloat(
-                0f, 1f,
-                infiniteRepeatable(tween(1700, easing = LinearEasing), RepeatMode.Restart),
-                label = "ScanWave",
-            )
+            val verifyingWear = !g.optBoolean("scanning") && s.task == "goldenScan"
             kit.Panel {
                 Column(
-                    Modifier.fillMaxWidth().padding(24.dp),
+                    Modifier.fillMaxWidth().padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.size(156.dp), contentAlignment = Alignment.Center) {
-                        val ringColor = colors.primary
-                        Canvas(Modifier.fillMaxSize()) {
-                            repeat(3) { idx ->
-                                val phase = (wave + idx / 3f) % 1f
-                                val r = size.minDimension * (.22f + phase * .28f)
-                                drawCircle(ringColor.copy((1f - phase) * .38f), r, style = Stroke(2.dp.toPx()))
-                            }
-                        }
-                        Box(Modifier.size(68.dp).background(colors.primarySoft, CircleShape), contentAlignment = Alignment.Center) {
-                            Glyph(R.drawable.ic_control_phones, colors.primary, 32.dp)
-                        }
-                    }
+                    GoldenIllustration(
+                        mode = if (verifyingWear) GoldenVisualMode.Prepare else GoldenVisualMode.Scan,
+                        active = true,
+                        leftWorn = s.leftWorn,
+                        rightWorn = s.rightWorn,
+                        height = 176.dp,
+                    )
                     Spacer(Modifier.height(14.dp))
-                    kit.Label(tr("正在扫描耳道声学结构…", "Scanning ear canals…"), size = 18, bold = true)
-                    kit.Label(tr("请佩戴好双耳并保持周围安静", "Wear both earbuds and stay quiet"), Modifier.padding(top = 6.dp), 13, colors.muted)
+                    kit.Label(
+                        if (verifyingWear) tr("正在确认双耳佩戴状态…", "Checking earbud fit…")
+                        else tr("正在扫描耳道声学结构…", "Scanning ear canals…"),
+                        size = 18,
+                        bold = true,
+                    )
+                    kit.Label(
+                        tr("请佩戴好双耳并保持周围安静", "Wear both earbuds and stay quiet"),
+                        Modifier.padding(top = 6.dp),
+                        13,
+                        colors.muted,
+                    )
                     Spacer(Modifier.height(18.dp))
                     kit.Action(tr("取消", "Cancel"), Modifier.fillMaxWidth()) { stop() }
                 }
@@ -902,7 +902,16 @@ private val scanErrors = setOf(
                     }
                     Spacer(Modifier.height(12.dp))
                     LinearProgressIndicator(progress = (step + 1) / 12f, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(14.dp))
+                    GoldenIllustration(
+                        mode = GoldenVisualMode.Tone,
+                        active = playing && g.optBoolean("testing"),
+                        activeSide = 1 + step / 6,
+                        bandIndex = step % 6,
+                        loudness = (levels[step].toFloat() / (toneLevels.lastIndex.coerceAtLeast(1))).coerceIn(0f, 1f),
+                        height = 154.dp,
+                    )
+                    Spacer(Modifier.height(14.dp))
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         kit.Label("$hz Hz", size = 32, color = colors.text, bold = true)
                         kit.Label(
@@ -971,6 +980,14 @@ private val scanErrors = setOf(
         else -> {
             kit.Panel {
                 Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                    GoldenIllustration(
+                        mode = if (canTest) GoldenVisualMode.Hero else GoldenVisualMode.Prepare,
+                        active = true,
+                        leftWorn = s.leftWorn,
+                        rightWorn = s.rightWorn,
+                        height = 152.dp,
+                    )
+                    Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             kit.Label(g.str("recordName").ifBlank { Page.Golden.title }, size = 19, bold = true)

@@ -64,6 +64,7 @@ impl Preview {
             (0x123, vec![70, 1]),
             (0x130, vec![4]),
             (0x12a, vec![1]),
+            (0x12b, vec![0, 2, 0, 3]),
             (0x122, vec![0]),
             (0x102, vec![0x9a, 0x07]),
             (0x119, vec![1, 1]),
@@ -181,6 +182,9 @@ impl Preview {
                             _ => 0x108,
                         };
                         self.replies.insert(cmd, b.clone());
+                    }
+                    0x423 if !b.is_empty() => {
+                        self.replies.insert(0x12b, vec![b[0], 2, 0, 3]);
                     }
                     0x429 if !b.is_empty() => match b[0] {
                         1 | 2 if b.len() == 7 => {
@@ -346,7 +350,7 @@ impl Preview {
                     matches!(
                         id,
                         4 | 6 | 11 | 17 | 21 | 22 | 24 | 28 | 34 | 35 | 36 | 53 | 55 | 62
-                    )
+                    ) || (!self.clip && matches!(id, 39 | 40))
                 })
                 .copied()
                 .collect::<Vec<_>>();

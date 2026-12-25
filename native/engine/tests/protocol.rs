@@ -403,7 +403,7 @@ fn test_and_find_are_exclusive() {
     assert_eq!(x.current().value("fitLeft"), Some(1));
     x.update(Event::Poll, 10);
     x.update(change("ring", 1), 42000);
-    assert_eq!(x.current().result, "checkWear");
+    assert_eq!(x.current().result, "remove");
 }
 #[test]
 fn host_state() {
@@ -3171,4 +3171,228 @@ fn golden_ignores_stale_scan_and_excludes_scan_bytes_from_protocol_log() {
         assert_eq!(d.current().golden.as_ref().unwrap().scanning, id == 6);
         assert!(d.current().protocol_log.last().unwrap().data.is_empty());
     }
+}
+
+fn worn_golden_driver() -> Oplus {
+    let mut d = driver_with_capabilities(
+        resolve("067410", "OPPO Enco X3").unwrap(),
+        &[1, 4, 7, 10, 19, 30],
+    );
+    d.update(
+        Event::Received(&encode(0x204, 255, &[2, 2, 1, 7, 2, 7])),
+        50,
+    );
+    d
+}
+
+#[test]
+fn golden_scan_auto_checks_stale_wear_and_retries_before_starting() {
+    let mut d = worn_golden_driver();
+    // Stale wear (>30s): automatically sends 0x109 instead of returning checkWear.
+    let read1 = only_frame(&d.update(
+        Event::GoldenScan {
+            start: true,
+            id: 91,
+        },
+        35_000,
+    ));
+    assert_eq!(read1.cmd, 0x109);
+    assert_eq!(d.current().result, "");
+    assert_eq!(d.current().active_task.as_deref(), Some("goldenScan"));
+    // Incomplete reply triggers automatic retry #1.
+    let read2 = only_frame(&d.update(
+        Event::Received(&encode(0x8109, read1.seq, &[0, 1, 1, 7])),
+        35_010,
+    ));
+    assert_eq!(read2.cmd, 0x109);
+    // Complete two-bud worn reply automatically starts 0x40d goldenScan without a second tap.
+    let start = only_frame(&d.update(
+        Event::Received(&encode(0x8109, read2.seq, &[0, 2, 1, 7, 2, 7])),
+        35_020,
+    ));
+    assert_eq!((start.cmd, start.data), (0x40d, vec![4, 1, 0, 0, 0, 91]));
+    assert!(d.current().golden.as_ref().unwrap().scanning);
+}
+
+#[test]
+fn golden_test_wear_check_gives_up_after_retries() {
+    let mut d = worn_golden_driver();
+    let r1 = only_frame(&d.update(Event::GoldenTest { start: true }, 35_000));
+    assert_eq!(r1.cmd, 0x109);
+    let r2 = only_frame(&d.update(Event::Received(&encode(0x8109, r1.seq, &[0])), 35_010));
+    assert_eq!(r2.cmd, 0x109);
+    let r3 = only_frame(&d.update(Event::Received(&encode(0x8109, r2.seq, &[0])), 35_020));
+    assert_eq!(r3.cmd, 0x109);
+    let done = d.update(Event::Received(&encode(0x8109, r3.seq, &[0])), 35_030);
+    assert!(done.frames.is_empty());
+    assert_eq!(d.current().result, "checkWear");
+    assert!(d.current().active_task.is_none());
+}
+
+#[test]
+fn fit_and_ring_auto_check_stale_wear_before_starting() {
+    let mut d = task_driver("fit");
+    let read = only_frame(&d.update(change("fit", 1), 35_000));
+    assert_eq!(read.cmd, 0x109);
+    let start = only_frame(&d.update(
+        Event::Received(&encode(0x8109, read.seq, &[0, 2, 1, 7, 2, 7])),
+        35_010,
+    ));
+    assert_eq!((start.cmd, start.data), (0x405, vec![1]));
+    d.update(Event::Received(&encode(0x8405, start.seq, &[0])), 35_020);
+    let stop = only_frame(&d.update(change("fit", 0), 35_030));
+    d.update(Event::Received(&encode(0x8405, stop.seq, &[0])), 35_040);
+
+    // Ring with stale wear automatically checks wear and fails with "remove" when both are worn.
+    let mut r = task_driver("ring");
+    let ring_read = only_frame(&r.update(change("ring", 1), 70_000));
+    assert_eq!(ring_read.cmd, 0x109);
+    let reply = r.update(
+        Event::Received(&encode(0x8109, ring_read.seq, &[0, 2, 1, 7, 2, 7])),
+        70_010,
+    );
+    assert!(reply.frames.is_empty());
+    assert_eq!(r.current().result, "remove");
+}
+
+#[test]
+fn game_sound_types_follow_whitelist_and_write_0x423() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    assert_eq!(x3.game_sound_types, vec![0, 3]);
+    let mut d = driver_with_capabilities(x3, &[7, 49]);
+    let reads = d.update(Event::Refresh, 50);
+    // Walk through refresh queries until 0x12b is issued.
+    let mut frames = reads.frames;
+    let mut saw_12b = false;
+    let mut now = 60u64;
+    while let Some(frame) = frames.first() {
+        let pkt = Stream::default().feed(frame).remove(0);
+        let reply = match pkt.cmd {
+            0x106 => vec![0, 2, 1, 80, 2, 80],
+            0x10b => vec![0, 2],
+            0x10d => vec![0, 3, 6, 0, 39, 0, 40, 0],
+            0x12b => {
+                saw_12b = true;
+                // Buds report [0, 1, 3]; X3 whitelist only allows [0, 3].
+                vec![0, 0, 3, 0, 1, 3]
+            }
+            _ => vec![0],
+        };
+        frames = d
+            .update(
+                Event::Received(&encode(pkt.cmd | 0x8000, pkt.seq, &reply)),
+                now,
+            )
+            .frames;
+        now += 10;
+    }
+    assert!(saw_12b);
+    let ctrl = d
+        .current()
+        .controls
+        .get("gameSound")
+        .expect("gameSound control");
+    assert_eq!(ctrl.value, 0);
+    assert_eq!(ctrl.options, vec![0, 3]);
+
+    // Writing type 3 sends 0x423 <03 01> and reads back 0x12b.
+    let write = only_frame(&d.update(change("gameSound", 3), now));
+    assert_eq!((write.cmd, write.data), (0x423, vec![3, 1]));
+    let verify = only_frame(&d.update(Event::Received(&encode(0x8423, write.seq, &[0])), now + 10));
+    assert_eq!(verify.cmd, 0x12b);
+    d.update(
+        Event::Received(&encode(0x812b, verify.seq, &[0, 3, 2, 0, 3])),
+        now + 20,
+    );
+    assert_eq!(d.current().value("gameSound"), Some(3));
+    assert_eq!(d.current().result, "confirmed");
+}
+
+#[test]
+fn golden_wear_check_reserves_task_until_cancelled() {
+    let mut d = worn_golden_driver();
+    d.state.controls.insert(
+        "fit".into(),
+        Control {
+            options: vec![0, 1],
+            ..Default::default()
+        },
+    );
+    let read = only_frame(&d.update(
+        Event::GoldenScan {
+            start: true,
+            id: 17,
+        },
+        35_000,
+    ));
+    assert_eq!(read.cmd, 0x109);
+    d.update(change("fit", 1), 35_001);
+    assert_eq!(d.current().result, "taskActive");
+    d.update(
+        Event::GoldenScan {
+            start: false,
+            id: 18,
+        },
+        35_002,
+    );
+    assert_eq!(d.current().active_task.as_deref(), Some("goldenScan"));
+    d.update(
+        Event::GoldenScan {
+            start: false,
+            id: 17,
+        },
+        35_003,
+    );
+    let late = d.update(
+        Event::Received(&encode(0x8109, read.seq, &[0, 2, 1, 7, 2, 7])),
+        35_004,
+    );
+    assert!(late.frames.is_empty());
+    assert!(d.current().active_task.is_none());
+}
+
+#[test]
+fn finder_never_bypasses_wear_checks_when_only_pushes_are_available() {
+    let mut d = driver_with_capabilities(resolve("067410", "OPPO Enco X3").unwrap(), &[5, 7]);
+    d.update(
+        Event::Received(&encode(0x204, 255, &[2, 2, 1, 7, 2, 7])),
+        50,
+    );
+    assert!(d.current().controls.contains_key("ring"));
+    assert!(d.update(change("ring", 1), 51).frames.is_empty());
+    assert_eq!(d.current().result, "remove");
+    d.update(
+        Event::Received(&encode(0x204, 255, &[2, 2, 1, 5, 2, 5])),
+        60,
+    );
+    assert!(d.update(change("ring", 1), 35_000).frames.is_empty());
+    assert_eq!(d.current().result, "checkWear");
+}
+
+#[test]
+fn game_sound_reports_current_type_without_making_unknown_types_writable() {
+    let mut d = driver_with_capabilities(resolve("067410", "OPPO Enco X3").unwrap(), &[7, 49]);
+    let mut frames = d.update(Event::Refresh, 50).frames;
+    for now in 51..80 {
+        let pkt = Stream::default().feed(&frames[0]).remove(0);
+        let reply = if pkt.cmd == 0x12b {
+            vec![0, 1, 3, 0, 1, 3]
+        } else {
+            vec![0]
+        };
+        frames = d
+            .update(
+                Event::Received(&encode(pkt.cmd | 0x8000, pkt.seq, &reply)),
+                now,
+            )
+            .frames;
+        if pkt.cmd == 0x12b {
+            break;
+        }
+    }
+    let ctrl = &d.current().controls["gameSound"];
+    assert_eq!(ctrl.value, 1);
+    assert_eq!(ctrl.options, vec![0, 3]);
+    d.update(change("gameSound", 1), 90);
+    assert_eq!(d.current().result, "unsupported");
 }

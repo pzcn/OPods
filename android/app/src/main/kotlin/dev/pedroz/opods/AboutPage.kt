@@ -134,11 +134,6 @@ internal fun Screen.AboutScreen() {
                             icon = R.drawable.ic_dash_theme,
                         ) { open("compose-miuix-ui/miuix") }
                         kit.Link(
-                            "InstallerX Revived",
-                            "wxxsfxyzm/InstallerX-Revived",
-                            icon = R.drawable.ic_dash_stars,
-                        ) { open("wxxsfxyzm/InstallerX-Revived") }
-                        kit.Link(
                             "HeyMelody for Windows",
                             "swift-lee/heymelody-windows",
                             icon = R.drawable.ic_card_laptop,

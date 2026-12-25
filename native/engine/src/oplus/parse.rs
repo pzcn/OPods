@@ -443,6 +443,20 @@ impl Oplus {
                 self.state.controls.remove("surround");
                 self.state.control("spatial", v, vec![0, 1, 2])
             }
+            0x12b if self.can_game_sound() && b.len() >= 2 && b.len() == 2 + b[1] as usize => {
+                let reported: Vec<i32> = b[2..].iter().map(|&t| i32::from(t)).collect();
+                // A firmware-only current value is readable, but not a permitted write.
+                let opts: Vec<i32> = p
+                    .game_sound_types
+                    .iter()
+                    .copied()
+                    .filter(|t| reported.contains(t))
+                    .collect();
+                if opts.is_empty() || !reported.contains(&v) {
+                    return false;
+                }
+                self.state.control("gameSound", v, opts);
+            }
             0x11a if self.bit(26) && self.can_personal() => {
                 self.state.control("personalSaved", v, vec![]);
                 if self.events.contains(&11) {

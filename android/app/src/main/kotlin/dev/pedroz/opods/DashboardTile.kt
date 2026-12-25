@@ -222,7 +222,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     if (task) LifecycleResumeEffect(control, s.session) {
         onPauseOrDispose {
             confirm = null
-            vm.closeTask(s, control)
+            closeTask(control)
             if (id == "finder") command("stopRingSide")
         }
     }

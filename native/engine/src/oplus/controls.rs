@@ -30,10 +30,7 @@ pub(super) const MAX_CURVE_NAME_BYTES: usize = 32;
 
 fn clean_curve_name(raw: &str) -> Result<String, OpError> {
     let name = raw.trim();
-    if name.is_empty()
-        || name.len() > MAX_CURVE_NAME_BYTES
-        || name.chars().any(char::is_control)
-    {
+    if name.is_empty() || name.len() > MAX_CURVE_NAME_BYTES || name.chars().any(char::is_control) {
         return Err(OpError::new("name"));
     }
     Ok(name.to_owned())
@@ -97,6 +94,9 @@ struct ResolvedCurve {
 
 impl Oplus {
     fn active_conflict(&self, c: &Change) -> Option<&'static str> {
+        if let Some(pending) = self.pending_golden {
+            return Some(pending.task_name());
+        }
         let key = c.key.as_str();
         if let Some((_, task)) = self.stop {
             if key != task || (c.value != 0 && key != "postureDetect") {
@@ -273,9 +273,9 @@ impl Oplus {
                     }
                 }
             }
-            "anc" | "cycle" | "cycleRight" | "eq" | "spatial" | "prompt" | "boost" | "low"
-            | "mid" | "high" | "ring" | "fit" | "personal" | "postureCalibrate"
-            | "postureDetect" => {}
+            "anc" | "cycle" | "cycleRight" | "eq" | "spatial" | "gameSound" | "prompt"
+            | "boost" | "low" | "mid" | "high" | "ring" | "fit" | "personal"
+            | "postureCalibrate" | "postureDetect" => {}
             k if k.starts_with("gesture.") => {}
             _ => {
                 let &(id, _) = SWITCHES
@@ -550,6 +550,7 @@ impl Oplus {
             }
             "eq" => (0x406, vec![v], query(0x10f)),
             "spatial" => (0x422, vec![v], query(0x12a)),
+            "gameSound" => (0x423, vec![v, 1], query(0x12b)),
             "prompt" => (0x427, vec![v], query(0x130)),
             "boost" | "low" | "mid" | "high" => {
                 let mut data = vec![251, 5, v];
@@ -566,22 +567,18 @@ impl Oplus {
                     query(if key == "boost" { 0x124 } else { 0x12c }),
                 )
             }
-            // A six-direction check can outlast the wear cache. Keep the
-            // original intent pending and read both buds before arming a task.
-            "postureCalibrate" | "postureDetect"
+            // A wear-gated task can outlast the 30 s wear cache. Keep the
+            // original intent pending and read both buds before arming the task.
+            "ring" | "fit" | "personal" | "postureCalibrate" | "postureDetect"
                 if v > 0 && self.bit(4) && !self.fresh_wear(now) =>
             {
                 (0x109, vec![], query(0x109))
             }
             "ring" | "fit" | "personal" | "postureCalibrate" | "postureDetect" => {
                 if v > 0 {
-                    if let Some((_, task)) = self.stop {
-                        if task != key {
-                            return Err(OpError::conflict(task));
-                        }
-                    }
+                    // A push can expose the finder even without a wear-read capability.
+                    // Require fresh evidence for both buds before arming any task.
                     if !self.fresh_wear(now) {
-                        self.enqueue_normal(query(0x109));
                         return Err(OpError::new("checkWear"));
                     }
                     let mut parts = self.state.parts[..2].iter();
@@ -805,7 +802,7 @@ impl Oplus {
         Ok(())
     }
 
-    fn fresh_wear(&self, now: u64) -> bool {
+    pub(super) fn fresh_wear(&self, now: u64) -> bool {
         self.wear_seen
             .is_some_and(|at| now.saturating_sub(at) < 30_000)
     }

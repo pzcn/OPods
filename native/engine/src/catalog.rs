@@ -61,6 +61,7 @@ pub struct Profile {
     /// For repeated modes the group slot precedes its explicit child.
     pub modes: Vec<(u8, i32)>,
     pub eq: Vec<EqPreset>,
+    pub game_sound_types: Vec<i32>,
     pub traits: Vec<String>,
     pub l3_switches: Vec<u8>,
     pub l3_traits: Vec<String>,
@@ -239,6 +240,7 @@ fn parse_fallback(raw: &str) -> Result<Vec<Profile>, String> {
             switches,
             modes: m.anc_modes.into_iter().map(|a| (a.slot, a.mode)).collect(),
             eq: m.eq_presets,
+            game_sound_types: vec![],
             traits: m.traits,
             l3_switches: vec![],
             l3_traits: vec![],
@@ -461,6 +463,7 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
             switches: vec![],
             modes: vec![],
             eq: vec![],
+            game_sound_types: vec![],
             traits: vec![],
             l3_switches: vec![],
             l3_traits: vec![],
@@ -659,13 +662,23 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
     if int_field(fn_obj, "promptVolume") > 0 {
         push_unique_u8(&mut switches, 0x1e);
     }
-    if fn_obj
-        .get("gameSoundList")
-        .and_then(Value::as_array)
-        .is_some_and(|a| !a.is_empty())
-    {
-        push_unique_u8(&mut switches, 0x27);
-        push_unique_u8(&mut switches, 0x28);
+    let mut game_sound_types = Vec::new();
+    if let Some(list) = fn_obj.get("gameSoundList").and_then(Value::as_array) {
+        if !list.is_empty() {
+            push_unique_u8(&mut switches, 0x27);
+            push_unique_u8(&mut switches, 0x28);
+        }
+        for item in list {
+            let Some(kind) = item.get("type").and_then(Value::as_u64) else {
+                continue;
+            };
+            if (1..=255).contains(&kind) && !game_sound_types.contains(&(kind as i32)) {
+                game_sound_types.push(kind as i32);
+            }
+        }
+        if !game_sound_types.is_empty() {
+            game_sound_types.insert(0, 0); // Off precedes the catalog's presets.
+        }
     }
     if fn_obj
         .get("gameModeList")
@@ -747,6 +760,7 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
         switches,
         modes,
         eq,
+        game_sound_types,
         traits,
         l3_switches: vec![],
         l3_traits: vec![],
@@ -1033,6 +1047,7 @@ fn transparency_follows_declared_order_even_when_slots_are_remapped() {
         switches: vec![9],
         modes: vec![(12, 2), (4, 2)],
         eq: vec![],
+        game_sound_types: vec![],
         traits: vec![],
         l3_switches: vec![],
         l3_traits: vec![],

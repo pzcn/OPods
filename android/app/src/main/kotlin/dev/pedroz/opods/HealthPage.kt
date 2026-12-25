@@ -196,11 +196,14 @@ internal fun mobilityCount(record: JSONObject): String {
     androidx.lifecycle.compose.LifecycleResumeEffect(s.session, s.deviceId) {
         onPauseOrDispose {
             selected = -1
-            vm.closeTask(s, "postureDetect")
+            closeTask("postureDetect")
         }
     }
 
-    // Live gauge stage when measuring or summary header when idle
+    // Live gauge + Flutter-style head motion illustration stage
+    val previewStep = remember(results) {
+        (mobilityKeys.indexOfFirst { it !in results }.takeIf { it >= 0 } ?: 0) + 1
+    }
     kit.Panel {
         Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (selected >= 0) {
@@ -211,20 +214,24 @@ internal fun mobilityCount(record: JSONObject): String {
                     color = colors.primary,
                     bold = true,
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
+                TaskIllustration(task = "postureDetect", step = selected + 1, active = true, height = 148.dp)
+                Spacer(Modifier.height(12.dp))
                 HealthGauge(
                     value = mobilityDegrees(angle),
                     fraction = ((angle ?: 0.0) / 90.0).toFloat(),
                     detail = tr("峰值 ", "Peak ") + mobilityDegrees(peak),
                     tint = colors.primary,
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 kit.Action(tr("结束本项", "Finish direction"), Modifier.fillMaxWidth(), primary = true) {
                     write("postureDetect", 0)
                     peak?.let { results = results + (mobilityKeys[selected] to it) }
                     selected = -1
                 }
             } else {
+                TaskIllustration(task = "postureDetect", step = previewStep, active = false, height = 144.dp)
+                Spacer(Modifier.height(12.dp))
                 kit.Label(
                     if (guided) tr("颈椎六向完整评估", "Six-direction assessment") else tr("颈椎活动度检测", "Neck mobility check"),
                     size = 18,

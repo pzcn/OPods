@@ -62,6 +62,7 @@ internal interface PodsKit {
         back: (() -> Unit)?,
         actions: @Composable RowScope.() -> Unit,
         compactTitleAlpha: (() -> Float)? = null,
+        overScroll: Boolean = true,
         body: @Composable (PaddingValues, Modifier) -> Unit,
     )
     @Composable fun Refresh(enabled: Boolean, refreshing: Boolean, topPadding: Dp, refresh: () -> Unit, content: @Composable () -> Unit)

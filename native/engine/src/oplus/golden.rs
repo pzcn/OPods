@@ -37,16 +37,39 @@ pub(super) struct ProfileWrite {
     verified: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PendingGolden {
+    Scan { id: u32, retries: u8 },
+    Test { retries: u8 },
+}
+
+impl PendingGolden {
+    pub(super) fn task_name(&self) -> &'static str {
+        match self {
+            Self::Scan { .. } => "goldenScan",
+            Self::Test { .. } => "goldenTest",
+        }
+    }
+}
+
 impl Oplus {
     fn golden_available(&self) -> bool {
         self.state.ready && self.state.golden.as_ref().is_some_and(|g| g.can_test)
     }
 
     fn golden_busy(&self) -> bool {
-        self.golden_write.is_some() || self.pending.is_some() || !self.pending_changes.is_empty()
+        self.golden_write.is_some()
+            || self.pending_golden.is_some()
+            || self.pending.is_some()
+            || !self.pending_changes.is_empty()
     }
 
     pub(super) fn cancel_golden(&mut self) {
+        if self.pending_golden.take().is_some()
+            && self.tx_queue.front().is_some_and(|q| q.cmd == 0x109)
+        {
+            self.tx_queue.pop_front();
+        }
         let Some((_, key @ ("goldenScan" | "goldenTest"))) = self.stop else {
             return;
         };
@@ -234,17 +257,9 @@ impl Oplus {
         true
     }
 
-    fn require_both_buds_worn(&mut self, now: u64) -> bool {
+    fn require_both_buds_worn(&mut self) -> bool {
         if !self.bit(4) {
             return true;
-        }
-        if self
-            .wear_seen
-            .is_none_or(|at| now.saturating_sub(at) >= 30_000)
-        {
-            self.enqueue_normal(query(0x109));
-            self.state.result = "checkWear".into();
-            return false;
         }
         if !self.state.parts[..2]
             .iter()
@@ -256,10 +271,41 @@ impl Oplus {
         true
     }
 
+    pub(super) fn resume_pending_golden(&mut self, now: u64) {
+        let Some(pending) = self.pending_golden.take() else {
+            return;
+        };
+        match pending {
+            PendingGolden::Scan { id, .. } => self.golden_scan(true, id, now),
+            PendingGolden::Test { .. } => self.golden_test(true, now),
+        }
+    }
+
+    pub(super) fn golden_wear_failed(&mut self) {
+        let Some(mut pending) = self.pending_golden.take() else {
+            return;
+        };
+        let retries = match &mut pending {
+            PendingGolden::Scan { retries, .. } | PendingGolden::Test { retries } => retries,
+        };
+        if *retries < 2 {
+            *retries += 1;
+            self.pending_golden = Some(pending);
+            self.tx_queue.push_front(query(0x109));
+        } else {
+            self.state.result = "checkWear".into();
+        }
+    }
+
     pub(super) fn golden_scan(&mut self, start: bool, id: u32, now: u64) {
         if !start {
-            if self.stop.is_some_and(|(_, k)| k == "goldenScan")
-                && (id == 0 || id == self.golden_scan_id)
+            let pending_matches = matches!(
+                self.pending_golden,
+                Some(PendingGolden::Scan { id: pending_id, .. }) if id == 0 || id == pending_id
+            );
+            if pending_matches
+                || (self.stop.is_some_and(|(_, k)| k == "goldenScan")
+                    && (id == 0 || id == self.golden_scan_id))
             {
                 self.cancel_golden();
             }
@@ -273,7 +319,13 @@ impl Oplus {
             self.state.result = "taskActive".into();
             return;
         }
-        if !self.require_both_buds_worn(now) {
+        if self.bit(4) && !self.fresh_wear(now) {
+            self.pending_golden = Some(PendingGolden::Scan { id, retries: 0 });
+            self.state.result.clear();
+            self.tx_queue.push_front(query(0x109));
+            return;
+        }
+        if !self.require_both_buds_worn() {
             return;
         }
         self.golden_scan_id = id;
@@ -294,7 +346,9 @@ impl Oplus {
 
     pub(super) fn golden_test(&mut self, start: bool, now: u64) {
         if !start {
-            if self.stop.is_some_and(|(_, k)| k == "goldenTest") {
+            if matches!(self.pending_golden, Some(PendingGolden::Test { .. }))
+                || self.stop.is_some_and(|(_, k)| k == "goldenTest")
+            {
                 self.cancel_golden();
             }
             return;
@@ -307,7 +361,13 @@ impl Oplus {
             self.state.result = "taskActive".into();
             return;
         }
-        if !self.require_both_buds_worn(now) {
+        if self.bit(4) && !self.fresh_wear(now) {
+            self.pending_golden = Some(PendingGolden::Test { retries: 0 });
+            self.state.result.clear();
+            self.tx_queue.push_front(query(0x109));
+            return;
+        }
+        if !self.require_both_buds_worn() {
             return;
         }
         self.stop = Some((now.saturating_add(300_000), "goldenTest"));

@@ -511,6 +511,7 @@ class ComposeScreenTest {
         fun pull() {
             ui.onRoot().performTouchInput { swipeDown(startY = height * .22f, endY = height * .84f) }
             ui.waitForIdle()
+            ui.onNodeWithContentDescription("下拉刷新").assertDoesNotExist()
         }
         pull()
         ui.runOnIdle {
@@ -1014,7 +1015,8 @@ class ComposeScreenTest {
         ui.onNodeWithText("0.11.0-dev").assertIsDisplayed().assertHasClickAction()
         ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed().assertHasClickAction()
         ui.onNodeWithText("项目主页").assertExists()
-        ui.onNodeWithText("InstallerX Revived").assertExists()
+        ui.onNodeWithText("HeyMelody for Windows").assertExists()
+        ui.onNodeWithText("InstallerX Revived").assertDoesNotExist()
         capture("about-light")
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev", "theme" to "dark"))
         ui.mainClock.advanceTimeBy(300)
@@ -1022,6 +1024,93 @@ class ComposeScreenTest {
         ui.onNodeWithContentDescription("返回").performClick()
         ui.mainClock.advanceTimeBy(500)
         ui.onNodeWithText("外观").assertExists()
+    }
+
+    @Test fun masterTuningOpensBubbleAndEqualizerOpensSheet() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("大师调音").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(250)
+        // Floating dropdown bubble has no dialog "取消" button.
+        ui.onNodeWithText("取消").assertDoesNotExist()
+        capture("master-tuning-bubble")
+        // Select a preset in the dropdown bubble and open Equalizer -> Create custom EQ sheet
+        ui.onNodeWithText("丹拿特调").performClick()
+        ui.mainClock.advanceTimeBy(200)
+        ui.onNodeWithText("均衡器与音效").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(400)
+        ui.onNodeWithText("新建自定义曲线").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(300)
+        ui.onNodeWithText("新建自定义均衡器").assertExists()
+        ui.onNodeWithText("归零").assertExists()
+        // Sculpt curve directly by dragging nodes on the interactive EQ canvas
+        val canvas = ui.onNodeWithContentDescription("均衡器曲线画布")
+        canvas.performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(width * 0.08f, height * 0.18f))
+            moveTo(androidx.compose.ui.geometry.Offset(width * 0.42f, height * 0.72f))
+            moveTo(androidx.compose.ui.geometry.Offset(width * 0.75f, height * 0.25f))
+            up()
+        }
+        ui.mainClock.advanceTimeBy(150)
+        ui.onNodeWithText("归零").assertIsEnabled()
+        capture("equalizer-sheet")
+        ui.onNodeWithText("归零").performClick().assertIsNotEnabled()
+        ui.onNodeWithText("取消").performClick()
+        ui.runOnIdle { org.junit.Assert.assertTrue(writes.none { it.first == "curve" }) }
+    }
+
+    @Test fun predictiveBackFromGameCanCancelAndCommitWithoutStoppingFinder() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(demoFrame())
+        val calls = mutableListOf<String>()
+        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        ui.setContent {
+            dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            OPodsApp(vm, { method, _, done -> calls += method; done(true) }, MiuixKit)
+        }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onRoot().performTouchInput { swipeUp() }
+        ui.onNodeWithText("游戏模式").performClick()
+        ui.onNodeWithText("低延迟模式").assertIsDisplayed()
+        ui.runOnIdle { calls.clear() }
+        val event = androidx.activity.BackEventCompat(0f, 300f, .7f, androidx.activity.BackEventCompat.EDGE_RIGHT)
+        fun swipe() {
+            ui.runOnIdle {
+                dispatcher.dispatchOnBackStarted(event)
+                dispatcher.dispatchOnBackProgressed(event)
+            }
+            ui.mainClock.advanceTimeBy(100)
+        }
+        swipe()
+        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        ui.onNodeWithText("低延迟模式").assertIsDisplayed()
+        ui.runOnIdle { org.junit.Assert.assertFalse("stopRingSide" in calls) }
+        swipe()
+        ui.runOnIdle { dispatcher.onBackPressed() }
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText("低延迟模式").assertDoesNotExist()
+        ui.onNodeWithText("游戏模式").assertIsDisplayed()
+    }
+
+    @Test fun gameModeMergesControlsAndSelectsWhitelistGameSoundType() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        // Merged single "游戏模式" entry on X3 (no scattered "游戏低延迟" / "游戏音效强化" on Control page).
+        ui.onNodeWithText("游戏音效强化").assertDoesNotExist()
+        ui.onRoot().performTouchInput { swipeUp() }
+        ui.onNodeWithText("游戏模式").performClick()
+        ui.mainClock.advanceTimeBy(400)
+        ui.onNodeWithText("低延迟模式").assertExists()
+        ui.onNodeWithText("游戏音效强化").assertExists()
+        ui.onNodeWithText("游戏音效类型").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(200)
+        capture("game-mode")
+        ui.onNodeWithText("射击游戏音效").performClick()
+        ui.runOnIdle { assertEquals(listOf("gameSound" to 3), writes) }
     }
 
     @Test fun aboutVersionAndLicenseHaveIndependentTapTargets() {

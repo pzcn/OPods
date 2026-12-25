@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -40,6 +42,7 @@ internal enum class Page(val zh: String, val en: String) {
     Actions("快捷操作", "Quick actions"), LiveSettings("实时通知", "Live updates"), Debug("调试设置", "Debug settings"),
     Unlock("功能解锁", "Feature unlock"), Features("隐藏功能", "Hidden features"), Device("耳机信息", "Earbud information"), Board("编辑仪表盘", "Edit dashboard"),
     Noise("降噪控制", "Noise control"), Gestures("耳机手势", "Gestures"), EQ("均衡器与音效", "Equalizer"),
+    Game("游戏模式", "Game mode"),
     Peers("多设备连接", "Multipoint"), Power("电量与续航", "Battery history"), Listening("听音健康", "Listening health"),
     Posture("颈椎健康", "Neck health"), Mobility("活动度检测", "Mobility"),
     MobilityHistory("活动度记录", "Mobility history"), MobilityFull("完整评估", "Full assessment"),
@@ -52,18 +55,28 @@ internal enum class Page(val zh: String, val en: String) {
 internal class Screen(
     val s: PodsState, val vm: PodsViewModel, private val dispatch: Dispatch,
     val go: (Page) -> Unit, val root: (Page) -> Unit, val back: () -> Unit,
+    private val readOnly: Boolean = false,
 ) {
+    // A predictive back preview gets composed and disposed even on cancellation.
+    fun backPreview() = Screen(s, vm, dispatch, {}, {}, {}, readOnly = true)
+
     val env get() = s.env
     fun request(method: String, args: JSONObject = JSONObject(), done: (Any?) -> Unit = {}) {
+        if (readOnly) return
         if (method.startsWith("whiteNoise")) {
             args.put("deviceKey", s.deviceId.uppercase()).put("session", s.session)
         }
         dispatch(method, args.put("id", s.session), done)
     }
     fun command(method: String, vararg args: Pair<String, Any?>) = request(method, json(*args))
-    fun write(key: String, v: Int, args: JSONObject = JSONObject()) = vm.change(s, key, v, args)
+    fun write(key: String, v: Int, args: JSONObject = JSONObject()) {
+        if (!readOnly) vm.change(s, key, v, args)
+    }
+    fun closeTask(key: String) {
+        if (!readOnly) vm.closeTask(s, key)
+    }
     fun system(target: String) = command("settings", "target" to target)
-    fun message(text: String) = vm.notify(text)
+    fun message(text: String) { if (!readOnly) vm.notify(text) }
 }
 
 @Composable internal fun OPodsApp(vm: PodsViewModel, dispatch: Dispatch, renderer: PodsKit) {
@@ -121,6 +134,7 @@ internal class Screen(
 }
 
 internal val LocalPageLeaving = staticCompositionLocalOf { false }
+private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable private fun Navigation(vm: PodsViewModel, dispatch: Dispatch, s: PodsState, bannerText: String?) {
@@ -171,16 +185,45 @@ internal val LocalPageLeaving = staticCompositionLocalOf { false }
     val backScope = rememberCoroutineScope()
     val backProgress = remember { Animatable(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
-    PredictiveBackHandler(enabled = canBack) { events ->
+    var backCommitting by remember { mutableStateOf(false) }
+    var settledStack by remember { mutableStateOf<List<String>?>(null, referentialEqualityPolicy()) }
+    val previousPage = remember(stack, page) {
+        when {
+            stack.size > 1 -> Page.valueOf(stack[stack.size - 2])
+            page != Page.Home -> Page.Home
+            else -> null
+        }
+    }
+    val previousDepth = if (stack.size > 1) stack.size - 1 else 1
+    PredictiveBackHandler(enabled = canBack && !backCommitting) { events ->
+        val origin = stack
+        var moved = false
         try {
             events.collect { event ->
                 backEdge = event.swipeEdge
-                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                val p = event.progress.coerceIn(0f, 1f)
+                if (p > 0.001f) moved = true
+                // Miuix / HyperOS predictive curve: follow swipe smoothly up to ~48% width before release.
+                backProgress.snapTo(p * 0.48f)
             }
-            backProgress.snapTo(0f)
-            back()
+            if (moved && backProgress.value > 0.005f) {
+                backCommitting = true
+                try {
+                    backProgress.animateTo(1f, tween(210, easing = MiuixNavEasing))
+                    if (stack === origin) {
+                        back()
+                        settledStack = stack
+                    }
+                    backProgress.snapTo(0f)
+                } finally {
+                    backCommitting = false
+                }
+            } else {
+                backProgress.snapTo(0f)
+                if (stack === origin) back()
+            }
         } catch (_: CancellationException) {
-            backScope.launch { backProgress.animateTo(0f, spring(0.8f, 450f)) }
+            backScope.launch { backProgress.animateTo(0f, spring(0.86f, 480f)) }
         }
     }
     val holder = rememberSaveableStateHolder()
@@ -200,169 +243,233 @@ internal val LocalPageLeaving = staticCompositionLocalOf { false }
                 start = shellPadding.calculateStartPadding(dir),
                 end = shellPadding.calculateEndPadding(dir),
             )
-            SharedTransitionLayout(
-                Modifier.fillMaxSize().padding(edgeInsets).imePadding()
-                    .graphicsLayer {
-                        val bp = backProgress.value
-                        if (bp > 0.001f) {
-                            val sScale = 1f - bp * .06f
-                            val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                            scaleX = sScale
-                            scaleY = sScale
-                            translationX = sign * bp * size.width * .075f
-                            clip = true
-                            shape = RoundedCornerShape((bp * 28f).dp)
+            @Composable
+            fun DestinationContent(screen: Screen, destination: Page, depth: Int, leaving: Boolean) {
+                val primary = depth == 1 && destination in tabs || destination == Page.Board
+                val dashboard = destination == Page.Home && s.deviceId.isNotBlank()
+                val lobbyView = destination == Page.Lobby || (destination == Page.Home && s.deviceId.isBlank())
+                val overlay = primary && s.env.optBoolean("floatingBar", true)
+                val destCanBack = depth > 1 || primary && destination != Page.Home
+                val headerStyle = when {
+                    dashboard -> HeaderStyle.None
+                    destination == Page.Board || destination == Page.Welcome || lobbyView -> HeaderStyle.None
+                    destination in tabs -> HeaderStyle.Large
+                    else -> HeaderStyle.Compact
+                }
+                val destTitle = when {
+                    lobbyView -> "OPods"
+                    destination == Page.Home -> "OPods"
+                    destination == Page.Control -> tr("耳机控制", "Earbud controls")
+                    else -> destination.title
+                }
+                val shellBottom = if (overlay) 0.dp else shellPadding.calculateBottomPadding()
+                var lastBottom by remember { mutableStateOf(shellBottom) }
+                if (!leaving && lastBottom != shellBottom) SideEffect { lastBottom = shellBottom }
+                val effectiveBottom = if (leaving) lastBottom else shellBottom
+
+                if (destination == Page.Welcome) {
+                    Box(Modifier.fillMaxSize()) {
+                        with(screen) { ConnectionPage(Page.Welcome) }
+                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
+                    }
+                } else if (destination == Page.About) {
+                    Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
+                        screen.AboutScreen()
+                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
+                    }
+                } else kit.PageFrame(
+                    title = destTitle,
+                    headerStyle = headerStyle,
+                    back = if (!primary && !lobbyView && destCanBack) ::back else null,
+                    overScroll = !((destination == Page.Home || destination == Page.Control) && s.deviceId.isNotBlank()),
+                    actions = {
+                        if (destination == Page.Control) {
+                            Box(Modifier.padding(end = 10.dp)) {
+                                HeaderIcon(R.drawable.ic_dash_devices, tr("切换耳机", "Switch earbuds")) { screen.go(Page.Lobby) }
+                            }
+                        }
+                        if (destination == Page.Actions) {
+                            Box(Modifier.padding(end = 6.dp)) {
+                                DetailAction(R.drawable.ic_dash_refresh, tr("恢复默认", "Reset")) {
+                                    screen.command("notification", "notifActions" to QuickActions.defaults)
+                                }
+                            }
+                        }
+                        if (destination == Page.Posture && s.ready && s.device.has("posture") && s.task == null) {
+                            Box(Modifier.padding(end = 6.dp)) {
+                                DetailAction(R.drawable.ic_dash_refresh, tr("同步记录", "Sync history")) {
+                                    screen.command("syncPosture", "since" to 0)
+                                }
+                            }
+                        }
+                        if (destination == Page.White && s.online) {
+                            val syncing = s.frame.obj("whiteNoise").optBoolean("syncing")
+                            Box(Modifier.padding(end = 6.dp)) {
+                                DetailAction(R.drawable.ic_dash_refresh, tr("更新目录", "Sync catalog")) {
+                                    if (!syncing) screen.command("whiteNoiseSync", "productId" to s.product)
+                                }
+                            }
                         }
                     },
-            ) {
-                CompositionLocalProvider(LocalSharedScope provides this) {
-                    AnimatedContent(
-                        page to stack.size,
-                        Modifier.fillMaxSize(),
-                        contentKey = { it.first },
-                        transitionSpec = {
-                            val (from, before) = initialState
-                            val (to, after) = targetState
-                            when {
-                                from == Page.Board || to == Page.Board ->
-                                    (fadeIn(tween(190)) + scaleIn(tween(240), initialScale = .96f)) togetherWith fadeOut(tween(130))
-                                (from == Page.Lobby && to == Page.Home) || (from == Page.Home && to == Page.Lobby) ->
-                                    fadeIn(tween(380, easing = EaseOutCubic)) togetherWith fadeOut(tween(320, easing = EaseInCubic))
-                                (from == Page.Home && to == Page.Peers) || (from == Page.Peers && to == Page.Home) ->
-                                    fadeIn(tween(320, easing = EaseOutCubic)) togetherWith fadeOut(tween(260, easing = EaseInCubic))
-                                from == Page.Welcome || to == Page.Welcome ->
-                                    fadeIn(tween(320, easing = EaseOutCubic)) togetherWith fadeOut(tween(260, easing = EaseInCubic))
-                                from in tabs && to in tabs && before == after -> {
-                                    val direction = if (tabs.indexOf(to) > tabs.indexOf(from)) 1 else -1
-                                    slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { direction * it } togetherWith
-                                        slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -direction * it }
+                ) { framePadding, scrollModifier ->
+                    val margin = if (dashboard) 0.dp else 16.dp
+                    val scroll = rememberScrollState()
+                    val dockHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 80.dp
+                    val bottom = if (overlay) dockHeight + 24.dp else 20.dp
+                    val topPad = when {
+                        dashboard -> 0.dp
+                        destination == Page.Board || lobbyView ->
+                            WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
+                        else -> framePadding.calculateTopPadding() + 4.dp
+                    }
+                    val refreshable = (destination == Page.Home || destination == Page.Control) &&
+                        s.deviceId.isNotBlank()
+                    Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
+                        if (destination == Page.Board) {
+                            Box(Modifier.fillMaxSize().padding(top = topPad), contentAlignment = Alignment.TopCenter) {
+                                screen.Dashboard(destination)
+                            }
+                        } else kit.Refresh(refreshable, s.device.optBoolean("refreshing"),
+                            if (dashboard) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else topPad, {
+                            val current = vm.state.value
+                            if (!leaving && current.session == s.session && current.deviceId == s.deviceId) {
+                                if (current.ready) screen.command("refresh")
+                                else if (current.canReconnect) screen.command("selectDevice", "address" to current.selected)
+                            }
+                        }) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                Column(
+                                    Modifier.widthIn(max = 600.dp).fillMaxSize()
+                                        .then(scrollModifier)
+                                        .verticalScroll(scroll)
+                                        .padding(start = margin, end = margin, top = topPad, bottom = bottom),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    with(screen) {
+                                        if (destination == Page.Control || destination == Page.Quick && !expired) {
+                                            SessionBar(showStatus = !primary)
+                                        }
+                                        PageBody(destination, expired, shortcut)
+                                    }
                                 }
-                                after < before ->
-                                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 4 } + fadeIn(tween(200))) togetherWith
-                                        (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(220)))
-                                else ->
-                                    (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(190))) togetherWith
-                                        (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 4 } + fadeOut(tween(180)))
-                            }.using(null)
-                        },
-                        label = "Navigation",
-                    ) { (destination, depth) ->
-                        val leaving = destination != page
-                        CompositionLocalProvider(
-                            LocalAnimatedScope provides this@AnimatedContent,
-                            LocalPageLeaving provides leaving,
-                        ) {
-                            holder.SaveableStateProvider(destination.name) {
-                                val primary = depth == 1 && destination in tabs || destination == Page.Board
-                                val dashboard = destination == Page.Home && s.deviceId.isNotBlank()
-                                val lobbyView = destination == Page.Lobby || (destination == Page.Home && s.deviceId.isBlank())
-                                val overlay = primary && s.env.optBoolean("floatingBar", true)
-                                val destCanBack = depth > 1 || primary && destination != Page.Home
-                                val headerStyle = when {
-                                    dashboard -> HeaderStyle.None
-                                    destination == Page.Board || destination == Page.Welcome || lobbyView -> HeaderStyle.None
-                                    destination in tabs -> HeaderStyle.Large
-                                    else -> HeaderStyle.Compact
-                                }
-                                val destTitle = when {
-                                    lobbyView -> "OPods"
-                                    destination == Page.Home -> "OPods"
-                                    destination == Page.Control -> tr("耳机控制", "Earbud controls")
-                                    else -> destination.title
-                                }
-                                val shellBottom = if (overlay) 0.dp else shellPadding.calculateBottomPadding()
-                                var lastBottom by remember { mutableStateOf(shellBottom) }
-                                if (!leaving && lastBottom != shellBottom) SideEffect { lastBottom = shellBottom }
-                                val effectiveBottom = if (leaving) lastBottom else shellBottom
+                            }
+                        }
+                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
+                    }
+                }
+            }
 
-                                if (destination == Page.Welcome) {
-                                    Box(Modifier.fillMaxSize()) {
-                                        with(screen) { ConnectionPage(Page.Welcome) }
-                                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
+            SharedTransitionLayout(Modifier.fillMaxSize().padding(edgeInsets).imePadding()) {
+                CompositionLocalProvider(LocalSharedScope provides this) {
+                    val prev = previousPage
+                    val swipingBack by remember(prev) {
+                        derivedStateOf { backProgress.value > 0.001f && prev != null }
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        // Miuix / HyperOS underlying previous page with 25% parallax + dynamic dim scrim
+                        if (swipingBack && prev != null) {
+                            val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clearAndSetSemantics {}
+                                    .graphicsLayer {
+                                        translationX = -sign * size.width * 0.25f * (1f - backProgress.value)
                                     }
-                                } else if (destination == Page.About) {
-                                    Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
-                                        screen.AboutScreen()
-                                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
-                                    }
-                                } else kit.PageFrame(
-                                    title = destTitle,
-                                    headerStyle = headerStyle,
-                                    back = if (!primary && !lobbyView && destCanBack) ::back else null,
-                                    actions = {
-                                        if (destination == Page.Control) {
-                                            Box(Modifier.padding(end = 10.dp)) {
-                                                HeaderIcon(R.drawable.ic_dash_devices, tr("切换耳机", "Switch earbuds")) { screen.go(Page.Lobby) }
-                                            }
-                                        }
-                                        if (destination == Page.Actions) {
-                                            Box(Modifier.padding(end = 6.dp)) {
-                                                DetailAction(R.drawable.ic_dash_refresh, tr("恢复默认", "Reset")) {
-                                                    screen.command("notification", "notifActions" to QuickActions.defaults)
-                                                }
-                                            }
-                                        }
-                                        if (destination == Page.Posture && s.ready && s.device.has("posture") && s.task == null) {
-                                            Box(Modifier.padding(end = 6.dp)) {
-                                                DetailAction(R.drawable.ic_dash_refresh, tr("同步记录", "Sync history")) {
-                                                    screen.command("syncPosture", "since" to 0)
-                                                }
-                                            }
-                                        }
-                                        if (destination == Page.White && s.online) {
-                                            val syncing = s.frame.obj("whiteNoise").optBoolean("syncing")
-                                            Box(Modifier.padding(end = 6.dp)) {
-                                                DetailAction(R.drawable.ic_dash_refresh, tr("更新目录", "Sync catalog")) {
-                                                    if (!syncing) screen.command("whiteNoiseSync", "productId" to s.product)
-                                                }
-                                            }
+                                    .drawWithContent {
+                                        drawContent()
+                                        val scrimAlpha = (0.26f * (1f - backProgress.value)).coerceIn(0f, 0.26f)
+                                        if (scrimAlpha > 0.002f) {
+                                            drawRect(Color.Black.copy(alpha = scrimAlpha))
                                         }
                                     },
-                                ) { framePadding, scrollModifier ->
-                                    val margin = if (dashboard) 0.dp else 16.dp
-                                    val scroll = rememberScrollState()
-                                    val dockHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 80.dp
-                                    val bottom = if (overlay) dockHeight + 24.dp else 20.dp
-                                    val topPad = when {
-                                        dashboard -> 0.dp
-                                        destination == Page.Board || lobbyView ->
-                                            WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
-                                        else -> framePadding.calculateTopPadding() + 4.dp
-                                    }
-                                    val refreshable = (destination == Page.Home || destination == Page.Control) &&
-                                        s.deviceId.isNotBlank()
-                                    Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
-                                        if (destination == Page.Board) {
-                                            Box(Modifier.fillMaxSize().padding(top = topPad), contentAlignment = Alignment.TopCenter) {
-                                                screen.Dashboard(destination)
-                                            }
-                                        } else kit.Refresh(refreshable, s.device.optBoolean("refreshing"),
-                                            if (dashboard) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else topPad, {
-                                            val current = vm.state.value
-                                            if (!leaving && current.session == s.session && current.deviceId == s.deviceId) {
-                                                if (current.ready) screen.command("refresh")
-                                                else if (current.canReconnect) screen.command("selectDevice", "address" to current.selected)
-                                            }
-                                        }) {
-                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                                Column(
-                                                    Modifier.widthIn(max = 600.dp).fillMaxSize()
-                                                        .then(scrollModifier)
-                                                        .verticalScroll(scroll)
-                                                        .padding(start = margin, end = margin, top = topPad, bottom = bottom),
-                                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                                ) {
-                                                    with(screen) {
-                                                        if (destination == Page.Control || destination == Page.Quick && !expired) {
-                                                            SessionBar(showStatus = !primary)
-                                                        }
-                                                        PageBody(destination, expired, shortcut)
-                                                    }
-                                                }
-                                            }
+                            ) {
+                                CompositionLocalProvider(LocalPageLeaving provides true) {
+                                    DestinationContent(remember(screen) { screen.backPreview() }, prev, previousDepth, leaving = true)
+                                }
+                            }
+                        }
+
+                        // Active page with Miuix / HyperOS slide + corner rounding + leading edge shadow
+                        val topMod = if (swipingBack) {
+                            val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val bp = backProgress.value
+                                    val radius = (bp.coerceIn(0f, 0.48f) / 0.48f * 26f).dp
+                                    translationX = sign * bp * size.width
+                                    clip = true
+                                    shape = RoundedCornerShape(radius)
+                                    shadowElevation = 20.dp.toPx() * (1f - bp * 0.6f)
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    val edgeW = 14.dp.toPx()
+                                    val edgeAlpha = 0.14f * (1f - backProgress.value)
+                                    if (edgeAlpha > 0.002f) {
+                                        if (sign > 0f) {
+                                            drawRect(
+                                                Brush.horizontalGradient(
+                                                    listOf(Color.Black.copy(alpha = edgeAlpha), Color.Transparent),
+                                                    startX = 0f,
+                                                    endX = edgeW,
+                                                ),
+                                            )
+                                        } else {
+                                            drawRect(
+                                                Brush.horizontalGradient(
+                                                    listOf(Color.Transparent, Color.Black.copy(alpha = edgeAlpha)),
+                                                    startX = size.width - edgeW,
+                                                    endX = size.width,
+                                                ),
+                                            )
                                         }
-                                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                                     }
+                                }
+                        } else Modifier.fillMaxSize()
+
+                        AnimatedContent(
+                            page to stack.size,
+                            topMod,
+                            contentKey = { it.first },
+                            transitionSpec = {
+                                if (settledStack === stack) {
+                                    return@AnimatedContent (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                                }
+                                val (from, before) = initialState
+                                val (to, after) = targetState
+                                when {
+                                    from == Page.Board || to == Page.Board ->
+                                        (fadeIn(tween(190)) + scaleIn(tween(240), initialScale = .96f)) togetherWith fadeOut(tween(130))
+                                    (from == Page.Lobby && to == Page.Home) || (from == Page.Home && to == Page.Lobby) ->
+                                        fadeIn(tween(380, easing = EaseOutCubic)) togetherWith fadeOut(tween(320, easing = EaseInCubic))
+                                    (from == Page.Home && to == Page.Peers) || (from == Page.Peers && to == Page.Home) ->
+                                        fadeIn(tween(320, easing = EaseOutCubic)) togetherWith fadeOut(tween(260, easing = EaseInCubic))
+                                    from == Page.Welcome || to == Page.Welcome ->
+                                        fadeIn(tween(320, easing = EaseOutCubic)) togetherWith fadeOut(tween(260, easing = EaseInCubic))
+                                    from in tabs && to in tabs && before == after -> {
+                                        val direction = if (tabs.indexOf(to) > tabs.indexOf(from)) 1 else -1
+                                        slideInHorizontally(tween(320, easing = MiuixNavEasing)) { direction * it } togetherWith
+                                            slideOutHorizontally(tween(320, easing = MiuixNavEasing)) { -direction * it }
+                                    }
+                                    after < before ->
+                                        (slideInHorizontally(tween(340, easing = MiuixNavEasing)) { -it / 4 } + fadeIn(tween(260, easing = MiuixNavEasing), initialAlpha = 0.85f)) togetherWith
+                                            slideOutHorizontally(tween(340, easing = MiuixNavEasing)) { it }
+                                    else ->
+                                        slideInHorizontally(tween(360, easing = MiuixNavEasing)) { it } togetherWith
+                                            (slideOutHorizontally(tween(360, easing = MiuixNavEasing)) { -it / 4 } + fadeOut(tween(300, easing = MiuixNavEasing), targetAlpha = 0.78f))
+                                }.using(null)
+                            },
+                            label = "Navigation",
+                        ) { (destination, depth) ->
+                            val leaving = destination != page
+                            CompositionLocalProvider(
+                                LocalAnimatedScope provides this@AnimatedContent,
+                                LocalPageLeaving provides leaving,
+                            ) {
+                                holder.SaveableStateProvider(destination.name) {
+                                    DestinationContent(screen, destination, depth, leaving)
                                 }
                             }
                         }
@@ -395,7 +502,7 @@ internal val LocalPageLeaving = staticCompositionLocalOf { false }
         Page.Welcome, Page.Guide, Page.Lobby, Page.Connect -> ConnectionPage(page)
         Page.Home, Page.Board, Page.Device -> Dashboard(page)
         Page.Quick -> if (expired) Hint(tr("耳机连接已变化", "Earbuds changed")) else Controls(page, shortcut)
-        Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Peers -> Controls(page, shortcut)
+        Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Game, Page.Peers -> Controls(page, shortcut)
         Page.Unlock, Page.Features, Page.Debug -> DebugPage(page)
         Page.Golden -> GoldenPage()
         Page.White -> WhitePage()

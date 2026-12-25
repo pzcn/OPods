@@ -3,11 +3,19 @@ package dev.pedroz.opods
 import android.os.Build
 import android.view.MotionEvent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -18,12 +26,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
@@ -36,9 +52,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -260,6 +278,7 @@ internal object MiuixKit : PodsKit {
         back: (() -> Unit)?,
         actions: @Composable RowScope.() -> Unit,
         compactTitleAlpha: (() -> Float)?,
+        overScroll: Boolean,
         body: @Composable (PaddingValues, Modifier) -> Unit,
     ) {
         if (headerStyle == HeaderStyle.None) {
@@ -325,7 +344,7 @@ internal object MiuixKit : PodsKit {
         ) { topPadding ->
             val mod = if (pageBackdrop != null) Modifier.fillMaxSize().layerBackdrop(pageBackdrop) else Modifier.fillMaxSize()
             Box(mod) {
-                body(topPadding, scrollModifier.overScrollVertical())
+                body(topPadding, if (overScroll) scrollModifier.overScrollVertical() else scrollModifier)
             }
         }
     }
@@ -336,21 +355,116 @@ internal object MiuixKit : PodsKit {
             content()
             return
         }
-        // Miuix overscroll hands off downward pulls to the native refresh state.
-        PullToRefresh(
-            isRefreshing = refreshing,
-            onRefresh = refresh,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = topPadding),
-            color = colors.primary,
-            refreshTexts = listOf(
-                tr("下拉刷新", "Pull to refresh"),
-                tr("松开刷新", "Release to refresh"),
-                tr("正在刷新…", "Refreshing…"),
-                "",
-            ),
-            content = content,
-        )
+        val density = LocalDensity.current
+        val scope = rememberCoroutineScope()
+        val haptic = LocalHapticFeedback.current
+        val onRefresh by rememberUpdatedState(refresh)
+        val isRefreshing by rememberUpdatedState(refreshing)
+        val thresholdPx = with(density) { 74.dp.toPx() }
+        val maxPullPx = with(density) { 126.dp.toPx() }
+        val pull = remember { Animatable(0f) }
+        var armed by remember { mutableStateOf(false) }
+
+        LaunchedEffect(refreshing) {
+            if (refreshing) {
+                pull.animateTo(thresholdPx * 0.72f, spring(0.82f, 420f))
+            } else {
+                armed = false
+                pull.animateTo(0f, spring(0.85f, 420f))
+            }
+        }
+
+        val connection = remember(thresholdPx, maxPullPx) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (source != NestedScrollSource.UserInput || available.y >= 0f || pull.value <= 0f || isRefreshing) {
+                        return Offset.Zero
+                    }
+                    val consumed = available.y.coerceAtLeast(-pull.value / 0.55f)
+                    val next = (pull.value + consumed * 0.55f).coerceAtLeast(0f)
+                    if (next < thresholdPx) armed = false
+                    scope.launch { pull.snapTo(next) }
+                    return Offset(0f, consumed)
+                }
+
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (source != NestedScrollSource.UserInput || available.y <= 0f || isRefreshing) {
+                        return Offset.Zero
+                    }
+                    val resistance = 0.48f * (1f - (pull.value / maxPullPx).coerceIn(0f, 0.72f))
+                    val next = (pull.value + available.y * resistance).coerceIn(0f, maxPullPx)
+                    if (!armed && next >= thresholdPx) {
+                        armed = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    scope.launch { pull.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (pull.value <= 0f || isRefreshing) return Velocity.Zero
+                    val trigger = armed
+                    armed = false
+                    if (trigger) onRefresh()
+                    // Reconnect and ignored pulls never enter the refreshing state.
+                    // Only an actual state change may pin the spinner on screen.
+                    scope.launch { pull.animateTo(0f, spring(0.85f, 420f)) }
+                    return Velocity(0f, available.y)
+                }
+            }
+        }
+
+        Box(Modifier.fillMaxSize().nestedScroll(connection)) {
+            content()
+            val offset = pull.value
+            if (offset > 1f || refreshing) {
+                val fraction = (offset / thresholdPx).coerceIn(0f, 1f)
+                val dark = colors.surface.luminance() < .35f
+                val spin = if (refreshing && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    rememberInfiniteTransition(label = "RefreshSpin").animateFloat(
+                        initialValue = 0f,
+                        targetValue = 360f,
+                        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+                        label = "RefreshAngle",
+                    )
+                } else null
+                val accent = colors.primary
+                val track = colors.divider
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = topPadding + 6.dp)
+                        .graphicsLayer {
+                            translationY = offset * 0.58f - with(density) { 18.dp.toPx() } * (1f - fraction)
+                            alpha = fraction.coerceIn(0f, 1f)
+                            val s = 0.72f + 0.28f * fraction
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .size(38.dp)
+                        .semantics {
+                            contentDescription = if (refreshing) tr("正在刷新", "Refreshing")
+                                else tr("下拉刷新", "Pull to refresh")
+                        }
+                        .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(if (dark) .28f else .12f))
+                        .background(colors.card.copy(alpha = if (dark) .92f else .97f), CircleShape)
+                        .border(.6.dp, Color.White.copy(alpha = if (dark) .14f else .75f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.size(18.dp).graphicsLayer { rotationZ = spin?.value ?: (fraction * 220f) }) {
+                        val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                        drawCircle(track.copy(alpha = 0.35f), style = stroke)
+                        drawArc(
+                            color = accent,
+                            startAngle = -90f,
+                            sweepAngle = if (refreshing) 260f else (fraction * 280f).coerceAtLeast(24f),
+                            useCenter = false,
+                            style = stroke,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     @Composable override fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
