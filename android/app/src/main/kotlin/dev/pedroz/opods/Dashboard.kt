@@ -110,7 +110,9 @@ internal fun remaining(s: PodsState): String? {
     kit.Panel {
         val count = s.device.obj("discovery").arr("enabled").length()
         val status = when {
-            !s.ready -> tr("需连接耳机", "Connect earbuds")
+            !s.online -> tr("需连接耳机", "Connect earbuds")
+            s.syncingControls -> tr("正在同步…", "Syncing…")
+            !s.ready -> tr("暂不支持", "Unavailable")
             count > 0 -> tr("已启用 $count 项", "$count enabled")
             else -> tr("默认", "Default")
         }

@@ -10,9 +10,9 @@ internal data class ControlKeys(
 ) {
     companion object {
         fun from(snapshot: JSONObject): ControlKeys? {
-            // The first battery packet marks the connection ready before feature reads finish.
+            // Deferred reads can still add controls after the dashboard becomes usable.
             if (!snapshot.optBoolean("verified") || !snapshot.optBoolean("ready") ||
-                !snapshot.optBoolean("controlsReady")
+                !snapshot.optBoolean("controlsReady") || !snapshot.optBoolean("initialReadsComplete")
             ) return null
             val product = snapshot.optString("product").takeIf { it.isNotBlank() } ?: return null
             val controls = snapshot.optJSONObject("controls") ?: return null

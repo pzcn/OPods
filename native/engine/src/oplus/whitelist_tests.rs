@@ -9,6 +9,7 @@ fn previously_supported() -> Oplus {
     d.state.verified = true;
     d.state.ready = true;
     d.state.controls_ready = true;
+    d.state.initial_reads_complete = true;
     d.normal_reads.clear();
     d
 }
@@ -29,6 +30,7 @@ fn reset_retracts_cloud_only_device_controls_and_verification() {
 
     assert!(!d.current().verified);
     assert!(!d.current().controls_ready);
+    assert!(!d.current().initial_reads_complete);
     assert!(d.current().controls.is_empty());
     assert!(d.current().bands.is_empty());
     assert!(d.current().posture.is_none());
@@ -49,6 +51,7 @@ fn changed_profile_requires_fresh_reads_instead_of_retaining_removed_features() 
     assert!(d.current().verified);
     assert_eq!(d.current().model, "OPPO Enco Clip2");
     assert!(!d.current().controls_ready);
+    assert!(!d.current().initial_reads_complete);
     assert!(d.current().controls.is_empty());
 }
 

@@ -56,7 +56,9 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
     val deviceId = if (preview) (if (product == "06E010") "preview:clip2" else "preview:x3") else selected
     val name = device.str("model").ifBlank { saved?.str("name").orEmpty() }.ifBlank { tr("我的耳机", "My earbuds") }
     val controls = device.obj("controls")
-    val ready = online && device.optBoolean("verified") && device.optBoolean("ready") && device.optBoolean("controlsReady")
+    // An unrecognized model can finish syncing battery data without becoming writable.
+    val syncingControls = online && !device.optBoolean("controlsReady")
+    val ready = online && device.optBoolean("verified") && device.optBoolean("ready") && !syncingControls
     val keys = buildSet {
         if (!ready) addAll(saved?.arr("controlKeys")?.strings().orEmpty())
         addAll(controls.keys().asSequence())

@@ -291,6 +291,7 @@ impl Oplus {
             .as_ref()
             .map_or_else(|| self.name.clone(), |m| m.name.clone());
         self.state.controls_ready = false;
+        self.state.initial_reads_complete = false;
         self.state.refreshing = false;
         self.state.controls.clear();
         self.state.eq_modes.clear();
@@ -434,7 +435,7 @@ impl Oplus {
         self.state.default_features = defaults.into_iter().collect();
         self.state.override_features = overrides.into_iter().collect();
     }
-    fn reads(&self) -> Vec<Query> {
+    fn core_reads(&self) -> Vec<Query> {
         let mut v = vec![query(0x106), query(0x10b)];
         if self.bit(4) {
             v.push(query(0x109))
@@ -471,17 +472,12 @@ impl Oplus {
             (10, 0x10f, !p.eq.is_empty()),
             (3, 0x108, !p.has("legacy")),
             (17, 0x114, true),
-            (19, 0x115, self.can_golden()),
-            (30, 0x11e, self.can_golden() && self.bit(19)),
             (37, 0x123, true),
             (47, 0x12a, self.can_spatial()),
-            (49, 0x12b, self.can_game_sound()),
             (57, 0x130, true),
             (38, 0x124, self.can_boost()),
             (54, 0x12c, self.can_bands()),
             (34, 0x122, p.has("eq6") || p.has("eq10")),
-            (29, 0x112, true),
-            (26, 0x11a, self.can_personal()),
         ] {
             if allow && self.bit(bit) {
                 v.push(query(cmd))
@@ -497,6 +493,24 @@ impl Oplus {
                 log: false,
             });
         }
+        v
+    }
+    fn deferred_reads(&self) -> Vec<Query> {
+        let Some(p) = self.profile.as_deref() else {
+            return Vec::new();
+        };
+        let mut v = Vec::new();
+        for (bit, cmd, allow) in [
+            (19, 0x115, self.can_golden()),
+            (30, 0x11e, self.can_golden() && self.bit(19)),
+            (49, 0x12b, self.can_game_sound()),
+            (29, 0x112, true),
+            (26, 0x11a, self.can_personal()),
+        ] {
+            if allow && self.bit(bit) {
+                v.push(query(cmd))
+            }
+        }
         if self.bit(59) && p.has("host") {
             v.push(Query {
                 cmd: 0x132,
@@ -510,7 +524,7 @@ impl Oplus {
                 .filter(|(_, _, read_only, _)| !read_only)
                 .map(|(_, _, _, q)| q),
         );
-        // Probe posture at the tail of refresh for models enabled via L1/L2/L3/L4.
+        // Probe posture in the background so slow/unsupported replies never block initial dashboard readiness.
         if self.can_posture() {
             match self.posture_support {
                 PostureSupport::Unknown => {
@@ -542,6 +556,11 @@ impl Oplus {
                 PostureSupport::Unsupported => {}
             }
         }
+        v
+    }
+    fn reads(&self) -> Vec<Query> {
+        let mut v = self.core_reads();
+        v.extend(self.deferred_reads());
         v
     }
     fn alloc_op_id(&mut self, requested: u64) -> u64 {
@@ -593,8 +612,11 @@ impl Oplus {
             return;
         }
         self.last_refresh = now;
-        for q in self.reads() {
+        for q in self.core_reads() {
             self.enqueue_normal(q);
+        }
+        for q in self.deferred_reads() {
+            self.enqueue_low(q);
         }
     }
     fn refresh_low(&mut self, now: u64) {
@@ -1069,10 +1091,14 @@ impl Oplus {
             self.state.controls_ready = true;
             self.state.refreshing = false;
         }
-        // Lane 3a: periodic polls, push auto-reads, post-write refreshes, recovery reads.
+        // Lane 3a: deferred settings, periodic polls, push auto-reads and recovery reads.
         if let Some(q) = self.low_reads.pop_front() {
             self.send_wire(q, None, now, out);
             return;
+        }
+        // Only replace the offline control inventory after the last deferred reply or timeout.
+        if self.state.controls_ready {
+            self.state.initial_reads_complete = true;
         }
         // Lane 3b: background capability discovery scans.
         if let Some((q, scan)) = self.next_scan(now) {

@@ -511,6 +511,29 @@ class ComposeScreenTest {
         ui.onNodeWithText("降噪强度").assertIsDisplayed()
     }
 
+    @Test fun dashboardStopsSyncingWhenCoreReadsFinishEvenForUnknownModels() {
+        fun frame(verified: Boolean, coreReady: Boolean) = json(
+            "id" to 13L, "phase" to "connected", "address" to "AA",
+            "device" to json("model" to "Earbuds", "ready" to true, "verified" to verified,
+                "controlsReady" to coreReady, "initialReadsComplete" to false),
+        )
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA"))
+        vm.accept(frame(verified = true, coreReady = false))
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("正在同步…").assertIsDisplayed()
+        ui.runOnIdle { vm.accept(frame(verified = true, coreReady = true)) }
+        ui.onNodeWithText("已连接").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals(true, vm.state.value.ready)
+            vm.accept(frame(verified = false, coreReady = true))
+        }
+        ui.onNodeWithText("正在同步…").assertDoesNotExist()
+        ui.onNodeWithText("已连接").assertIsDisplayed()
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("正在同步…").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(false, vm.state.value.ready) }
+    }
+
     @Test fun controlHasNoPullToRefreshAndHomePullReconnectsOnlyAnIdleSavedDevice() {
         val calls = mutableListOf<String>()
         vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",

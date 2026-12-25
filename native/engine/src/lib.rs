@@ -196,8 +196,10 @@ pub struct Device {
     pub firmware_checked: bool,
     pub verified: bool,
     pub ready: bool,
-    /// Initial settings have drained. Battery readiness alone is insufficient.
+    /// Core controls can be used while optional reads are still pending.
     pub controls_ready: bool,
+    /// The initial pass, including deferred reads, has drained for this profile.
+    pub initial_reads_complete: bool,
     /// Manual pull-to-refresh is running without locking already-loaded controls.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub refreshing: bool,

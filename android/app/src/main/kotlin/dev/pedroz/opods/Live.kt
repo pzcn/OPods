@@ -159,10 +159,10 @@ object Live {
         publish()
     }
 
-    /** Attach the matching cache before publishing the first firmware-checked snapshot. */
+    /** Restore feature selections once the firmware and core controls are known. */
     fun syncDiscovery(): Boolean {
         if (!snapshot.optBoolean("verified") || !snapshot.optBoolean("ready") ||
-            !snapshot.optBoolean("firmwareChecked")) return false
+            !snapshot.optBoolean("firmwareChecked") || !snapshot.optBoolean("controlsReady")) return false
         val product = snapshot.getString("product")
         val firmware = snapshot.optString("firmware")
         val previous = discovery

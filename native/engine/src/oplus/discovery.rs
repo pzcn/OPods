@@ -432,7 +432,7 @@ mod tests {
         }
     }
 
-    fn handshake(name: &str, product_bytes: [u8; 3], bits: &[usize]) -> Oplus {
+    fn identify(name: &str, product_bytes: [u8; 3], bits: &[usize]) -> Oplus {
         let mut d = Oplus::new(name);
         let mut bitmap = vec![0u8; 9];
         for &b in bits {
@@ -447,6 +447,11 @@ mod tests {
         prod_payload.extend(product_bytes);
         let prod = wire::encode(0x8103, 2, &prod_payload);
         d.update(Event::Received(&prod), 2);
+        d
+    }
+
+    fn handshake(name: &str, product_bytes: [u8; 3], bits: &[usize]) -> Oplus {
+        let mut d = identify(name, product_bytes, bits);
         // Drain bootstrap queue so tests can inspect subsequent L4 commands cleanly.
         d.waiting = None;
         d.normal_reads.clear();
@@ -610,5 +615,66 @@ mod tests {
         assert!(d.apply(0x105, b"\x011,2,120", 10));
         assert!(d.state.default_features.iter().any(|k| k == "cycleRight"));
         assert!(d.state.default_features.iter().any(|k| k == "holdVolume"));
+    }
+
+    #[test]
+    fn bootstrap_marks_controls_ready_before_deferred_probes() {
+        let mut d = identify(
+            "OPPO Enco X3",
+            [0x10, 0x74, 0x06],
+            &[
+                0, 3, 4, 7, 8, 10, 17, 19, 26, 29, 30, 34, 37, 38, 40, 43, 47, 49, 57, 59,
+            ],
+        );
+        // Core dashboard reads stay in normal_reads (Lane 2).
+        for cmd in [0x106, 0x10b, 0x10c, 0x10f, 0x114, 0x123, 0x12a] {
+            assert!(
+                d.normal_reads.iter().any(|q| q.cmd == cmd),
+                "core cmd 0x{cmd:x} should stay in normal_reads"
+            );
+        }
+        // Optional probes, including peer and posture data, run after core settings.
+        for cmd in [0x115, 0x11e, 0x12b, 0x112, 0x129] {
+            assert!(
+                !d.normal_reads.iter().any(|q| q.cmd == cmd),
+                "deferred cmd 0x{cmd:x} must not block controls_ready"
+            );
+            assert!(
+                d.low_reads.iter().any(|q| q.cmd == cmd),
+                "deferred cmd 0x{cmd:x} should still run in low_reads"
+            );
+        }
+        // Drive the real reply path, including battery readiness and the final core reply.
+        for now in 3..50 {
+            let w = d.waiting.as_ref().unwrap();
+            let body: &[u8] = match w.q.cmd {
+                0x106 => &[0, 1, 1, 75],
+                0x12a => &[0, 1],
+                _ => &[0, 0],
+            };
+            let reply = wire::encode(w.q.cmd | 0x8000, w.seq, body);
+            let batch = d.update(Event::Received(&reply), now);
+            if d.current().controls_ready {
+                assert!(batch.snapshot.unwrap().controls_ready);
+                assert_eq!(d.waiting.as_ref().unwrap().q.cmd, 0x115);
+                break;
+            }
+        }
+        assert!(d.current().controls_ready);
+        assert_eq!(d.current().value("spatial"), Some(1));
+        // Even when optional commands time out, keep the UI usable and publish
+        // cache readiness only once the last in-flight request has finished.
+        for _ in 0..32 {
+            let Some(w) = d.waiting.as_ref() else { break };
+            assert!(!d.current().initial_reads_complete);
+            let batch = d.update(Event::Poll, w.deadline);
+            assert!(d.current().controls_ready);
+            if d.waiting.is_none() {
+                assert!(batch.snapshot.unwrap().initial_reads_complete);
+            }
+        }
+        assert!(d.current().initial_reads_complete);
+        d.update(Event::Refresh, 60_000);
+        assert!(d.current().initial_reads_complete);
     }
 }

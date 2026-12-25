@@ -11,7 +11,7 @@ import org.junit.Test
 class ControlKeysTest {
     private fun snapshot() = JSONObject(
         """{
-            "product":"067410","verified":true,"ready":true,"controlsReady":true,
+            "product":"067410","verified":true,"ready":true,"controlsReady":true,"initialReadsComplete":true,
             "controls":{"anc":{"value":1},"gesture.1.1.2":{"value":4}}
         }""",
     )
@@ -20,7 +20,7 @@ class ControlKeysTest {
         .put("address", address).put("product", "067410").put("lastCasePercent", 47)
 
     @Test fun partialAndUnverifiedSnapshotsCannotReplaceSavedKeys() {
-        for (key in listOf("verified", "ready", "controlsReady")) {
+        for (key in listOf("verified", "ready", "controlsReady", "initialReadsComplete")) {
             assertNull(ControlKeys.from(snapshot().put(key, false)))
             assertNull(ControlKeys.from(snapshot().also { it.remove(key) }))
         }

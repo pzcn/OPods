@@ -623,7 +623,8 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     if (showStatus && (!s.ready || s.preview || s.device.optBoolean("refreshing"))) {
         val msg = when {
             s.preview -> tr("模拟耳机", "Simulated earbuds")
-            s.online -> tr("正在同步耳机设置…", "Syncing settings…")
+            s.syncingControls || s.device.optBoolean("refreshing") -> tr("正在同步耳机设置…", "Syncing settings…")
+            s.online -> tr("已连接，暂不支持控制", "Connected · Controls unavailable")
             s.phase in listOf("connecting", "identifying", "reconnecting") -> tr("连接中…", "Connecting…")
             else -> tr("耳机未连接", "Disconnected")
         }

@@ -204,6 +204,7 @@ private fun secondaryAccent(primary: Color): Color {
     val status = when {
         playing -> tr("正在播放", "Playing")
         s.preview -> tr("模拟预览", "Demo")
+        s.syncingControls -> tr("正在同步…", "Syncing…")
         s.online -> tr("已连接", "Connected")
         working -> tr("正在连接", "Connecting")
         else -> tr("未连接", "Disconnected")
@@ -384,7 +385,7 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
                 when {
                     !s.online -> kit.Label(if (working) tr("正在连接…", "Connecting…") else tr("未连接", "Disconnected"),
                         size = 12, color = colors.muted)
-                    !s.ready || refreshing -> kit.Label(tr("正在同步…", "Syncing…"), size = 12, color = colors.muted)
+                    s.syncingControls || refreshing -> kit.Label(tr("正在同步…", "Syncing…"), size = 12, color = colors.muted)
                     else -> Row(Modifier.fitWidth().clickable { go(Page.Power) },
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         MiniBattery(0, tr("左", "L"))
