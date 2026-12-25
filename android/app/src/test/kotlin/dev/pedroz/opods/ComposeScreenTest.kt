@@ -1679,6 +1679,47 @@ class ComposeScreenTest {
         assertEquals("Returned page should keep scrolled position", beforeY, afterY, 2f)
     }
 
+    @Test fun featureUnlockDistinguishesOfficialAndOpodsAdaptedBadges() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, FEATURE_UNLOCK_ACCEPTED to true))
+        val frame = demoFrame()
+        frame.getJSONObject("device")
+            .put("firmwareChecked", true)
+            .put("defaultFeatures", org.json.JSONArray(listOf("spatial", "eq")))
+            .put("overrideFeatures", org.json.JSONArray(listOf("bass", "posture")))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("Enco X3").performClick()
+        ui.onNodeWithText("功能解锁").performScrollTo().performClick()
+        ui.onAllNodesWithText("官方适配").onFirst().assertExists()
+        ui.onAllNodesWithText("OPods 适配").onFirst().assertExists()
+        ui.onAllNodesWithText("官方内置").assertCountEquals(0)
+        capture("unlock-badges")
+    }
+
+    @Test fun aboutCardsSlideAllTheWayUpOverHeroLikeMiuix() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.44"))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        openAbout()
+        val initialCardY = ui.onNodeWithText("项目主页").fetchSemanticsNode().positionInRoot.y
+        capture("about-top")
+        ui.onRoot().performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(width * .5f, height * .80f))
+            moveTo(androidx.compose.ui.geometry.Offset(width * .5f, height * .64f), 200L)
+            up()
+        }
+        ui.mainClock.advanceTimeBy(120)
+        capture("about-mid")
+        ui.onRoot().performTouchInput { swipeUp(startY = height * .82f, endY = height * .10f) }
+        ui.mainClock.advanceTimeBy(450)
+        val collapsedCardY = ui.onNodeWithText("项目主页").fetchSemanticsNode().positionInRoot.y
+        org.junit.Assert.assertTrue(
+            "Expected About cards to slide up over hero: initial=$initialCardY, collapsed=$collapsedCardY",
+            initialCardY - collapsedCardY > 400f,
+        )
+        capture("about-collapsed")
+    }
+
     @Test fun aboutVersionAndLicenseHaveIndependentTapTargets() {
         val urls = mutableListOf<String>()
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.44-preview"))

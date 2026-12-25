@@ -198,7 +198,7 @@ private val manualOptions = listOf(
     ManualOption(3, listOf("swift"), setOf(7)),
 )
 
-private enum class BadgeTone { Primary, Positive, Warning, Neutral }
+private enum class BadgeTone { Primary, Adapted, Positive, Warning, Neutral }
 
 // Match discovery.rs: experimental actions are local and only timeout means no reply.
 private enum class ScanResult(val code: String, val zh: String, val en: String, val tone: BadgeTone) {
@@ -216,6 +216,8 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
     val dark = colors.surface.luminance() < .35f
     val (bg, fg) = when (tone) {
         BadgeTone.Primary -> colors.primarySoft to colors.primary
+        BadgeTone.Adapted -> (if (dark) Color(0xFF2B2246) else Color(0xFFEEE8FD)) to
+            (if (dark) Color(0xFFBBA3FF) else Color(0xFF5E3EC4))
         BadgeTone.Positive -> (if (dark) Color(0xFF153B2A) else Color(0xFFE3F5EC)) to
             (if (dark) Color(0xFF63D99F) else Color(0xFF147A4B))
         BadgeTone.Warning -> (if (dark) Color(0xFF3E221D) else Color(0xFFFCECE8)) to
@@ -246,9 +248,11 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
         return
     }
     val capabilities = s.device.arr("capabilities").ints()
-    val sources = s.device.arr("defaultFeatures").strings() + s.device.arr("overrideFeatures").strings()
+    val official = s.device.arr("defaultFeatures").strings().toSet()
+    val opodsAdapted = s.device.arr("overrideFeatures").strings().toSet()
+    val sources = official + opodsAdapted
     val reports = records.associateBy { it.str("key") }
-    val native = sources.ifEmpty { s.keys.filterNot(enabled::contains) }
+    val native = sources.ifEmpty { s.keys.filterNot(enabled::contains).toSet() }
     val counts = records.groupingBy { it.str("status") }.eachCount()
 
     // One-tap scan bar with status summary badges
@@ -309,10 +313,14 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
                     candidates.any { reports[it]?.str("status") == row.code }
                 }
                 val checked = keys.any(enabled::contains)
+                val officialHit = !upgrade && (primary in official || (primary !in opodsAdapted && item.keys.any(official::contains)))
+                val opodsHit = !upgrade && !officialHit && item.keys.any(opodsAdapted::contains)
                 val builtIn = !upgrade && item.keys.any(native::contains)
                 val name = controlName(primary)
                 val badge: Pair<String, BadgeTone>? = when {
-                    builtIn -> tr("官方内置", "Built in") to BadgeTone.Primary
+                    officialHit -> tr("官方适配", "Official") to BadgeTone.Primary
+                    opodsHit -> tr("OPods 适配", "OPods") to BadgeTone.Adapted
+                    builtIn -> tr("官方适配", "Official") to BadgeTone.Primary
                     keys.any { it in s.keys } -> tr("已启用", "Active") to BadgeTone.Primary
                     result != null -> result.label to result.tone
                     capabilities.isNotEmpty() && item.bits.none(capabilities::contains) -> tr("未声明", "Undeclared") to BadgeTone.Neutral

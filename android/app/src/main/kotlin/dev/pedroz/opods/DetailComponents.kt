@@ -91,20 +91,6 @@ internal fun Modifier.earbudHero(key: String, dashboard: Boolean = false): Modif
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
-internal fun Modifier.cardSharedBounds(key: String): Modifier = composed {
-    val shared = LocalSharedScope.current
-    val animated = LocalAnimatedScope.current
-    if (key.isBlank() || shared == null || animated == null) this
-    else with(shared) {
-        this@composed.sharedBounds(
-            sharedContentState = rememberSharedContentState(key = "card:$key"),
-            animatedVisibilityScope = animated,
-            boundsTransform = { _, _ -> tween(340, easing = FastOutSlowInEasing) },
-        )
-    }
-}
-
 @Composable internal fun DetailAction(@DrawableRes icon: Int, label: String, click: () -> Unit) {
     Box(
         Modifier.size(44.dp).clip(CircleShape)

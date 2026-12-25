@@ -557,8 +557,6 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                         // Clear the old header before the new title appears behind the moving model.
                                         fadeIn(tween(DeviceTransitionMillis - 110, delayMillis = 110, easing = EaseOutCubic)) togetherWith
                                             fadeOut(tween(145, easing = FastOutSlowInEasing))
-                                    (from == Page.Home && to == Page.Peers) || (from == Page.Peers && to == Page.Home) ->
-                                        fadeIn(tween(320, easing = EaseOutCubic)) togetherWith fadeOut(tween(260, easing = EaseInCubic))
                                     from == Page.Welcome || to == Page.Welcome ->
                                         fadeIn(tween(320, easing = EaseOutCubic)) togetherWith fadeOut(tween(260, easing = EaseInCubic))
                                     from in tabs && to in tabs && before == after -> {
@@ -591,8 +589,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             }
                             val isModalPair = fromPage == Page.Board || toPage == Page.Board ||
                                 fromPage == Page.Welcome || toPage == Page.Welcome ||
-                                (fromPage == Page.Lobby && toPage == Page.Home) || (fromPage == Page.Home && toPage == Page.Lobby) ||
-                                (fromPage == Page.Home && toPage == Page.Peers) || (fromPage == Page.Peers && toPage == Page.Home)
+                                (fromPage == Page.Lobby && toPage == Page.Home) || (fromPage == Page.Home && toPage == Page.Lobby)
                             val isDepthSlide = navTransition.isRunning && snap == null && settledStack !== stack &&
                                 fromDepth != toDepth && !isModalPair
                             val lowDepth = minOf(fromDepth, toDepth)

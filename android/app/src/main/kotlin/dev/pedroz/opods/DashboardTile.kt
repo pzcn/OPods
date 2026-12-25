@@ -469,7 +469,7 @@ internal fun JSONObject.peerIcon(): Int {
     fun priority(i: Int, peer: JSONObject) = s.value("priority") == i || peer.optBoolean("priority")
     val visible = entries.sortedBy { (i, p) -> p.peerRank(priority(i, p)) }.take(3)
     val details: (() -> Unit)? = if (s.controlReady("dual")) ({ go(Page.Peers) }) else null
-    kit.Panel(modifier.cardSharedBounds("multipoint")) {
+    kit.Panel(modifier) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).tilePress(details),

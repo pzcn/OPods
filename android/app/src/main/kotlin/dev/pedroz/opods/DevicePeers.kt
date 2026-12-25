@@ -53,7 +53,7 @@ private fun PodsState.canForget(index: Int, peer: JSONObject) =
                 }
             }
         }
-        kit.Panel(Modifier.cardSharedBounds("multipoint").animateContentSize()) {
+        kit.Panel(Modifier.animateContentSize()) {
             indices.forEachIndexed { row, index ->
                 if (row > 0) DeviceDivider(66)
                 val peer = peers.getJSONObject(index)

@@ -163,29 +163,19 @@ private fun secondaryAccent(primary: Color): Color {
     val inspecting = inspector?.active == true
     val fromLobby = LocalLobbyThumbnail.current != null
     var heroBounds by remember { mutableStateOf<Rect?>(null) }
-    // A matched model is already visible in the list. Only animate its landing shadow.
-    val returning = LocalModelReturn.current != null
-    val entrance = remember { Animatable(if (returning) 1f else 0f) }
-    LaunchedEffect(Unit) {
-        if (entrance.value < 1f) entrance.animateTo(1f, tween(390, easing = EaseOutCubic))
-    }
     val opacity by animateFloatAsState(if (s.online || fromLobby) 1f else .76f, tween(260), label = "Device opacity")
     if (hasVisual) Canvas(Modifier.fillMaxSize()) {
         val position = Offset(center.x, size.height * .95f - 2.dp.toPx())
         scale(1f, .14f, position) {
             val radius = size.width * .36f
             drawCircle(Brush.radialGradient(listOf(Color.Black.copy(if (dark) .44f else .18f), Color.Transparent),
-                position, radius), radius, position, alpha = entrance.value * if (inspecting) 0f else 1f)
+                position, radius), radius, position, alpha = if (inspecting) 0f else 1f)
         }
     }
     HeroProduct(Modifier.fillMaxSize()
         .onGloballyPositioned { heroBounds = Rect(it.positionInRoot(), it.size.toSize()) }
         .graphicsLayer {
-            val progress = if (fromLobby) 1f else entrance.value
-            alpha = if (inspecting) 0f else progress * opacity
-            translationY = (1f - progress) * 12.dp.toPx()
-            scaleX = .92f + .08f * progress
-            scaleY = scaleX
+            alpha = if (inspecting) 0f else opacity
         }, paused = inspecting) { yaw ->
         if (choose || (s.color == null && !s.preview)) go(Page.Device)
         else inspector?.show(heroBounds, yaw)
@@ -292,7 +282,7 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
         tween(360, easing = EaseOutCubic), label = "Wearing position")
     val opacity by animateFloatAsState(when { !s.online -> .58f; docked -> .72f; else -> 1f },
         tween(260), label = "Earbud opacity")
-    val charge = remember { Animatable(0f) }
+    val charge = remember { Animatable((percent ?: 0) * 3.6f) }
     LaunchedEffect(percent) {
         charge.animateTo((percent ?: 0) * 3.6f, tween(400, easing = EaseOutCubic))
     }

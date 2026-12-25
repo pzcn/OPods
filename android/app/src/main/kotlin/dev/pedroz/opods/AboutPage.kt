@@ -3,11 +3,13 @@ package dev.pedroz.opods
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,12 +37,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @Composable
@@ -49,10 +53,24 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
     val dark = c.surface.luminance() < .35f
     val haptic = LocalHapticFeedback.current
     var heroHeight by remember { mutableIntStateOf(0) }
+    var pinned by remember { mutableStateOf(false) }
+    var overScrollOffset by remember { mutableFloatStateOf(0f) }
     var taps by remember { mutableIntStateOf(0) }
-    val scrollProgress by remember(scroll) {
-        derivedStateOf { (scroll.value.toFloat() / heroHeight.coerceAtLeast(1)).coerceIn(0f, 1f) }
+    val gapPx = with(LocalDensity.current) { 10.dp.roundToPx() }
+    val scrollSpan = (heroHeight + gapPx).coerceAtLeast(1)
+    val scrollProgress by remember(scroll, scrollSpan) {
+        derivedStateOf {
+            if (!pinned || heroHeight <= 0) 0f else (scroll.value.toFloat() / scrollSpan).coerceIn(0f, 1f)
+        }
     }
+    val showTopTitle by remember(scroll, scrollSpan) {
+        derivedStateOf { pinned && scrollProgress >= 0.45f }
+    }
+    val topTitleAlpha by animateFloatAsState(
+        targetValue = if (showTopTitle) 1f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "AboutTopTitleAlpha",
+    )
 
     val version = env.str("appVersion", BuildConfig.VERSION_NAME)
     fun open(path: String) = command("openGitHub", "url" to "https://github.com/$path")
@@ -73,79 +91,110 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
         headerStyle = HeaderStyle.Compact,
         back = back,
         actions = {},
-        compactTitleAlpha = { scrollProgress },
+        compactTitleAlpha = { topTitleAlpha },
+        overScroll = false,
     ) { innerPadding, scrollModifier ->
         val topPad = innerPadding.calculateTopPadding()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        Box(Modifier.fillMaxSize().background(c.surface), contentAlignment = Alignment.TopCenter) {
+        val bottomPad = navBottom + 28.dp
+        BoxWithConstraints(Modifier.fillMaxSize().background(c.surface), contentAlignment = Alignment.TopCenter) {
+            val density = LocalDensity.current
+            val viewportHeight = maxHeight
+            val viewportPx = with(density) { viewportHeight.roundToPx() }
+            val topPx = with(density) { topPad.roundToPx() }
+            val roomy = viewportHeight >= 560.dp
+            val heroTop = if (roomy) 56.dp else 18.dp
+            val heroBottom = if (roomy) 88.dp else 16.dp
+            val canPin = roomy && (heroHeight == 0 || heroHeight + topPx <= viewportPx)
+            if (pinned != canPin) {
+                SideEffect { pinned = canPin }
+            }
+            val contentMinHeight = if (canPin) (viewportHeight - topPad - bottomPad).coerceAtLeast(0.dp) else 0.dp
+
             AboutAmbientGlow(
                 primary = c.primary,
                 surface = c.surface,
                 dark = dark,
-                alphaProvider = { (1f - scrollProgress * 1.15f).coerceIn(0f, 1f) },
+                alphaProvider = { (1f - scrollProgress).coerceIn(0f, 1f) },
             )
 
-            Column(
-                modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()
-                    .then(if (kit === MiuixKit) Modifier.scrollEndHaptic() else Modifier)
-                    .then(scrollModifier)
-                    .verticalScroll(scroll)
-                    .padding(start = 16.dp, end = 16.dp, top = topPad, bottom = navBottom + 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // On short screens let the header scroll naturally so its links stay reachable.
-                val topPx = with(LocalDensity.current) { topPad.roundToPx() }
-                val pinned by remember(topPx, scroll) {
-                    derivedStateOf { heroHeight > 0 && heroHeight + topPx <= scroll.viewportSize }
-                }
-                AboutHeader(
-                    version = version,
-                    modifier = Modifier.fillMaxWidth().onSizeChanged { heroHeight = it.height }
-                        .offset { IntOffset(0, if (pinned) scroll.value.coerceAtMost(heroHeight) else 0) },
-                    progress = { if (pinned) scrollProgress else 0f },
-                    onVersion = ::tapVersion,
-                    onLicense = { open("pzcn/OPods/blob/main/LICENSE") },
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Section(tr("关于", "About"))
-                    kit.Panel {
-                        kit.Link(
-                            tr("项目主页", "Project homepage"),
-                            "github.com/pzcn/OPods",
-                            icon = R.drawable.ic_dash_grid,
-                        ) { open("pzcn/OPods") }
-                        kit.Link(
-                            tr("问题反馈", "Report an issue"),
-                            tr("提交 Bug 或功能建议", "Submit a bug report or feature request"),
-                            icon = R.drawable.ic_control_chat,
-                        ) { open("pzcn/OPods/issues") }
-                        kit.Link(
-                            Page.Licenses.title,
-                            tr("GPL-3.0 · 第三方开源组件许可", "GPL-3.0 · Open source licenses"),
-                            icon = R.drawable.ic_dash_guide,
-                        ) { go(Page.Licenses) }
+            val miuixScrollMod = if (kit === MiuixKit) {
+                Modifier
+                    .scrollEndHaptic()
+                    .overScrollVertical({ overScrollOffset = it })
+            } else Modifier
+            val overscrollFactory = if (kit === MiuixKit) null else LocalOverscrollFactory.current
+
+            CompositionLocalProvider(LocalOverscrollFactory provides overscrollFactory) {
+                Column(
+                    modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()
+                        .then(miuixScrollMod)
+                        .then(scrollModifier)
+                        .verticalScroll(scroll)
+                        .padding(start = 16.dp, end = 16.dp, top = topPad, bottom = bottomPad),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // Keep the hero pinned behind the scrolling cards on normal screens; on short screens scroll naturally.
+                    AboutHeader(
+                        version = version,
+                        topSpace = heroTop,
+                        bottomSpace = heroBottom,
+                        modifier = Modifier.fillMaxWidth().zIndex(0f).onSizeChanged { heroHeight = it.height }
+                            .graphicsLayer {
+                                translationY = if (canPin && heroHeight > 0) {
+                                    scroll.value.toFloat().coerceAtMost(scrollSpan.toFloat()) - overScrollOffset
+                                } else 0f
+                            },
+                        progress = { scrollProgress },
+                        onVersion = ::tapVersion,
+                        onLicense = { open("pzcn/OPods/blob/main/LICENSE") },
+                    )
+                    // Reserve at least one viewport below the hero so the cards always glide cleanly up to the top bar.
+                    Box(Modifier.fillMaxWidth().zIndex(1f).heightIn(min = contentMinHeight)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Section(tr("项目", "Project"))
+                                kit.Panel {
+                                    kit.Link(
+                                        tr("项目主页", "Project homepage"),
+                                        "github.com/pzcn/OPods",
+                                        icon = R.drawable.ic_dash_grid,
+                                    ) { open("pzcn/OPods") }
+                                    kit.Link(
+                                        tr("问题反馈", "Report an issue"),
+                                        tr("提交 Bug 或功能建议", "Submit a bug report or feature request"),
+                                        icon = R.drawable.ic_control_chat,
+                                    ) { open("pzcn/OPods/issues") }
+                                    kit.Link(
+                                        Page.Licenses.title,
+                                        tr("GPL-3.0 · 第三方开源组件许可", "GPL-3.0 · Open source licenses"),
+                                        icon = R.drawable.ic_dash_guide,
+                                    ) { go(Page.Licenses) }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Section(tr("致谢", "Credits"))
+                                kit.Panel {
+                                    kit.Link(
+                                        "Miuix",
+                                        "compose-miuix-ui/miuix",
+                                        icon = R.drawable.ic_dash_theme,
+                                    ) { open("compose-miuix-ui/miuix") }
+                                    kit.Link(
+                                        "HeyMelody for Windows",
+                                        "swift-lee/heymelody-windows",
+                                        icon = R.drawable.ic_card_laptop,
+                                    ) { open("swift-lee/heymelody-windows") }
+                                }
+                            }
+                            BasicText(
+                                text = tr("独立开发，与设备厂商无隶属关系。", "Independently developed. Unaffiliated with the manufacturers."),
+                                style = TextStyle(fontSize = 12.sp, color = c.muted, textAlign = TextAlign.Center),
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp),
+                            )
+                        }
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Section(tr("致谢", "Credits"))
-                    kit.Panel {
-                        kit.Link(
-                            "Miuix",
-                            "compose-miuix-ui/miuix",
-                            icon = R.drawable.ic_dash_theme,
-                        ) { open("compose-miuix-ui/miuix") }
-                        kit.Link(
-                            "HeyMelody for Windows",
-                            "swift-lee/heymelody-windows",
-                            icon = R.drawable.ic_card_laptop,
-                        ) { open("swift-lee/heymelody-windows") }
-                    }
-                }
-                BasicText(
-                    text = tr("独立开发，与设备厂商无隶属关系。", "Independently developed. Unaffiliated with the manufacturers."),
-                    style = TextStyle(fontSize = 12.sp, color = c.muted, textAlign = TextAlign.Center),
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp),
-                )
             }
         }
     }
@@ -154,6 +203,8 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
 @Composable
 private fun AboutHeader(
     version: String,
+    topSpace: Dp,
+    bottomSpace: Dp,
     modifier: Modifier,
     progress: () -> Float,
     onVersion: () -> Unit,
@@ -162,7 +213,7 @@ private fun AboutHeader(
     val c = colors
     val dark = c.surface.luminance() < .35f
     Column(
-        modifier = modifier.padding(top = 26.dp, bottom = 16.dp, start = 8.dp, end = 8.dp),
+        modifier = modifier.padding(top = topSpace, bottom = bottomSpace, start = 8.dp, end = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -170,10 +221,10 @@ private fun AboutHeader(
             modifier = Modifier
                 .size(88.dp)
                 .graphicsLayer {
-                    val p = ((progress() - 0.32f) / 0.22f).coerceIn(0f, 1f)
+                    val p = ((progress() - 0.35f) / 0.15f).coerceIn(0f, 1f)
                     alpha = 1f - p
-                    scaleX = 1f - p * 0.06f
-                    scaleY = 1f - p * 0.06f
+                    scaleX = 1f - p * 0.05f
+                    scaleY = 1f - p * 0.05f
                 },
         ) {
             Image(
@@ -200,9 +251,9 @@ private fun AboutHeader(
                 color = c.text,
             ),
             modifier = Modifier
-                .padding(top = 16.dp, bottom = 4.dp)
+                .padding(top = 14.dp, bottom = 4.dp)
                 .graphicsLayer {
-                    val p = ((progress() - 0.18f) / 0.20f).coerceIn(0f, 1f)
+                    val p = ((progress() - 0.20f) / 0.15f).coerceIn(0f, 1f)
                     alpha = 1f - p
                     scaleX = 1f - p * 0.05f
                     scaleY = 1f - p * 0.05f
@@ -213,10 +264,10 @@ private fun AboutHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    val p = ((progress() - 0.04f) / 0.18f).coerceIn(0f, 1f)
+                    val p = ((progress() - 0.05f) / 0.15f).coerceIn(0f, 1f)
                     alpha = 1f - p
-                    scaleX = 1f - p * 0.04f
-                    scaleY = 1f - p * 0.04f
+                    scaleX = 1f - p * 0.05f
+                    scaleY = 1f - p * 0.05f
                 },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
