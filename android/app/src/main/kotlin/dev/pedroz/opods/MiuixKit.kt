@@ -184,28 +184,52 @@ internal object MiuixKit : PodsKit {
         floating: Boolean,
         select: (Int) -> Unit,
         bannerText: String?,
+        dockVisible: Boolean,
+        dockPeekProgress: (() -> Float)?,
         body: @Composable (PaddingValues) -> Unit,
     ) {
         val glassMode = LocalGlassMode.current
         val glassOn = glassMode != GlassMode.Off && glassAvailable
         val dark = colors.surface.luminance() < .35f
         val backdrop = if (glassOn) rememberLayerBackdrop(backgroundColor = colors.surface) else null
+        val dockAnim = remember { Animatable(if (dockVisible) 1f else 0f) }
+        LaunchedEffect(dockVisible, dockPeekProgress) {
+            if (dockPeekProgress != null) {
+                snapshotFlow { dockPeekProgress().coerceIn(0f, 1f) }.collect { dockAnim.snapTo(it) }
+            } else {
+                val target = if (dockVisible) 1f else 0f
+                if (dockAnim.value != target) {
+                    dockAnim.animateTo(target, tween(if (dockVisible) 300 else 220, easing = MiuixNavEasing))
+                }
+            }
+        }
+        val dockOnScreen by remember { derivedStateOf { dockAnim.value > 0.005f } }
+        val dockEntered by remember { derivedStateOf { dockAnim.value > 0.85f } }
+        val interactive = dockVisible && dockPeekProgress == null && dockEntered
+        val selectTab: (Int) -> Unit = { if (interactive) select(it) }
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
             Box(Modifier.fillMaxSize()) {
                 Scaffold(
                     bottomBar = {
-                        if (tabs.isNotEmpty()) {
-                            if (floating) {
-                                when {
-                                    glassMode == GlassMode.Standard && backdrop != null -> {
-                                        Box(
-                                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
+                        if (tabs.isNotEmpty() && (dockVisible || dockPeekProgress != null || dockOnScreen)) {
+                            val dockMod = Modifier.fillMaxWidth()
+                                .then(if (floating) Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 10.dp) else Modifier)
+                                .graphicsLayer {
+                                    val p = (dockPeekProgress?.invoke() ?: dockAnim.value).coerceIn(0f, 1f)
+                                    alpha = p
+                                    translationY = (1f - p) * if (floating) 32.dp.toPx() else size.height
+                                    scaleX = if (floating) 0.92f + 0.08f * p else 1f
+                                    scaleY = scaleX
+                                }
+                                .then(if (interactive) Modifier else Modifier.clearAndSetSemantics {})
+                            Box(dockMod, contentAlignment = Alignment.Center) {
+                                if (floating) {
+                                    when {
+                                        glassMode == GlassMode.Standard && backdrop != null -> {
                                             GlassNavigationBar(
                                                 items = tabs.map { GlassNavigationItem(icon = it.icon, label = it.title, contentDescription = it.title) },
                                                 selectedIndex = selected,
-                                                onSelect = select,
+                                                onSelect = selectTab,
                                                 backdrop = backdrop,
                                                 modifier = Modifier.widthIn(max = 320.dp),
                                                 style = bionicGlassStyle,
@@ -214,27 +238,22 @@ internal object MiuixKit : PodsKit {
                                                 unselectedColor = colors.muted,
                                             )
                                         }
-                                    }
-                                    else -> {
-                                        Box(
-                                            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 10.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
+                                        else -> {
                                             IosLiquidGlassDock(
                                                 tabs = tabs,
                                                 selected = selected,
-                                                select = select,
+                                                select = selectTab,
                                                 backdrop = if (glassMode == GlassMode.Ultra) backdrop else null,
                                                 dark = dark,
                                                 modifier = Modifier.widthIn(max = 320.dp),
                                             )
                                         }
                                     }
-                                }
-                            } else {
-                                NavigationBar {
-                                    tabs.forEachIndexed { i, t ->
-                                        NavigationBarItem(i == selected, { select(i) }, t.icon, t.title)
+                                } else {
+                                    NavigationBar {
+                                        tabs.forEachIndexed { i, t ->
+                                            NavigationBarItem(i == selected, { selectTab(i) }, t.icon, t.title)
+                                        }
                                     }
                                 }
                             }
@@ -264,6 +283,9 @@ internal object MiuixKit : PodsKit {
             enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
             exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 },
         ) {
+            // Keep the last message and its width until AnimatedVisibility disposes the pill.
+            var lastMessage by remember { mutableStateOf(text.orEmpty()) }
+            if (!text.isNullOrBlank()) SideEffect { lastMessage = text }
             val pillMod = when {
                 backdrop != null && glassMode == GlassMode.Ultra ->
                     Modifier.iosLiquidPill(backdrop, dark, CircleShape)
@@ -278,7 +300,7 @@ internal object MiuixKit : PodsKit {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.size(7.dp).background(colors.primary, CircleShape))
-                Label(text.orEmpty(), size = 13, color = colors.text, bold = true, maxLines = 2)
+                Label(text?.takeIf { it.isNotBlank() } ?: lastMessage, size = 13, color = colors.text, bold = true, maxLines = 2)
             }
         }
     }

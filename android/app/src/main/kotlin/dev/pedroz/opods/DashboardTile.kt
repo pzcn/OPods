@@ -41,7 +41,7 @@ import kotlinx.coroutines.flow.filterIsInstance
 import org.json.JSONObject
 
 /** Catalog order also defines the layout on a device with no saved customization. */
-internal fun PodsState.dashboardCards(): List<String> = buildList {
+internal fun PodsState.dashboardCards(keys: Set<String> = this.keys): List<String> = buildList {
     if (product != "06E010" && "anc" in keys) add("anc")
     if ("wear" in keys) add("wear")
     if ("game" in keys || "gaming" in keys) add("game")
@@ -169,7 +169,15 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     return tr("今日低头 $percentage%", "Head down $percentage% today") to duration
 }
 
-@Composable internal fun Screen.DashboardTile(id: String, modifier: Modifier, compact: Boolean) =
+@Composable internal fun Screen.DashboardTile(
+    id: String, modifier: Modifier, compact: Boolean, placeholder: Boolean = false,
+) {
+    if (placeholder) {
+        Box(modifier.graphicsLayer { alpha = .48f }, propagateMinConstraints = true) {
+            CompactCard(cardIcon(id), cardTitle(id), tr("同步中…", "Syncing…"), false, compact, null) {}
+        }
+        return
+    }
     key(s.deviceId, s.session, id) {
         val control = when (id) {
             "game" -> if (s.value("game") == null && (s.value("gaming") != null ||
@@ -187,6 +195,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         if (id == "dual") MultipointCard(card)
         else QuickCard(card, id, control, compact, task, enabled)
     }
+}
 
 @Composable private fun Screen.QuickCard(
     modifier: Modifier, id: String, control: String, compact: Boolean, task: Boolean, enabled: Boolean,
@@ -284,7 +293,8 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
                 else -> Glyph(if (id == "codec") R.drawable.ic_card_chip else R.drawable.ic_card_go, colors.muted, 18.dp)
             }
         }
-        if (picker && choices.isNotEmpty() && s.canEdit(control)) {
+        // Keep the transition alive when a write makes the picker temporarily read-only.
+        if (picker) {
             TileOptions(control, choices, showChoices, { showChoices = false }, ::requestValue)
         }
     }
@@ -309,6 +319,13 @@ private object CardMenuPosition : PopupPositionProvider {
     val visible = remember { MutableTransitionState(false) }
     visible.targetState = open
     if (!open && visible.isIdle) return
+    // Freeze the displayed choices through exit, even if a reply updates the model.
+    var lastMenu by remember { mutableStateOf(choices to s.effective(control)) }
+    val (menuChoices, menuSelection) = if (open) {
+        val current = choices to s.effective(control)
+        SideEffect { lastMenu = current }
+        current
+    } else lastMenu
     val haptics = LocalHapticFeedback.current
     Popup(popupPositionProvider = CardMenuPosition, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
         AnimatedVisibility(visibleState = visible,
@@ -320,8 +337,8 @@ private object CardMenuPosition : PopupPositionProvider {
                 .background(colors.card, shape)
                 .border(.6.dp, colors.divider, shape)
                 .verticalScroll(rememberScrollState()).selectableGroup().padding(6.dp)) {
-                choices.forEach { value ->
-                    val selected = s.effective(control) == value
+                menuChoices.forEach { value ->
+                    val selected = menuSelection == value
                     val tint = if (selected) colors.primary else colors.text
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                         .background(if (selected) tint.copy(.10f) else Color.Transparent)

@@ -60,6 +60,8 @@ internal interface PodsKit {
         floating: Boolean,
         select: (Int) -> Unit,
         bannerText: String? = null,
+        dockVisible: Boolean = tabs.isNotEmpty(),
+        dockPeekProgress: (() -> Float)? = null,
         body: @Composable (PaddingValues) -> Unit,
     )
     @Composable fun rememberPageBarState(): PageBarState

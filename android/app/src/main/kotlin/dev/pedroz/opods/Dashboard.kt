@@ -17,7 +17,15 @@ internal fun remaining(s: PodsState): String? {
 }
 
 @Composable internal fun Screen.Dashboard(page: Page) {
-    val available = s.dashboardCards()
+    val liveCards = s.dashboardCards()
+    // The controller becomes usable before gestures and other optional reads finish.
+    // Preserve cached slots only for this device and only for display, never for writes.
+    val saved = s.saved
+    val available = if (page == Page.Home && s.ready && !s.device.optBoolean("initialReadsComplete", true) &&
+        saved != null && saved.str("product").ifBlank { s.product } == s.product) {
+        s.dashboardCards(s.keys + saved.arr("controlKeys").strings())
+    } else liveCards
+    val placeholders = available - liveCards.toSet()
     val layouts = env.obj("dashboards")
     val stored = layouts.optJSONArray(s.deviceId.ifBlank { "default" })?.strings()
     val cold = !s.ready && s.saved?.has("controlKeys") != true
@@ -53,7 +61,7 @@ internal fun remaining(s: PodsState): String? {
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SessionBar(showStatus = false)
             dashboardRows(shown, columns).forEach { ids ->
-                key(ids) { DashboardRow(ids) }
+                key(ids) { DashboardRow(ids, placeholders) }
             }
             if (shown.isEmpty() && s.ready) kit.Panel { kit.Link(Page.Board.title) { go(Page.Board) } }
         }
@@ -134,12 +142,14 @@ internal fun defaultDashboard(available: List<String>): List<String> {
     return wideCards.filter(available::contains) + small.take(count)
 }
 
-@Composable private fun Screen.DashboardRow(ids: List<String>) {
+@Composable private fun Screen.DashboardRow(ids: List<String>, placeholders: List<String>) {
     if (ids.size == 1) {
-        if (ids.first() == "anc") NoiseCard() else DashboardTile(ids.first(), Modifier.fillMaxWidth(), false)
+        val id = ids.first()
+        if (id == "anc" && id !in placeholders) NoiseCard()
+        else DashboardTile(id, Modifier.fillMaxWidth(), false, id in placeholders)
     } else {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ids.forEach { id -> DashboardTile(id, Modifier.weight(1f).fillMaxHeight(), true) }
+            ids.forEach { id -> DashboardTile(id, Modifier.weight(1f).fillMaxHeight(), true, id in placeholders) }
         }
     }
 }

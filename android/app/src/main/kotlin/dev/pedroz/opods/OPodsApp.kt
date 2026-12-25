@@ -2,6 +2,7 @@ package dev.pedroz.opods
 
 import android.app.Activity
 import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -135,7 +136,7 @@ internal class Screen(
 }
 
 internal val LocalPageLeaving = staticCompositionLocalOf { false }
-private val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+internal val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
 private class PagePosition(
     val scroll: ScrollState,
@@ -211,7 +212,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     }
     val tabs = listOf(Page.Home, Page.Control, Page.Settings)
     val main = stack.size == 1 && page in tabs || page == Page.Board
-    val floating = main && s.env.optBoolean("floatingBar", true)
+    val floatingBar = s.env.optBoolean("floatingBar", true)
     val canBack = stack.size > 1 || main && page != Page.Home
     val backScope = rememberCoroutineScope()
     val backProgress = remember { Animatable(0f) }
@@ -240,6 +241,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
         val position = positions[prev to previousDepth] ?: return null
         return PeekSnapshot(page, prev, previousDepth, position.snapshot())
     }
+    // Consume repeated presses while the gesture owns the stack, including the last
+    // frames before the destination takes over its back handler.
+    BackHandler(enabled = backCommitting) { }
     PredictiveBackHandler(enabled = canBack && !backCommitting) { events ->
         val origin = stack
         var moved = false
@@ -275,6 +279,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             withFrameNanos { }
                         }
                     } finally {
+                        settledStack = null
                         peeking = null
                         backProgress.snapTo(0f)
                         backCommitting = false
@@ -298,13 +303,37 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     // A shortcut, device switch or reconnect invalidates the preview and any deferred navigation.
     val modelInspect = remember(page, s.deviceId, s.session, s.product, s.color) { ModelInspectState() }
     val tabIcons = listOf(R.drawable.ic_dash_grid, R.drawable.ic_dash_sliders, R.drawable.ic_dash_settings)
+    val rootTabSelected = remember(stack, page, peeking) {
+        val peek = peeking
+        when {
+            peek != null && peek.page in tabs -> tabs.indexOf(peek.page)
+            page in tabs -> tabs.indexOf(page)
+            else -> tabs.indexOf(Page.valueOf(stack.first())).coerceAtLeast(0)
+        }
+    }
+    val dockPeek: (() -> Float)? = remember(main, peeking) {
+        val peek = peeking
+        if (!main && peek != null && (peek.depth == 1 && peek.page in tabs || peek.page == Page.Board)) {
+            { backProgress.value }
+        } else null
+    }
+    val navDepthProgress by navTransition.animateFloat(
+        // A committed gesture has already moved the page to its final position.
+        transitionSpec = {
+            if (settledStack === stack) snap()
+            else tween(if (targetState.second < initialState.second) 320 else 340, easing = MiuixNavEasing)
+        },
+        label = "NavDepthProgress",
+    ) { it.second.toFloat() }
     ModelInspectorHost(screen, modelInspect) {
         kit.Shell(
-            tabs = if (main) tabs.mapIndexed { i, p -> Tab(p.title, ImageVector.vectorResource(tabIcons[i])) } else emptyList(),
-            selected = tabs.indexOf(page).coerceAtLeast(0),
-            floating = floating,
+            tabs = tabs.mapIndexed { i, p -> Tab(p.title, ImageVector.vectorResource(tabIcons[i])) },
+            selected = rootTabSelected,
+            floating = floatingBar,
             select = { root(tabs[it]) },
             bannerText = bannerText,
+            dockVisible = main,
+            dockPeekProgress = dockPeek,
         ) { shellPadding ->
             val dir = LocalLayoutDirection.current
             val edgeInsets = PaddingValues(
@@ -336,10 +365,16 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                     destination == Page.Control -> tr("耳机控制", "Earbud controls")
                     else -> destination.title
                 }
-                val shellBottom = if (overlay) 0.dp else shellPadding.calculateBottomPadding()
                 // The shell can still report the detail page's inset on the first return frame.
                 // Measuring without the fixed dock would clamp the saved scroll to a smaller range.
                 val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                // An exiting or previewing dock still occupies the scaffold slot. Its
+                // height belongs to the root page only, never to a detail page.
+                val shellBottom = when {
+                    overlay -> 0.dp
+                    !primary -> navBottom
+                    else -> shellPadding.calculateBottomPadding()
+                }
                 val awaitingDock = primary && !overlay && shellBottom <= navBottom
                 val effectiveBottom = when {
                     leaving -> position.bottomInset.floatValue.dp
@@ -478,17 +513,18 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             Modifier.fillMaxSize(),
                             contentKey = { it.first },
                             transitionSpec = {
+                                val (from, before) = initialState
+                                val (to, after) = targetState
+                                val z = after.toFloat()
                                 if (settledStack === stack) {
                                     return@AnimatedContent ContentTransform(
                                         targetContentEnter = EnterTransition.None,
                                         initialContentExit = ExitTransition.None,
-                                        targetContentZIndex = 1f,
+                                        targetContentZIndex = z,
                                         sizeTransform = null,
                                     )
                                 }
-                                val (from, before) = initialState
-                                val (to, after) = targetState
-                                when {
+                                val transform = when {
                                     from == Page.Board || to == Page.Board ->
                                         (fadeIn(tween(190)) + scaleIn(tween(240), initialScale = .96f)) togetherWith fadeOut(tween(130))
                                     (from == Page.Lobby && to == Page.Home) || (from == Page.Home && to == Page.Lobby) ->
@@ -503,55 +539,106 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                             slideOutHorizontally(tween(320, easing = MiuixNavEasing)) { -direction * it }
                                     }
                                     after < before ->
-                                        (slideInHorizontally(tween(340, easing = MiuixNavEasing)) { -it / 4 } + fadeIn(tween(260, easing = MiuixNavEasing), initialAlpha = 0.85f)) togetherWith
-                                            slideOutHorizontally(tween(340, easing = MiuixNavEasing)) { it }
+                                        slideInHorizontally(tween(320, easing = MiuixNavEasing)) { -it / 4 } togetherWith
+                                            slideOutHorizontally(tween(320, easing = MiuixNavEasing)) { it }
                                     else ->
-                                        slideInHorizontally(tween(360, easing = MiuixNavEasing)) { it } togetherWith
-                                            (slideOutHorizontally(tween(360, easing = MiuixNavEasing)) { -it / 4 } + fadeOut(tween(300, easing = MiuixNavEasing), targetAlpha = 0.78f))
-                                }.using(null)
+                                        slideInHorizontally(tween(340, easing = MiuixNavEasing)) { it } togetherWith
+                                            slideOutHorizontally(tween(340, easing = MiuixNavEasing)) { -it / 4 }
+                                }
+                                ContentTransform(
+                                    targetContentEnter = transform.targetContentEnter,
+                                    initialContentExit = transform.initialContentExit,
+                                    targetContentZIndex = z,
+                                    sizeTransform = null,
+                                )
                             },
                         ) { (destination, depth) ->
                             val leaving = destination != page
+                            val (fromPage, fromDepth) = navTransition.currentState
+                            val (toPage, toDepth) = navTransition.targetState
+                            val isModalPair = fromPage == Page.Board || toPage == Page.Board ||
+                                fromPage == Page.Welcome || toPage == Page.Welcome ||
+                                (fromPage == Page.Lobby && toPage == Page.Home) || (fromPage == Page.Home && toPage == Page.Lobby) ||
+                                (fromPage == Page.Home && toPage == Page.Peers) || (fromPage == Page.Peers && toPage == Page.Home)
+                            val isDepthSlide = navTransition.isRunning && snap == null && settledStack !== stack &&
+                                fromDepth != toDepth && !isModalPair
+                            val lowDepth = minOf(fromDepth, toDepth)
+                            val depthSpan = (maxOf(fromDepth, toDepth) - lowDepth).coerceAtLeast(1)
+                            fun slideFrac() = ((navDepthProgress - lowDepth) / depthSpan).coerceIn(0f, 1f)
+                            val isTopSlidingPage = isDepthSlide && depth == maxOf(fromDepth, toDepth)
+                            val isUnderlyingPage = isDepthSlide && depth == lowDepth
+
                             // Apply swipe translation ONLY to the outgoing page `fromPage`.
                             // During exit disposal `fromPage` remains strictly offscreen at +width while `toPage` enters at x = 0.
-                            val itemMod = if (snap != null && destination == snap.fromPage) {
-                                val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                                Modifier
+                            val itemMod = when {
+                                snap != null && destination == snap.fromPage -> {
+                                    val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                                    Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val bp = backProgress.value
+                                            val radius = (bp.coerceIn(0f, 0.48f) / 0.48f * 26f).dp
+                                            translationX = sign * bp * size.width
+                                            alpha = if (bp >= 0.999f) 0f else 1f
+                                            clip = true
+                                            shape = RoundedCornerShape(radius)
+                                            shadowElevation = 20.dp.toPx() * (1f - bp)
+                                        }
+                                        .background(colors.surface)
+                                        .drawWithContent {
+                                            drawContent()
+                                            val edgeW = 14.dp.toPx()
+                                            val edgeAlpha = 0.14f * (1f - backProgress.value)
+                                            if (edgeAlpha > 0.002f) {
+                                                if (sign > 0f) {
+                                                    drawRect(
+                                                        Brush.horizontalGradient(
+                                                            listOf(Color.Black.copy(alpha = edgeAlpha), Color.Transparent),
+                                                            startX = 0f,
+                                                            endX = edgeW,
+                                                        ),
+                                                    )
+                                                } else {
+                                                    drawRect(
+                                                        Brush.horizontalGradient(
+                                                            listOf(Color.Transparent, Color.Black.copy(alpha = edgeAlpha)),
+                                                            startX = size.width - edgeW,
+                                                            endX = size.width,
+                                                        ),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                }
+                                isTopSlidingPage -> Modifier
                                     .fillMaxSize()
-                                    .graphicsLayer {
-                                        val bp = backProgress.value
-                                        val radius = (bp.coerceIn(0f, 0.48f) / 0.48f * 26f).dp
-                                        translationX = sign * bp * size.width
-                                        alpha = if (bp >= 0.999f) 0f else 1f
-                                        clip = true
-                                        shape = RoundedCornerShape(radius)
-                                        shadowElevation = 20.dp.toPx() * (1f - bp)
-                                    }
+                                    .background(colors.surface)
                                     .drawWithContent {
                                         drawContent()
                                         val edgeW = 14.dp.toPx()
-                                        val edgeAlpha = 0.14f * (1f - backProgress.value)
+                                        val edgeAlpha = (0.14f * kotlin.math.sin(slideFrac() * kotlin.math.PI).toFloat()).coerceIn(0f, 0.14f)
                                         if (edgeAlpha > 0.002f) {
-                                            if (sign > 0f) {
-                                                drawRect(
-                                                    Brush.horizontalGradient(
-                                                        listOf(Color.Black.copy(alpha = edgeAlpha), Color.Transparent),
-                                                        startX = 0f,
-                                                        endX = edgeW,
-                                                    ),
-                                                )
-                                            } else {
-                                                drawRect(
-                                                    Brush.horizontalGradient(
-                                                        listOf(Color.Transparent, Color.Black.copy(alpha = edgeAlpha)),
-                                                        startX = size.width - edgeW,
-                                                        endX = size.width,
-                                                    ),
-                                                )
-                                            }
+                                            drawRect(
+                                                Brush.horizontalGradient(
+                                                    listOf(Color.Black.copy(alpha = edgeAlpha), Color.Transparent),
+                                                    startX = 0f,
+                                                    endX = edgeW,
+                                                ),
+                                            )
                                         }
                                     }
-                            } else Modifier.fillMaxSize()
+                                isUnderlyingPage -> Modifier
+                                    .fillMaxSize()
+                                    .background(colors.surface)
+                                    .drawWithContent {
+                                        drawContent()
+                                        val scrimAlpha = (0.16f * slideFrac()).coerceIn(0f, 0.16f)
+                                        if (scrimAlpha > 0.002f) {
+                                            drawRect(Color.Black.copy(alpha = scrimAlpha))
+                                        }
+                                    }
+                                else -> Modifier.fillMaxSize().background(colors.surface)
+                            }
 
                             Box(itemMod) {
                                 CompositionLocalProvider(

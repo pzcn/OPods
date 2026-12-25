@@ -169,6 +169,54 @@ class ComposeScreenTest {
         ui.onNodeWithContentDescription("编辑").assertExists()
     }
 
+    @Test fun optionalReadsKeepCachedCardSlotsWithoutEnablingMissingControls() {
+        fun show(ready: Boolean, complete: Boolean, gestures: Boolean = false) {
+            val controls = json(
+                "game" to json("value" to 1, "options" to listOf(0, 1)),
+                "wear" to json("value" to 1, "options" to listOf(0, 1)),
+            )
+            if (gestures) controls.put("gesture.1.1.2", json("value" to 4))
+            vm.accept(json("id" to 1L, "address" to "AA", "phase" to "connected", "device" to json(
+                "model" to "OPPO Enco X3", "product" to "067410", "verified" to true, "ready" to true,
+                "controlsReady" to ready, "initialReadsComplete" to complete, "controls" to controls)))
+        }
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
+            "savedDevices" to listOf(json("address" to "AA", "controlKeys" to listOf("gesture.1.1.2", "game", "wear"))),
+            "dashboards" to json("AA" to listOf("gestures", "game", "wear"))))
+        show(false, false)
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        fun gameX() = ui.onNodeWithText(controlName("game"), useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
+        val original = gameX()
+        ui.runOnIdle { show(true, false) }
+        assertEquals(original, gameX(), 1f)
+        ui.onNodeWithText("同步中…").assertHasNoClickAction()
+        ui.runOnIdle { show(true, true, gestures = true) }
+        assertEquals(original, gameX(), 1f)
+        ui.onNodeWithText("同步中…").assertDoesNotExist()
+        ui.runOnIdle { show(true, true) }
+        org.junit.Assert.assertTrue(gameX() < original)
+    }
+
+    @Test fun bannerKeepsMessageDuringExitThenDisposes() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.waitForIdle()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnUiThread { vm.notify("动画测试消息") }
+            ui.mainClock.advanceTimeBy(2250)
+            val label = ui.onNodeWithText("动画测试消息")
+            val width = label.fetchSemanticsNode().boundsInRoot.width
+            ui.mainClock.advanceTimeBy(224)
+            assertEquals(width, label.fetchSemanticsNode().boundsInRoot.width, 1f)
+            ui.mainClock.advanceTimeBy(300)
+            label.assertDoesNotExist()
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun spatialCardPopupFitsCompactContent() {
         vm.environment(json(ONBOARDING_COMPLETE to true, "dashboards" to json("preview:x3" to listOf("sound", "spatial"))))
         vm.accept(demoFrame())
@@ -179,7 +227,21 @@ class ComposeScreenTest {
         capture("spatial-popup")
         val rowWidthDp = option.fetchSemanticsNode().boundsInRoot.width / ui.density.density
         org.junit.Assert.assertTrue("Spatial popup row should hug short text (was ${rowWidthDp}dp)", rowWidthDp < 185f)
-        ui.onNode(hasText("关闭") and hasAnyAncestor(isPopup())).performClick()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNode(hasText("关闭") and hasAnyAncestor(isPopup())).performClick()
+            ui.runOnUiThread {
+                vm.accept(demoFrame().apply {
+                    getJSONObject("device").put("pendingOps", org.json.JSONArray().put(json("key" to "spatial", "value" to 0)))
+                })
+            }
+            ui.mainClock.advanceTimeBy(48)
+            ui.onNode(isPopup(), useUnmergedTree = true).assertExists()
+            ui.mainClock.advanceTimeBy(220)
+            ui.onNode(isPopup(), useUnmergedTree = true).assertDoesNotExist()
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
         ui.runOnIdle { assertEquals(listOf("spatial" to 0), writes) }
     }
 
@@ -1252,6 +1314,60 @@ class ComposeScreenTest {
         ui.onNodeWithText("降噪强度").assertIsDisplayed()
     }
 
+    @Test fun exitingFixedDockIgnoresTapOnPreviousTabPosition() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "floatingBar" to false))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("设置").performClick()
+        ui.onNodeWithText("关于").performScrollTo()
+        ui.onRoot().performTouchInput { swipeUp(startY = height * .60f, endY = height * .10f) }
+        ui.mainClock.advanceTimeBy(800)
+        val point = ui.onNodeWithText("控制").fetchSemanticsNode().boundsInRoot.center
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithText("关于").performClick()
+            ui.mainClock.advanceTimeBy(32)
+            ui.onRoot().performTouchInput { click(point) }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed()
+    }
+
+    @Test fun predictiveCommitConsumesRepeatedBackThenImmediatelyAllowsNextPop() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(demoFrame())
+        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        ui.setContent {
+            dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            OPodsApp(vm, dispatch, MiuixKit)
+        }
+        openAbout()
+        val gesture = androidx.activity.BackEventCompat(0f, 400f, .72f, androidx.activity.BackEventCompat.EDGE_LEFT)
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnUiThread {
+                dispatcher.dispatchOnBackStarted(gesture)
+                dispatcher.dispatchOnBackProgressed(gesture)
+            }
+            ui.mainClock.advanceTimeBy(80)
+            ui.runOnUiThread { dispatcher.onBackPressed() }
+            ui.mainClock.advanceTimeBy(96)
+            ui.runOnUiThread {
+                org.junit.Assert.assertTrue(dispatcher.hasEnabledCallbacks())
+                dispatcher.onBackPressed()
+            }
+            ui.mainClock.advanceTimeBy(304)
+            ui.onNodeWithText("备份与恢复").assertExists()
+            ui.onNodeWithText("GPL-3.0 ↗").assertDoesNotExist()
+            ui.runOnUiThread { dispatcher.onBackPressed() }
+            ui.mainClock.advanceTimeBy(600)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.onNodeWithText("降噪强度").assertIsDisplayed()
+    }
+
     @Test fun predictiveBackNeverFlashesOutgoingPageDuringCommit() {
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev"))
         vm.accept(demoFrame())
@@ -1261,7 +1377,7 @@ class ComposeScreenTest {
             OPodsApp(vm, dispatch, MiuixKit)
         }
         openAbout()
-        ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed()
+        val restingX = ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed().fetchSemanticsNode().positionInRoot.x
         val gesture = androidx.activity.BackEventCompat(0f, 400f, 0.7f, androidx.activity.BackEventCompat.EDGE_LEFT)
         ui.runOnIdle {
             dispatcher.dispatchOnBackStarted(gesture)
@@ -1269,7 +1385,7 @@ class ComposeScreenTest {
         }
         ui.mainClock.advanceTimeBy(32)
         val startX = ui.onNodeWithText("GPL-3.0 ↗").fetchSemanticsNode().positionInRoot.x
-        org.junit.Assert.assertTrue("Outgoing page should already be shifted right (x=$startX)", startX > 50f)
+        org.junit.Assert.assertTrue("Outgoing page should already be shifted right (x=$startX)", startX > restingX + 50f)
 
         ui.mainClock.autoAdvance = false
         try {
@@ -1297,6 +1413,21 @@ class ComposeScreenTest {
             ui.mainClock.autoAdvance = true
         }
         ui.onNodeWithText("外观").assertExists()
+
+        // Re-entering a secondary page after predictive back must slide in ON TOP of Settings (zIndex = depth).
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithText("关于").performClick()
+            ui.mainClock.advanceTimeBy(120)
+            ui.waitForIdle()
+            capture("push-after-predictive-back-mid", settle = false)
+            val gplX = ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed().fetchSemanticsNode().positionInRoot.x
+            org.junit.Assert.assertTrue("Incoming secondary page should be mid-slide (x=$gplX)", gplX > restingX + 1f)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed()
     }
 
     private fun checkScrolledBackPreview(floating: Boolean) {
