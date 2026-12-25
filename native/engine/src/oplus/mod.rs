@@ -436,52 +436,48 @@ impl Oplus {
         self.state.override_features = overrides.into_iter().collect();
     }
     fn core_reads(&self) -> Vec<Query> {
-        let mut v = vec![query(0x106), query(0x10b)];
+        // Battery opens the dashboard. Request the mode and switch values immediately
+        // afterwards so the app can use them while unrelated settings are in flight.
+        let mut v = vec![query(0x106)];
+        if let Some(p) = self.profile.as_deref() {
+            if self.bit(8) && !p.modes.is_empty() {
+                v.push(query(0x10c));
+            }
+            if !p.switches.is_empty() || self.has_hold_volume() {
+                let mut data = vec![p.switches.len() as u8];
+                data.extend(&p.switches);
+                if self.has_hold_volume() && !p.switches.contains(&53) {
+                    data.push(53);
+                    data[0] += 1;
+                }
+                v.push(Query {
+                    cmd: 0x10d,
+                    data,
+                    log: false,
+                })
+            }
+            if self.bit(47) && self.can_spatial() {
+                v.push(query(0x12a));
+            }
+            if self.bit(17) {
+                v.push(query(0x114));
+            }
+            if self.bit(37) {
+                v.push(query(0x123));
+            }
+        }
+        v.push(query(0x10b));
         if self.bit(4) {
-            v.push(query(0x109))
+            v.push(query(0x109));
         }
         if self.bit(0) {
-            v.push(query(0x105))
+            v.push(query(0x105));
         }
         let Some(p) = self.profile.as_deref() else {
             return v;
         };
-        if self.bit(8) && !p.modes.is_empty() {
-            v.push(query(0x10c));
-        }
-        if self.bit(8) && self.has_cycle() {
-            v.push(self.cycle_read(false));
-            if self.per_ear_cycle() {
-                v.push(self.cycle_read(true));
-            }
-        }
-        if !p.switches.is_empty() || self.has_hold_volume() {
-            let mut data = vec![p.switches.len() as u8];
-            data.extend(&p.switches);
-            if self.has_hold_volume() && !p.switches.contains(&53) {
-                data.push(53);
-                data[0] += 1;
-            }
-            v.push(Query {
-                cmd: 0x10d,
-                data,
-                log: false,
-            })
-        }
-        for (bit, cmd, allow) in [
-            (10, 0x10f, !p.eq.is_empty()),
-            (3, 0x108, !p.has("legacy")),
-            (17, 0x114, true),
-            (37, 0x123, true),
-            (47, 0x12a, self.can_spatial()),
-            (57, 0x130, true),
-            (38, 0x124, self.can_boost()),
-            (54, 0x12c, self.can_bands()),
-            (34, 0x122, p.has("eq6") || p.has("eq10")),
-        ] {
-            if allow && self.bit(bit) {
-                v.push(query(cmd))
-            }
+        if self.bit(10) && !p.eq.is_empty() {
+            v.push(query(0x10f));
         }
         if (!self.bit(47) || self.spatial_v2_rejected)
             && self.bit(7)
@@ -500,11 +496,24 @@ impl Oplus {
             return Vec::new();
         };
         let mut v = Vec::new();
+        if self.bit(29) {
+            v.push(query(0x112));
+        }
+        if self.bit(8) && self.has_cycle() {
+            v.push(self.cycle_read(false));
+            if self.per_ear_cycle() {
+                v.push(self.cycle_read(true));
+            }
+        }
         for (bit, cmd, allow) in [
+            (3, 0x108, !p.has("legacy")),
+            (57, 0x130, true),
+            (38, 0x124, self.can_boost()),
+            (54, 0x12c, self.can_bands()),
+            (34, 0x122, p.has("eq6") || p.has("eq10")),
             (19, 0x115, self.can_golden()),
             (30, 0x11e, self.can_golden() && self.bit(19)),
             (49, 0x12b, self.can_game_sound()),
-            (29, 0x112, true),
             (26, 0x11a, self.can_personal()),
         ] {
             if allow && self.bit(bit) {

@@ -511,6 +511,28 @@ class ComposeScreenTest {
         ui.onNodeWithText("降噪强度").assertIsDisplayed()
     }
 
+    @Test fun dashboardCanChangeNoiseAndGameBeforeOtherSettingsFinish() {
+        val frame = demoFrame().put("phase", "connected").put("address", "AA")
+        val device = frame.getJSONObject("device")
+        device.put("controlsReady", false).put("initialReadsComplete", false)
+        device.put("controls", json(
+            "anc" to json("value" to 1, "options" to listOf(1, 2, 5)),
+            "gaming" to json("value" to 0, "options" to listOf(0, 1)),
+        ))
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
+            "savedDevices" to listOf(json("address" to "AA", "controlKeys" to listOf("anc", "game", "wear"))),
+            "dashboards" to json("AA" to listOf("anc", "game", "wear"))))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("正在同步…").assertIsDisplayed()
+        ui.onNodeWithText("降噪").performClick()
+        ui.onNodeWithText(controlName("gaming")).performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(false, vm.state.value.ready)
+            assertEquals(listOf("anc" to 5, "gaming" to 1), writes)
+        }
+    }
+
     @Test fun dashboardStopsSyncingWhenCoreReadsFinishEvenForUnknownModels() {
         fun frame(verified: Boolean, coreReady: Boolean) = json(
             "id" to 13L, "phase" to "connected", "address" to "AA",

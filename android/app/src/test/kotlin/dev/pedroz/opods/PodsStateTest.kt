@@ -64,6 +64,29 @@ class PodsStateTest {
         assertTrue(s.accepts("anc", 4))
     }
 
+    @Test fun earlyControlsRequireLiveValuesAndRespectDependenciesAndSessionGuards() {
+        val partial = json("controlsReady" to false)
+        val s = session(partial)
+        assertFalse(s.ready)
+        assertTrue(s.accepts("anc", 2))
+        assertTrue(s.accepts("game", 1))
+        assertFalse(s.accepts("eq", 0))
+        assertFalse(s.accepts("ring", 1))
+        assertFalse(s.controlReady("spatial"))
+        assertFalse(session(partial.merged(pending("anc", 2))).accepts("anc", 4))
+        assertFalse(session(partial.merged(json("activeTask" to "fit"))).accepts("anc", 4))
+        for (flag in listOf("verified", "ready")) {
+            assertFalse(session(partial.merged(json(flag to false))).accepts("game", 1))
+        }
+        val missing = session(partial.merged(json("controls" to json("anc" to json("options" to listOf(1, 2))))))
+        assertTrue("anc" in missing.keys)
+        assertFalse(missing.accepts("anc", 2))
+        val vm = PodsViewModel { fail("Stale session must not send") }
+        vm.environment(env)
+        vm.accept(frame(id = 2, extra = partial))
+        vm.change(s, "game", 1)
+    }
+
     @Test fun pendingValuesDisableOnlyTheirOwnControls() {
         val s = session(pending("anc", 4))
         assertEquals(1, s.value("anc"))

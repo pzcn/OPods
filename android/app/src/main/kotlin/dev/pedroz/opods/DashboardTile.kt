@@ -85,7 +85,7 @@ internal fun cardIcon(id: String): Int = when (id) {
 private fun PodsState.cardStatus(id: String, key: String, active: Boolean): String? {
     if (!online) return tr("未连接", "Disconnected")
     if (key in busy && !canStop(key)) return tr("处理中…", "Updating…")
-    if (!ready && !canStop(key)) return tr("同步中…", "Syncing…")
+    if (!controlReady(key) && !canStop(key)) return tr("同步中…", "Syncing…")
     return when (id) {
         "codec" -> device.str("firmware").takeIf(String::isNotBlank)
             ?.let { tr("固件 $it", "Firmware $it") } ?: tr("固件未上报", "Firmware unavailable")
@@ -172,14 +172,15 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
 @Composable internal fun Screen.DashboardTile(id: String, modifier: Modifier, compact: Boolean) =
     key(s.deviceId, s.session, id) {
         val control = when (id) {
-            "game" -> if ("gaming" in s.keys && "game" !in s.keys) "gaming" else "game"
+            "game" -> if (s.value("game") == null && (s.value("gaming") != null ||
+                "gaming" in s.keys && "game" !in s.keys)) "gaming" else "game"
             "finder" -> "ring"
             "posture" -> "postureMonitor"
             "sound" -> "eq"
             else -> id
         }
         val task = id == "finder" || id == "fit"
-        val enabled = s.ready || id == "posture" && s.saved != null || task && s.canStop(control) ||
+        val enabled = s.controlReady(control) || id == "posture" && s.saved != null || task && s.canStop(control) ||
             id == "finder" && s.ringSide.isNotEmpty()
         val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(200), label = "Device readiness")
         val card = modifier.graphicsLayer { alpha = opacity }
@@ -450,7 +451,7 @@ internal fun JSONObject.peerIcon(): Int {
     }
     fun priority(i: Int, peer: JSONObject) = s.value("priority") == i || peer.optBoolean("priority")
     val visible = entries.sortedBy { (i, p) -> p.peerRank(priority(i, p)) }.take(3)
-    val details: (() -> Unit)? = if (s.ready) ({ go(Page.Peers) }) else null
+    val details: (() -> Unit)? = if (s.controlReady("dual")) ({ go(Page.Peers) }) else null
     kit.Panel(modifier.cardSharedBounds("multipoint")) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -525,7 +526,7 @@ internal fun JSONObject.peerIcon(): Int {
     }
     val haptics = LocalHapticFeedback.current
     val tap: (() -> Unit)? = when {
-        local && s.ready -> { { go(Page.Peers) } }
+        local && s.controlReady("dual") -> { { go(Page.Peers) } }
         !local && peer != null && s.accepts(key, target) -> { {
             // Peer controls use the original protocol index, even when sorted for display.
             val latest = vm.state.value.device.arr("peers").optJSONObject(index)

@@ -58,7 +58,8 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
     val controls = device.obj("controls")
     // An unrecognized model can finish syncing battery data without becoming writable.
     val syncingControls = online && !device.optBoolean("controlsReady")
-    val ready = online && device.optBoolean("verified") && device.optBoolean("ready") && !syncingControls
+    private val identified = online && device.optBoolean("verified") && device.optBoolean("ready")
+    val ready = identified && !syncingControls
     val keys = buildSet {
         if (!ready) addAll(saved?.arr("controlKeys")?.strings().orEmpty())
         addAll(controls.keys().asSequence())
@@ -115,7 +116,17 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
     fun value(key: String) = controls.optJSONObject(key)?.number("value")
     fun effective(key: String) = pending.lastOrNull { it.str("key") == key }?.number("value") ?: value(key)
     fun options(key: String) = controls.obj(key).arr("options").ints()
-    fun canEdit(key: String) = ready && task == null && key !in busy &&
+    // Only independent controls may be used before bootstrap completes. Cached keys,
+    // pending values and incomplete snapshots never authorize a write.
+    fun controlReady(key: String): Boolean {
+        if (ready) return true
+        if (!identified || value(key) == null) return false
+        return when (key) {
+            "anc", "wear", "game", "gaming", "wind", "lost", "dual", "codec" -> true
+            else -> false
+        }
+    }
+    fun canEdit(key: String) = controlReady(key) && task == null && key !in busy &&
         (key != "curve" && key != "deleteCurve" ||
             (device.arr("bands").length() > 0 && "curve" !in busy && "deleteCurve" !in busy))
     fun canStop(key: String) = key in tasks && device.optBoolean("verified") &&

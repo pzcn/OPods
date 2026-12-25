@@ -58,6 +58,7 @@ class MonitorService : Service() {
     private var offeredUuids = listOf<String>()
     private var slot = 0
     private var lastPublished = 0L
+    private var syncStartedAt = 0L
     private var liveDisplay: SmartLive? = null
     private var capsule: LiveChip? = null
     internal val hasLiveChip get() = capsule != null
@@ -432,7 +433,8 @@ class MonitorService : Service() {
         if (!btGranted()) return end("permission")
         val ticket = attempt
         val sock = radio ?: return
-        val previousDrop = Live.snapshot.dropSeq
+        val previous = Live.snapshot
+        val previousDrop = previous.dropSeq
         val previousPostureAlert = Live.snapshot.optJSONObject("posture")?.optLong("alertSeq", 0L) ?: 0L
         val previousBucketsKey = Live.snapshot.optJSONObject("posture")?.optJSONArray("buckets")?.toString()
         val batch = Live.send(input, data)
@@ -450,6 +452,7 @@ class MonitorService : Service() {
         }
         val discoveryOnly = batch.optBoolean("discovery_only")
         if (batch.has("snapshot")) {
+            if (BuildConfig.APPLICATION_ID.endsWith(".preview")) logSyncTiming(previous, Live.snapshot)
             if (Live.snapshot.optBoolean("ready") && Live.status != "connected") {
                 Live.status = "connected"
                 finishPresence("ready")
@@ -538,6 +541,27 @@ class MonitorService : Service() {
             }
             if (batch.has("snapshot") && !discoveryOnly) recordPower(receivedAt)
         }
+    }
+
+    // Preview diagnostics measure response times from the first battery snapshot.
+    // Keep device identifiers, values and packet contents out of logcat.
+    private fun logSyncTiming(previous: JSONObject, current: JSONObject) {
+        if (previous.optBoolean("controlsReady")) {
+            if (!current.optBoolean("controlsReady")) syncStartedAt = SystemClock.elapsedRealtime()
+            return
+        }
+        if (!current.optBoolean("ready")) return
+        val now = SystemClock.elapsedRealtime()
+        if (!previous.optBoolean("ready") || Live.status != "connected") syncStartedAt = now
+        val before = previous.optJSONObject("controls")
+        val after = current.optJSONObject("controls")
+        fun received(key: String) = after?.has(key) == true && before?.has(key) != true
+        val elapsed = now - syncStartedAt
+        if (received("anc")) android.util.Log.i("OPodsSync", "ANC received +${elapsed}ms")
+        if (received("game") || received("gaming") || received("dual") || received("wear")) {
+            android.util.Log.i("OPodsSync", "Switches received +${elapsed}ms")
+        }
+        if (current.optBoolean("controlsReady")) android.util.Log.i("OPodsSync", "Core reads done +${elapsed}ms")
     }
 
     // Re-evaluate even if the earbuds send no further packets after a gesture.

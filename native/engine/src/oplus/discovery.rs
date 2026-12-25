@@ -618,6 +618,41 @@ mod tests {
     }
 
     #[test]
+    fn early_noise_change_preempts_the_remaining_bootstrap_reads() {
+        let mut d = identify(
+            "OPPO Enco X3",
+            [0x10, 0x74, 0x06],
+            &[0, 3, 4, 7, 8, 17, 37, 47],
+        );
+        let mut reply = |cmd, body: &[u8], now| {
+            let w = d.waiting.as_ref().unwrap();
+            assert_eq!(w.q.cmd, cmd);
+            let packet = wire::encode(cmd | 0x8000, w.seq, body);
+            d.update(Event::Received(&packet), now)
+        };
+        reply(0x200, &[0, 0], 3);
+        reply(0x106, &[0, 1, 1, 75], 4);
+        let batch = reply(0x10c, &[0, 1, 1, 1], 5);
+        let snapshot = batch.snapshot.unwrap();
+        assert!(snapshot.ready && !snapshot.controls_ready);
+        assert!(snapshot.value("anc").is_some());
+
+        let change = Event::Change(Change {
+            key: "anc".into(),
+            value: 2,
+            ..Default::default()
+        });
+        assert!(d.update(change, 6).frames.is_empty());
+        let w = d.waiting.as_ref().unwrap();
+        assert_eq!(w.q.cmd, 0x10d);
+        let switches = wire::encode(0x810d, w.seq, &[0, 1, 4, 1]);
+        let batch = d.update(Event::Received(&switches), 7);
+        assert_eq!(batch.frames.len(), 1);
+        assert_eq!(d.waiting.as_ref().unwrap().q.cmd, 0x404);
+        assert!(!d.current().controls_ready);
+    }
+
+    #[test]
     fn bootstrap_marks_controls_ready_before_deferred_probes() {
         let mut d = identify(
             "OPPO Enco X3",
@@ -634,7 +669,7 @@ mod tests {
             );
         }
         // Optional probes, including peer and posture data, run after core settings.
-        for cmd in [0x115, 0x11e, 0x12b, 0x112, 0x129] {
+        for cmd in [0x108, 0x130, 0x115, 0x11e, 0x12b, 0x112, 0x129] {
             assert!(
                 !d.normal_reads.iter().any(|q| q.cmd == cmd),
                 "deferred cmd 0x{cmd:x} must not block controls_ready"
@@ -656,7 +691,7 @@ mod tests {
             let batch = d.update(Event::Received(&reply), now);
             if d.current().controls_ready {
                 assert!(batch.snapshot.unwrap().controls_ready);
-                assert_eq!(d.waiting.as_ref().unwrap().q.cmd, 0x115);
+                assert_eq!(d.waiting.as_ref().unwrap().q.cmd, 0x112);
                 break;
             }
         }

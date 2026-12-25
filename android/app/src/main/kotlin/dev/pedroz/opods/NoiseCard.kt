@@ -87,7 +87,7 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
 
     val density = LocalDensity.current
     val narrow = LocalWindowInfo.current.containerSize.width < with(density) { 380.dp.toPx() } || density.fontScale > 1.21f
-    val opacity by animateFloatAsState(if (s.ready) 1f else .48f, tween(200), label = "Noise readiness")
+    val opacity by animateFloatAsState(if (s.controlReady("anc")) 1f else .48f, tween(200), label = "Noise readiness")
     kit.Panel(Modifier.alpha(opacity)) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp,
             top = if (compactHeading) 16.dp else 12.dp, bottom = if (extra == null) 16.dp else 6.dp)) {
