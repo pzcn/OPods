@@ -313,20 +313,19 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
                     candidates.any { reports[it]?.str("status") == row.code }
                 }
                 val checked = keys.any(enabled::contains)
-                val officialHit = !upgrade && (primary in official || (primary !in opodsAdapted && item.keys.any(official::contains)))
-                val opodsHit = !upgrade && !officialHit && item.keys.any(opodsAdapted::contains)
-                val builtIn = !upgrade && item.keys.any(native::contains)
-                val name = controlName(primary)
+                // Pair the label and provenance with the same feature. Older snapshots
+                // can establish that a control exists without identifying its source.
+                val nativeKey = if (upgrade) null else item.keys.firstOrNull(native::contains)
+                val name = controlName(nativeKey ?: primary)
                 val badge: Pair<String, BadgeTone>? = when {
-                    officialHit -> tr("官方适配", "Official") to BadgeTone.Primary
-                    opodsHit -> tr("OPods 适配", "OPods") to BadgeTone.Adapted
-                    builtIn -> tr("官方适配", "Official") to BadgeTone.Primary
-                    keys.any { it in s.keys } -> tr("已启用", "Active") to BadgeTone.Primary
+                    nativeKey in official -> tr("官方适配", "Official") to BadgeTone.Primary
+                    nativeKey in opodsAdapted -> tr("OPods 适配", "OPods") to BadgeTone.Adapted
+                    nativeKey != null || keys.any { it in s.keys } -> tr("已启用", "Active") to BadgeTone.Primary
                     result != null -> result.label to result.tone
                     capabilities.isNotEmpty() && item.bits.none(capabilities::contains) -> tr("未声明", "Undeclared") to BadgeTone.Neutral
                     else -> null
                 }
-                if (builtIn || keys.isEmpty()) {
+                if (nativeKey != null || keys.isEmpty()) {
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(rowPadding),
                         verticalAlignment = Alignment.CenterVertically,

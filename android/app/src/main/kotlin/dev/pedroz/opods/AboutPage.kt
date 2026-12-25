@@ -53,18 +53,17 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
     val dark = c.surface.luminance() < .35f
     val haptic = LocalHapticFeedback.current
     var heroHeight by remember { mutableIntStateOf(0) }
-    var pinned by remember { mutableStateOf(false) }
     var overScrollOffset by remember { mutableFloatStateOf(0f) }
     var taps by remember { mutableIntStateOf(0) }
     val gapPx = with(LocalDensity.current) { 10.dp.roundToPx() }
     val scrollSpan = (heroHeight + gapPx).coerceAtLeast(1)
     val scrollProgress by remember(scroll, scrollSpan) {
         derivedStateOf {
-            if (!pinned || heroHeight <= 0) 0f else (scroll.value.toFloat() / scrollSpan).coerceIn(0f, 1f)
+            if (heroHeight <= 0) 0f else (scroll.value.toFloat() / scrollSpan).coerceIn(0f, 1f)
         }
     }
     val showTopTitle by remember(scroll, scrollSpan) {
-        derivedStateOf { pinned && scrollProgress >= 0.45f }
+        derivedStateOf { scrollProgress >= 0.45f }
     }
     val topTitleAlpha by animateFloatAsState(
         targetValue = if (showTopTitle) 1f else 0f,
@@ -106,9 +105,6 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
             val heroTop = if (roomy) 56.dp else 18.dp
             val heroBottom = if (roomy) 88.dp else 16.dp
             val canPin = roomy && (heroHeight == 0 || heroHeight + topPx <= viewportPx)
-            if (pinned != canPin) {
-                SideEffect { pinned = canPin }
-            }
             val contentMinHeight = if (canPin) (viewportHeight - topPad - bottomPad).coerceAtLeast(0.dp) else 0.dp
 
             AboutAmbientGlow(
@@ -145,7 +141,8 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
                                     scroll.value.toFloat().coerceAtMost(scrollSpan.toFloat()) - overScrollOffset
                                 } else 0f
                             },
-                        progress = { scrollProgress },
+                        // A short viewport scrolls the links normally. Only a pinned header fades.
+                        progress = { if (canPin) scrollProgress else 0f },
                         onVersion = ::tapVersion,
                         onLicense = { open("pzcn/OPods/blob/main/LICENSE") },
                     )
@@ -271,7 +268,7 @@ private fun AboutHeader(
                 },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val interactive by remember(progress) { derivedStateOf { progress() < .22f } }
+            val interactive by remember(progress) { derivedStateOf { progress() < .20f } }
             FlowRow(
                 horizontalArrangement = Arrangement.Center,
                 verticalArrangement = Arrangement.Center,

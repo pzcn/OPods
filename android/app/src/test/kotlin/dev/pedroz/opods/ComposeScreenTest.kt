@@ -1696,6 +1696,44 @@ class ComposeScreenTest {
         capture("unlock-badges")
     }
 
+    @Test fun missingFeatureSourcesDoNotImplyOfficialSupport() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, FEATURE_UNLOCK_ACCEPTED to true))
+        val frame = demoFrame()
+        frame.getJSONObject("device").apply {
+            remove("defaultFeatures")
+            remove("overrideFeatures")
+            put("firmwareChecked", true)
+        }
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("Enco X3").performClick()
+        ui.onNodeWithText("功能解锁").performScrollTo().performClick()
+        ui.onAllNodesWithText("官方适配").assertCountEquals(0)
+        ui.onAllNodesWithText("OPods 适配").assertCountEquals(0)
+        ui.onAllNodesWithText("已启用").onFirst().assertExists()
+    }
+
+    @Test fun surroundOnlyProfileDoesNotLabelSpatialAudioAsOfficial() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, FEATURE_UNLOCK_ACCEPTED to true))
+        val frame = demoFrame()
+        frame.getJSONObject("device").apply {
+            put("defaultFeatures", org.json.JSONArray(listOf("surround")))
+            remove("overrideFeatures")
+            put("capabilities", org.json.JSONArray(listOf(7)))
+            getJSONObject("controls").apply {
+                remove("spatial")
+                put("surround", json("value" to 1, "options" to listOf(0, 1)))
+            }
+        }
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("Enco X3").performClick()
+        ui.onNodeWithText("功能解锁").performScrollTo().performClick()
+        ui.onNodeWithText("环绕音效").assertExists()
+        ui.onNodeWithText("官方适配").assertExists()
+        ui.onNodeWithText("空间音频").assertDoesNotExist()
+    }
+
     @Test fun aboutCardsSlideAllTheWayUpOverHeroLikeMiuix() {
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.44"))
         vm.accept(demoFrame())
@@ -1744,16 +1782,27 @@ class ComposeScreenTest {
     }
 
     @Config(qualifiers = "w360dp-h260dp-xhdpi")
-    @Test fun aboutLinksStayReachableOnShortScreensWithLargeText() {
+    @Test fun aboutLinksStayReachableOnShortScreensWithLargeText() = checkShortAbout(MiuixKit, "about")
+
+    @Config(qualifiers = "w360dp-h260dp-xhdpi")
+    @Test fun aboutMd3eShortScreenShowsTitleAfterScrolling() = checkShortAbout(Md3eKit, "about-md3e")
+
+    private fun checkShortAbout(renderer: PodsKit, capturePrefix: String) {
         vm.environment(json(ONBOARDING_COMPLETE to true, "textScaleEnabled" to true, "textScale" to 1.5,
-            "liquidGlass" to "off", "appVersion" to "0.11.44-1234567"))
+            "theme" to "light", "liquidGlass" to "off", "appVersion" to "0.11.44-1234567"))
         vm.accept(demoFrame())
-        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.setContent { OPodsApp(vm, dispatch, renderer) }
         openAbout()
         ui.onNodeWithText("GPL-3.0 ↗").performScrollTo().assertIsDisplayed().assertIsEnabled()
-        capture("about-short")
+        capture("$capturePrefix-short")
         ui.onNodeWithText("HeyMelody for Windows").performScrollTo().assertIsDisplayed()
-        capture("about-scrolled")
+        ui.mainClock.advanceTimeBy(300)
+        capture("$capturePrefix-scrolled")
+        // A transparent title still has semantics. Check the rendered glyphs.
+        val title = ui.onNodeWithText("关于").captureToImage().asAndroidBitmap()
+        org.junit.Assert.assertTrue("About title stayed transparent after scrolling", (0 until title.height).any { y ->
+            (0 until title.width).any { x -> android.graphics.Color.red(title.getPixel(x, y)) < 90 }
+        })
         ui.onNodeWithContentDescription("返回").performClick()
         ui.onNodeWithText("外观").assertExists()
     }
