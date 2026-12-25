@@ -1,7 +1,6 @@
 package dev.pedroz.opods
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,19 +12,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable internal fun DeviceDivider(inset: Int = 16) = kit.Divider(inset)
 
@@ -71,25 +64,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
                 if (index > 0) DeviceDivider()
                 val actual = s.effective(k)
                 if (actual != null && s.options(k).none { it != actual }) {
-                    BasicComponent(
-                        title = title,
-                        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        endActions = {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = s.optionName(k, actual),
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                    fontSize = 14.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Glyph(R.drawable.ic_detail_lock, MiuixTheme.colorScheme.onSurfaceVariantActions, 16.dp)
-                            }
-                        },
-                    )
+                    kit.Info(title, value = s.optionName(k, actual), locked = true)
                 } else {
                     Setting(k, title)
                 }
@@ -106,13 +81,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
         Section(tr("耳机专注", "Zen Mode Air"))
         kit.Panel {
             if (tracks.isNotEmpty()) {
-                val selectedIdx = tracks.indexOfFirst { it.str("id") == defaultId }.coerceAtLeast(0)
-                kit.Choice(
-                    tr("默认白噪音", "Default white noise"),
-                    defaultWhiteNoiseLabels(tracks),
-                    selectedIdx,
-                    icon = R.drawable.ic_control_lotus,
-                ) { command("whiteNoiseSelect", "trackId" to tracks[it].str("id")) }
+                DefaultWhiteNoise(tracks, defaultId)
                 kit.Divider(66)
             }
             kit.Link(
@@ -185,20 +154,13 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 ) {
     val fill by animateColorAsState(if (checked) colors.primary.copy(.11f) else colors.text.copy(.045f),
         tween(180), label = "Mode background")
-    val scale by animateFloatAsState(if (checked) 1f else 0f, label = "Mode check")
-    val box = RoundedCornerShape(5.dp)
     Row(modifier.heightIn(min = 48.dp).alpha(if (enabled) 1f else .55f)
         .clip(RoundedCornerShape(14.dp)).background(fill)
         .toggleable(value = checked, enabled = enabled, role = Role.Checkbox) { toggle() }
-        .padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+        .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(18.dp).border(1.5.dp, if (checked) colors.primary else colors.muted, box),
-            contentAlignment = Alignment.Center) {
-            Box(Modifier.fillMaxSize().scale(scale).background(colors.primary, box), contentAlignment = Alignment.Center) {
-                Glyph(R.drawable.ic_card_check, colors.card, 13.dp)
-            }
-        }
+        kit.CheckMark(checked, enabled)
         kit.Label(title, size = 14, color = colors.text, bold = checked)
     }
 }

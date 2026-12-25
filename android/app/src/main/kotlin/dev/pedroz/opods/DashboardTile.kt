@@ -6,6 +6,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -316,13 +318,13 @@ private object CardMenuPosition : PopupPositionProvider {
                 .shadow(10.dp, shape, ambientColor = Color.Black.copy(.14f), spotColor = Color.Black.copy(.16f))
                 .background(colors.card, shape)
                 .border(.6.dp, colors.divider, shape)
-                .verticalScroll(rememberScrollState()).padding(6.dp)) {
+                .verticalScroll(rememberScrollState()).selectableGroup().padding(6.dp)) {
                 choices.forEach { value ->
                     val selected = s.effective(control) == value
                     val tint = if (selected) colors.primary else colors.text
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                         .background(if (selected) tint.copy(.10f) else Color.Transparent)
-                        .clickable(enabled = open) {
+                        .selectable(selected, enabled = open, role = Role.RadioButton) {
                             close()
                             if (!selected) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

@@ -63,17 +63,28 @@ internal fun remaining(s: PodsState): String? {
 @Composable private fun Screen.EarbudInfo() {
     val art = s.artwork
     kit.Panel {
-        DetailRow(R.drawable.ic_control_phones, tr("型号", "Model"), s.name.removePrefix("OPPO "))
-        DetailRow(R.drawable.ic_card_chip, tr("产品 ID", "Product ID"), s.product.ifBlank { "—" })
+        kit.Info(tr("型号", "Model"), value = s.name.removePrefix("OPPO "), icon = R.drawable.ic_control_phones)
+        kit.Divider(66)
+        kit.Info(tr("产品 ID", "Product ID"), value = s.product.ifBlank { "—" }, icon = R.drawable.ic_card_chip)
         s.color?.let { id ->
-            DetailRow(R.drawable.ic_dash_theme, tr("耳机配色", "Earbud color"),
-                art.str("colorName").ifBlank { tr("配色编号 $id", "Color $id") })
+            kit.Divider(66)
+            kit.Info(
+                tr("耳机配色", "Earbud color"),
+                value = art.str("colorName").ifBlank { tr("配色编号 $id", "Color $id") },
+                icon = R.drawable.ic_dash_theme,
+            )
         }
-        DetailRow(R.drawable.ic_dash_info, tr("固件版本", "Firmware"),
-            s.device.str("firmware").ifBlank { tr("未上报", "Not reported") })
-        DetailRow(R.drawable.ic_card_codec, tr("音频编码", "Audio codec"), codec(s.value("codec")))
+        kit.Divider(66)
+        kit.Info(
+            tr("固件版本", "Firmware"),
+            value = s.device.str("firmware").ifBlank { tr("未上报", "Not reported") },
+            icon = R.drawable.ic_dash_info,
+        )
+        kit.Divider(66)
+        kit.Info(tr("音频编码", "Audio codec"), value = codec(s.value("codec")), icon = R.drawable.ic_card_codec)
         if (!s.preview && s.selected.isNotBlank()) {
-            DetailRow(R.drawable.ic_dash_bluetooth, tr("蓝牙地址", "Bluetooth address"), summary = s.selected)
+            kit.Divider(66)
+            kit.Info(tr("蓝牙地址", "Bluetooth address"), summary = s.selected, icon = R.drawable.ic_dash_bluetooth)
         }
     }
     val choices = art.arr("choices").objects()
@@ -81,12 +92,15 @@ internal fun remaining(s: PodsState): String? {
         Section(tr("选择耳机配色", "Choose earbud color"))
         kit.Panel {
             choices.forEachIndexed { i, choice ->
+                if (i > 0) kit.Divider(66)
                 val image = choice.str("image")
                 val selected = image.isNotBlank() && image == art.str("selectedImage")
-                DetailRow(R.drawable.ic_dash_theme,
-                    choice.str("name").ifBlank { tr("配色", "Color") + " " + (i + 1) },
-                    value = if (selected) tr("当前配色", "Selected") else null,
-                    enabled = image.isNotBlank() && s.color != null) {
+                kit.Radio(
+                    title = choice.str("name").ifBlank { tr("配色", "Color") + " " + (i + 1) },
+                    selected = selected,
+                    enabled = image.isNotBlank() && s.color != null,
+                    icon = R.drawable.ic_dash_theme,
+                ) {
                     command("artworkSelect", "product" to s.product, "color" to s.color, "image" to image)
                 }
             }
@@ -100,7 +114,7 @@ internal fun remaining(s: PodsState): String? {
             count > 0 -> tr("已启用 $count 项", "$count enabled")
             else -> tr("默认", "Default")
         }
-        DetailRow(R.drawable.ic_dash_sliders, Page.Unlock.title, value = status, enabled = s.ready) { go(Page.Unlock) }
+        kit.Link(Page.Unlock.title, status, enabled = s.ready, icon = R.drawable.ic_dash_sliders) { go(Page.Unlock) }
     }
 }
 

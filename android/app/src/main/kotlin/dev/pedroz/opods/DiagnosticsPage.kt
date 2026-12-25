@@ -9,9 +9,19 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Badge
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.preference.CheckboxLocation
+import top.yukonga.miuix.kmp.preference.CheckboxPreference
 
 /** Explicit allowlist. Never include the headset address, user alias, peers, profiles or EQ curves. */
 internal fun discoveryExport(s: PodsState): String {
@@ -38,7 +48,7 @@ internal fun discoveryExport(s: PodsState): String {
             kit.Info(tr("后台状态", "Background"), env.obj("presence").str("state", "—"))
             kit.Info(tr("手机系统", "System"), env.str("brand") + " · API " + env.optInt("api"))
             kit.Info("SDP", s.device.arr("sdpUuids").strings().joinToString("\n").ifBlank { "—" })
-            kit.Link(tr("更新服务列表", "Refresh services"), enabled = s.online && !s.preview, icon = R.drawable.ic_dash_refresh) {
+            kit.CommandRow(tr("更新服务列表", "Refresh services"), enabled = s.online && !s.preview, icon = R.drawable.ic_dash_refresh) {
                 command("refreshSdp")
             }
         }
@@ -47,8 +57,8 @@ internal fun discoveryExport(s: PodsState): String {
         kit.Panel {
             kit.Info(db.str("source"), db.str("fileName"), db.optInt("modelCount").toString())
             kit.Toggle(tr("自动同步", "Sync automatically"), db.optBoolean("auto", true)) { command("whitelistConfig", "auto" to it) }
-            kit.Link(tr("立即同步", "Sync now")) { command("whitelistSync") }
-            kit.Link(tr("恢复内置型号库", "Restore built-in catalog")) { command("whitelistReset") }
+            kit.CommandRow(tr("立即同步", "Sync now")) { command("whitelistSync") }
+            kit.CommandRow(tr("恢复内置型号库", "Restore built-in catalog"), destructive = true) { command("whitelistReset") }
         }
         Section(tr("耳机图片", "Artwork"))
         var source by remember { mutableStateOf(env.str("artworkSource")) }
@@ -61,14 +71,14 @@ internal fun discoveryExport(s: PodsState): String {
                 kit.Input(tr("自定义图源", "Custom source"), source) { source = it }
                 kit.Input(tr("更新图源密钥", "Replace artwork key"), apiKey) { apiKey = it }
             }
-            kit.Link(tr("保存图源", "Save source")) {
+            kit.CommandRow(tr("保存图源", "Save source")) {
                 command("artworkConfig", "source" to source.trim(), "key" to apiKey.ifBlank { null })
                 apiKey = ""
             }
-            kit.Link(tr("重新下载", "Download again"), enabled = s.product.isNotEmpty()) {
+            kit.CommandRow(tr("重新下载", "Download again"), enabled = s.product.isNotEmpty()) {
                 command("artworkFetch", "product" to s.product, "color" to s.color, "force" to true)
             }
-            kit.Link(tr("清理缓存", "Clear cache")) { clear = true }
+            kit.CommandRow(tr("清理缓存", "Clear cache"), destructive = true) { clear = true }
         }
         if (clear) Confirm(tr("清理缓存？", "Clear cache?"), tr("清除已下载的图片和模型。", "Downloaded images and models will be removed."), { clear = false }) {
             command("artworkClear")
@@ -106,20 +116,20 @@ internal fun discoveryExport(s: PodsState): String {
     val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
     kit.Panel {
         kit.Info(if (running) tr("正在检测", "Scanning") else tr("检测结果", "Results"), report.str("current"), "${records.size}")
-        kit.Link(tr("重新检测", "Scan again"), enabled = canScan && !running, icon = R.drawable.ic_dash_refresh) { command("discover") }
-        if (timeouts.isNotEmpty()) kit.Link(tr("重试无响应项", "Retry timeouts"), enabled = canScan && !running) {
+        kit.CommandRow(tr("重新检测", "Scan again"), enabled = canScan && !running, icon = R.drawable.ic_dash_refresh) { command("discover") }
+        if (timeouts.isNotEmpty()) kit.CommandRow(tr("重试无响应项", "Retry timeouts"), enabled = canScan && !running) {
             command("discover", "keys" to timeouts)
         }
-        kit.Link(tr("移除全部手动选项", "Reset manual selections"), enabled = canScan && !running) {
+        kit.CommandRow(tr("移除全部手动选项", "Reset manual selections"), destructive = true, enabled = canScan && !running) {
             command("featureSelection", "key" to "*", "enabled" to false)
         }
-        kit.Link(tr("导出脱敏报告", "Export sanitized report")) { command("exportDiscovery", "content" to discoveryExport(s)) }
-        kit.Link(tr("复制报告", "Copy report")) { clipboard?.setPrimaryClip(ClipData.newPlainText("OPods", discoveryExport(s))) }
+        kit.CommandRow(tr("导出脱敏报告", "Export sanitized report")) { command("exportDiscovery", "content" to discoveryExport(s)) }
+        kit.CommandRow(tr("复制报告", "Copy report")) { clipboard?.setPrimaryClip(ClipData.newPlainText("OPods", discoveryExport(s))) }
     }
     val unconfirmed = enabled - records.map { it.str("key") }.toSet()
     if (unconfirmed.isNotEmpty() && !running) kit.Panel {
         unconfirmed.forEach { k ->
-            kit.Toggle(controlName(k), true, tr("待验证", "Unverified"), canScan) {
+            kit.Check(controlName(k), true, tr("待验证", "Unverified"), canScan) {
                 command("featureSelection", "key" to k, "enabled" to false)
             }
         }
@@ -131,15 +141,15 @@ internal fun discoveryExport(s: PodsState): String {
             val label = controlName(k)
             val desc = "0x%04X".format(item.optInt("cmd")) + " · $status"
             if (!item.optBoolean("readOnly") && (k in enabled || status in listOf("experimental", "ok"))) {
-                kit.Toggle(label, k in enabled, desc, canScan && !running) { command("featureSelection", "key" to k, "enabled" to it) }
+                kit.Check(label, k in enabled, desc, canScan && !running) { command("featureSelection", "key" to k, "enabled" to it) }
             } else kit.Info(label, desc + "  " + item.str("response"))
         }
     }
     Section(tr("协议联动观测", "Protocol observer"))
     kit.Panel {
-        kit.Link(tr("查询厂商 ID", "Query vendor"), enabled = canScan) { command("vendorProbe", "oppo" to true) }
-        kit.Link(tr("查询当前姿态", "Query posture"), enabled = canScan) { command("postureProbe", "history" to false) }
-        kit.Link(tr("清空观测记录", "Clear log"), enabled = canScan) { command("clearLog") }
+        kit.CommandRow(tr("查询厂商 ID", "Query vendor"), enabled = canScan) { command("vendorProbe", "oppo" to true) }
+        kit.CommandRow(tr("查询当前姿态", "Query posture"), enabled = canScan) { command("postureProbe", "history" to false) }
+        kit.CommandRow(tr("清空观测记录", "Clear log"), destructive = true, enabled = canScan) { command("clearLog") }
     }
     SelectionContainer { kit.Label(s.device.arr("protocolLog").toString(2), size = 12) }
 }
@@ -192,10 +202,46 @@ private val manualOptions = listOf(
     ManualOption(3, listOf("swift"), setOf(7)),
 )
 
+private enum class BadgeTone { Primary, Positive, Warning, Neutral }
+
+// Match discovery.rs: experimental actions are local and only timeout means no reply.
+private enum class ScanResult(val code: String, val zh: String, val en: String, val tone: BadgeTone) {
+    Valid("ok", "已响应", "Responded", BadgeTone.Positive),
+    Conditional("condition", "需条件", "Conditional", BadgeTone.Warning),
+    Unsupported("unsupported", "不支持", "Unsupported", BadgeTone.Warning),
+    Unknown("unknown", "未知响应", "Unknown reply", BadgeTone.Neutral),
+    Timeout("timeout", "未响应", "No reply", BadgeTone.Warning),
+    Local("experimental", "本地实验", "Local experiment", BadgeTone.Neutral);
+
+    val label get() = tr(zh, en)
+}
+
+@Composable private fun StatusBadge(text: String, tone: BadgeTone) {
+    val dark = colors.surface.luminance() < .35f
+    val (bg, fg) = when (tone) {
+        BadgeTone.Primary -> colors.primarySoft to colors.primary
+        BadgeTone.Positive -> (if (dark) Color(0xFF153B2A) else Color(0xFFE3F5EC)) to
+            (if (dark) Color(0xFF63D99F) else Color(0xFF147A4B))
+        BadgeTone.Warning -> (if (dark) Color(0xFF3E221D) else Color(0xFFFCECE8)) to
+            (if (dark) Color(0xFFFF968A) else Color(0xFFC44234))
+        BadgeTone.Neutral -> colors.text.copy(if (dark) .10f else .065f) to colors.muted
+    }
+    Badge(containerColor = bg, contentColor = fg) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+        )
+    }
+}
+
 @Composable private fun Screen.UnlockList(enabled: List<String>, records: List<JSONObject>, running: Boolean, editable: Boolean) {
     val accepted = env.optBoolean(FEATURE_UNLOCK_ACCEPTED)
     kit.Panel {
-        kit.Toggle(
+        kit.Check(
             tr("我已知晓风险并自愿承担后果", "I understand the risks and accept responsibility"),
             accepted,
             tr("仅为协议解析，不保证功能存在，开启后不保证任何效果。", "Protocol parsing only; no guarantee of hardware support or effect."),
@@ -211,32 +257,49 @@ private val manualOptions = listOf(
     val sources = s.device.arr("defaultFeatures").strings() + s.device.arr("overrideFeatures").strings()
     val reports = records.associateBy { it.str("key") }
     val native = sources.ifEmpty { s.keys.filterNot(enabled::contains) }
+    val counts = records.groupingBy { it.str("status") }.eachCount()
 
-    // One-tap scan bar (read-only status tagging)
+    // One-tap scan bar with status summary badges
     kit.Panel {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                kit.Label(
-                    if (running) tr("正在扫描响应…", "Scanning…")
-                    else if (records.isEmpty()) tr("只读状态扫描", "Read-only scan")
-                    else tr("已扫描 ${records.size} 项", "Scanned ${records.size} items"),
-                    size = 15,
-                    bold = true,
-                )
-                kit.Label(tr("仅标注状态，不修改任何开关", "Tags status only; never toggles switches"), size = 12, color = colors.muted)
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    kit.Label(
+                        if (running) tr("正在扫描响应…", "Scanning…")
+                        else if (records.isEmpty()) tr("只读状态扫描", "Read-only scan")
+                        else tr("共 ${records.size} 项", "${records.size} results"),
+                        size = 15,
+                        bold = true,
+                    )
+                    if (records.isNotEmpty() && !running) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            for (result in ScanResult.entries) {
+                                val count = counts[result.code] ?: continue
+                                StatusBadge("${result.label} $count", result.tone)
+                            }
+                        }
+                    } else {
+                        kit.Label(tr("仅标注状态，不修改任何开关", "Tags status only; never toggles switches"), size = 12, color = colors.muted)
+                    }
+                }
+                kit.Action(
+                    if (records.isEmpty()) tr("一键扫描", "Scan") else tr("重新扫描", "Rescan"),
+                    enabled = editable,
+                    primary = records.isEmpty(),
+                ) { command("discover") }
             }
-            kit.Action(
-                if (records.isEmpty()) tr("一键扫描", "Scan") else tr("重新扫描", "Rescan"),
-                enabled = editable,
-                primary = records.isEmpty(),
-            ) { command("discover") }
+            if (running) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+            }
         }
     }
 
+    val rowPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
     manualGroups.forEachIndexed { groupIdx, (zh, en) ->
         val groupItems = manualOptions.filter { it.group == groupIdx }
         Section(tr(zh, en))
@@ -245,41 +308,51 @@ private val manualOptions = listOf(
                 if (idx > 0) kit.Divider(16)
                 val primary = item.keys.first()
                 val upgrade = item.upgradeBit in capabilities && primary !in native && item.keys.drop(1).any(native::contains)
-                val keys = when {
+                val candidates = when {
                     upgrade || primary == "spatial" && "surround" !in enabled -> listOf(primary)
                     else -> item.keys
-                }.filter { reports[it]?.optBoolean("readOnly") != true }
+                }
+                val keys = candidates.filter { reports[it]?.optBoolean("readOnly") != true }
+                val result = ScanResult.entries.firstOrNull { row ->
+                    candidates.any { reports[it]?.str("status") == row.code }
+                }
                 val checked = keys.any(enabled::contains)
                 val builtIn = !upgrade && item.keys.any(native::contains)
                 val name = controlName(primary)
-                val tag = when {
-                    builtIn -> tr("官方内置", "Built in")
-                    keys.any { it in s.keys } -> tr("已启用", "Active")
-                    keys.any { reports[it]?.str("status") == "ok" } -> tr("已响应", "Responded")
-                    keys.any { reports[it]?.str("status") in setOf("timeout", "unsupported", "unknown") } -> tr("未响应", "No reply")
-                    capabilities.isNotEmpty() && item.bits.none(capabilities::contains) -> tr("未声明", "Undeclared")
+                val badge: Pair<String, BadgeTone>? = when {
+                    builtIn -> tr("官方内置", "Built in") to BadgeTone.Primary
+                    keys.any { it in s.keys } -> tr("已启用", "Active") to BadgeTone.Primary
+                    result != null -> result.label to result.tone
+                    capabilities.isNotEmpty() && item.bits.none(capabilities::contains) -> tr("未声明", "Undeclared") to BadgeTone.Neutral
                     else -> null
                 }
                 if (builtIn || keys.isEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        kit.Label(name, Modifier.weight(1f), 15, colors.text, bold = true)
-                        if (tag != null) {
-                            kit.Label(
-                                tag,
-                                Modifier.background(colors.primarySoft, CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
-                                size = 12,
-                                color = colors.primary,
-                                bold = true,
-                            )
-                        }
-                    }
+                    BasicComponent(
+                        title = name,
+                        insideMargin = rowPadding,
+                        endActions = {
+                            if (badge != null) StatusBadge(badge.first, badge.second)
+                            if (badge != null) Spacer(Modifier.width(8.dp))
+                            Glyph(R.drawable.ic_detail_lock, colors.muted, 15.dp)
+                        },
+                    )
                 } else {
-                    kit.Toggle(name, checked, tag, editable) {
-                        command("featureSelection", "keys" to keys, "enabled" to it)
-                    }
+                    CheckboxPreference(
+                        title = name,
+                        checked = checked,
+                        onCheckedChange = {
+                            if (editable) command("featureSelection", "keys" to keys, "enabled" to it)
+                        },
+                        checkboxLocation = CheckboxLocation.End,
+                        insideMargin = rowPadding,
+                        enabled = editable,
+                        endActions = {
+                            if (badge != null) {
+                                StatusBadge(badge.first, badge.second)
+                                Spacer(Modifier.width(4.dp))
+                            }
+                        },
+                    )
                 }
             }
         }

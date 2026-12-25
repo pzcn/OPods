@@ -155,9 +155,9 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
     if (choose && enabled) kit.Dialog(title, null, { choose = false }) {
         Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
             options.forEach { option ->
-                kit.Link(noiseName(option), if (mode == option) tr("当前模式", "Current") else null) {
+                kit.Radio(noiseName(option), selected = mode == option) {
                     choose = false
-                    commit(option)
+                    if (mode != option) commit(option)
                 }
             }
         }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -197,7 +198,7 @@ private data class LiveEventGroup(
                                     if (isDragging) Modifier.shadow(8.dp, RoundedCornerShape(16.dp)).background(colors.cardHigh, RoundedCornerShape(16.dp))
                                     else Modifier
                                 )
-                                .clickable(enabled = draggedKey == null, role = Role.Switch) { toggleAction(key) }
+                                .toggleable(true, enabled = draggedKey == null, role = Role.Checkbox) { toggleAction(key) }
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -255,7 +256,7 @@ private data class LiveEventGroup(
                                 kit.Label(controlName(key), size = 15, bold = true)
                                 if (detail != null) kit.Label(detail, size = 12, color = colors.muted)
                             }
-                            kit.Thumb(true, draggedKey == null) { toggleAction(key) }
+                            kit.CheckMark(true, draggedKey == null)
                         }
                     }
                 }
@@ -273,20 +274,9 @@ private data class LiveEventGroup(
             unselected.forEachIndexed { idx, key ->
                 if (idx > 0) kit.Divider(66)
                 val supported = !s.ready || key in available
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clickable(role = Role.Switch) { toggleAction(key) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    DetailIcon(controlIcon(key))
-                    Column(Modifier.weight(1f)) {
-                        kit.Label(controlName(key), size = 15, bold = true)
-                        if (!supported && !ringing) kit.Label(tr("暂不可用", "Unavailable"), size = 12, color = colors.muted)
-                    }
-                    kit.Thumb(false, true) { toggleAction(key) }
-                }
+                kit.Check(controlName(key), false,
+                    summary = if (!supported && !ringing) tr("暂不可用", "Unavailable") else null,
+                    icon = controlIcon(key)) { toggleAction(key) }
             }
         }
     }
@@ -320,25 +310,25 @@ private data class LiveEventGroup(
 
     Section(tr("通知内容", "Content"))
     kit.Panel {
-        kit.Toggle(tr("降噪控制（标题）", "Noise control in title"), env.optBoolean("notifTitleAnc"), icon = R.drawable.ic_tile_noise) {
+        kit.Check(tr("降噪控制（标题）", "Noise control in title"), env.optBoolean("notifTitleAnc"), icon = R.drawable.ic_tile_noise) {
             update("notifTitleAnc", it)
         }
-        kit.Toggle(tr("降噪控制（正文）", "Noise control in body"), env.optBoolean("notifAnc"), icon = R.drawable.ic_card_sound) {
+        kit.Check(tr("降噪控制（正文）", "Noise control in body"), env.optBoolean("notifAnc"), icon = R.drawable.ic_card_sound) {
             update("notifAnc", it)
         }
-        kit.Toggle(tr("左右耳电量", "Earbud batteries"), env.optBoolean("notifBuds"), icon = R.drawable.ic_pods_buds) {
+        kit.Check(tr("左右耳电量", "Earbud batteries"), env.optBoolean("notifBuds"), icon = R.drawable.ic_pods_buds) {
             update("notifBuds", it)
         }
-        kit.Toggle(tr("充电盒电量", "Case battery"), env.optBoolean("notifCase"), icon = R.drawable.ic_dash_case) {
+        kit.Check(tr("充电盒电量", "Case battery"), env.optBoolean("notifCase"), icon = R.drawable.ic_dash_case) {
             update("notifCase", it)
         }
-        kit.Toggle(tr("佩戴与充电状态", "Wear and charging status"), env.optBoolean("notifWear"), icon = R.drawable.ic_card_wear) {
+        kit.Check(tr("佩戴与充电状态", "Wear and charging status"), env.optBoolean("notifWear"), icon = R.drawable.ic_card_wear) {
             update("notifWear", it)
         }
-        kit.Toggle(tr("蓝牙音频编码", "Bluetooth codec"), env.optBoolean("notifCodec"), icon = R.drawable.ic_card_codec) {
+        kit.Check(tr("蓝牙音频编码", "Bluetooth codec"), env.optBoolean("notifCodec"), icon = R.drawable.ic_card_codec) {
             update("notifCodec", it)
         }
-        kit.Toggle(tr("电量进度条", "Battery bar"), env.optBoolean("notifProgress"), icon = R.drawable.ic_dash_sliders) {
+        kit.Check(tr("电量进度条", "Battery bar"), env.optBoolean("notifProgress"), icon = R.drawable.ic_dash_sliders) {
             update("notifProgress", it)
         }
     }
@@ -421,7 +411,8 @@ private data class LiveEventGroup(
             }
         }
         val durations = listOf(3, 5, 10)
-        kit.Choice(tr("提示时长", "Duration"), durations.map { tr("$it 秒", "$it s") }, durations.indexOf(liveOpt.duration).coerceAtLeast(0), icon = R.drawable.ic_dash_history) {
+        kit.Choice(tr("提示时长", "Duration"), durations.map { tr("$it 秒", "$it s") }, durations.indexOf(liveOpt.duration),
+            icon = R.drawable.ic_dash_history, style = ChoiceStyle.Inline) {
             change("duration", durations[it])
         }
         kit.Toggle(tr("仅亮屏提示", "Screen on only"), liveOpt.enabled("screenOnly"), icon = R.drawable.ic_dash_stars) {
@@ -479,7 +470,7 @@ private data class LiveEventGroup(
                         }
                     }
                     group.events.forEach { ev ->
-                        kit.Toggle(ev.title, liveOpt.enabled(ev.key), icon = ev.icon) { change(ev.key, it) }
+                        kit.Check(ev.title, liveOpt.enabled(ev.key), icon = ev.icon) { change(ev.key, it) }
                     }
                     Hint(group.hint)
                 }
@@ -516,8 +507,8 @@ private data class LiveEventGroup(
         val sorted = entries.sortedByDescending { (key, _, _) ->
             brand.contains(key) || (key == "oppo" && brand.contains("oneplus")) || (key == "xiaomi" && brand.contains("redmi"))
         }
-        kit.Dialog(tr("各品牌系统兼容说明", "Device compatibility"), null, { showCompat = false }) {
-            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        kit.Sheet(tr("各品牌系统兼容说明", "Device compatibility"), { showCompat = false }) {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 kit.Label(
                     tr("OPods 使用 Android 16 原生「实时通知」接口，能否显示为状态栏胶囊由手机系统决定。",
                         "OPods uses Android 16's native Live Updates API. Status-bar chip display is controlled by the OS."),
@@ -543,7 +534,7 @@ private data class LiveEventGroup(
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
-                kit.Action(tr("知道了", "Got it"), primary = true) { showCompat = false }
+                kit.Action(tr("知道了", "Got it"), Modifier.fillMaxWidth(), primary = true) { showCompat = false }
             }
         }
     }

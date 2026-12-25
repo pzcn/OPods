@@ -330,12 +330,8 @@ internal fun IosLiquidSlider(
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    down.consume()
-                    var latestIndex = (fractionAt(down.position.x) * lastIdx).roundToInt().coerceIn(0, lastIdx)
+                    var latestIndex = currentIndex
                     var active = false
-                    dragging = true
-                    dragFraction = fractionAt(down.position.x)
-                    onPreviewUpdated(latestIndex)
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -346,21 +342,32 @@ internal fun IosLiquidSlider(
                             if (!active && abs(dy) > viewConfiguration.touchSlop && abs(dy) > abs(dx)) {
                                 break
                             }
-                            if (!active && abs(dx) > viewConfiguration.touchSlop * 0.4f) {
+                            if (!active && abs(dx) > viewConfiguration.touchSlop * 0.5f && abs(dx) >= abs(dy)) {
                                 active = true
+                                dragging = true
                             }
-                            val f = fractionAt(change.position.x)
-                            dragFraction = f
-                            val step = (f * lastIdx).roundToInt().coerceIn(0, lastIdx)
-                            if (step != latestIndex) {
-                                latestIndex = step
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                onPreviewUpdated(step)
+                            if (active) {
+                                val f = fractionAt(change.position.x)
+                                dragFraction = f
+                                val step = (f * lastIdx).roundToInt().coerceIn(0, lastIdx)
+                                if (step != latestIndex) {
+                                    latestIndex = step
+                                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    onPreviewUpdated(step)
+                                }
                             }
                             // Only an unconsumed up is a commit. Disposal and cancellation clear the preview.
                             if (change.changedToUp()) {
+                                val target = if (active) {
+                                    latestIndex
+                                } else {
+                                    (fractionAt(change.position.x) * lastIdx).roundToInt().coerceIn(0, lastIdx)
+                                }
                                 change.consume()
-                                if (latestIndex != currentIndex) onCommitUpdated(latestIndex)
+                                if (target != currentIndex) {
+                                    if (!active) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    onCommitUpdated(target)
+                                }
                                 break
                             }
                             if (!change.pressed) break

@@ -387,6 +387,54 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals(listOf(true, true), changes) }
     }
 
+    @Test fun miuixSliderPreferenceCancelsAndCommitsOnce() {
+        val changes = mutableListOf<Int>()
+        ui.setContent {
+            MiuixKit.Theme(liquidAppearance.copy(glass = GlassMode.Off)) {
+                kit.Range("Gain", 0, listOf("0", "1", "2", "3"), true) { changes += it }
+            }
+        }
+        val slider = ui.onNode(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(0f, 0f..3f, 2)))
+        slider.performTouchInput { down(centerLeft); moveTo(centerRight); cancel() }
+        ui.runOnIdle { assertEquals(emptyList<Int>(), changes) }
+        slider.performTouchInput { swipeRight() }
+        ui.runOnIdle { assertEquals(listOf(3), changes) }
+    }
+
+    @Test fun narrowLargeTextMovesLongModesIntoOneMenu() {
+        val changes = mutableListOf<Int>()
+        ui.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(2f, 1.35f)
+            ) {
+                MiuixKit.Theme(liquidAppearance.copy(glass = GlassMode.Off)) {
+                    kit.Panel {
+                        kit.Choice("Spatial audio", listOf("Off", "Fixed sound field", "Head tracking"), 0,
+                            style = ChoiceStyle.Inline) { changes += it }
+                    }
+                }
+            }
+        }
+        ui.onNodeWithText("Head tracking").assertDoesNotExist()
+        ui.onNodeWithText("Spatial audio").performClick()
+        ui.onNodeWithText("Head tracking").performClick()
+        ui.runOnIdle { assertEquals(listOf(2), changes) }
+    }
+
+    @Test fun spatialModeUsesNamedChoicesEvenWithOnlyTwoValues() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "liquidGlass" to "off"))
+        val frame = demoFrame()
+        frame.getJSONObject("device").put("controls", json(
+            "spatial" to json("value" to 0, "options" to listOf(0, 1)),
+            "hires" to json("value" to 0, "options" to listOf(0, 1)),
+        ))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("固定声场").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf("spatial" to 1), writes) }
+    }
+
     @Test fun liquidSliderDragOnlyCommitsOnRelease() {
         val changes = mutableListOf<Int>()
         val enabled = mutableStateOf(true)
@@ -546,6 +594,30 @@ class ComposeScreenTest {
         capture("quick-actions")
     }
 
+    @Test fun notificationContentAndDurationWriteOnlyTheirOwnFields() {
+        val edits = mutableListOf<org.json.JSONObject>()
+        vm.environment(json(ONBOARDING_COMPLETE to true, "notifBuds" to true, "liveSupported" to true,
+            "liveOptions" to json("duration" to 5, "screenOnly" to true)))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, { method, args, done ->
+            if (method == "notification") edits += args
+            done(true)
+        }, MiuixKit) }
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("通知栏").performScrollTo().performClick()
+        ui.onNodeWithText("左右耳电量").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(false, edits.single().getBoolean("notifBuds")) }
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.onNodeWithText("实时通知").performScrollTo().performClick()
+        ui.onAllNodesWithText("10 秒").onFirst().performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(2, edits.size)
+            val options = edits.last().getJSONObject("liveOptions")
+            assertEquals(10, options.getInt("duration"))
+            assertEquals(true, options.getBoolean("screenOnly"))
+        }
+    }
+
     @Test fun actionDragSurvivesRecompositionAndResetUsesActualDefaults() {
         val actions = mutableListOf<List<String>>()
         fun load(order: List<String>) = vm.environment(json(ONBOARDING_COMPLETE to true, "notifActions" to order))
@@ -671,6 +743,38 @@ class ComposeScreenTest {
         }
     }
 
+    @Test fun customTimerAndSoundSelectionOnlySendConfirmedValues() {
+        val calls = mutableListOf<Pair<String, org.json.JSONObject>>()
+        val frame = demoFrame()
+        frame.getJSONObject("device").getJSONObject("controls")
+            .put("gesture.1.1.3", json("value" to 18, "options" to listOf(0, 5, 6, 18)))
+        vm.environment(json(ONBOARDING_COMPLETE to true, "liquidGlass" to "off"))
+        vm.accept(frame.put("whiteNoise", sampleWhiteNoise(timer = 73)))
+        ui.setContent { OPodsApp(vm, { method, args, done -> calls += method to args; done(true) }, MiuixKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("白噪音").performScrollTo().performClick()
+        ui.onNodeWithText("自定义").performScrollTo().performClick()
+        ui.onNodeWithText("自定义定时").assertExists()
+        ui.onNodeWithContentDescription("73 分钟, 1 - 180").assertExists()
+        capture("sleep-timer")
+        ui.onNodeWithContentDescription("73 分钟, 1 - 180").performTouchInput { swipeUp() }
+        ui.mainClock.advanceTimeBy(1200)
+        ui.onNodeWithContentDescription("73 分钟, 1 - 180").assertDoesNotExist()
+        ui.onNodeWithText("取消").performClick()
+        ui.runOnIdle { assertEquals(0, calls.count { it.first == "whiteNoiseTimer" }) }
+        ui.onNodeWithText("自定义").performClick()
+        ui.onNodeWithText("确认").performClick()
+        ui.runOnIdle { assertEquals(73, calls.single { it.first == "whiteNoiseTimer" }.second.getInt("minutes")) }
+        ui.onNodeWithText("默认白噪音").performScrollTo().performClick()
+        ui.onNodeWithText("云端音源 · 未下载").assertExists()
+        capture("sound-picker")
+        ui.onNodeWithText("云端音源 · 未下载").performClick()
+        ui.runOnIdle {
+            assertEquals("25", calls.single { it.first == "whiteNoiseSelect" }.second.getString("trackId"))
+            assertEquals(0, calls.count { it.first == "whiteNoisePlay" })
+        }
+    }
+
     @Test fun whiteNoiseShowsDefaultPickerWhenFocusGestureSupported() {
         val calls = mutableListOf<Pair<String, org.json.JSONObject>>()
         val frame = demoFrame()
@@ -706,6 +810,111 @@ class ComposeScreenTest {
         ui.onNodeWithText("默认白噪音").performScrollTo().assertExists()
         ui.onNodeWithText("已绑定：左耳 · 三击").performScrollTo().assertExists()
         capture("gestures-focus")
+    }
+
+    @Test fun settingsHidesLiveEnabledSummaryAndCustomColorOpensMiuixSheet() {
+        vm.environment(json(
+            ONBOARDING_COMPLETE to true,
+            "liveSupported" to true,
+            "live" to true,
+            "promotable" to true,
+        ))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("实时通知").performScrollTo().assertExists()
+        ui.onNodeWithText("已开启").assertDoesNotExist()
+        capture("settings-clean")
+        ui.onNodeWithText("主题").performScrollTo().performClick()
+        ui.onNodeWithText("自定义").performScrollTo().performClick()
+        ui.onNodeWithText("自定义主题色").assertExists()
+        capture("color-picker-sheet")
+        ui.onNodeWithText("取消").performClick()
+    }
+
+    @Test fun liquidHeaderRejectsCancelledAndMultiTouchClicks() {
+        var clicks = 0
+        ui.setContent {
+            MiuixKit.Theme(liquidAppearance) {
+                val backdrop = top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(backgroundColor = colors.surface)
+                HeaderIcon(R.drawable.ic_dash_refresh, "Refresh", backdrop) { clicks++ }
+            }
+        }
+        val button = ui.onNodeWithContentDescription("Refresh")
+        button.performTouchInput { down(center); cancel() }
+        ui.runOnIdle { assertEquals(0, clicks) }
+        button.performTouchInput { down(center); down(1, centerRight); up(1); up() }
+        ui.runOnIdle { assertEquals(0, clicks) }
+        button.performTouchInput { click() }
+        ui.runOnIdle { assertEquals(1, clicks) }
+    }
+
+    @Test fun productBitmapCacheSamplesLargeArtworkAndKeepsItsAspectRatio() {
+        val file = java.io.File.createTempFile("opods-art", ".png")
+        try {
+            val source = android.graphics.Bitmap.createBitmap(2048, 1024, android.graphics.Bitmap.Config.ARGB_8888)
+            file.outputStream().use { source.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            source.recycle()
+            val image = kotlinx.coroutines.runBlocking { requireNotNull(ProductBitmapCache.load(file.path)) }
+            assertEquals(1024, image.width)
+            assertEquals(512, image.height)
+            org.junit.Assert.assertSame(image, ProductBitmapCache.peek(file.path))
+            ProductBitmapCache.clear()
+            org.junit.Assert.assertNull(ProductBitmapCache.peek(file.path))
+            assertEquals(false, image.isRecycled)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test fun verticalScrollOnLiquidSliderDoesNotJumpOrCommit() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "liquidGlass" to "ultra"))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        val slider = ui.onNodeWithContentDescription("耳机提示音").performScrollTo()
+        // Touching the far right of the slider and scrolling vertically must not jump to 10 or commit.
+        slider.performTouchInput {
+            down(centerRight)
+            moveBy(androidx.compose.ui.geometry.Offset(0f, -80f))
+        }
+        ui.onNodeWithText("10").assertDoesNotExist()
+        slider.performTouchInput { up() }
+        ui.runOnIdle { assertEquals(emptyList<Pair<String, Int>>(), writes) }
+    }
+
+    @Test fun unlockPageShowsSemanticMiuixBadges() {
+        val frame = demoFrame()
+        frame.getJSONObject("device").put("firmwareChecked", true).put(
+            "discovery",
+            json(
+                "running" to false,
+                "scannedAt" to 1234L,
+                "enabled" to listOf<String>(),
+                "items" to org.json.JSONArray(listOf(
+                    json("key" to "voice", "status" to "ok"),
+                    json("key" to "virtualBass", "status" to "timeout"),
+                    json("key" to "hiddenGestures", "status" to "experimental"),
+                    json("key" to "hearingAid", "status" to "unsupported"),
+                    json("key" to "adaptiveEar", "status" to "unknown"),
+                    json("key" to "sleep", "status" to "condition"),
+                )),
+            ),
+        )
+        vm.environment(json(ONBOARDING_COMPLETE to true, FEATURE_UNLOCK_ACCEPTED to true))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("Enco X3").performClick()
+        ui.onNodeWithText("功能解锁").performScrollTo().performClick()
+        ui.onNodeWithText("已响应 1").assertExists()
+        ui.onNodeWithText("本地实验 1").assertExists()
+        ui.onNodeWithText("不支持 1").assertExists()
+        ui.onNodeWithText("未知响应 1").assertExists()
+        ui.onNodeWithText("需条件 1").assertExists()
+        ui.onNodeWithText("未响应 1").assertExists()
+        ui.onAllNodesWithText("已响应").onFirst().assertExists()
+        ui.onAllNodesWithText("未响应").onFirst().assertExists()
+        capture("unlock-badges")
     }
 
     @Test fun shortcutStillRequiresConfirmation() {

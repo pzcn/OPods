@@ -40,6 +40,12 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -54,6 +60,7 @@ import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
@@ -63,6 +70,7 @@ import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.GlassStyles
 import top.yukonga.miuix.kmp.preference.*
+import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import top.yukonga.miuix.kmp.theme.*
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -501,20 +509,26 @@ internal object MiuixKit : PodsKit {
         return { DetailIcon(icon, Modifier.padding(end = 6.dp)) }
     }
 
-    @Composable override fun Info(title: String, summary: String?, value: String?) {
+    @Composable override fun Info(title: String, summary: String?, value: String?, icon: Int?, locked: Boolean) {
         BasicComponent(
             title = title,
             summary = summary,
+            startAction = leadingIcon(icon),
             insideMargin = rowInsets,
             endActions = {
                 if (value != null) {
                     Text(
                         text = value,
+                        modifier = Modifier.weight(1f, fill = false),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontSize = 14.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (locked) {
+                    Spacer(Modifier.width(8.dp))
+                    Glyph(R.drawable.ic_detail_lock, MiuixTheme.colorScheme.onSurfaceVariantActions, 16.dp)
                 }
             },
         )
@@ -529,6 +543,24 @@ internal object MiuixKit : PodsKit {
             enabled = enabled,
             onClick = if (enabled) click else null,
         )
+    }
+
+    @Composable override fun CommandRow(title: String, summary: String?, enabled: Boolean, icon: Int?,
+        destructive: Boolean, click: () -> Unit) {
+        BasicComponent(
+            title = title,
+            titleColor = BasicComponentDefaults.titleColor(if (destructive) Color(0xFFD94D4D) else colors.primary),
+            summary = summary,
+            startAction = leadingIcon(icon),
+            insideMargin = rowInsets,
+            role = Role.Button,
+            enabled = enabled,
+            onClick = if (enabled) click else null,
+        )
+    }
+
+    @Composable override fun CheckMark(checked: Boolean, enabled: Boolean) {
+        Checkbox(state = ToggleableState(checked), onClick = null, enabled = enabled)
     }
 
     @Composable override fun Thumb(checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
@@ -565,32 +597,88 @@ internal object MiuixKit : PodsKit {
         }
     }
 
-    @Composable override fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean, icon: Int?, select: (Int) -> Unit) {
-        if (items.isEmpty()) return Info(title, null, "—")
-        val safeIndex = index.coerceIn(items.indices)
+    @Composable override fun Check(title: String, checked: Boolean, summary: String?, enabled: Boolean, icon: Int?, change: (Boolean) -> Unit) {
+        CheckboxPreference(
+            title = title,
+            checked = checked,
+            onCheckedChange = { if (enabled) change(it) },
+            summary = summary,
+            startAction = leadingIcon(icon),
+            checkboxLocation = CheckboxLocation.End,
+            insideMargin = rowInsets,
+            enabled = enabled,
+        )
+    }
+
+    @Composable override fun Radio(title: String, selected: Boolean, summary: String?, enabled: Boolean, icon: Int?, click: () -> Unit) {
+        RadioButtonPreference(
+            title = title,
+            selected = selected,
+            onClick = { if (enabled) click() },
+            summary = summary,
+            startAction = leadingIcon(icon),
+            radioButtonLocation = RadioButtonLocation.End,
+            insideMargin = rowInsets,
+            enabled = enabled,
+        )
+    }
+
+    @Composable override fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean, icon: Int?,
+        style: ChoiceStyle, descriptions: List<String>, select: (Int) -> Unit) {
+        if (items.isEmpty()) return Info(title, value = "—", icon = icon)
+        if (style == ChoiceStyle.Inline && index in items.indices) {
+            // Some translated labels or accessibility font sizes do not fit equal-width segments.
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val measurer = rememberTextMeasurer()
+                val textStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                val width = with(LocalDensity.current) { ((maxWidth - 32.dp) / items.size - 16.dp).toPx() }
+                if (items.any { measurer.measure(it, textStyle, maxLines = 1).size.width > width }) {
+                    Choice(title, items, index, enabled, icon, ChoiceStyle.Menu, descriptions, select)
+                } else {
+                    BasicComponent(
+                        title = title, insideMargin = rowInsets, startAction = leadingIcon(icon), enabled = enabled,
+                        bottomAction = {
+                            val modifier = Modifier.padding(top = 10.dp)
+                            SegmentedTabs(items, index, if (enabled) modifier else modifier.clearAndSetSemantics { disabled() }) {
+                                if (enabled && it != index && it in items.indices) select(it)
+                            }
+                        },
+                    )
+                }
+            }
+            return
+        }
         val backdrop = LocalGlassBackdrop.current
-        if (backdrop != null) {
-            GlassDropdownPreference(
-                items = items,
-                selectedIndex = safeIndex,
-                title = title,
-                backdrop = backdrop,
-                enabled = enabled,
-                startAction = leadingIcon(icon),
-                insideMargin = rowInsets,
-                onSelectedIndexChange = { if (enabled && it != index && it in items.indices) select(it) },
+        val choose: (Int) -> Unit = { if (enabled && it != index && it in items.indices) select(it) }
+        when {
+            // A dialog gives long names and secondary descriptions their own lines.
+            // A missing selection stays unselected instead of silently choosing row zero.
+            style == ChoiceStyle.List || descriptions.isNotEmpty() || index !in items.indices -> {
+                val rows = remember(items, descriptions) {
+                    items.mapIndexed { i, text -> DropdownItem(text, summary = descriptions.getOrNull(i)) }
+                }
+                WindowSpinnerPreference(
+                    items = rows, selectedIndex = index, title = title,
+                    dialogButtonString = tr("取消", "Cancel"), enabled = enabled,
+                    startAction = leadingIcon(icon), insideMargin = rowInsets,
+                    onSelectedIndexChange = choose,
+                )
+            }
+            backdrop != null -> GlassDropdownPreference(
+                items = items, selectedIndex = index, title = title, backdrop = backdrop,
+                enabled = enabled, startAction = leadingIcon(icon), insideMargin = rowInsets,
+                onSelectedIndexChange = choose,
             )
-        } else {
-            WindowDropdownPreference(
-                items = items,
-                selectedIndex = safeIndex,
-                title = title,
-                enabled = enabled,
-                startAction = leadingIcon(icon),
-                insideMargin = rowInsets,
-                onSelectedIndexChange = { if (enabled && it != index && it in items.indices) select(it) },
+            else -> WindowDropdownPreference(
+                items = items, selectedIndex = index, title = title, enabled = enabled,
+                startAction = leadingIcon(icon), insideMargin = rowInsets, onSelectedIndexChange = choose,
             )
         }
+    }
+
+    @Composable override fun NumberWheel(value: Int, range: IntRange, label: (Int) -> String, change: (Int) -> Unit) {
+        NumberPicker(value = value, onValueChange = change, range = range, label = label,
+            modifier = Modifier.fillMaxWidth(), visibleItemCount = 5, wrapAround = false)
     }
 
     @Composable override fun Action(title: String, modifier: Modifier, enabled: Boolean, primary: Boolean, click: () -> Unit) {
@@ -614,49 +702,40 @@ internal object MiuixKit : PodsKit {
     @Composable override fun Range(title: String, index: Int, values: List<String>, enabled: Boolean, commit: (Int) -> Unit) {
         if (values.size < 2) return Info(title, null, values.firstOrNull() ?: "—")
         var draft by remember(values, enabled) { mutableStateOf<Int?>(null) }
-        val gesture = remember { SliderCommit() }
         val shown = (draft ?: index).coerceIn(values.indices)
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Label(title, Modifier.weight(1f), 15, colors.text, bold = true)
-                Label(values[shown], size = 14, color = colors.primary, bold = true)
+        if (LocalGlassMode.current == GlassMode.Ultra && glassAvailable) {
+            Column(Modifier.padding(rowInsets)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label(title, Modifier.weight(1f), 15, colors.text, bold = true)
+                    Label(values[shown], size = 14, color = colors.primary, bold = true)
+                }
+                IosLiquidSlider(title = title, index = index, values = values, enabled = enabled,
+                    onPreview = { draft = it }, onCommit = commit, modifier = Modifier.padding(top = 8.dp))
             }
-            if (LocalGlassMode.current == GlassMode.Ultra && glassAvailable) {
-                IosLiquidSlider(
-                    title = title,
-                    index = index,
-                    values = values,
-                    enabled = enabled,
-                    onPreview = { draft = it },
-                    onCommit = commit,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            } else {
-                Slider(
-                    value = shown.toFloat(),
-                    valueRange = 0f..values.lastIndex.toFloat(),
-                    steps = values.size - 2,
-                    enabled = enabled,
-                    onValueChange = { draft = it.roundToInt() },
-                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth().semantics { contentDescription = title }
-                        .motionEventSpy { event ->
-                            when (event.actionMasked) {
-                                MotionEvent.ACTION_DOWN -> gesture.down()
-                                MotionEvent.ACTION_UP -> gesture.up()
-                                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
-                                    gesture.cancel()
-                                    draft = null
-                                }
-                            }
-                        },
-                    onValueChangeFinished = {
-                        val next = draft
-                        draft = null
-                        if (gesture.accept() && enabled && next != null && next != index) commit(next)
-                    },
-                )
-            }
+            return
         }
+        val gesture = remember(values, enabled) { SliderCommit() }
+        SliderPreference(
+            title = title, valueText = values[shown], value = shown.toFloat(), enabled = enabled,
+            valueRange = 0f..values.lastIndex.toFloat(), steps = values.size - 2,
+            showKeyPoints = values.size in 3..11, insideMargin = rowInsets,
+            onValueChange = { draft = it.roundToInt().coerceIn(values.indices) },
+            modifier = Modifier.semantics { contentDescription = title }.motionEventSpy { event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> gesture.down()
+                    MotionEvent.ACTION_UP -> gesture.up()
+                    MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                        gesture.cancel()
+                        draft = null
+                    }
+                }
+            },
+            onValueChangeFinished = {
+                val next = draft
+                draft = null
+                if (gesture.accept() && enabled && next != null && next != index) commit(next)
+            },
+        )
     }
 
     @Composable override fun Dialog(title: String, message: String?, dismiss: () -> Unit, content: @Composable () -> Unit) {
@@ -684,6 +763,46 @@ internal object MiuixKit : PodsKit {
             )
         } else {
             WindowDialog(show = true, title = title, summary = message, onDismissRequest = dismiss, content = content)
+        }
+    }
+
+    @Composable override fun Sheet(title: String, dismiss: () -> Unit, content: @Composable () -> Unit) {
+        val backdrop = LocalGlassBackdrop.current
+        val glassMode = LocalGlassMode.current
+        if (backdrop != null && glassMode == GlassMode.Ultra) {
+            val stroke = rememberGravityRotatedStroke(iosSpecular, extraDegrees = -45f)
+            GlassBottomSheet(
+                onDismissRequest = dismiss,
+                show = true,
+                backdrop = backdrop,
+                title = title,
+                stroke = stroke.value,
+            ) { innerPadding ->
+                Column(Modifier.fillMaxWidth().padding(innerPadding).padding(bottom = 12.dp)) {
+                    content()
+                }
+            }
+        } else if (backdrop != null) {
+            GlassBottomSheet(
+                onDismissRequest = dismiss,
+                show = true,
+                backdrop = backdrop,
+                title = title,
+            ) { innerPadding ->
+                Column(Modifier.fillMaxWidth().padding(innerPadding).padding(bottom = 12.dp)) {
+                    content()
+                }
+            }
+        } else {
+            WindowBottomSheet(
+                show = true,
+                title = title,
+                onDismissRequest = dismiss,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    content()
+                }
+            }
         }
     }
 }

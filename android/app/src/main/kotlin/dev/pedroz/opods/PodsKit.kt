@@ -19,6 +19,9 @@ internal data class Palette(
     val divider: Color,
 )
 
+/** Compact menus for short names, inline for comparable modes, lists for detailed options. */
+internal enum class ChoiceStyle { Menu, Inline, List }
+
 internal enum class GlassMode { Off, Standard, Ultra }
 
 internal fun parseGlassMode(raw: String): GlassMode = when (raw) {
@@ -71,15 +74,23 @@ internal interface PodsKit {
         bold: Boolean = false,
         maxLines: Int = Int.MAX_VALUE,
     )
-    @Composable fun Info(title: String, summary: String? = null, value: String? = null)
+    @Composable fun Info(title: String, summary: String? = null, value: String? = null, icon: Int? = null, locked: Boolean = false)
     @Composable fun Link(title: String, summary: String? = null, enabled: Boolean = true, icon: Int? = null, click: () -> Unit)
+    @Composable fun CommandRow(title: String, summary: String? = null, enabled: Boolean = true, icon: Int? = null,
+        destructive: Boolean = false, click: () -> Unit)
+    @Composable fun CheckMark(checked: Boolean, enabled: Boolean)
     @Composable fun Thumb(checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit)
     @Composable fun Toggle(title: String, checked: Boolean, summary: String? = null, enabled: Boolean = true, icon: Int? = null, change: (Boolean) -> Unit)
-    @Composable fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean = true, icon: Int? = null, select: (Int) -> Unit)
+    @Composable fun Check(title: String, checked: Boolean, summary: String? = null, enabled: Boolean = true, icon: Int? = null, change: (Boolean) -> Unit)
+    @Composable fun Radio(title: String, selected: Boolean, summary: String? = null, enabled: Boolean = true, icon: Int? = null, click: () -> Unit)
+    @Composable fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean = true, icon: Int? = null,
+        style: ChoiceStyle = ChoiceStyle.Menu, descriptions: List<String> = emptyList(), select: (Int) -> Unit)
+    @Composable fun NumberWheel(value: Int, range: IntRange, label: (Int) -> String, change: (Int) -> Unit)
     @Composable fun Action(title: String, modifier: Modifier = Modifier, enabled: Boolean = true, primary: Boolean = false, click: () -> Unit)
     @Composable fun Input(title: String, value: String, change: (String) -> Unit)
     @Composable fun Range(title: String, index: Int, values: List<String>, enabled: Boolean, commit: (Int) -> Unit)
     @Composable fun Dialog(title: String, message: String?, dismiss: () -> Unit, content: @Composable () -> Unit)
+    @Composable fun Sheet(title: String, dismiss: () -> Unit, content: @Composable () -> Unit)
 }
 
 internal val LocalKit = staticCompositionLocalOf<PodsKit> { error("Missing OPods theme") }

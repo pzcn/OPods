@@ -173,6 +173,7 @@ object ArtworkStore {
             invalidateJobs()
             dir(c).listFiles()?.forEach { it.delete() }
         }
+        ProductBitmapCache.clear()
         main.post { NotificationArtwork.invalidate(null) }
     }
 

@@ -19,12 +19,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import top.yukonga.miuix.kmp.basic.HsvHueSlider
+import top.yukonga.miuix.kmp.basic.HsvSaturationSlider
+import top.yukonga.miuix.kmp.basic.HsvValueSlider
 
 private val presets get() = linkedMapOf(
     0xFF006D61L to tr("翠青", "Teal"), 0xFF6750A4L to tr("鸢尾紫", "Iris"),
@@ -69,7 +75,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                 val shape = RoundedCornerShape(20.dp)
                 val edge by animateColorAsState(if (checked) colors.primary else Color.Transparent)
                 kit.Panel(Modifier.weight(1f).clip(shape).border(1.5.dp, edge, shape)
-                    .semantics { selected = checked }.clickable { theme("style", styles[i]) }) {
+                    .selectable(checked, role = Role.RadioButton) { if (!checked) theme("style", styles[i]) }) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         kit.Theme(Appearance(dark, active, styles[i], false, font)) {
@@ -111,7 +117,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             icon = R.drawable.ic_dash_grid) { theme("filledIcons", it) }
         val fonts = listOf("") + env.arr("fonts").strings()
         kit.Choice(tr("系统字体", "System font"), fonts.map { it.ifBlank { tr("系统默认", "Default") } },
-            fonts.indexOf(font), icon = R.drawable.ic_dash_language) { theme("fontFamily", fonts[it]) }
+            fonts.indexOf(font), icon = R.drawable.ic_dash_language, style = ChoiceStyle.List) { theme("fontFamily", fonts[it]) }
     }
     kit.Panel {
         val enabled = env.optBoolean("textScaleEnabled")
@@ -146,6 +152,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
         val fill by animateColorAsState(if (checked) colors.primary.copy(.11f) else Color.Transparent)
         Column(Modifier.fillMaxWidth().clip(shape).background(fill).semantics { selected = checked }
             .combinedClickable(
+                role = if (value == 0L) Role.Button else Role.RadioButton,
                 onLongClickLabel = tr("编辑或删除", "Edit or delete"),
                 onLongClick = if (value in custom) ({ editing = value }) else null,
                 onClick = {
@@ -166,25 +173,52 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     editing?.let { original ->
         var hex by rememberSaveable(original) { mutableStateOf(hexColor(if (original == 0L) seed else original)) }
         val parsed = hex.takeIf { it.matches(Regex("[a-fA-F0-9]{6}")) }?.toLong(16)?.or(0xFF000000L)
-        kit.Dialog(tr("自定义主题色", "Custom accent"), null, { editing = null }) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Swatch(Color((parsed ?: seed).toInt()), false, Modifier.size(44.dp))
-                Box(Modifier.weight(1f)) {
-                    kit.Input(tr("十六进制颜色 (HEX)", "Hex color (HEX)"), hex) { hex = it.trim().removePrefix("#") }
+        val previewColor = Color((parsed ?: seed).toInt())
+        val hsv = remember(previewColor) {
+            FloatArray(3).also { android.graphics.Color.colorToHSV(previewColor.toArgb(), it) }
+        }
+        var hue by remember(original) { mutableFloatStateOf(hsv[0]) }
+        var sat by remember(original) { mutableFloatStateOf(hsv[1]) }
+        var value by remember(original) { mutableFloatStateOf(hsv[2]) }
+        fun applyHsv(h: Float, s: Float, v: Float) {
+            hue = h
+            sat = s
+            value = v
+            val argb = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)).toLong() and 0xFFFFFFFFL
+            hex = hexColor(argb)
+        }
+        kit.Sheet(tr("自定义主题色", "Custom accent"), { editing = null }) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                HsvHueSlider(currentHue = hue, onHueChanged = { applyHsv(it, sat, value) })
+                HsvSaturationSlider(currentHue = hue, currentSaturation = sat, onSaturationChanged = { applyHsv(hue, it, value) })
+                HsvValueSlider(currentHue = hue, currentSaturation = sat, currentValue = value, onValueChanged = { applyHsv(hue, sat, it) })
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Swatch(previewColor, false, Modifier.size(44.dp))
+                    Box(Modifier.weight(1f)) {
+                        kit.Input(tr("十六进制颜色 (HEX)", "Hex color (HEX)"), hex) { raw ->
+                            val clean = raw.trim().removePrefix("#")
+                            hex = clean
+                            clean.takeIf { it.matches(Regex("[a-fA-F0-9]{6}")) }?.toLong(16)?.or(0xFF000000L)?.let { argb ->
+                                val out = FloatArray(3)
+                                android.graphics.Color.colorToHSV(argb.toInt(), out)
+                                hue = out[0]; sat = out[1]; value = out[2]
+                            }
+                        }
+                    }
                 }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
-                if (original != 0L) kit.Action(tr("删除", "Delete")) {
-                    command("theme", "customColors" to (custom - original),
-                        "seed" to if (original == seed) 0xFF006D61L else seed)
-                    editing = null
-                }
-                kit.Action(tr("取消", "Cancel")) { editing = null }
-                kit.Action(tr("应用", "Apply"), enabled = parsed != null, primary = true) {
-                    if (parsed != null) {
-                        val saved = (custom - original + parsed) - fixed.keys
-                        command("theme", "seed" to parsed, "customColors" to saved, "dynamic" to false)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    if (original != 0L) kit.Action(tr("删除", "Delete")) {
+                        command("theme", "customColors" to (custom - original),
+                            "seed" to if (original == seed) 0xFF006D61L else seed)
                         editing = null
+                    }
+                    kit.Action(tr("取消", "Cancel")) { editing = null }
+                    kit.Action(tr("应用", "Apply"), enabled = parsed != null, primary = true) {
+                        if (parsed != null) {
+                            val saved = (custom - original + parsed) - fixed.keys
+                            command("theme", "seed" to parsed, "customColors" to saved, "dynamic" to false)
+                            editing = null
+                        }
                     }
                 }
             }
@@ -291,7 +325,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             tabs.forEachIndexed { i, (glyph, label) ->
                 val fill by animateColorAsState(if (i == tab) colors.primary.copy(.14f) else Color.Transparent)
                 Box(Modifier.weight(1f).height(32.dp).clip(CircleShape).background(fill)
-                    .semantics { contentDescription = label; selected = i == tab }.clickable { tab = i },
+                    .semantics { contentDescription = label }.selectable(i == tab, role = Role.Tab) { tab = i },
                     contentAlignment = Alignment.Center) { Glyph(glyph, if (i == tab) colors.primary else colors.muted, 16.dp) }
             }
         }
@@ -318,8 +352,8 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                 val data = item["preview"] as ByteArray
                 val image = remember(data) { BitmapFactory.decodeByteArray(data, 0, data.size).asImageBitmap() }
                 val chosen = id == env.str("appIcon", "default")
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).semantics { selected = chosen }
-                    .clickable(enabled = !switching && !chosen) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+                    .selectable(chosen, enabled = !switching && !chosen, role = Role.RadioButton) {
                         switching = true
                         request("setAppIcon", json("icon" to id)) {
                             switching = false

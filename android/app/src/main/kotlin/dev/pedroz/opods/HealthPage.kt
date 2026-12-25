@@ -85,8 +85,8 @@ internal fun mobilityCount(record: JSONObject): String {
         Hint(tr("记录系统音量和时长，无法推算实际声压。", "Records system volume and duration. Actual sound pressure is unknown."))
         var clear by remember { mutableStateOf(false) }
         kit.Panel {
-            kit.Link(
-                tr("清除听音记录", "Clear listening history"),
+            kit.CommandRow(
+                tr("清除听音记录", "Clear listening history"), destructive = true,
                 enabled = s.saved != null && !s.preview,
                 icon = R.drawable.ic_dash_history,
             ) { clear = true }

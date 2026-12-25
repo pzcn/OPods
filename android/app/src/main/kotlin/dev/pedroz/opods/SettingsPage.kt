@@ -16,8 +16,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -36,11 +37,9 @@ import kotlinx.coroutines.withContext
             Section(tr("通知与提醒", "Notifications & alerts"))
             kit.Panel {
                 if (env.optBoolean("liveSupported")) {
-                    val liveSummary = when {
-                        !env.optBoolean("live") -> null
-                        !env.optBoolean("promotable") -> tr("需要权限", "Permission needed")
-                        else -> tr("已开启", "On")
-                    }
+                    val liveSummary = if (env.optBoolean("live") && !env.optBoolean("promotable")) {
+                        tr("需要权限", "Permission needed")
+                    } else null
                     kit.Link(Page.LiveSettings.title, liveSummary, icon = R.drawable.ic_dash_devices) { go(Page.LiveSettings) }
                 }
                 kit.Link(tr("通知栏", "Notifications"), icon = R.drawable.ic_dash_bell) { go(Page.Notices) }
@@ -101,12 +100,14 @@ import kotlinx.coroutines.withContext
                     Section(tr("样式", "Style"))
                     val styles = listOf(R.drawable.ic_dash_stars to tr("漫雾", "Drift"),
                         R.drawable.ic_tile_noise to tr("潮汐", "Tide"), R.drawable.ic_tile_wind to tr("旋流", "Swirl"))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         styles.forEachIndexed { index, (icon, label) ->
                             val active = env.optInt("mistStyle") == index
                             val fill by animateColorAsState(if (active) colors.primary.copy(.13f) else colors.card)
                             Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(fill)
-                                .semantics { selected = active }.clickable { command("playbackEffect", "mistStyle" to index) }
+                                .selectable(active, role = Role.RadioButton) {
+                                    if (!active) command("playbackEffect", "mistStyle" to index)
+                                }
                                 .padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 Glyph(icon, if (active) colors.primary else colors.muted, 30.dp)
@@ -120,11 +121,11 @@ import kotlinx.coroutines.withContext
         Page.Backup -> {
             var inspect by remember { mutableStateOf(false) }
             kit.Panel {
-                kit.Link(tr("备份设置", "Back up settings"), tr("保存为 JSON 文件", "Save as JSON"),
+                kit.CommandRow(tr("备份设置", "Back up settings"), tr("保存为 JSON 文件", "Save as JSON"),
                     icon = R.drawable.ic_dash_backup) {
                     request("backupExport") { if (it == true) message(tr("已保存备份", "Backup saved")) }
                 }
-                kit.Link(tr("恢复设置", "Restore settings"), tr("选择备份文件", "Choose a file"),
+                kit.CommandRow(tr("恢复设置", "Restore settings"), tr("选择备份文件", "Choose a file"),
                     icon = R.drawable.ic_dash_history) {
                     request("backupInspect") { inspect = it == true }
                 }

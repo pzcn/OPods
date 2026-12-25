@@ -151,13 +151,14 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     val title = controlName("eq") + if ("eq" in s.busy) " …" else ""
     val icon = R.drawable.ic_control_tuning
     if (current == null || presets.isEmpty()) {
-        kit.Link(title, enabled = false, icon = icon) {}
+        kit.Info(title, value = "—", icon = icon)
     } else {
         // A custom curve is not slot 0. An explicit final entry keeps Off selectable.
         val choices = if (current in presets) presets else presets + current
         val labels = choices.map { if (it == 0) tr("关闭", "Off") else s.optionName("eq", it) }
         val haptics = LocalHapticFeedback.current
-        kit.Choice(title, labels, choices.indexOf(current), enabled = s.canEdit("eq") && choices.size > 1, icon = icon) {
+        kit.Choice(title, labels, choices.indexOf(current), enabled = s.canEdit("eq") && choices.size > 1,
+            icon = icon, style = ChoiceStyle.List) {
             val target = choices[it]
             if (target != current && target in presets && s.accepts("eq", target)) {
                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -183,7 +184,7 @@ internal fun controlIcon(key: String) = when (key) {
 
 @Composable internal fun Screen.Setting(k: String, title: String = controlName(k), icon: Int? = null) = key(k, s.deviceId, s.session) {
     val actual = s.effective(k)
-    val values = s.options(k)
+    val values = s.options(k).distinct()
     var requested by remember { mutableStateOf<Int?>(null) }
     val editable = s.canEdit(k)
     val label = if (k in s.busy) "$title …" else title
@@ -204,18 +205,28 @@ internal fun controlIcon(key: String) = when (key) {
     }
     when {
         k in tasks && (actual != null || s.canStop(k)) -> Task(k, icon)
-        actual == null -> kit.Info(label, value = "—")
-        k == "codec" || values.isEmpty() -> kit.Info(label, value = s.optionName(k, actual))
-        k in levels -> kit.Range(label, values.sorted().indexOf(actual), values.sorted().map(Int::toString), editable) {
-            choose(values.sorted()[it])
+        actual == null -> kit.Info(label, value = "—", icon = icon)
+        k == "codec" || values.none { it != actual } ->
+            kit.Info(label, value = s.optionName(k, actual), icon = icon, locked = k != "codec" && values.isNotEmpty())
+        k in levels && actual in values && values.size >= 2 -> {
+            val ordered = values.sorted()
+            kit.Range(label, ordered.indexOf(actual), ordered.map(Int::toString), editable) {
+                choose(ordered[it])
+            }
         }
-        values.toSet() == setOf(0, 1) && !k.startsWith("gesture.") && k != "eq" && k != "priority" -> {
-            kit.Toggle(label, actual == 1, null, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
+        values.toSet() == setOf(0, 1) && actual in values && !k.startsWith("gesture.") &&
+            k !in listOf("eq", "priority", "spatial", "anc") -> {
+            kit.Toggle(label, actual == 1, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
         }
         else -> {
             val custom = if (k == "eq") s.device.arr("curves").objects().mapNotNull { it.number("id") } else emptyList()
             val options = (values + custom + actual).distinct()
-            kit.Choice(label, options.map { s.optionName(k, it) }, options.indexOf(actual), editable && options.size > 1, icon = icon) {
+            val style = when {
+                k == "spatial" && options.size in 2..3 -> ChoiceStyle.Inline
+                k.startsWith("gesture.") || k == "priority" || options.size > 5 -> ChoiceStyle.List
+                else -> ChoiceStyle.Menu
+            }
+            kit.Choice(label, options.map { s.optionName(k, it) }, options.indexOf(actual), editable, icon, style) {
                 choose(options[it])
             }
         }
@@ -232,7 +243,8 @@ internal fun controlIcon(key: String) = when (key) {
         s.leftWorn && s.rightWorn -> tr("佩戴中不可以响铃，请先摘下耳机", "Cannot ring while worn. Remove earbuds first.")
         s.leftWorn && s.canRingSide("right") -> tr("左耳佩戴中不可以响铃，可单独查找右耳", "Left earbud is worn and cannot ring. You can still ring the right earbud.")
         s.rightWorn && s.canRingSide("left") -> tr("右耳佩戴中不可以响铃，可单独查找左耳", "Right earbud is worn and cannot ring. You can still ring the left earbud.")
-        !s.ringReady -> tr("仅可查找已确认摘下且不在盒内的耳机", "Only earbuds confirmed out of the case and not worn can ring.")
+        s.leftWorn -> tr("左耳佩戴中不可以响铃", "Left earbud is worn and cannot ring.")
+        s.rightWorn -> tr("右耳佩戴中不可以响铃", "Right earbud is worn and cannot ring.")
         else -> null
     }
     fun cancelFinder() {

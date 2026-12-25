@@ -771,7 +771,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.size(72.dp).earbudHero(addr.lowercase()), contentAlignment = Alignment.Center) {
-                        key(addr, path) { ProductImage(null, product, path) }
+                        key(addr, path) { ProductImage(null, product, path, bundled = false) }
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                         kit.Label(item.str("name").removePrefix("OPPO "), size = 17, bold = true)

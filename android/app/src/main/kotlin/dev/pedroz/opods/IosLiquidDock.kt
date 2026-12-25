@@ -8,6 +8,8 @@ import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
@@ -15,6 +17,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +44,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -63,6 +68,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -82,10 +90,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.lerp
+import androidx.compose.ui.zIndex
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
@@ -543,7 +553,11 @@ internal fun IosLiquidGlassDock(
     }
 }
 
-/** Circular iOS 26 liquid glass icon button with convex lens refraction and specular rim. */
+/**
+ * Circular iOS 26 liquid glass droplet button with live convex refraction,
+ * touch-following specular highlight, 2D rubber-band water-droplet dragging,
+ * volume-preserving jelly stretch, and elastic spring rebound.
+ */
 @Composable
 internal fun IosLiquidButton(
     @DrawableRes icon: Int,
@@ -554,44 +568,135 @@ internal fun IosLiquidButton(
 ) {
     val c = colors
     val feedback = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val down by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (down) 0.90f else 1f, spring(0.6f, 520f), label = "IosLiquidBtn")
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val maxShiftPx = with(density) { 14.dp.toPx() }
+    val hitSlopPx = with(density) { 26.dp.toPx() }
+    val pressAnim = remember { Animatable(0f, 0.001f) }
+    val dragAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter, Offset.VisibilityThreshold) }
+    var held by remember { mutableStateOf(false) }
+    val highlight = remember(scope) {
+        if (Build.VERSION.SDK_INT >= 33) InteractiveHighlight(scope) else null
+    }
+    val onClickUpdated by rememberUpdatedState(click)
     val stroke = rememberGravityRotatedStroke(iosSpecular, extraDegrees = -45f)
     val surfaceColor = c.card.copy(alpha = if (dark) 0.36f else 0.44f)
+
     Box(
         Modifier
             .size(42.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .zIndex(if (held || pressAnim.value > 0.02f || dragAnim.value != Offset.Zero) 8f else 0f)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = label
+                onClick {
+                    feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClickUpdated()
+                    true
+                }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    held = true
+                    scope.launch { pressAnim.animateTo(1f, spring(0.55f, 480f)) }
+                    var rawDelta = Offset.Zero
+                    var completed = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.singleOrNull() ?: break
+                            if (change.id != down.id || change.isConsumed) break
+                            // Compose synthesizes a consumed up when the gesture is cancelled.
+                            if (change.changedToUp()) {
+                                val lastPos = change.position
+                                completed = lastPos.x in -hitSlopPx..(size.width + hitSlopPx) &&
+                                    lastPos.y in -hitSlopPx..(size.height + hitSlopPx)
+                                break
+                            }
+                            if (!change.pressed) break
+                            val delta = change.positionChange()
+                            if (delta != Offset.Zero) {
+                                change.consume()
+                                rawDelta += delta
+                                val dist = hypot(rawDelta.x.toDouble(), rawDelta.y.toDouble()).toFloat()
+                                val damped = if (dist > 0.001f) {
+                                    val frac = (dist / (maxShiftPx * 3.0f)).coerceIn(0f, 1f)
+                                    val eased = EaseOut.transform(frac) * maxShiftPx
+                                    Offset(rawDelta.x / dist * eased, rawDelta.y / dist * eased)
+                                } else Offset.Zero
+                                scope.launch { dragAnim.snapTo(damped) }
+                            }
+                        }
+                    } finally {
+                        held = false
+                        scope.launch { pressAnim.animateTo(0f, spring(0.48f, 380f)) }
+                        scope.launch { dragAnim.animateTo(Offset.Zero, spring(0.44f, 320f, Offset.VisibilityThreshold)) }
+                        if (completed) {
+                            feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClickUpdated()
+                        }
+                    }
+                }
+            }
+            .then(highlight?.gestureModifier ?: Modifier)
+            .graphicsLayer {
+                translationX = dragAnim.value.x
+                translationY = dragAnim.value.y
+            }
             .dropShadow(
                 shape = CircleShape,
-                shadow = Shadow(radius = 8.dp, color = Color.Black, alpha = if (dark) 0.20f else 0.08f),
+                shadow = Shadow(
+                    radius = lerp(8f, 13f, pressAnim.value).dp,
+                    color = Color.Black,
+                    alpha = if (dark) lerp(0.20f, 0.30f, pressAnim.value) else lerp(0.08f, 0.14f, pressAnim.value),
+                ),
             )
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { CircleShape },
                 effects = {
-                    padding = maxOf(padding, 20.dp.toPx())
+                    val p = pressAnim.value
+                    padding = maxOf(padding, 28.dp.toPx())
                     vibrancy()
-                    blur(3.dp.toPx(), 3.dp.toPx())
+                    blur(lerp(3f, 2f, p).dp.toPx(), lerp(3f, 2f, p).dp.toPx())
                     lens(
-                        refractionHeight = 10.dp.toPx(),
-                        refractionAmount = 14.dp.toPx(),
+                        refractionHeight = lerp(10f, 16f, p).dp.toPx(),
+                        refractionAmount = lerp(14f, 24f, p).dp.toPx(),
                         depthEffect = true,
-                        chromaticAberration = 0.25f,
+                        chromaticAberration = lerp(0.25f, 0.42f, p),
                     )
                 },
                 onDrawFront = {
-                    drawEdgeStroke(shape = CircleShape, stroke = stroke.value, alpha = 0.78f)
+                    drawEdgeStroke(
+                        shape = CircleShape,
+                        stroke = stroke.value,
+                        alpha = lerp(0.78f, 1f, pressAnim.value),
+                    )
+                },
+                layerBlock = {
+                    val p = pressAnim.value
+                    val d = dragAnim.value
+                    val pullX = (d.x / maxShiftPx).fastCoerceIn(-1f, 1f)
+                    val pullY = (d.y / maxShiftPx).fastCoerceIn(-1f, 1f)
+                    val stretchX = abs(pullX) * 0.12f - abs(pullY) * 0.07f
+                    val stretchY = abs(pullY) * 0.12f - abs(pullX) * 0.07f
+                    val base = lerp(1f, 1.15f, p)
+                    scaleX = base * (1f + stretchX)
+                    scaleY = base * (1f + stretchY)
                 },
                 onDrawSurface = { drawRect(surfaceColor) },
             )
-            .clip(CircleShape)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
-                feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                click()
+            .then(highlight?.modifier ?: Modifier)
+            .innerShadow(shape = CircleShape) {
+                val p = pressAnim.value
+                InnerShadow(
+                    radius = 6.dp * p,
+                    color = Color.Black.copy(alpha = 0.14f),
+                    alpha = p,
+                )
             }
-            .semantics { contentDescription = label },
+            .clip(CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Glyph(icon, c.text.copy(.92f), 19.dp)

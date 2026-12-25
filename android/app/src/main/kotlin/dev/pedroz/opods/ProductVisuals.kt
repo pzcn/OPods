@@ -36,24 +36,53 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
+internal object ProductBitmapCache {
+    // Catalog downloads have unique paths and ModelStill names include the model revision.
+    // Avoid filesystem metadata calls during composition and budget decoded bytes, not files.
+    private const val MAX_EDGE = 1536
+    private val cache = object : android.util.LruCache<String, Bitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+
+    fun clear() = cache.evictAll()
+
+    fun peek(file: String) = if (file.isBlank()) null else cache.get(file)?.takeUnless { it.isRecycled }
+
+    suspend fun load(file: String): Bitmap? {
+        if (file.isBlank()) return null
+        peek(file)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file, opts)
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return@withContext null
+            opts.inJustDecodeBounds = false
+            opts.inSampleSize = 1
+            val longest = maxOf(opts.outWidth, opts.outHeight)
+            while (longest / opts.inSampleSize > MAX_EDGE) opts.inSampleSize *= 2
+            BitmapFactory.decodeFile(file, opts)?.also { cache.put(file, it) }
+        }
+    }
+}
+
 @Composable internal fun Screen.ProductPhoto(fullBleed: Boolean = false) {
     val file = s.artwork.str("modelPath").ifBlank { s.artwork.str("path") }
     ProductImage(s.name, s.product, if (s.preview) "" else file, fullBleed, s.preview)
 }
 
 @Composable internal fun ProductImage(name: String?, product: String, file: String = "", fullBleed: Boolean = true,
-    bundled: Boolean = true) {
-    val bitmap by produceState<Bitmap?>(null, file) {
-        value = null
-        if (file.isNotBlank()) value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file) }
+    bundled: Boolean = true) = key(file) {
+    val cached = remember { ProductBitmapCache.peek(file) }
+    val state by produceState(cached to (cached != null || file.isBlank())) {
+        if (cached == null && file.isNotBlank()) value = ProductBitmapCache.load(file) to true
     }
-    val current = bitmap
+    val (current, settled) = state
     val asset = when (product) {
         "06E010" -> R.drawable.enco_clip2
         "067410" -> R.drawable.enco_x3
         else -> null
     }
     if (current != null) Image(current.asImageBitmap(), name, Modifier.fillMaxSize().padding(if (fullBleed) 0.dp else 12.dp))
+    else if (!settled) Spacer(Modifier.fillMaxSize())
     else if (bundled && asset != null) Image(painterResource(asset), name, Modifier.fillMaxSize().padding(if (fullBleed) 0.dp else 6.dp))
     else Image(painterResource(R.drawable.ic_pods_buds), name, Modifier.size(if (fullBleed) 46.dp else 118.dp), colorFilter = ColorFilter.tint(colors.primary))
 }

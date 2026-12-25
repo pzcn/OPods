@@ -4,6 +4,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -35,10 +37,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 
-internal fun defaultWhiteNoiseLabels(tracks: List<JSONObject>): List<String> = tracks.map { track ->
-    val name = track.str("name")
-    val cached = track.optBoolean("downloaded")
-    if (cached) name else tr("$name（未下载）", "$name (Cloud)")
+@Composable internal fun Screen.DefaultWhiteNoise(tracks: List<JSONObject>, selected: String) {
+    kit.Choice(
+        title = tr("默认白噪音", "Default white noise"),
+        items = tracks.map { it.str("name") },
+        descriptions = tracks.map {
+            when {
+                it.optBoolean("custom") -> tr("本地音频", "Local audio")
+                it.optBoolean("downloaded") -> tr("已下载", "Downloaded")
+                else -> tr("云端音源 · 未下载", "Cloud · not downloaded")
+            }
+        },
+        index = tracks.indexOfFirst { it.str("id") == selected },
+        style = ChoiceStyle.List,
+        icon = R.drawable.ic_control_lotus,
+    ) { command("whiteNoiseSelect", "trackId" to tracks[it].str("id")) }
 }
 
 private data class WhiteScenePalette(val bg: Color, val mid: Color, val bright: Color)
@@ -463,7 +476,20 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
 
         kit.Divider(16)
 
-        // Quick sleep timer chip bar
+        // Common durations stay one tap away. Only confirmation resets a running timer.
+        var customMinutes by remember { mutableStateOf<Int?>(null) }
+        customMinutes?.let { minutes ->
+            kit.Dialog(tr("自定义定时", "Custom timer"), null, { customMinutes = null }) {
+                kit.NumberWheel(minutes, 1..180, { tr("$it 分钟", "$it min") }) { customMinutes = it }
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { customMinutes = null }
+                    kit.Action(tr("确认", "Confirm"), Modifier.weight(1f), primary = true) {
+                        command("whiteNoiseTimer", "minutes" to minutes)
+                        customMinutes = null
+                    }
+                }
+            }
+        }
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 kit.Label(tr("定时关闭", "Sleep timer"), Modifier.weight(1f), 15, colors.text, bold = true)
@@ -473,11 +499,16 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                     color = if (timer > 0) stagePalette.mid else colors.muted,
                     bold = timer > 0,
                 )
+                kit.Label(tr("自定义", "Custom"),
+                    Modifier.padding(start = 6.dp).clip(CircleShape)
+                        .clickable(role = Role.Button) { customMinutes = timer.takeIf { it in 1..180 } ?: 30 }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    size = 14, color = colors.primary, bold = true)
             }
-            Spacer(Modifier.height(10.dp))
-            val timers = listOf(0, 15, 30, 45, 60, 90, 120)
+            Spacer(Modifier.height(6.dp))
+            val timers = (listOf(0, 15, 30, 45, 60, 90, 120) + timer).distinct().sorted()
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                Modifier.fillMaxWidth().selectableGroup().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 timers.forEach { mins ->
@@ -498,7 +529,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                         Modifier.clip(CircleShape)
                             .background(chipBg)
                             .border(1.dp, chipBorder, CircleShape)
-                            .clickable(role = Role.RadioButton) { command("whiteNoiseTimer", "minutes" to mins) }
+                            .selectable(selected, role = Role.RadioButton) { command("whiteNoiseTimer", "minutes" to mins) }
                             .padding(horizontal = 13.dp, vertical = 6.dp),
                         size = 12,
                         color = if (selected) stagePalette.mid else colors.muted,
@@ -657,13 +688,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
             ) { command("whiteNoiseGesture", "enabled" to it) }
             if (tracks.isNotEmpty()) {
                 kit.Divider(66)
-                val selectedIdx = tracks.indexOfFirst { it.str("id") == defaultId }.coerceAtLeast(0)
-                kit.Choice(
-                    tr("默认白噪音", "Default white noise"),
-                    defaultWhiteNoiseLabels(tracks),
-                    selectedIdx,
-                    icon = R.drawable.ic_control_lotus,
-                ) { command("whiteNoiseSelect", "trackId" to tracks[it].str("id")) }
+                DefaultWhiteNoise(tracks, defaultId)
             }
             if (s.keys.any { it.startsWith("gesture.") }) {
                 kit.Divider(66)
@@ -688,8 +713,9 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
             if (sizeText.isNotEmpty()) add(sizeText)
             if (supportsFocus && isDefault) add(tr("当前手势默认", "Gesture default"))
         }.joinToString(" · ")
-        kit.Dialog(track.str("name"), subtitle, { menuTrack = null }) {
-            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        kit.Sheet(track.str("name"), { menuTrack = null }) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                kit.Label(subtitle, Modifier.padding(horizontal = 4.dp, vertical = 2.dp), size = 13, color = colors.muted)
                 if (!cached && !isDownloading) {
                     kit.Action(tr("下载到本地", "Download"), Modifier.fillMaxWidth()) {
                         command("whiteNoiseDownload", "trackId" to id, "autoPlay" to false)
@@ -989,7 +1015,7 @@ private val scanErrors = setOf(
                 }
                 if (active >= 0) {
                     kit.Divider(16)
-                    kit.Link(tr("清除耳机中的档案", "Clear active profile"), icon = R.drawable.ic_detail_delete) { clearing = true }
+                    kit.CommandRow(tr("清除耳机中的档案", "Clear active profile"), destructive = true, icon = R.drawable.ic_detail_delete) { clearing = true }
                 }
             }
             if (profiles.isNotEmpty()) Section(tr("本地档案", "Saved profiles"))
