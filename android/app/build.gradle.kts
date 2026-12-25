@@ -127,6 +127,9 @@ dependencies {
     val miuix = "0.9.5-rc06"
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuix")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-material-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:$miuix")
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")

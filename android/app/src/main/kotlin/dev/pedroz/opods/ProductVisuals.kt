@@ -37,19 +37,25 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 @Composable internal fun Screen.ProductPhoto(fullBleed: Boolean = false) {
-    if (s.preview) {
-        val asset = if (s.deviceId == "preview:clip2") R.drawable.enco_clip2 else R.drawable.enco_x3
-        Image(painterResource(asset), s.name, Modifier.fillMaxSize().padding(if (fullBleed) 0.dp else 6.dp))
-        return
-    }
     val file = s.artwork.str("modelPath").ifBlank { s.artwork.str("path") }
+    ProductImage(s.name, s.product, if (s.preview) "" else file, fullBleed, s.preview)
+}
+
+@Composable internal fun ProductImage(name: String?, product: String, file: String = "", fullBleed: Boolean = true,
+    bundled: Boolean = true) {
     val bitmap by produceState<Bitmap?>(null, file) {
         value = null
         if (file.isNotBlank()) value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file) }
     }
     val current = bitmap
-    if (current != null) Image(current.asImageBitmap(), s.name, Modifier.fillMaxSize().padding(if (fullBleed) 0.dp else 12.dp))
-    else Image(painterResource(R.drawable.ic_pods_buds), s.name, Modifier.size(if (fullBleed) 46.dp else 118.dp), colorFilter = ColorFilter.tint(colors.primary))
+    val asset = when (product) {
+        "06E010" -> R.drawable.enco_clip2
+        "067410" -> R.drawable.enco_x3
+        else -> null
+    }
+    if (current != null) Image(current.asImageBitmap(), name, Modifier.fillMaxSize().padding(if (fullBleed) 0.dp else 12.dp))
+    else if (bundled && asset != null) Image(painterResource(asset), name, Modifier.fillMaxSize().padding(if (fullBleed) 0.dp else 6.dp))
+    else Image(painterResource(R.drawable.ic_pods_buds), name, Modifier.size(if (fullBleed) 46.dp else 118.dp), colorFilter = ColorFilter.tint(colors.primary))
 }
 
 /** Same ramp and friction as the original turntable. Angular speeds are in turns per second. */
@@ -58,7 +64,7 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     return 2 * PI * speed * dt.coerceIn(0.0, .1) * (3 - 2 * t) * t * t
 }
 
-@Composable internal fun Screen.HeroProduct(modifier: Modifier, onClick: () -> Unit) = key(s.deviceId, s.product, s.color) {
+@Composable internal fun Screen.HeroProduct(modifier: Modifier, paused: Boolean, onClick: (Double) -> Unit) = key(s.deviceId, s.product, s.color) {
     var paths by remember { mutableStateOf(emptyList<String>()) }
     var index by remember { mutableIntStateOf(0) }
     val color = s.color
@@ -81,8 +87,8 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     var dragging by remember { mutableStateOf(false) }
     var release by remember { mutableStateOf<Float?>(null) }
     val drag = rememberDraggableState { dx -> angle += dx / width * 2 * PI }
-    LaunchedEffect(owner, path, loaded, visible, s.online, dragging) {
-        if (!loaded || !visible || dragging || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+    LaunchedEffect(owner, path, loaded, visible, s.online, dragging, paused) {
+        if (paused || !loaded || !visible || dragging || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             release?.let { velocity ->
                 release = null
@@ -114,8 +120,8 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     Box(modifier.onGloballyPositioned {
         width = it.size.width.coerceAtLeast(1).toFloat()
         visible = !it.boundsInWindow().isEmpty
-    }.clickable(onClick = onClick)
-        .draggable(drag, Orientation.Horizontal, enabled = loaded,
+    }.clickable(enabled = !paused) { onClick(angle) }
+        .draggable(drag, Orientation.Horizontal, enabled = loaded && !paused,
             onDragStarted = { dragging = true }, onDragStopped = { release = it; dragging = false }),
         contentAlignment = Alignment.Center) {
         if (!loaded) ProductPhoto(fullBleed = true)
@@ -129,47 +135,6 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
                 Turntable(path, { angle }, width.roundToInt(), ready = { rate -> speed = rate; loaded = true }, fail = fail)
             }
         }
-    }
-}
-
-@Composable internal fun Screen.ModelViewer() = key(s.deviceId, s.color) {
-    var paths by remember { mutableStateOf<List<String>?>(null) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var index by remember { mutableIntStateOf(0) }
-    var yaw by remember { mutableDoubleStateOf(0.0) }
-    var pitch by remember { mutableDoubleStateOf(FilamentModel.HOME_PITCH) }
-    LaunchedEffect(attempt) {
-        paths = null
-        index = 0
-        request("modelFetch", json("product" to s.product, "color" to s.color, "force" to (attempt > 0))) {
-            paths = (it as? List<*>)?.filterIsInstance<String>().orEmpty()
-        }
-    }
-    val path = paths?.getOrNull(index)
-    Box(Modifier.fillMaxWidth().aspectRatio(1f).pointerInput(path) {
-        detectDragGestures { event, delta ->
-            event.consume()
-            yaw += delta.x * 2 * PI / size.width
-            pitch = (pitch + delta.y * PI / size.height).coerceIn(-1.35, 1.35)
-        }
-    }, contentAlignment = Alignment.Center) {
-        when {
-            path == null -> ProductPhoto()
-            path.endsWith(".mesh") -> key(path) {
-                AndroidView(factory = { ctx -> ModelTexture(ctx, File(path)) { index++ } },
-                    modifier = Modifier.fillMaxSize(), update = { it.pose(yaw, pitch) })
-            }
-            else -> Turntable(path, { yaw }) { index++ }
-        }
-    }
-    Hint(when {
-        paths == null -> tr("正在加载…", "Loading…")
-        path == null -> tr("模型不可用，显示静态图片", "Model unavailable. Showing still image.")
-        else -> tr("拖动旋转耳机", "Drag to rotate")
-    })
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        kit.Action(tr("复位", "Reset")) { yaw = 0.0; pitch = FilamentModel.HOME_PITCH }
-        kit.Action(tr("重新下载", "Download again"), enabled = paths != null) { attempt++ }
     }
 }
 
@@ -219,6 +184,10 @@ internal class TurntableFrames(private val data: ByteArray) {
 
     fun decode(index: Int, displaySize: Int = 0): Bitmap {
         val (body, length) = frames[index]
+        val frameX = 2 * u24(body)
+        val frameY = 2 * u24(body + 3)
+        val frameW = u24(body + 6) + 1
+        val frameH = u24(body + 9) + 1
         val size = length - 16
         val image = ByteBuffer.allocate(30 + size).order(ByteOrder.LITTLE_ENDIAN)
         image.put(data, 0, 30).put(data, body + 16, size)
@@ -234,15 +203,25 @@ internal class TurntableFrames(private val data: ByteArray) {
         val frame = checkNotNull(BitmapFactory.decodeByteArray(image.array(), 0, image.capacity(), options))
         val w = (width + sample - 1) / sample
         val h = (height + sample - 1) / sample
-        if (frame.width == w && frame.height == h && u24(body) == 0 && u24(body + 3) == 0) return frame
+        if (frameX == 0 && frameY == 0 && frameW == width && frameH == height && frame.width == w && frame.height == h) {
+            return frame
+        }
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        android.graphics.Canvas(bitmap).drawBitmap(frame, 2f * u24(body) / sample, 2f * u24(body + 3) / sample, null)
+        val scaleX = w.toFloat() / width
+        val scaleY = h.toFloat() / height
+        val dst = android.graphics.RectF(
+            frameX * scaleX,
+            frameY * scaleY,
+            (frameX + frameW) * scaleX,
+            (frameY + frameH) * scaleY,
+        )
+        android.graphics.Canvas(bitmap).drawBitmap(frame, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
         frame.recycle()
         return bitmap
     }
 }
 
-@Composable private fun Turntable(
+@Composable internal fun Turntable(
     path: String, yaw: () -> Double, displaySize: Int = 0, ready: (Double) -> Unit = {}, fail: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext
@@ -317,17 +296,28 @@ private fun interface MistPainter {
     fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, primary: Color, dark: Boolean, style: Int, time: Float, levels: List<Double>)
 }
 
+private fun mistTint(color: Color, hueShift: Float, dark: Boolean): Color {
+    val hsl = FloatArray(3)
+    androidx.core.graphics.ColorUtils.colorToHSL(color.toArgb(), hsl)
+    hsl[0] = (hsl[0] + hueShift + 360f) % 360f
+    hsl[1] = (hsl[1] * 1.8f).coerceIn(0f, 0.78f)
+    hsl[2] = if (dark) 0.45f else 0.56f
+    return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
+}
+
 @RequiresApi(33)
 private fun createMist(context: android.content.Context): MistPainter? = runCatching {
     val shader = RuntimeShader(context.resources.openRawResource(R.raw.mist).bufferedReader().use { it.readText() })
     val paint = android.graphics.Paint().apply { this.shader = shader }
     MistPainter { scope, primary, dark, style, time, bands ->
+        val key = mistTint(primary, -8f, dark)
+        val fill = mistTint(primary, 32f, dark)
         shader.setFloatUniform("uSize", scope.size.width, scope.size.height)
         shader.setFloatUniform("uTime", time)
         shader.setFloatUniform("uStyle", style.toFloat())
         shader.setFloatUniform("uDark", if (dark) 1f else 0f)
-        shader.setFloatUniform("uKey", primary.red, primary.green, primary.blue)
-        shader.setFloatUniform("uFill", primary.green, primary.blue, primary.red)
+        shader.setFloatUniform("uKey", key.red, key.green, key.blue)
+        shader.setFloatUniform("uFill", fill.red, fill.green, fill.blue)
         shader.setFloatUniform("uCount", if (bands.isEmpty()) 0f else 4f)
         if (bands.isNotEmpty()) {
             val a = FloatArray(4) { time * .34f + it * 1.57f }

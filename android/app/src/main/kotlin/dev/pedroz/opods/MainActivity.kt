@@ -296,6 +296,31 @@ class MainActivity : ComponentActivity() {
                     }
                     return
                 }
+                "ringSide" -> {
+                    val side = j.optString("side")
+                    val id = j.optLong("id", -1)
+                    val current = state.state.value
+                    if (id != Live.session || id != current.session || !current.canRingSide(side) ||
+                        !Live.canRingSide(side)) {
+                        result.success(false)
+                    } else if (Live.preview) {
+                        Live.updateRingSide(side)
+                        result.success(true)
+                    } else {
+                        result.success(EarbudFinderAudio.start(this, side))
+                    }
+                    return
+                }
+                "stopRingSide" -> {
+                    if (j.optLong("id", -1) != Live.session) {
+                        result.success(false)
+                        return
+                    }
+                    EarbudFinderAudio.stop(notify = true)
+                    if (Live.preview) Live.updateRingSide(null)
+                    result.success(true)
+                    return
+                }
                 "whiteNoiseState" -> {
                     val key = j.getString("deviceKey")
                     result.success(WhiteNoiseManager.snapshot(this, key))
@@ -312,14 +337,16 @@ class MainActivity : ComponentActivity() {
                     val key = j.getString("deviceKey")
                     val trackId = j.getString("trackId")
                     val autoPlay = j.optBoolean("autoPlay", false)
-                    WhiteNoiseManager.downloadTrack(this, trackId, key, autoPlay = autoPlay)
+                    val selectDefault = j.optBoolean("selectDefault", true)
+                    WhiteNoiseManager.downloadTrack(this, trackId, key, autoPlay = autoPlay, selectDefault = selectDefault)
                     result.success(WhiteNoiseManager.snapshot(this, key))
                     return
                 }
                 "whiteNoisePlay" -> {
                     val key = j.getString("deviceKey")
                     val trackId = j.getString("trackId")
-                    WhiteNoiseManager.play(this, trackId, key)
+                    val selectDefault = j.optBoolean("selectDefault", true)
+                    WhiteNoiseManager.play(this, trackId, key, selectDefault = selectDefault)
                     result.success(WhiteNoiseManager.snapshot(this, key))
                     return
                 }

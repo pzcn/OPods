@@ -176,16 +176,16 @@ object ArtworkStore {
         main.post { NotificationArtwork.invalidate(null) }
     }
 
-    internal fun homeFrameWriter(c: Context, source: File, size: Int): ((ByteBuffer) -> Unit)? {
+    internal fun homeFrameWriter(c: Context, source: File): ((ByteBuffer, Int, Int) -> Unit)? {
         val still = ModelStill(source)
         if (still.file.length() > 0) return null
-        return { pixels ->
+        return { pixels, width, height ->
             saveStill(c, still) { out ->
                 // Filament delivers top-down, premultiplied RGBA. Keep the full
                 // transparent canvas so the thumbnail has the same framing.
                 pixels.rewind()
                 check(ModelStill.hasSubject(pixels))
-                val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 try {
                     bitmap.copyPixelsFromBuffer(pixels)
                     check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))

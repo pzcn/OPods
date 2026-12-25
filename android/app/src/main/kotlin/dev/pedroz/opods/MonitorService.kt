@@ -126,7 +126,10 @@ class MonitorService : Service() {
             if (!active) return
             when (intent.action) {
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> refreshCapsule()
-                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> WhiteNoiseManager.stop()
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
+                    WhiteNoiseManager.stop()
+                    EarbudFinderAudio.stop()
+                }
                 BluetoothDevice.ACTION_UUID -> {
                     val dev = if (Build.VERSION.SDK_INT >= 33) {
                         intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
@@ -514,6 +517,7 @@ class MonitorService : Service() {
                     }
                 }
             }
+            EarbudFinderAudio.onDeviceUpdate()
             Live.snapshot.optJSONObject("focusTrigger")?.let { trig ->
                 val seq = trig.optInt("seq", 0)
                 if (Live.status == "connected" && seq != 0 && seq != lastFocusTriggerSeq) {

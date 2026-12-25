@@ -44,6 +44,7 @@ object Live {
     private var endurance: JSONObject? = null
     private var listeningLive: JSONObject? = null
     private var whiteNoise: JSONObject? = null
+    private var ringSide: String? = null
     private var powerRevision = 0L
     private var postureRevision = 0L
     private var listeningRevision = 0L
@@ -67,6 +68,14 @@ object Live {
     fun updateWhiteNoise(value: JSONObject?) {
         whiteNoise = value
         sink?.invoke(JSONObject().put("id", session).put("whiteNoise", whiteNoise ?: JSONObject.NULL))
+    }
+
+    fun canRingSide(side: String) = PodsState(frame = json("phase" to status, "id" to session,
+        "address" to address, "device" to snapshot)).canRingSide(side)
+
+    fun updateRingSide(side: String?) {
+        ringSide = side
+        sink?.invoke(JSONObject().put("id", session).put("ringSide", ringSide ?: JSONObject.NULL))
     }
 
     fun bumpPostureRevision() {
@@ -99,6 +108,7 @@ object Live {
             .put("listeningRevision", listeningRevision)
             .put("listeningLive", listeningLive)
             .put("whiteNoise", whiteNoise)
+            .put("ringSide", ringSide ?: JSONObject.NULL)
             .put("endurance", endurance)
             .put("artwork", artwork)
             .put("whitelist", WhitelistStore.lastStatus())
@@ -121,6 +131,8 @@ object Live {
         listeningLive = null
         WhiteNoiseManager.resetSession()
         whiteNoise = null
+        EarbudFinderAudio.stop(notify = false)
+        ringSide = null
         outputs = emptySet()
         if (session != 0L) send(JSONObject().put("op", "close"))
         session = 0L
@@ -197,6 +209,10 @@ object Live {
     }
     fun action(input: JSONObject) {
         if (input.optLong("id", -1) != session || session == 0L) return
+        if (input.optString("key") == "ring" && input.optInt("value") > 0) {
+            EarbudFinderAudio.stop(notify = true)
+            if (preview) updateRingSide(null)
+        }
         if (preview) {
             send(input)
             if (syncDiscovery()) applySelection() else publish()

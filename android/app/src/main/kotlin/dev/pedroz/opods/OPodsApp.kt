@@ -1,11 +1,9 @@
 package dev.pedroz.opods
 
 import android.app.Activity
-import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -13,16 +11,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 internal enum class Page(val zh: String, val en: String) {
@@ -31,11 +35,13 @@ internal enum class Page(val zh: String, val en: String) {
     Connect("连接与后台", "Connection"), Theme("外观", "Appearance"), Icons("应用图标", "App icon"),
     Backup("备份与恢复", "Backup and restore"), About("关于", "About"), Notices("通知", "Notifications"),
     Actions("快捷操作", "Quick actions"), LiveSettings("实时通知", "Live updates"), Debug("调试设置", "Debug settings"),
-    Unlock("功能解锁", "Feature unlock"), Features("隐藏功能", "Hidden features"), Device("耳机详情", "Device details"), Board("编辑仪表盘", "Edit dashboard"),
+    Unlock("功能解锁", "Feature unlock"), Features("隐藏功能", "Hidden features"), Device("耳机信息", "Earbud information"), Board("编辑仪表盘", "Edit dashboard"),
     Noise("降噪控制", "Noise control"), Gestures("耳机手势", "Gestures"), EQ("均衡器与音效", "Equalizer"),
     Peers("多设备连接", "Multipoint"), Power("电量与续航", "Battery history"), Listening("听音健康", "Listening health"),
-    Posture("颈椎健康", "Neck health"), Mobility("活动度检测", "Mobility"), Golden("黄金听感", "Golden Sound"),
-    White("白噪音", "White noise"), Quick("快捷控制", "Quick control"), Model("耳机模型", "Earbud model"),
+    Posture("颈椎健康", "Neck health"), Mobility("活动度检测", "Mobility"),
+    MobilityHistory("活动度记录", "Mobility history"), MobilityFull("完整评估", "Full assessment"),
+    Golden("黄金听感", "Golden Sound"),
+    White("白噪音", "White noise"), Quick("快捷控制", "Quick control"),
     Effects("播放动效", "Playback effects"), Licenses("开源许可", "Licenses");
     val title get() = tr(zh, en)
 }
@@ -70,6 +76,8 @@ internal class Screen(
         ?: env.optInt("seedColor", 0xFF006D61.toInt())
     val density = LocalDensity.current
     val scale = if (env.optBoolean("textScaleEnabled")) env.optDouble("textScale", 1.0).toFloat() else density.fontScale
+    var bannerText by remember { mutableStateOf<String?>(null) }
+    var bannerSeq by remember { mutableLongStateOf(0L) }
     SideEffect {
         (context as? Activity)?.window?.let { window ->
             WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -79,16 +87,38 @@ internal class Screen(
         }
     }
     LaunchedEffect(vm) {
-        vm.notices.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+        vm.notices.collect { text ->
+            bannerText = text
+            bannerSeq++
+        }
     }
-    CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
-        renderer.Theme(Appearance(dark, Color(accent), env.str("colorStyle"), env.optBoolean("pureBlack"), env.str("fontFamily"))) {
-            Navigation(vm, dispatch, state)
+    LaunchedEffect(bannerSeq) {
+        if (bannerText != null) {
+            delay(2400)
+            bannerText = null
+        }
+    }
+    CompositionLocalProvider(
+        LocalDensity provides Density(density.density, scale),
+        LocalFilledIcons provides env.optBoolean("filledIcons", true),
+    ) {
+        renderer.Theme(
+            Appearance(
+                dark = dark,
+                seed = Color(accent),
+                style = env.str("colorStyle"),
+                black = env.optBoolean("pureBlack"),
+                font = env.str("fontFamily"),
+                glass = parseGlassMode(env.str("liquidGlass", "ultra")),
+            ),
+        ) {
+            Navigation(vm, dispatch, state, bannerText)
         }
     }
 }
 
-@Composable private fun Navigation(vm: PodsViewModel, dispatch: Dispatch, s: PodsState) {
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable private fun Navigation(vm: PodsViewModel, dispatch: Dispatch, s: PodsState, bannerText: String?) {
     val initial = when {
         !s.env.optBoolean(ONBOARDING_COMPLETE) -> Page.Welcome
         s.online -> Page.Home
@@ -101,7 +131,7 @@ internal class Screen(
     var shortcutSession by rememberSaveable { mutableLongStateOf(0L) }
     val expired = shortcutDevice != s.deviceId || shortcutSession != s.session
     val page = Page.valueOf(stack.last())
-    fun root(p: Page) { auto = false; stack = listOf(p.name) }
+    fun root(p: Page) { auto = p == Page.Lobby && page == Page.Welcome; stack = listOf(p.name) }
     fun back() {
         if (stack.size > 1) stack = stack.dropLast(1)
         else if (page != Page.Home) root(Page.Home)
@@ -133,86 +163,185 @@ internal class Screen(
     val main = stack.size == 1 && page in tabs || page == Page.Board
     val floating = main && s.env.optBoolean("floatingBar", true)
     val canBack = stack.size > 1 || main && page != Page.Home
-    BackHandler(enabled = canBack) { back() }
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler(enabled = canBack) { events ->
+        try {
+            events.collect { event -> backProgress = event.progress.coerceIn(0f, 1f) }
+            backProgress = 0f
+            back()
+        } catch (_: CancellationException) {
+            backProgress = 0f
+        }
+    }
     val holder = rememberSaveableStateHolder()
+    // A shortcut, device switch or reconnect invalidates the preview and any deferred navigation.
+    val modelInspect = remember(page, s.deviceId, s.session, s.product, s.color) { ModelInspectState() }
     val tabIcons = listOf(R.drawable.ic_dash_grid, R.drawable.ic_dash_sliders, R.drawable.ic_dash_settings)
-    kit.Frame(
-        title = if (page == Page.Home) "OPods" else page.title,
-        back = if (!main && canBack) ::back else null,
-        actions = {
-            if (page == Page.Lobby) HeaderAction(Page.Settings.title) { screen.go(Page.Settings) }
-        },
-        tabs = if (main) tabs.mapIndexed { i, p -> Tab(p.title, ImageVector.vectorResource(tabIcons[i])) } else emptyList(),
-        selected = tabs.indexOf(page).coerceAtLeast(0), floating = floating,
-        select = { root(tabs[it]) }
-    ) { padding ->
-        val dir = LocalLayoutDirection.current
-        val edgeInsets = PaddingValues(
-            start = padding.calculateStartPadding(dir), end = padding.calculateEndPadding(dir),
-        )
-        Box(Modifier.fillMaxSize().padding(edgeInsets).imePadding(), contentAlignment = Alignment.TopCenter) {
-            AnimatedContent(page to stack.size, Modifier.fillMaxSize(), contentKey = { it.first },
-                transitionSpec = {
-                    val (from, before) = initialState
-                    val (to, after) = targetState
-                    when {
-                        from == Page.Board || to == Page.Board ->
-                            (fadeIn(tween(190)) + scaleIn(tween(240), initialScale = .96f)) togetherWith fadeOut(tween(130))
-                        from in tabs && to in tabs && before == after -> {
-                            val direction = if (tabs.indexOf(to) > tabs.indexOf(from)) 1 else -1
-                            slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { direction * it } togetherWith
-                                slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -direction * it }
-                        }
-                        after < before -> (slideInHorizontally(tween(240)) { -it / 5 } + fadeIn(tween(200))) togetherWith
-                            (slideOutHorizontally(tween(240)) { it } + fadeOut(tween(220)))
-                        else -> (slideInHorizontally(tween(280)) { it } + fadeIn(tween(190))) togetherWith
-                            (slideOutHorizontally(tween(250)) { -it / 5 } + fadeOut(tween(180)))
-                    }.using(null)
-                }, label = "Navigation") { (destination, depth) ->
-                holder.SaveableStateProvider(destination.name) {
-                    val primary = depth == 1 && destination in tabs || destination == Page.Board
-                    val dashboard = destination == Page.Home && s.deviceId.isNotBlank()
-                    val overlay = primary && destination == Page.Home && s.env.optBoolean("floatingBar", true)
-                    // Retain the outgoing page's measurements as the scaffold changes bars.
-                    val measured = PaddingValues(top = if (primary) 0.dp else padding.calculateTopPadding(),
-                        bottom = if (overlay) 0.dp else padding.calculateBottomPadding())
-                    var lastInsets by remember { mutableStateOf(measured) }
-                    val leaving = destination != page
-                    if (!leaving && lastInsets != measured) SideEffect { lastInsets = measured }
-                    val pageInsets = if (leaving) lastInsets else measured
-                    val margin = if (dashboard) 0.dp else 16.dp
-                    val scroll = rememberScrollState()
-                    val dockHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 83.dp
-                    val bottom = if (overlay) dockHeight + 24.dp else 12.dp
-                    val top = if (primary && !dashboard) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
-                    val refreshable = destination == Page.Home || destination == Page.Control
-                    Box(Modifier.fillMaxSize().padding(pageInsets)) {
-                        if (destination == Page.Board) {
-                            Box(Modifier.fillMaxSize().padding(top = top + 8.dp), contentAlignment = Alignment.TopCenter) {
-                                screen.Dashboard(destination)
-                            }
-                        } else kit.Refresh(refreshable, s.device.optBoolean("refreshing"), {
-                            if (s.ready) screen.command("refresh")
-                        }) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                Column(Modifier.widthIn(max = 600.dp).fillMaxSize().verticalScroll(scroll)
-                                    .padding(start = margin, end = margin, top = if (dashboard) 0.dp else top + 8.dp, bottom = bottom),
-                                    verticalArrangement = Arrangement.spacedBy(if (destination == Page.Control) 10.dp else 9.dp)) {
-                                    with(screen) {
-                                        if (primary && !dashboard) PodsHeader(destination)
-                                        if (destination == Page.Control || destination == Page.Quick && !expired)
-                                            SessionBar(showStatus = !primary)
-                                        PageBody(destination, expired, shortcut)
+    ModelInspectorHost(screen, modelInspect) {
+        kit.Shell(
+            tabs = if (main) tabs.mapIndexed { i, p -> Tab(p.title, ImageVector.vectorResource(tabIcons[i])) } else emptyList(),
+            selected = tabs.indexOf(page).coerceAtLeast(0),
+            floating = floating,
+            select = { root(tabs[it]) },
+            bannerText = bannerText,
+        ) { shellPadding ->
+            val dir = LocalLayoutDirection.current
+            val edgeInsets = PaddingValues(
+                start = shellPadding.calculateStartPadding(dir),
+                end = shellPadding.calculateEndPadding(dir),
+            )
+            SharedTransitionLayout(
+                Modifier.fillMaxSize().padding(edgeInsets).imePadding().graphicsLayer {
+                    if (backProgress > 0f && page != Page.Lobby && page != Page.Peers) {
+                        val sScale = 1f - backProgress * .06f
+                        scaleX = sScale
+                        scaleY = sScale
+                        translationX = backProgress * size.width * .09f
+                    }
+                },
+            ) {
+                CompositionLocalProvider(LocalSharedScope provides this) {
+                    AnimatedContent(
+                        page to stack.size,
+                        Modifier.fillMaxSize(),
+                        contentKey = { it.first },
+                        transitionSpec = {
+                            val (from, before) = initialState
+                            val (to, after) = targetState
+                            when {
+                                from == Page.Board || to == Page.Board ->
+                                    (fadeIn(tween(190)) + scaleIn(tween(240), initialScale = .96f)) togetherWith fadeOut(tween(130))
+                                (from == Page.Lobby && to == Page.Home) || (from == Page.Home && to == Page.Lobby) ->
+                                    fadeIn(tween(380, easing = EaseOutCubic)) togetherWith fadeOut(tween(320, easing = EaseInCubic))
+                                (from == Page.Home && to == Page.Peers) || (from == Page.Peers && to == Page.Home) ->
+                                    fadeIn(tween(320, easing = EaseOutCubic)) togetherWith fadeOut(tween(260, easing = EaseInCubic))
+                                from == Page.Welcome || to == Page.Welcome ->
+                                    fadeIn(tween(320, easing = EaseOutCubic)) togetherWith fadeOut(tween(260, easing = EaseInCubic))
+                                from in tabs && to in tabs && before == after -> {
+                                    val direction = if (tabs.indexOf(to) > tabs.indexOf(from)) 1 else -1
+                                    slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { direction * it } togetherWith
+                                        slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -direction * it }
+                                }
+                                after < before ->
+                                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 4 } + fadeIn(tween(200))) togetherWith
+                                        (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(220)))
+                                else ->
+                                    (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(190))) togetherWith
+                                        (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 4 } + fadeOut(tween(180)))
+                            }.using(null)
+                        },
+                        label = "Navigation",
+                    ) { (destination, depth) ->
+                        CompositionLocalProvider(LocalAnimatedScope provides this@AnimatedContent) {
+                            holder.SaveableStateProvider(destination.name) {
+                                val primary = depth == 1 && destination in tabs || destination == Page.Board
+                                val dashboard = destination == Page.Home && s.deviceId.isNotBlank()
+                                val lobbyView = destination == Page.Lobby || (destination == Page.Home && s.deviceId.isBlank())
+                                val overlay = primary && s.env.optBoolean("floatingBar", true)
+                                val destCanBack = depth > 1 || primary && destination != Page.Home
+                                val headerStyle = when {
+                                    dashboard -> HeaderStyle.None
+                                    destination == Page.Board || destination == Page.Welcome || lobbyView -> HeaderStyle.None
+                                    destination in tabs -> HeaderStyle.Large
+                                    else -> HeaderStyle.Compact
+                                }
+                                val destTitle = when {
+                                    lobbyView -> "OPods"
+                                    destination == Page.Home -> "OPods"
+                                    destination == Page.Control -> tr("耳机控制", "Earbud controls")
+                                    else -> destination.title
+                                }
+                                val leaving = destination != page
+                                val shellBottom = if (overlay) 0.dp else shellPadding.calculateBottomPadding()
+                                var lastBottom by remember { mutableStateOf(shellBottom) }
+                                if (!leaving && lastBottom != shellBottom) SideEffect { lastBottom = shellBottom }
+                                val effectiveBottom = if (leaving) lastBottom else shellBottom
+
+                                if (destination == Page.Welcome) {
+                                    Box(Modifier.fillMaxSize()) {
+                                        with(screen) { ConnectionPage(Page.Welcome) }
+                                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
+                                    }
+                                } else kit.PageFrame(
+                                    title = destTitle,
+                                    headerStyle = headerStyle,
+                                    back = if (!primary && !lobbyView && destCanBack) ::back else null,
+                                    actions = {
+                                        if (destination == Page.Control) {
+                                            Box(Modifier.padding(end = 10.dp)) {
+                                                HeaderIcon(R.drawable.ic_dash_devices, tr("切换耳机", "Switch earbuds")) { screen.go(Page.Lobby) }
+                                            }
+                                        }
+                                        if (destination == Page.Actions) {
+                                            Box(Modifier.padding(end = 6.dp)) {
+                                                DetailAction(R.drawable.ic_dash_refresh, tr("恢复默认", "Reset")) {
+                                                    screen.command("notification", "notifActions" to QuickActions.defaults)
+                                                }
+                                            }
+                                        }
+                                        if (destination == Page.Connect) {
+                                            Box(Modifier.padding(end = 6.dp)) {
+                                                DetailAction(R.drawable.ic_dash_refresh, tr("刷新", "Refresh")) { screen.command("status") }
+                                            }
+                                        }
+                                        if (destination == Page.Posture && s.ready && s.device.has("posture") && s.task == null) {
+                                            Box(Modifier.padding(end = 6.dp)) {
+                                                DetailAction(R.drawable.ic_dash_refresh, tr("同步记录", "Sync history")) {
+                                                    screen.command("syncPosture", "since" to 0)
+                                                }
+                                            }
+                                        }
+                                        if (destination == Page.White && s.online) {
+                                            val syncing = s.frame.obj("whiteNoise").optBoolean("syncing")
+                                            Box(Modifier.padding(end = 6.dp)) {
+                                                DetailAction(R.drawable.ic_dash_refresh, tr("更新目录", "Sync catalog")) {
+                                                    if (!syncing) screen.command("whiteNoiseSync", "productId" to s.product)
+                                                }
+                                            }
+                                        }
+                                    },
+                                ) { framePadding, scrollModifier ->
+                                    val margin = if (dashboard) 0.dp else 16.dp
+                                    val scroll = rememberScrollState()
+                                    val dockHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 80.dp
+                                    val bottom = if (overlay) dockHeight + 24.dp else 20.dp
+                                    val topPad = when {
+                                        dashboard -> 0.dp
+                                        destination == Page.Board || lobbyView ->
+                                            WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
+                                        else -> framePadding.calculateTopPadding() + 4.dp
+                                    }
+                                    val refreshable = destination == Page.Home || destination == Page.Control
+                                    Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
+                                        if (destination == Page.Board) {
+                                            Box(Modifier.fillMaxSize().padding(top = topPad), contentAlignment = Alignment.TopCenter) {
+                                                screen.Dashboard(destination)
+                                            }
+                                        } else kit.Refresh(refreshable, s.device.optBoolean("refreshing"), {
+                                            if (s.ready) screen.command("refresh")
+                                        }) {
+                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                                Column(
+                                                    Modifier.widthIn(max = 600.dp).fillMaxSize()
+                                                        .then(scrollModifier)
+                                                        .verticalScroll(scroll)
+                                                        .padding(start = margin, end = margin, top = topPad, bottom = bottom),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    with(screen) {
+                                                        if (destination == Page.Control || destination == Page.Quick && !expired) {
+                                                            SessionBar(showStatus = !primary)
+                                                        }
+                                                        PageBody(destination, expired, shortcut)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                                     }
                                 }
-                                if (primary && s.env.optBoolean("floatingBar", true) && scroll.canScrollForward) {
-                                    val fade = if (destination == Page.Home) dockHeight + 16.dp else 23.dp
-                                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(fade)
-                                        .background(Brush.verticalGradient(listOf(Color.Transparent, colors.surface))))
-                                }
                             }
                         }
-                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                     }
                 }
             }
@@ -220,22 +349,39 @@ internal class Screen(
     }
 }
 
+@Composable private fun ModelInspectorHost(screen: Screen, modelInspect: ModelInspectState, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalModelInspect provides modelInspect) {
+        Box(Modifier.fillMaxSize()) {
+            val blurRadius = (18f * modelInspect.expansion).dp
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (modelInspect.active) Modifier.clearAndSetSemantics {} else Modifier)
+                    .then(if (blurRadius > 0.1.dp) Modifier.blur(blurRadius, BlurredEdgeTreatment.Unbounded) else Modifier),
+            ) {
+                content()
+            }
+            with(screen) { ModelInspectorOverlay(modelInspect) }
+        }
+    }
+}
+
 @Composable private fun Screen.PageBody(page: Page, expired: Boolean, shortcut: String) {
     when (page) {
         Page.Welcome, Page.Guide, Page.Lobby, Page.Connect -> ConnectionPage(page)
-        Page.Home, Page.Board, Page.Device, Page.Model -> Dashboard(page)
+        Page.Home, Page.Board, Page.Device -> Dashboard(page)
         Page.Quick -> if (expired) Hint(tr("耳机连接已变化", "Earbuds changed")) else Controls(page, shortcut)
         Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Peers -> Controls(page, shortcut)
         Page.Unlock, Page.Features, Page.Debug -> DebugPage(page)
         Page.Golden -> GoldenPage()
         Page.White -> WhitePage()
-        Page.Power, Page.Listening, Page.Posture, Page.Mobility -> HealthPage(page)
+        Page.Power, Page.Listening, Page.Posture, Page.Mobility, Page.MobilityHistory, Page.MobilityFull -> HealthPage(page)
         else -> SettingsPage(page)
     }
 }
 
 @Composable private fun HeaderAction(title: String, click: () -> Unit) {
-    kit.Label(title, Modifier.clickable(onClick = click).padding(horizontal = 12.dp, vertical = 14.dp), 15, colors.primary, true)
+    kit.Label(title, Modifier.clickable(onClick = click).padding(horizontal = 12.dp, vertical = 10.dp), 14, colors.primary, true)
 }
 
 @Composable internal fun Screen.SessionBar(showStatus: Boolean) {
@@ -243,7 +389,7 @@ internal class Screen(
     if (running != null) kit.Action(tr("停止", "Stop") + " · " + controlName(running), Modifier.fillMaxWidth(), primary = true) {
         write(running, 0)
     }
-    if (s.device.optBoolean("findPhone")) kit.Action(tr("停止手机响铃", "Silence phone")) { command("silence") }
+    if (s.device.optBoolean("findPhone")) kit.Action(tr("停止手机响铃", "Silence phone"), Modifier.fillMaxWidth()) { command("silence") }
     if (showStatus && (!s.ready || s.preview || s.device.optBoolean("refreshing"))) {
         val msg = when {
             s.preview -> tr("模拟耳机", "Simulated earbuds")
@@ -252,7 +398,7 @@ internal class Screen(
             else -> tr("耳机离线", "Offline")
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            kit.Label(msg, Modifier.weight(1f), 14, colors.muted)
+            kit.Label(msg, Modifier.weight(1f), 13, colors.muted)
             if (s.preview) HeaderAction(tr("退出演示", "Exit demo")) { command("endPreview"); root(Page.Lobby) }
             else if (!s.online && s.saved != null) HeaderAction(tr("重新连接", "Reconnect")) { command("selectDevice", "address" to s.selected) }
         }

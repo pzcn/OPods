@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -28,6 +29,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -43,6 +46,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
 @Composable internal fun Screen.EarbudOverview() {
     val localPlaying = s.online && s.frame.optBoolean("playing")
@@ -52,11 +58,24 @@ import kotlin.math.roundToInt
     val choose = s.artwork.str("status") == "choose" && s.artwork.arr("choices").length() > 0
     val hasVisual = s.preview || s.artwork.str("path").isNotBlank() || s.artwork.str("modelPath").isNotBlank()
     val accent = secondaryAccent(colors.primary)
-    Box(Modifier.fillMaxWidth()) {
-        Box(Modifier.matchParentSize()) { HeroGlow(accent, localPlaying) }
+    val heroBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
+        rememberLayerBackdrop(backgroundColor = colors.surface)
+    } else null
+    var heroHeight by remember { mutableFloatStateOf(0f) }
+    var heroTop by remember { mutableFloatStateOf(0f) }
+    var modelCenterY by remember { mutableFloatStateOf(Float.NaN) }
+    val mistShiftY = if (heroHeight > 0f && !modelCenterY.isNaN()) {
+        (modelCenterY - heroTop) - heroHeight * 0.505f
+    } else 0f
+    Box(Modifier.fillMaxWidth().onGloballyPositioned {
+        heroHeight = it.size.height.toFloat()
+        heroTop = it.positionInRoot().y
+    }) {
+        val bgMod = if (heroBackdrop != null) Modifier.matchParentSize().layerBackdrop(heroBackdrop) else Modifier.matchParentSize()
+        Box(bgMod) { HeroGlow(accent, localPlaying, mistShiftY) }
         Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
             .padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
-            DeviceHeader(playing, accent)
+            DeviceHeader(playing, accent, heroBackdrop)
             Spacer(Modifier.height(if (hasVisual) 2.dp else 10.dp))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val side = (maxWidth * .21f).coerceIn(54.dp, 72.dp)
@@ -64,7 +83,11 @@ import kotlin.math.roundToInt
                 val caseBand = 26.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
                 Box(Modifier.fillMaxWidth().height(model + caseBand)) {
                     key(s.deviceId) {
-                        Box(Modifier.align(Alignment.TopCenter).size(model)) { ProductStage(hasVisual, choose) }
+                        Box(Modifier.align(Alignment.TopCenter).size(model)
+                            .onGloballyPositioned { modelCenterY = it.positionInRoot().y + it.size.height / 2f }
+                            .earbudHero(s.deviceId.lowercase())) {
+                            ProductStage(hasVisual, choose)
+                        }
                         BatteryRing(0, Modifier.align(Alignment.BottomStart).width(side))
                         BatteryRing(1, Modifier.align(Alignment.BottomEnd).width(side))
                     }
@@ -93,7 +116,7 @@ private fun secondaryAccent(primary: Color): Color {
     return Color.hsv((hsv[0] + 35f) % 360f, hsv[1] * .72f, hsv[2])
 }
 
-@Composable private fun Screen.HeroGlow(secondary: Color, localPlaying: Boolean) {
+@Composable private fun Screen.HeroGlow(secondary: Color, localPlaying: Boolean, mistShiftY: Float) {
     val c = colors
     val (intensity, tint) = when {
         !s.online -> .36f to .28f
@@ -113,12 +136,13 @@ private fun secondaryAccent(primary: Color): Color {
     Canvas(Modifier.fillMaxSize()) {
         val radius = size.minDimension * .78f
         drawRect(Brush.radialGradient(listOf(left, left.copy(0f)),
-            Offset(.21f * size.width, .44f * size.height), radius))
+            Offset(.21f * size.width, .50f * size.height), radius))
         drawRect(Brush.radialGradient(listOf(right, right.copy(0f)),
-            Offset(.82f * size.width, .56f * size.height), radius))
+            Offset(.82f * size.width, .62f * size.height), radius))
     }
     var inView by remember { mutableStateOf(true) }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { inView = it.boundsInWindow().height > 0f }) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { inView = it.boundsInWindow().height > 0f }
+        .graphicsLayer { translationY = mistShiftY }) {
         if (inView && android.animation.ValueAnimator.areAnimatorsEnabled()) {
             AnimatedVisibility(localPlaying && env.optBoolean("playbackEffects", true),
                 enter = fadeIn(tween(720)), exit = fadeOut(tween(520))) {
@@ -127,11 +151,14 @@ private fun secondaryAccent(primary: Color): Color {
         }
     }
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        .62f to c.surface.copy(0f), 1f to c.surface)))
+        .72f to c.surface.copy(0f), 1f to c.surface)))
 }
 
 @Composable private fun Screen.ProductStage(hasVisual: Boolean, choose: Boolean) {
     val dark = colors.surface.luminance() < .35f
+    val inspector = LocalModelInspect.current
+    val inspecting = inspector?.active == true
+    var heroBounds by remember { mutableStateOf<Rect?>(null) }
     val entrance = remember { Animatable(0f) }
     LaunchedEffect(Unit) { entrance.animateTo(1f, tween(390, easing = EaseOutCubic)) }
     val opacity by animateFloatAsState(if (s.online) 1f else .76f, tween(260), label = "Device opacity")
@@ -140,18 +167,23 @@ private fun secondaryAccent(primary: Color): Color {
         scale(1f, .14f, position) {
             val radius = size.width * .36f
             drawCircle(Brush.radialGradient(listOf(Color.Black.copy(if (dark) .44f else .18f), Color.Transparent),
-                position, radius), radius, position, alpha = entrance.value)
+                position, radius), radius, position, alpha = entrance.value * if (inspecting) 0f else 1f)
         }
     }
-    HeroProduct(Modifier.fillMaxSize().graphicsLayer {
-        alpha = entrance.value * opacity
-        translationY = (1f - entrance.value) * 12.dp.toPx()
-        scaleX = .92f + .08f * entrance.value
-        scaleY = scaleX
-    }) { go(if (choose || s.color == null) Page.Device else Page.Model) }
+    HeroProduct(Modifier.fillMaxSize()
+        .onGloballyPositioned { heroBounds = Rect(it.positionInRoot(), it.size.toSize()) }
+        .graphicsLayer {
+            alpha = if (inspecting) 0f else entrance.value * opacity
+            translationY = (1f - entrance.value) * 12.dp.toPx()
+            scaleX = .92f + .08f * entrance.value
+            scaleY = scaleX
+        }, paused = inspecting) { yaw ->
+        if (choose || (s.color == null && !s.preview)) go(Page.Device)
+        else inspector?.show(heroBounds, yaw)
+    }
 }
 
-@Composable private fun Screen.DeviceHeader(playing: Boolean, secondary: Color) {
+@Composable private fun Screen.DeviceHeader(playing: Boolean, secondary: Color, heroBackdrop: Backdrop?) {
     val c = colors
     val working = !s.online && s.phase in connectingPhases
     val charging = (0..2).any { s.parts.optJSONObject(it)?.optBoolean("charging") == true }
@@ -209,9 +241,9 @@ private fun secondaryAccent(primary: Color): Color {
                 }
             }
         }
-        HeaderIcon(R.drawable.ic_dash_devices, tr("切换耳机", "Switch earbuds")) { go(Page.Lobby) }
-        Spacer(Modifier.width(6.dp))
-        HeaderIcon(R.drawable.ic_dash_edit, tr("编辑", "Edit")) { go(Page.Board) }
+        HeaderIcon(R.drawable.ic_dash_devices, tr("切换耳机", "Switch earbuds"), heroBackdrop) { go(Page.Lobby) }
+        Spacer(Modifier.width(8.dp))
+        HeaderIcon(R.drawable.ic_dash_edit, tr("编辑", "Edit"), heroBackdrop) { go(Page.Board) }
     }
 }
 
@@ -368,15 +400,11 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
         }
         kit.Link(Page.Power.title, remaining(s), icon = R.drawable.ic_control_trend) { go(Page.Power) }
         kit.Link(Page.Listening.title, icon = R.drawable.ic_card_wear) { go(Page.Listening) }
-        if (s.device.has("posture") || "posture" in s.keys || s.saved != null)
+        if (s.device.optJSONObject("posture") != null || "posture" in s.keys || "postureMonitor" in s.keys)
             kit.Link(Page.Posture.title, icon = R.drawable.ic_card_posture) { go(Page.Posture) }
         val white = s.frame.obj("whiteNoise")
-        val track = if (white.str("deviceKey") == s.deviceId.uppercase()) {
-            val id = white.str("activeTrackId").ifBlank { white.str("selectedTrackId") }
-            white.arr("tracks").objects().firstOrNull { it.str("id") == id }?.str("name")
-        } else null
-        val summary = if (track != null && white.optBoolean("playing")) tr("播放中 · $track", "Playing · $track") else track
-        kit.Link(Page.White.title, summary, enabled = s.online, icon = R.drawable.ic_control_lotus) { go(Page.White) }
+        val whitePlaying = white.str("deviceKey") == s.deviceId.uppercase() && white.optBoolean("playing")
+        kit.Link(Page.White.title, if (whitePlaying) tr("播放中", "Playing") else null, enabled = s.online, icon = R.drawable.ic_control_lotus) { go(Page.White) }
         if ("eco" in s.keys) Setting("eco", icon = R.drawable.ic_dash_power)
     }
 }

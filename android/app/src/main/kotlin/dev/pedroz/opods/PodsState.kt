@@ -65,7 +65,50 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
     val busy = QuickActions.pendingKeys(device)
     val task = QuickActions.activeTask(device) ?: pending.firstOrNull { it.str("key") in tasks && it.optInt("value") > 0 }?.str("key")
     val parts = device.arr("parts")
-    val worn = (0..1).all { ((parts.optJSONObject(it)?.optInt("wear") ?: 0) and 2) != 0 }
+    private fun partWorn(index: Int): Boolean {
+        val part = parts.optJSONObject(index) ?: return false
+        return !part.optBoolean("charging") && (part.optInt("wear") and 2) != 0
+    }
+    val leftWorn = partWorn(0)
+    val rightWorn = partWorn(1)
+    val worn = leftWorn && rightWorn
+    val anyWorn = leftWorn || rightWorn
+    val ringSide = if (online) frame.str("ringSide") else ""
+    val hasFocusTrigger get() = online && device.optJSONObject("focusTrigger") != null
+    fun focusGestureBindingLabel(): String? {
+        for (k in keys.sorted()) {
+            if (!k.startsWith("gesture.")) continue
+            if (effective(k) != 18) continue
+            val parts = k.split(".")
+            if (parts.size != 4 || parts[2] != "1") continue
+            val side = when (parts[1]) {
+                "1" -> tr("左耳", "Left")
+                "2" -> tr("右耳", "Right")
+                "4" -> tr("双耳", "Both earbuds")
+                else -> continue
+            }
+            return "$side · ${gestureName(parts[3])}"
+        }
+        return null
+    }
+    val supportsFocusGesture: Boolean
+        get() = hasFocusTrigger || focusGestureBindingLabel() != null || keys.any { k ->
+            k.startsWith("gesture.") &&
+                k.split(".").getOrNull(2) == "1" &&
+                18 in options(k)
+        }
+    // Match the engine's ring check. Unknown, charging and in-case are not confirmed removed.
+    private fun removed(index: Int): Boolean {
+        val part = parts.optJSONObject(index) ?: return false
+        val wear = part.number("wear")
+        return !part.optBoolean("charging") && (wear == 1 || wear == 5)
+    }
+    val ringReady = removed(0) && removed(1)
+    fun canRingSide(side: String) = accepts("ring", 1) && when (side) {
+        "left" -> removed(0)
+        "right" -> removed(1)
+        else -> false
+    }
     val artwork get() = env.obj("artwork").obj(ArtworkResolver.cacheKey(product, color))
     fun value(key: String) = controls.optJSONObject(key)?.number("value")
     fun effective(key: String) = pending.lastOrNull { it.str("key") == key }?.number("value") ?: value(key)
@@ -167,6 +210,7 @@ internal class PodsViewModel(private val send: (JSONObject) -> Unit = Live::acti
     fun change(origin: PodsState, key: String, value: Int, args: JSONObject = JSONObject()) {
         val active = current.value
         if (origin.session != active.session || origin.deviceId != active.deviceId || !active.online) return
+        if (key == "ring" && value > 0 && !active.ringReady) return
         // A user may leave before the first start acknowledgement reaches the UI.
         val closing = key == ownedTask && value == 0
         if (!closing && !active.accepts(key, value)) return

@@ -30,7 +30,7 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
     companion object {
         const val HOME_PITCH = Math.PI / 12
 
-        fun create(document: ModelDocument, size: Int, refreshRate: Float = 60f): FilamentModel {
+        fun create(document: ModelDocument, width: Int, height: Int = width, refreshRate: Float = 60f): FilamentModel {
             Gltfio.init()
             Utils.init()
             val engine = Engine.create()
@@ -41,7 +41,7 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
                 throw e
             }
             try {
-                model.load(document, size, refreshRate)
+                model.load(document, width, height, refreshRate)
                 return model
             } catch (e: Throwable) {
                 model.close()
@@ -67,7 +67,9 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
     private lateinit var center: FloatArray
     private var radius = 1.0
 
-    private fun load(document: ModelDocument, size: Int, refreshRate: Float) {
+    private fun load(document: ModelDocument, width: Int, height: Int, refreshRate: Float) {
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
         val model = checkNotNull(loader.createAsset(document.renderBuffer()))
         asset = model
         resources.loadResources(model)
@@ -77,11 +79,11 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
         val extent = model.boundingBox.halfExtent
         radius = extent.max().toDouble()
         require(center.all { it.isFinite() } && radius.isFinite() && radius > 0)
-        camera.setProjection(32.0, 1.0, radius * 0.1, radius * 14.0, Camera.Fov.VERTICAL)
+        camera.setProjection(32.0, w.toDouble() / h.toDouble(), radius * 0.1, radius * 14.0, Camera.Fov.VERTICAL)
         camera.setExposure(16f, 1f / 125f, 100f)
         view.camera = camera
         view.scene = scene
-        view.viewport = Viewport(0, 0, size, size)
+        view.viewport = Viewport(0, 0, w, h)
         view.blendMode = View.BlendMode.TRANSLUCENT
         renderer.setDisplayInfo(
             Renderer.DisplayInfo().apply {
@@ -119,7 +121,15 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
         scene.indirectLight = environment
     }
 
-    var onHomeFrame: ((ByteBuffer) -> Unit)? = null
+    var onHomeFrame: ((ByteBuffer, Int, Int) -> Unit)? = null
+
+    fun resize(width: Int, height: Int) {
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
+        if (view.viewport.width == w && view.viewport.height == h) return
+        view.viewport = Viewport(0, 0, w, h)
+        camera.setProjection(32.0, w.toDouble() / h.toDouble(), radius * 0.1, radius * 14.0, Camera.Fov.VERTICAL)
+    }
 
     fun attach(surface: Surface) {
         detach()
@@ -148,15 +158,16 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
             z + horizontal * cos(yaw), x, y, z, 0.0, 1.0, 0.0)
         if (!renderer.beginFrame(target, frameTimeNanos)) return false
         renderer.render(view)
-        val capture = if (yaw == 0.0 && pitch == HOME_PITCH) onHomeFrame else null
+        val w = view.viewport.width
+        val h = view.viewport.height
+        val capture = if (yaw == 0.0 && pitch == HOME_PITCH && w >= 320 && h >= 320) onHomeFrame else null
         if (capture != null) {
             onHomeFrame = null
             runCatching {
-                val size = view.viewport.width
-                val pixels = ByteBuffer.allocateDirect(size * size * 4)
+                val pixels = ByteBuffer.allocateDirect(w * h * 4)
                 val buffer = PixelBufferDescriptor(pixels, Texture.Format.RGBA, Texture.Type.UBYTE)
-                buffer.setCallback(Handler(Looper.getMainLooper()), Runnable { capture(pixels) })
-                renderer.readPixels(0, 0, size, size, buffer)
+                buffer.setCallback(Handler(Looper.getMainLooper()), Runnable { capture(pixels, w, h) })
+                renderer.readPixels(0, 0, w, h, buffer)
             }
         }
         renderer.endFrame()

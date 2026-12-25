@@ -1,135 +1,846 @@
 package dev.pedroz.opods
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sin
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable internal fun Screen.ConnectionPage(page: Page) {
+    when (page) {
+        Page.Lobby -> Lobby()
+        Page.Connect -> ConnectionSettings()
+        Page.Guide -> QuickGuide()
+        Page.Welcome -> Welcome()
+        else -> Unit
+    }
+}
+
+private enum class OnboardingStep { Welcome, Appearance, Access, Guide }
+
+private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOutSlowInEasing): Float {
+    if (end <= start) return if (t >= end) 1f else 0f
+    return easing.transform(((t - start) / (end - start)).coerceIn(0f, 1f))
+}
+
+@Composable private fun Screen.Welcome() {
+    var step by rememberSaveable { mutableStateOf(OnboardingStep.Welcome) }
+    var forward by remember { mutableStateOf(true) }
+    var returning by remember { mutableStateOf(false) }
+    var skipping by remember { mutableStateOf(false) }
+    var fromT by remember { mutableFloatStateOf(0f) }
+    var effectMode by rememberSaveable {
+        mutableIntStateOf(
+            when {
+                !env.optBoolean("playbackEffects", true) -> 0
+                env.optBoolean("musicReactive") -> 2
+                else -> 1
+            }
+        )
+    }
+    var compareOverride by remember { mutableStateOf<Int?>(null) }
+    val film = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
+
+    fun startShowcase() {
+        step = OnboardingStep.Appearance
+        compareOverride = null
+        forward = true
+        returning = false
+        skipping = false
+        scope.launch {
+            if (reduced) film.snapTo(1f)
+            else film.animateTo(1f, tween(4400, easing = LinearEasing))
+        }
+    }
+
+    fun skipPreview() {
+        if (skipping || film.value >= 1f) return
+        scope.launch {
+            if (reduced) {
+                skipping = false
+                film.snapTo(1f)
+            } else {
+                fromT = film.value
+                skipping = true
+                returning = false
+                film.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+                skipping = false
+            }
+        }
+    }
+
+    fun finishOnboarding() {
+        request("completeOnboarding") { if (it != null) root(Page.Lobby) }
+    }
+
+    fun goBack() {
+        when (step) {
+            OnboardingStep.Welcome -> Unit
+            OnboardingStep.Appearance -> {
+                forward = false
+                skipping = false
+                step = OnboardingStep.Welcome
+                scope.launch {
+                    if (reduced) {
+                        returning = false
+                        film.snapTo(0f)
+                    } else {
+                        fromT = film.value
+                        returning = true
+                        film.animateTo(0f, tween(if (fromT >= .74f) 420 else 340, easing = FastOutSlowInEasing))
+                        returning = false
+                    }
+                }
+            }
+            OnboardingStep.Access -> { forward = false; step = OnboardingStep.Appearance }
+            OnboardingStep.Guide -> { forward = false; step = OnboardingStep.Access }
+        }
+    }
+
+    BackHandler(enabled = step != OnboardingStep.Welcome) { goBack() }
+
+    val pageKey = when (step) {
+        OnboardingStep.Welcome, OnboardingStep.Appearance -> 0
+        OnboardingStep.Access -> 1
+        OnboardingStep.Guide -> 2
+    }
+
+    AnimatedContent(
+        targetState = pageKey,
+        modifier = Modifier.fillMaxSize().background(colors.surface),
+        transitionSpec = {
+            if (reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+            else if (forward) {
+                (slideInHorizontally(tween(340, easing = EaseOutCubic)) { it / 6 } + fadeIn(tween(280))) togetherWith
+                    (slideOutHorizontally(tween(280, easing = EaseInCubic)) { -it / 8 } + fadeOut(tween(220)))
+            } else {
+                (slideInHorizontally(tween(340, easing = EaseOutCubic)) { -it / 6 } + fadeIn(tween(280))) togetherWith
+                    (slideOutHorizontally(tween(280, easing = EaseInCubic)) { it / 8 } + fadeOut(tween(220)))
+            }
+        },
+        label = "OnboardingStage",
+    ) { stage ->
+        when (stage) {
+            0 -> OnboardingShowcase(
+                step = step,
+                t = film.value,
+                reduced = reduced,
+                returning = returning,
+                skipping = skipping,
+                fromT = fromT,
+                effectMode = effectMode,
+                compareOverride = compareOverride,
+                onStart = ::startShowcase,
+                onSkipPreview = ::skipPreview,
+                onFinish = ::finishOnboarding,
+                onBack = ::goBack,
+                onSelectEffect = { mode ->
+                    effectMode = mode
+                    compareOverride = mode
+                    command("playbackEffect", "playbackEffects" to (mode != 0), "musicReactive" to (mode == 2))
+                },
+                onContinue = {
+                    if (effectMode == 2) {
+                        request("requestMusicAccess") { granted ->
+                            command("playbackEffect", "playbackEffects" to true, "musicReactive" to (granted == true))
+                            forward = true
+                            step = OnboardingStep.Access
+                        }
+                    } else {
+                        command("playbackEffect", "playbackEffects" to (effectMode == 1), "musicReactive" to false)
+                        forward = true
+                        step = OnboardingStep.Access
+                    }
+                },
+            )
+            1 -> OnboardingSubStage(
+                title = tr("权限与服务", "Permissions & services"),
+                onBack = ::goBack,
+                onSkip = ::finishOnboarding,
+                cta = tr("继续", "Continue"),
+                onCta = { forward = true; step = OnboardingStep.Guide },
+            ) {
+                kit.Panel {
+                    PermissionLinks()
+                    kit.Divider(66)
+                    BluetoothLink()
+                }
+                Hint(tr("OPods 仅在本地与耳机通信，不会上传任何配对或健康数据。", "OPods communicates locally with your earbuds and never uploads personal data."))
+            }
+            else -> OnboardingSubStage(
+                title = tr("使用指南", "Quick guide"),
+                onBack = ::goBack,
+                onSkip = ::finishOnboarding,
+                cta = tr("进入我的耳机", "Continue"),
+                onCta = ::finishOnboarding,
+            ) {
+                QuickGuideBody()
+            }
+        }
+    }
+}
+
+@Composable private fun Screen.OnboardingSubStage(
+    title: String,
+    onBack: () -> Unit,
+    onSkip: () -> Unit,
+    cta: String,
+    onCta: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            Modifier.widthIn(max = 560.dp).fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DetailAction(R.drawable.ic_sub_back, tr("返回", "Back"), onBack)
+            kit.Label(title, Modifier.weight(1f).padding(start = 8.dp), 20, colors.text, bold = true, maxLines = 1)
+            kit.Label(
+                tr("跳过", "Skip"),
+                Modifier.clip(CircleShape).clickable(onClick = onSkip).padding(horizontal = 14.dp, vertical = 8.dp),
+                14,
+                colors.muted,
+                bold = true,
+            )
+        }
+        Column(
+            Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content,
+        )
+        Box(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+            kit.Action(cta, Modifier.fillMaxWidth().heightIn(min = 52.dp), primary = true, click = onCta)
+        }
+    }
+}
+
+@Composable private fun Screen.OnboardingShowcase(
+    step: OnboardingStep,
+    t: Float,
+    reduced: Boolean,
+    returning: Boolean,
+    skipping: Boolean,
+    fromT: Float,
+    effectMode: Int,
+    compareOverride: Int?,
+    onStart: () -> Unit,
+    onSkipPreview: () -> Unit,
+    onFinish: () -> Unit,
+    onBack: () -> Unit,
+    onSelectEffect: (Int) -> Unit,
+    onContinue: () -> Unit,
+) {
+    val welcome = step == OnboardingStep.Welcome
+    val returnP = if (returning && fromT > 0f) (t / fromT).coerceIn(0f, 1f) else 0f
+    val returnDocked = returning && fromT >= .74f
+    val skipP = if (skipping && fromT < 1f) ((t - fromT) / (1f - fromT)).coerceIn(0f, 1f) else 1f
+
+    val reveal = when {
+        returning -> interval(returnP, 0f, if (returnDocked) .55f else .85f, EaseOutCubic)
+        skipping -> 1f
+        else -> interval(t, 0f, .13f, EaseOutCubic)
+    }
+    val markReveal = when {
+        returning -> if (returnDocked) reveal else interval(returnP, .15f, .95f, EaseOutCubic)
+        skipping -> 1f
+        else -> interval(t, .035f, .155f, EaseOutCubic)
+    }
+    val compareIn = interval(t, .06f, .16f, EaseOutCubic)
+    val compareOut = 1f - interval(t, .68f, .76f, EaseInCubic)
+    val compare = when {
+        returning -> if (returnDocked) 0f else interval(returnP, .35f, 1f, EaseInCubic) * compareIn * compareOut
+        skipping -> (1f - interval(skipP, 0f, .38f, EaseInCubic)) * compareIn * compareOut
+        else -> compareIn * compareOut
+    }
+    val skipIn = if (skipping) 1f else interval(t, .02f, .08f, EaseOutCubic)
+    val dock = when {
+        returning -> if (returnDocked) interval(returnP, .15f, .95f, FastOutSlowInEasing) else 0f
+        skipping -> interval(skipP, .05f, .88f, FastOutSlowInEasing)
+        else -> interval(t, .74f, .96f, FastOutSlowInEasing)
+    }
+    val settings = when {
+        returning -> if (returnDocked) interval(returnP, .55f, 1f, EaseInCubic) else 0f
+        skipping -> interval(skipP, .32f, 1f, EaseOutCubic)
+        else -> interval(t, .86f, 1f, EaseOutCubic)
+    }
+    val ready = !welcome && !skipping && t >= .999f
+    val demoMode = compareOverride ?: if (t < .38f) 1 else 2
+    val shownMode = if (!skipping && compare > 0f) demoMode else effectMode
+    val mistEnv = remember(env, shownMode, env.optInt("mistStyle")) {
+        env.merged(json("playbackEffects" to (shownMode != 0), "musicReactive" to (shownMode == 2)))
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val fullW = maxWidth
+        val fullH = maxHeight
+        val contentW = (fullW - 32.dp).coerceAtMost(540.dp)
+        val dockedH = (fullH * .27f).coerceIn(168.dp, 236.dp)
+        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val scroll = rememberScrollState()
+
+        Column(
+            Modifier.fillMaxSize()
+                .padding(bottom = if (settings > 0f) navBottom + 78.dp else 0.dp)
+                .verticalScroll(scroll, enabled = ready),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height((statusTop + 56.dp) * dock))
+            val stageW = lerp(fullW, contentW, dock)
+            val stageH = lerp(fullH, dockedH, dock)
+            val radius = 24.dp * dock
+            Box(
+                Modifier.width(stageW).height(stageH)
+                    .clip(RoundedCornerShape(radius))
+                    .background(if (shownMode == 0 && dock > 0f) colors.card else colors.surface),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (shownMode != 0) {
+                    Mist(mistEnv, true)
+                }
+                if (markReveal > 0f) {
+                    val markScale = 1f - .16f * dock
+                    SoundMark(
+                        reactive = shownMode == 2,
+                        off = shownMode == 0,
+                        intro = markReveal,
+                        modifier = Modifier.size(210.dp, 120.dp).graphicsLayer {
+                            alpha = markReveal
+                            scaleX = markScale
+                            scaleY = markScale
+                        },
+                    )
+                }
+                if (compare > 0.01f) {
+                    Column(
+                        Modifier.align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 48.dp)
+                            .widthIn(max = 320.dp)
+                            .graphicsLayer {
+                                alpha = compare
+                                translationY = (1f - compare) * 26f
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        SegmentedTabs(
+                            listOf(tr("自由流动", "Ambient"), tr("随声波动", "Sound waves")),
+                            selected = if (shownMode == 2) 1 else 0,
+                        ) { idx -> onSelectEffect(if (idx == 1) 2 else 1) }
+                        Spacer(Modifier.height(10.dp))
+                        kit.Label(
+                            if (shownMode == 2) tr("随音乐节奏实时起伏", "Reacts live to playback rhythm")
+                            else tr("自然舒展，缓慢流动", "A gentle, continuous flow"),
+                            size = 13,
+                            color = colors.muted,
+                        )
+                    }
+                }
+            }
+
+            if (settings > 0f) {
+                Column(
+                    Modifier.width(contentW).padding(top = 12.dp, bottom = 20.dp).graphicsLayer {
+                        alpha = settings
+                        translationY = if (reduced) 0f else (1f - settings) * 48f
+                    },
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Section(tr("播放动效", "Playback effects"))
+                    SegmentedTabs(
+                        listOf(tr("关闭", "Off"), tr("自由流动", "Ambient"), tr("随声波动", "Sound waves")),
+                        effectMode,
+                    ) { onSelectEffect(it) }
+                    if (effectMode == 2) {
+                        Hint(tr("继续时申请录音权限，仅分析频谱，不保存音频。", "Microphone permission is requested on Continue for spectrum analysis only."))
+                    }
+                    if (effectMode != 0) {
+                        Section(tr("动效样式", "Style"))
+                        SegmentedTabs(
+                            listOf(tr("漫雾", "Drift"), tr("潮汐", "Tide"), tr("旋流", "Swirl")),
+                            env.optInt("mistStyle").coerceIn(0, 2),
+                        ) { command("playbackEffect", "mistStyle" to it) }
+                    }
+                    Section(tr("主题模式", "Appearance"))
+                    val modes = listOf("system" to tr("跟随系统", "System"), "light" to tr("浅色", "Light"), "dark" to tr("深色", "Dark"))
+                    val currentTheme = env.str("theme", "system")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        modes.forEach { (id, label) ->
+                            val selected = currentTheme == id
+                            Column(
+                                Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                                    .background(if (selected) colors.primarySoft else colors.card)
+                                    .border(1.5.dp, if (selected) colors.primary else Color.Transparent, RoundedCornerShape(18.dp))
+                                    .clickable { command("theme", "value" to id) }
+                                    .padding(vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                kit.Label(label, size = 14, color = if (selected) colors.primary else colors.text, bold = selected)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Welcome hero overlay (fades & glides away as film starts)
+        if (reveal < 1f) {
+            val welcomeExit = reveal
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(
+                    Modifier.widthIn(max = 520.dp).fillMaxWidth().graphicsLayer {
+                        alpha = (1f - welcomeExit * 1.4f).coerceIn(0f, 1f)
+                        translationY = -14f * welcomeExit
+                    },
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    val isEn = NativeLanguage.english
+                    Row(
+                        Modifier.clip(CircleShape).background(colors.card.copy(.72f))
+                            .clickable(enabled = welcome && !returning) {
+                                command("language", "value" to if (isEn) "zh" else "en")
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Glyph(R.drawable.ic_dash_language, colors.muted, 16.dp)
+                        kit.Label(if (isEn) "English" else "简体中文", size = 13, color = colors.muted, bold = true)
+                    }
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier.graphicsLayer {
+                            alpha = (1f - welcomeExit * 1.25f).coerceIn(0f, 1f)
+                            translationY = -26f * welcomeExit
+                            val sc = 1f - .12f * welcomeExit
+                            scaleX = sc; scaleY = sc
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AppMarkEmblem(96.dp)
+                        Spacer(Modifier.height(22.dp))
+                        BasicText(
+                            "OPods",
+                            style = TextStyle(
+                                color = colors.text,
+                                fontSize = 44.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-1.5).sp,
+                            ),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        kit.Label(tr("你的耳机，更多可能", "More from your earbuds"), size = 16, color = colors.muted)
+                    }
+                }
+                Column(
+                    Modifier.widthIn(max = 480.dp).fillMaxWidth().graphicsLayer {
+                        alpha = (1f - welcomeExit * 1.25f).coerceIn(0f, 1f)
+                        translationY = 36f * welcomeExit
+                    },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    kit.Action(
+                        tr("开始使用", "Get started"),
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        enabled = welcome && !returning,
+                        primary = true,
+                        click = onStart,
+                    )
+                    kit.Label(
+                        tr("从备份恢复", "Restore from backup"),
+                        Modifier.clip(CircleShape)
+                            .clickable(enabled = welcome && !returning) { go(Page.Backup) }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        size = 14,
+                        color = colors.muted,
+                        bold = true,
+                    )
+                }
+            }
+        }
+
+        // Top bar during showcase & personalization
+        if (!welcome) {
+            Row(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .background(if (ready) colors.surface else Color.Transparent)
+                    .statusBarsPadding().height(56.dp).padding(horizontal = 8.dp)
+                    .graphicsLayer { alpha = if (reduced) 1f else skipIn },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.alpha(settings)) {
+                    DetailAction(R.drawable.ic_sub_back, tr("返回", "Back")) { if (settings >= .9f) onBack() }
+                }
+                kit.Label(
+                    tr("个性化设置", "Personalize"),
+                    Modifier.weight(1f).padding(start = 8.dp).alpha(settings),
+                    20,
+                    colors.text,
+                    bold = true,
+                    maxLines = 1,
+                )
+                kit.Label(
+                    tr("跳过", "Skip"),
+                    Modifier.clip(CircleShape).clickable { if (ready) onFinish() else onSkipPreview() }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    14,
+                    colors.muted,
+                    bold = true,
+                )
+            }
+        }
+
+        // Bottom Continue button once docked
+        if (settings > 0f) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(colors.surface)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .graphicsLayer {
+                        alpha = settings
+                        translationY = if (reduced) 0f else (1f - settings) * 24f
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                kit.Action(
+                    tr("继续", "Continue"),
+                    Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = 52.dp),
+                    enabled = ready,
+                    primary = true,
+                    click = onContinue,
+                )
+            }
+        }
+    }
+}
+
+@Composable private fun AppMarkEmblem(size: androidx.compose.ui.unit.Dp) {
+    val accent = colors.primary
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize().padding(size * .1f)) {
+            val stroke = size.toPx() * .095f
+            drawArc(accent, 347f, 300f, false, style = Stroke(stroke, cap = StrokeCap.Round))
+            drawCircle(accent, size.toPx() * .115f, Offset(this.size.width * .86f, this.size.height * .14f))
+        }
+    }
+}
+
+/** Animated 25-bar sound ribbon matching the original IntroMist SoundMark. */
+@Composable private fun SoundMark(reactive: Boolean, off: Boolean, intro: Float, modifier: Modifier = Modifier) {
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var time by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(owner, reactive, off) {
+        if (off || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            val start = withFrameMillis { it }
+            while (true) {
+                withFrameMillis { time = (it - start) / 1000f }
+                kotlinx.coroutines.delay(26)
+            }
+        }
+    }
+    val tint = colors.primary
+    Canvas(modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val scale = size.width / 200f
+        val stroke = 4.2f * scale
+        for (i in -12..12) {
+            val x = i / 12f
+            val window = 1f - x * x
+            var h = if (off) 0f else window * (12f + 8f * sin(time * 2.7f + x * 4f))
+            if (reactive && !off) {
+                val pulse1 = ((time * .75f) % 1f)
+                val pulse2 = ((time * .75f + .5f) % 1f)
+                val d1 = (abs(x) - pulse1) * 4.8f
+                val d2 = (abs(x) - pulse2) * 4.8f
+                h += (exp(-d1 * d1) * 28f + exp(-d2 * d2) * 22f) * window
+            }
+            val ripple = EaseOutCubic.transform((intro * 1.45f - abs(x) * .45f).coerceIn(0f, 1f))
+            val half = (h * ripple * scale).coerceIn(2f, size.height * .46f)
+            val px = cx + i * 7.5f * scale
+            val alpha = (if (off) .34f else .95f) * (.42f + window * .58f) * ripple
+            drawLine(tint.copy(alpha), Offset(px, cy - half), Offset(px, cy + half), stroke, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable private fun Screen.ConnectionSettings() {
+    Section(tr("连接行为", "Connection"))
+    kit.Panel {
+        kit.Toggle(
+            tr("自动连接", "Auto-connect"),
+            env.optBoolean("autoConnect"),
+            tr("耳机连接系统蓝牙后自动同步状态", "Sync automatically when earbuds connect via Bluetooth"),
+            icon = R.drawable.ic_dash_bluetooth,
+        ) { command("companionSync", "autoConnect" to it) }
+        kit.Divider(66)
+        kit.Toggle(
+            tr("补充电量读数", "Supplement battery readings"),
+            env.optBoolean("fast"),
+            tr("在握手完成前尝试读取系统蓝牙电量", "Use system Bluetooth battery hints before full sync"),
+            icon = R.drawable.ic_dash_power,
+        ) { command("fastPair", "value" to it) }
+    }
+    Section(tr("权限与后台保活", "Permissions & background"))
+    kit.Panel {
+        PermissionLinks()
+        kit.Divider(66)
+        BluetoothLink()
+        kit.Divider(66)
+        kit.Link(tr("电池优化设置", "Battery optimization"), tr("避免后台服务被系统休眠中断", "Keep background sync alive"), icon = R.drawable.ic_dash_power) {
+            system("battery")
+        }
+        kit.Divider(66)
+        kit.Link(tr("应用权限详情", "App permissions"), icon = R.drawable.ic_dash_settings) { system("app") }
+    }
+    Section(tr("已管理设备", "Managed earbuds"))
+    kit.Panel {
+        kit.Link(Page.Lobby.title, tr("添加、切换或授权后台伴随设备", "Add, switch or authorize companion earbuds"), icon = R.drawable.ic_dash_devices) {
+            go(Page.Lobby)
+        }
+    }
+}
+
+@Composable private fun Screen.QuickGuideBody() {
+    kit.Panel {
+        DetailRow(
+            R.drawable.ic_dash_bluetooth,
+            tr("1. 配对并添加耳机", "1. Pair and add earbuds"),
+            summary = tr("先在系统蓝牙中完成配对，再到「我的耳机」选择你的设备。", "Pair in system Bluetooth first, then select your earbuds in My earbuds."),
+        )
+        kit.Divider(66)
+        DetailRow(
+            R.drawable.ic_dash_grid,
+            tr("2. 定制首页卡片", "2. Customize dashboard"),
+            summary = tr("点首页右上角编辑图标，可长按拖拽排序或增删快捷卡片。", "Tap Edit on the dashboard to reorder, add, or hide cards."),
+        )
+        kit.Divider(66)
+        DetailRow(
+            R.drawable.ic_dash_bolt,
+            tr("3. 通知栏与快捷磁贴", "3. Notifications & Quick Tiles"),
+            summary = tr("下拉系统控制中心添加 OPods 磁贴，或开启实时通知查看电量。", "Add OPods Quick Settings tiles or enable Live Updates for at-a-glance status."),
+        )
+    }
+}
+
+@Composable private fun Screen.QuickGuide() {
+    Section(tr("三步上手", "Getting started"))
+    QuickGuideBody()
+    Section(tr("常用入口", "Helpful links"))
+    kit.Panel {
+        kit.Link(Page.Connect.title, icon = R.drawable.ic_dash_bluetooth) { go(Page.Connect) }
+        kit.Divider(66)
+        kit.Link(Page.Lobby.title, icon = R.drawable.ic_dash_devices) { go(Page.Lobby) }
+    }
+}
+
+@Composable private fun Screen.PermissionLinks() {
+    val allowed = env.optBoolean("allowed")
+    val notices = env.optBoolean("notices")
+    kit.Link(
+        tr("附近设备权限", "Nearby devices"),
+        if (allowed) tr("已允许", "Allowed") else tr("未授权 · 点击开启", "Not allowed · Tap to enable"),
+        icon = R.drawable.ic_dash_devices,
+    ) { command("authorize") }
+    kit.Divider(66)
+    kit.Link(
+        tr("通知权限", "Notifications"),
+        if (notices) tr("已允许", "Allowed") else tr("未开启", "Off"),
+        icon = R.drawable.ic_dash_bell,
+    ) {
+        if (!notices && env.optInt("api") >= 33) command("authorizeNotifications") else system("channel")
+    }
+}
+
+@Composable private fun Screen.BluetoothLink() {
+    val radio = env.optBoolean("enabled")
+    kit.Link(
+        tr("系统蓝牙设置", "Bluetooth settings"),
+        if (radio) tr("蓝牙已开启", "Bluetooth on") else tr("蓝牙未开启", "Bluetooth off"),
+        icon = R.drawable.ic_dash_bluetooth,
+    ) { system("bluetooth") }
+}
+
+@Composable internal fun Screen.Lobby() {
     val saved = env.arr("savedDevices").objects()
     val connected = env.arr("connectedAddresses").strings()
     val allowed = env.optBoolean("allowed")
     val radio = env.optBoolean("enabled")
-    val notifications = env.optBoolean("notices")
     var removing by remember { mutableStateOf<JSONObject?>(null) }
-    var pairing by remember { mutableStateOf(false) }
-    var welcomeStep by rememberSaveable { mutableIntStateOf(0) }
-    if (page == Page.Welcome || page == Page.Guide) {
-        Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-            Mist(env, true)
-            Image(painterResource(R.drawable.ic_opods), null, Modifier.size(94.dp).clip(RoundedCornerShape(24.dp)))
-        }
-        kit.Panel {
-            kit.Info(tr("欢迎使用 OPods", "Welcome to OPods"), tr("管理 OPPO 和一加耳机，查看电量并调整声音。", "Manage OPPO and OnePlus earbuds, check battery and tune sound."))
-            if (page == Page.Guide || welcomeStep == 1) {
-                kit.Info(tr("1　连接耳机", "1　Connect"), tr("先在系统蓝牙中配对，再点「添加耳机」。", "Pair in Bluetooth settings, then tap Add earbuds."))
-                kit.Info(tr("2　调整声音", "2　Tune"), tr("控制页根据耳机和固件显示可用功能。", "Controls follow the capabilities reported by your earbuds."))
-                kit.Info(tr("3　快速切换", "3　Quick actions"), tr("长按应用图标或添加快捷设置磁贴。", "Long press the app icon or add Quick Settings tiles."))
-            }
-        }
-        if (page == Page.Guide) return
-        if (welcomeStep == 0) {
-            kit.Action(tr("开始使用", "Get started"), Modifier.fillMaxWidth(), primary = true) { welcomeStep++ }
-            kit.Panel { kit.Link(Page.Backup.title) { go(Page.Backup) } }
-            return
-        }
-        kit.Panel {
-            kit.Link(Page.Theme.title) { go(Page.Theme) }
-            kit.Link(Page.Effects.title) { go(Page.Effects) }
-        }
+    var pairing by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable(saved.isEmpty()) { mutableStateOf(false) }
+    BackHandler(enabled = editing) { editing = false }
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Image(
+            painterResource(R.drawable.ic_opods),
+            contentDescription = null,
+            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
+        )
+        kit.Label("OPods", Modifier.weight(1f), size = 24, bold = true)
+        HeaderIcon(R.drawable.ic_dash_settings, Page.Settings.title) { go(Page.Settings) }
     }
-    if (page == Page.Lobby) {
-        if (saved.isEmpty()) {
-            Box(Modifier.fillMaxWidth().height(175.dp), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.ic_pods_buds), null, Modifier.size(92.dp),
-                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(colors.primary))
+    if (saved.isEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(88.dp).background(colors.primarySoft, CircleShape), contentAlignment = Alignment.Center) {
+                Glyph(R.drawable.ic_control_phones, colors.primary, 42.dp)
             }
-            kit.Panel { kit.Info(tr("还没有添加耳机", "No earbuds yet"),
-                tr("请先在蓝牙设置中配对并连接耳机。", "Pair and connect your earbuds in Bluetooth settings.")) }
-        } else {
-            saved.forEach { item ->
+            Spacer(Modifier.height(22.dp))
+            kit.Label(tr("添加你的第一副耳机", "Add your first earbuds"), size = 21, bold = true)
+            kit.Label(
+                tr("从系统蓝牙已配对的设备中选择", "Choose a device paired in Bluetooth settings"),
+                Modifier.padding(top = 8.dp),
+                14,
+                colors.muted,
+            )
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            kit.Label(tr("我的耳机", "My earbuds"), Modifier.weight(1f), 19, colors.text, bold = true)
+            kit.Label(
+                if (editing) tr("完成", "Done") else tr("编辑", "Edit"),
+                Modifier.clip(CircleShape).clickable { editing = !editing }.padding(horizontal = 12.dp, vertical = 6.dp),
+                14,
+                colors.primary,
+                true,
+            )
+        }
+        kit.Panel(Modifier.animateContentSize()) {
+            saved.forEachIndexed { index, item ->
                 val addr = item.str("address")
                 val live = s.online && !s.preview && s.address.equals(addr, true)
+                val linked = connected.any { it.equals(addr, true) }
                 val summary = when {
                     live -> tr("正在使用", "Active")
-                    addr in connected -> tr("蓝牙已连接", "Bluetooth connected")
-                    else -> tr("离线", "Offline")
+                    linked -> tr("蓝牙已连接", "Bluetooth connected")
+                    else -> tr("未连接", "Disconnected")
                 }
-                kit.Panel {
-                    kit.Link(item.str("name"), summary + "  ·  " + addr.takeLast(5)) {
+                val product = item.str("product")
+                val art = env.obj("artwork").obj(ArtworkResolver.cacheKey(product, item.number("color")))
+                val path = art.str("modelPath").ifBlank { art.str("path") }
+                if (index > 0) kit.Divider(100)
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = !editing) {
                         if (!live) command("selectDevice", "address" to addr)
                         root(Page.Home)
+                    }.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(72.dp).earbudHero(addr.lowercase()), contentAlignment = Alignment.Center) {
+                        key(addr, path) { ProductImage(null, product, path) }
                     }
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                        kit.Label(item.str("name").removePrefix("OPPO "), size = 17, bold = true)
+                        Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val tint = if (live || linked) colors.primary else colors.muted
+                            Box(Modifier.size(7.dp).background(tint, CircleShape))
+                            kit.Label(summary, Modifier.padding(start = 6.dp), 13, tint)
+                        }
+                        if (editing) kit.Label(addr, Modifier.padding(top = 2.dp), 12, colors.muted)
+                    }
+                    if (!editing) Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
+                }
+                AnimatedVisibility(editing) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    ) {
                         if (env.optBoolean("companionSupported")) kit.Action(
                             if (item.optBoolean("companion")) tr("已授权后台", "Authorized") else tr("后台授权", "Allow background"),
-                            enabled = allowed && !item.optBoolean("companion")
+                            enabled = allowed && !item.optBoolean("companion"),
                         ) { command("companionAssociate", "address" to addr) }
                         kit.Action(tr("移除", "Remove")) { removing = item }
                     }
                 }
             }
         }
-        kit.Action(if (pairing) tr("收起列表", "Close list") else tr("添加耳机", "Add earbuds"),
-            Modifier.fillMaxWidth(), primary = true) {
-            pairing = !pairing
-            if (pairing) command(if (allowed) "status" else "authorize")
+    }
+    if (!editing) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.clip(CircleShape).background(colors.primary).clickable(role = Role.Button) {
+                    pairing = !pairing
+                    if (pairing) command(if (allowed) "status" else "authorize")
+                }.padding(horizontal = 22.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Glyph(if (pairing) R.drawable.ic_dash_close else R.drawable.ic_detail_add, colors.onPrimary, 18.dp)
+                kit.Label(
+                    if (pairing) tr("收起列表", "Close list") else tr("添加耳机", "Add earbuds"),
+                    Modifier.padding(start = 8.dp),
+                    15,
+                    colors.onPrimary,
+                    true,
+                )
+            }
         }
-        if (pairing && radio) {
-            val available = env.arr("devices").objects().filter { item -> saved.none { it.str("address") == item.str("address") } }
-            kit.Panel {
-                if (available.isEmpty()) kit.Info(tr("没有其他已配对的耳机", "No other paired earbuds"))
-                available.sortedByDescending { it.optBoolean("suggested") }.forEach { d ->
-                    kit.Link(d.str("name"), d.str("address")) {
+    }
+    AnimatedVisibility(pairing || !radio || !allowed) {
+        kit.Panel(Modifier.animateContentSize()) {
+            if (pairing && radio && allowed) {
+                val available = env.arr("devices").objects().filter { item -> saved.none { it.str("address") == item.str("address") } }
+                if (available.isEmpty()) Hint(tr("没有其他已配对的耳机", "No other paired earbuds"))
+                available.sortedByDescending { it.optBoolean("suggested") }.forEachIndexed { idx, d ->
+                    if (idx > 0) kit.Divider(66)
+                    kit.Link(d.str("name"), d.str("address"), icon = R.drawable.ic_control_phones) {
                         command("addDevice", "address" to d.str("address"), "name" to d.str("name"))
                         root(Page.Home)
                     }
                 }
             }
-        }
-        removing?.let { item ->
-            Confirm(tr("移除耳机？", "Remove earbuds?"), tr("同时删除这副耳机的本地记录和档案。", "Local history and profiles for these earbuds will be deleted."),
-                { removing = null }) { command("removeDevice", "address" to item.str("address")) }
+            if (!allowed) kit.Link(tr("允许访问附近的设备", "Allow nearby devices"), icon = R.drawable.ic_dash_devices) { command("authorize") }
+            BluetoothLink()
         }
     }
-    if (page != Page.Lobby || !radio || pairing) kit.Panel {
-        if (!allowed) kit.Link(tr("允许访问附近的设备", "Allow nearby devices")) { command("authorize") }
-        kit.Link(tr("系统蓝牙设置", "Bluetooth settings"), if (radio) tr("已开启", "On") else null) { system("bluetooth") }
-        if (page != Page.Lobby) {
-            kit.Link(tr("通知权限", "Notifications"), if (notifications) tr("已允许", "Allowed") else tr("未开启", "Off")) {
-                if (!notifications && env.optInt("api") >= 33) command("authorizeNotifications") else system("channel")
-            }
-            kit.Link(tr("应用权限", "App permissions")) { system("app") }
-        }
-    }
-    if (page == Page.Welcome) {
-        kit.Action(tr("进入我的耳机", "Continue"), Modifier.fillMaxWidth(), primary = true) {
-            request("completeOnboarding") { if (it != null) root(Page.Lobby) }
-        }
-    }
-    if (page == Page.Connect) kit.Panel {
-        kit.Toggle(tr("自动连接", "Auto-connect"), env.optBoolean("autoConnect")) { command("companionSync", "autoConnect" to it) }
-        kit.Toggle(tr("补充电量读数", "Supplement battery readings"), env.optBoolean("fast")) { command("fastPair", "value" to it) }
-        kit.Link(tr("电池优化设置", "Battery optimization")) { system("battery") }
-        kit.Link(Page.Lobby.title) { go(Page.Lobby) }
-    }
-    if (page == Page.Lobby && !s.online) {
-        Section(tr("模拟体验", "Demo"))
-        kit.Panel {
-            listOf("Enco X3", "Enco Clip2").forEachIndexed { i, name ->
-                kit.Link(name, enabled = s.session == 0L) {
-                    command("preview", "clip" to (i == 1))
-                    root(Page.Home)
-                }
-            }
-        }
+    removing?.let { item ->
+        Confirm(
+            tr("移除耳机？", "Remove earbuds?"),
+            item.str("name") + "\n" + tr("同时删除这副耳机的本地记录和档案。", "Local history and profiles for these earbuds will be deleted."),
+            { removing = null },
+        ) { command("removeDevice", "address" to item.str("address")) }
     }
 }

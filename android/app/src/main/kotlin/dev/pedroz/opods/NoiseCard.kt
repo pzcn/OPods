@@ -169,15 +169,21 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
     commit: (Int) -> Unit,
 ) {
     val selected = value?.let(modes::indexOf) ?: -1
+    if (LocalGlassMode.current == GlassMode.Ultra && glassAvailable) {
+        IosLiquidSegmentedControl(
+            labels = labels,
+            selectedIndex = selected,
+            enabled = enabled,
+            tonal = tonal,
+            title = title,
+        ) { commit(modes[it]) }
+        return
+    }
     val c = colors
     val dark = c.card.luminance() < .4f
-    val track = lerp(c.card, c.text, if (dark) .085f else .075f)
-    val fill = if (!tonal) c.primary else remember(c) {
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(c.primary.toArgb(), hsv)
-        Color.hsv(hsv[0], hsv[1].coerceAtMost(if (dark) .76f else .35f), if (dark) .34f else .95f)
-    }
-    val ink = if (tonal) c.text else if (fill.luminance() > .4f) Color.Black else Color.White
+    val track = lerp(c.card, c.text, if (dark) .085f else .065f)
+    val fill = if (tonal) c.primarySoft else c.primary
+    val ink = if (tonal) c.primary else c.onPrimary
     var drag by remember { mutableStateOf<Float?>(null) }
     val send by rememberUpdatedState(commit)
     val position by animateFloatAsState(drag ?: selected.coerceAtLeast(0).toFloat(),

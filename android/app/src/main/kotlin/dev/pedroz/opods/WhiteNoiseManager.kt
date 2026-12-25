@@ -23,12 +23,12 @@ import java.util.concurrent.Executors
 
 // A new request for the same track after reconnect must not revive the old one.
 internal class WhiteNoiseQueue {
-    class Request(val track: String, val autoPlay: Boolean)
+    class Request(val track: String, val autoPlay: Boolean, val selectDefault: Boolean = true)
     @Volatile var current: Request? = null
         private set
 
-    fun begin(track: String, autoPlay: Boolean): Request {
-        return Request(track, autoPlay).also { current = it }
+    fun begin(track: String, autoPlay: Boolean, selectDefault: Boolean = true): Request {
+        return Request(track, autoPlay, selectDefault).also { current = it }
     }
 
     fun cancelPlayback() {
@@ -414,6 +414,7 @@ internal object WhiteNoiseManager {
         trackId: String,
         deviceKey: String? = null,
         autoPlay: Boolean = false,
+        selectDefault: Boolean = true,
     ) {
         val app = context.applicationContext
         appContext = app
@@ -423,7 +424,7 @@ internal object WhiteNoiseManager {
         if (!isApprovedUrl(audioUrl)) return
 
         if (autoPlay) stop(notify = false)
-        val request = downloads.begin(trackId, autoPlay)
+        val request = downloads.begin(trackId, autoPlay, selectDefault)
         lastError = null
         publish(app, deviceKey)
 
@@ -471,7 +472,7 @@ internal object WhiteNoiseManager {
                         tmp.delete()
                         lastError = "下载失败，请检查网络"
                     } else if (request.autoPlay) {
-                        play(app, trackId, deviceKey)
+                        play(app, trackId, deviceKey, selectDefault = request.selectDefault)
                         return@post
                     }
                     publish(app, deviceKey)
@@ -608,15 +609,15 @@ internal object WhiteNoiseManager {
         publish(app, deviceKey)
     }
 
-    fun play(context: Context, trackId: String, deviceKey: String? = null) {
+    fun play(context: Context, trackId: String, deviceKey: String? = null, selectDefault: Boolean = true) {
         val app = context.applicationContext
         appContext = app
         val key = normalizeDeviceKey(deviceKey ?: activeDeviceKey)
-        prefs(app).edit().putString("selected_$key", trackId).apply()
+        if (selectDefault) prefs(app).edit().putString("selected_$key", trackId).apply()
 
         val file = localFileFor(app, trackId)
         if (file == null) {
-            downloadTrack(app, trackId, key, autoPlay = true)
+            downloadTrack(app, trackId, key, autoPlay = true, selectDefault = selectDefault)
             return
         }
 

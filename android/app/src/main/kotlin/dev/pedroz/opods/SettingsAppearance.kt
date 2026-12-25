@@ -1,0 +1,345 @@
+package dev.pedroz.opods
+
+import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+private val presets get() = linkedMapOf(
+    0xFF006D61L to tr("翠青", "Teal"), 0xFF6750A4L to tr("鸢尾紫", "Iris"),
+    0xFF007AFFL to tr("晴空蓝", "Sky blue"), 0xFF1A73E8L to tr("钴蓝", "Cobalt"),
+    0xFF2E7D32L to tr("森绿", "Forest"), 0xFFD95D1EL to tr("琥珀橙", "Amber"),
+    0xFFC8324BL to tr("绯红", "Crimson"), 0xFF546E7AL to tr("岩灰", "Slate"),
+)
+private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
+
+@Composable internal fun Screen.ThemeSettings() {
+    fun theme(k: String, v: Any) = command("theme", k to v)
+    val modes = listOf("system", "light", "dark")
+    val styles = listOf("vivid", "tinted", "soft", "monochrome")
+    val names = listOf(tr("鲜明", "Vivid"), tr("着色", "Tinted"), tr("轻柔", "Soft"), tr("单色", "Mono"))
+    val style = styles.indexOf(env.str("colorStyle")).coerceAtLeast(0)
+    val floating = env.optBoolean("floatingBar", true)
+    val font = env.str("fontFamily")
+    val seed = env.optLong("seedColor", 0xFF006D61L) and 0xFFFFFFFFL
+    val dynamic = env.optBoolean("dynamic") && env.optInt("accent") != 0
+    val active = Color(if (dynamic) env.optInt("accent") else seed.toInt())
+
+    ThemePreview(font.ifEmpty { tr("默认", "Default") }, names[style], floating)
+    Section(tr("主题模式", "Appearance"))
+    SegmentedTabs(listOf(tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")),
+        modes.indexOf(env.str("theme")).coerceAtLeast(0)) { theme("value", modes[it]) }
+    Section(tr("主题色", "Accent color"))
+    kit.Panel {
+        if (env.optInt("accent") != 0) {
+            kit.Toggle(tr("跟随系统配色", "Use system colors"), dynamic, icon = R.drawable.ic_dash_theme) {
+                theme("dynamic", it)
+            }
+        }
+        AccentGrid(seed, dynamic)
+    }
+
+    Section(tr("色彩风格", "Color style"))
+    val dark = colors.surface.luminance() < .5f
+    styles.indices.chunked(2).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            row.forEach { i ->
+                val checked = style == i
+                val shape = RoundedCornerShape(20.dp)
+                val edge by animateColorAsState(if (checked) colors.primary else Color.Transparent)
+                kit.Panel(Modifier.weight(1f).clip(shape).border(1.5.dp, edge, shape)
+                    .semantics { selected = checked }.clickable { theme("style", styles[i]) }) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        kit.Theme(Appearance(dark, active, styles[i], false, font)) {
+                            Swatch(colors.primary, checked, Modifier.size(36.dp))
+                        }
+                        kit.Label(names[i], size = 14, bold = checked)
+                    }
+                }
+            }
+        }
+    }
+
+    if (glassAvailable) {
+        val glassModes = listOf("off", "standard", "ultra")
+        val glassLabels = listOf(tr("无", "None"), tr("轻量", "Light"), tr("极致", "Ultra"))
+        val glassHints = listOf(
+            tr("纯实体材质", "Solid surfaces"),
+            tr("Miuix 原生玻璃", "Miuix native glass"),
+            tr("iOS 液态玻璃", "iOS liquid glass"),
+        )
+        val glassIndex = glassModes.indexOf(env.str("liquidGlass", "ultra")).let { if (it < 0) 2 else it }
+        Section(tr("液态玻璃", "Liquid glass"))
+        kit.Panel {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    kit.Label(tr("材质质量", "Glass quality"), Modifier.weight(1f), size = 15, bold = true)
+                    kit.Label(glassHints[glassIndex], size = 12, color = colors.muted)
+                }
+                SegmentedTabs(glassLabels, glassIndex) { theme("liquidGlass", glassModes[it]) }
+            }
+        }
+    }
+
+    Section(tr("界面与字体", "Interface and fonts"))
+    kit.Panel {
+        kit.Toggle(tr("纯黑模式", "Pure black"), env.optBoolean("pureBlack"), icon = R.drawable.ic_dash_theme) { theme("pureBlack", it) }
+        kit.Toggle(tr("悬浮底栏", "Floating navigation"), floating, icon = R.drawable.ic_card_phone) { theme("floatingBar", it) }
+        kit.Toggle(tr("列表图标底色", "Tint icon backgrounds"), env.optBoolean("filledIcons", true),
+            icon = R.drawable.ic_dash_grid) { theme("filledIcons", it) }
+        val fonts = listOf("") + env.arr("fonts").strings()
+        kit.Choice(tr("系统字体", "System font"), fonts.map { it.ifBlank { tr("系统默认", "Default") } },
+            fonts.indexOf(font), icon = R.drawable.ic_dash_language) { theme("fontFamily", fonts[it]) }
+    }
+    kit.Panel {
+        val enabled = env.optBoolean("textScaleEnabled")
+        kit.Toggle(tr("自定义字号", "Custom text size"), enabled, icon = R.drawable.ic_dash_sliders) { theme("textScaleEnabled", it) }
+        AnimatedVisibility(enabled) {
+            kit.Range(tr("缩放", "Scale"), ((env.optDouble("textScale", 1.0) * 100 - 85) / 5).roundToInt(),
+                (85..135 step 5).map { "$it%" }, true) { theme("textScale", .85 + it * .05) }
+        }
+    }
+    kit.Action(tr("恢复默认主题", "Reset theme"), Modifier.fillMaxWidth()) {
+        command("theme", "value" to "system", "style" to "vivid", "seed" to 0xFF006D61L,
+            "dynamic" to false, "pureBlack" to false, "floatingBar" to true, "filledIcons" to true,
+            "liquidGlass" to "ultra", "fontFamily" to "", "textScaleEnabled" to false, "textScale" to 1.0)
+    }
+}
+
+@Composable private fun Screen.AccentGrid(seed: Long, dynamic: Boolean) {
+    val fixed = presets
+    val custom = buildSet {
+        val stored = env.arr("customColors")
+        repeat(stored.length()) {
+            val argb = stored.optLong(it) and 0xFFFFFFFFL
+            if (argb >= 0xFF000000L && argb !in fixed) add(argb)
+        }
+        if (seed !in fixed) add(seed)
+    }
+    var editing by rememberSaveable { mutableStateOf<Long?>(null) }
+    val swatches = fixed.keys + custom + 0L
+    SettingsGrid(swatches.toList()) { value ->
+        val checked = !dynamic && value == seed
+        val shape = RoundedCornerShape(16.dp)
+        val fill by animateColorAsState(if (checked) colors.primary.copy(.11f) else Color.Transparent)
+        Column(Modifier.fillMaxWidth().clip(shape).background(fill).semantics { selected = checked }
+            .combinedClickable(
+                onLongClickLabel = tr("编辑或删除", "Edit or delete"),
+                onLongClick = if (value in custom) ({ editing = value }) else null,
+                onClick = {
+                    if (value == 0L) editing = 0L
+                    else command("theme", "seed" to value, "dynamic" to false)
+                }
+            ).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (value == 0L) {
+                Box(Modifier.size(46.dp).background(colors.surface, CircleShape), contentAlignment = Alignment.Center) {
+                    kit.Label("+", color = colors.primary, size = 24)
+                }
+            } else Swatch(Color(value.toInt()), checked, Modifier.size(46.dp))
+            val name = fixed[value] ?: if (value == 0L) tr("自定义", "Custom") else "#" + hexColor(value)
+            kit.Label(name, size = if (value in custom) 11 else 13, color = if (checked) colors.primary else colors.text, bold = checked)
+        }
+    }
+    editing?.let { original ->
+        var hex by rememberSaveable(original) { mutableStateOf(hexColor(if (original == 0L) seed else original)) }
+        val parsed = hex.takeIf { it.matches(Regex("[a-fA-F0-9]{6}")) }?.toLong(16)?.or(0xFF000000L)
+        kit.Dialog(tr("自定义主题色", "Custom accent"), null, { editing = null }) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Swatch(Color((parsed ?: seed).toInt()), false, Modifier.size(44.dp))
+                Box(Modifier.weight(1f)) {
+                    kit.Input(tr("十六进制颜色 (HEX)", "Hex color (HEX)"), hex) { hex = it.trim().removePrefix("#") }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+                if (original != 0L) kit.Action(tr("删除", "Delete")) {
+                    command("theme", "customColors" to (custom - original),
+                        "seed" to if (original == seed) 0xFF006D61L else seed)
+                    editing = null
+                }
+                kit.Action(tr("取消", "Cancel")) { editing = null }
+                kit.Action(tr("应用", "Apply"), enabled = parsed != null, primary = true) {
+                    if (parsed != null) {
+                        val saved = (custom - original + parsed) - fixed.keys
+                        command("theme", "seed" to parsed, "customColors" to saved, "dynamic" to false)
+                        editing = null
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun Swatch(tint: Color, checked: Boolean, modifier: Modifier) {
+    Box(modifier.clip(CircleShape).background(tint), contentAlignment = Alignment.Center) {
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.5f)) {
+            Spacer(Modifier.weight(1f).fillMaxHeight().background(lerp(tint, Color.White, .65f)))
+            Spacer(Modifier.weight(1f).fillMaxHeight().background(lerp(tint, Color.Black, .4f)))
+        }
+        if (checked) Box(Modifier.fillMaxSize(.53f).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
+            Glyph(R.drawable.ic_card_check, lerp(tint, Color.Black, .25f), 15.dp)
+        }
+    }
+}
+
+@Composable private fun <T> SettingsGrid(items: List<T>, cell: @Composable (T) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp)) {
+        val columns = if (maxWidth >= 280.dp) 4 else 3
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    row.forEach { item -> Box(Modifier.weight(1f)) { cell(item) } }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun ThemePreview(font: String, style: String, floating: Boolean) {
+    val scale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        val stack = maxWidth < 146.dp + 138.dp * scale
+        val summaryWidth = maxWidth - 150.dp
+        val summary: @Composable () -> Unit = {
+            Column(Modifier.widthIn(max = 196.dp),
+                horizontalAlignment = if (stack) Alignment.CenterHorizontally else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    kit.Label("Aa", Modifier.alignByBaseline(), size = 38, bold = true)
+                    kit.Label(font, Modifier.alignByBaseline(), size = 13, color = colors.muted, maxLines = 1)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PreviewBadge(style, R.drawable.ic_dash_theme)
+                    PreviewBadge(if (floating) tr("悬浮", "Floating") else tr("固定", "Docked"), R.drawable.ic_card_phone)
+                    PreviewBadge("${(scale * 100).roundToInt()}%", R.drawable.ic_dash_language)
+                }
+            }
+        }
+        if (stack) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PreviewPhone(floating)
+            summary()
+        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            PreviewPhone(floating)
+            Box(Modifier.widthIn(max = summaryWidth)) { summary() }
+        }
+    }
+}
+
+@Composable private fun PreviewBadge(label: String, icon: Int) {
+    Row(Modifier.background(colors.card, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Glyph(icon, colors.primary, 16.dp)
+        kit.Label(label, size = 13, bold = true)
+    }
+}
+
+/** A local miniature. Its tab selection never changes the app navigation stack. */
+@Composable private fun PreviewPhone(floating: Boolean) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val tabs = listOf(R.drawable.ic_pods_buds to tr("预览仪表盘", "Preview dashboard"),
+        R.drawable.ic_dash_sliders to tr("预览控制", "Preview controls"),
+        R.drawable.ic_dash_settings to tr("预览设置", "Preview settings"))
+    val shape = RoundedCornerShape(20.dp)
+    val inset by animateDpAsState(if (floating) 8.dp else 0.dp)
+    Box(Modifier.size(126.dp, 232.dp).shadow(6.dp, shape).background(colors.surface)
+        .border(1.dp, colors.muted.copy(.2f), shape)) {
+        Crossfade(tab, Modifier.fillMaxSize().padding(10.dp), label = "Appearance preview") { page ->
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Spacer(Modifier.width(42.dp).height(5.dp).background(colors.text, CircleShape))
+                if (page == 0) Box(Modifier.fillMaxWidth().height(78.dp)
+                    .background(colors.primary.copy(.1f), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+                    Glyph(R.drawable.ic_pods_buds, colors.primary, 42.dp)
+                }
+                repeat(if (page == 0) 2 else 4) { i ->
+                    Row(Modifier.fillMaxWidth().height(32.dp).background(colors.card, RoundedCornerShape(10.dp)).padding(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (page == 2) Glyph(tabs[i % 3].first, colors.primary, 12.dp)
+                        Spacer(Modifier.weight(1f).height(4.dp).background(colors.muted.copy(.35f), CircleShape))
+                        Box(Modifier.size(21.dp, 12.dp).background(if (i % 2 == 0) colors.primary else colors.muted.copy(.35f), CircleShape)
+                            .padding(2.dp), contentAlignment = if (i % 2 == 0) Alignment.CenterEnd else Alignment.CenterStart) {
+                            Spacer(Modifier.size(8.dp).background(colors.card, CircleShape))
+                        }
+                    }
+                }
+            }
+        }
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = inset, end = inset, bottom = inset)
+            .background(colors.card, RoundedCornerShape(inset * 3)).padding(3.dp)) {
+            tabs.forEachIndexed { i, (glyph, label) ->
+                val fill by animateColorAsState(if (i == tab) colors.primary.copy(.14f) else Color.Transparent)
+                Box(Modifier.weight(1f).height(32.dp).clip(CircleShape).background(fill)
+                    .semantics { contentDescription = label; selected = i == tab }.clickable { tab = i },
+                    contentAlignment = Alignment.Center) { Glyph(glyph, if (i == tab) colors.primary else colors.muted, 16.dp) }
+            }
+        }
+    }
+}
+
+@Composable internal fun Screen.Icons() {
+    var icons by remember { mutableStateOf(emptyList<Map<*, *>>()) }
+    var loading by remember { mutableStateOf(true) }
+    var switching by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) {
+        if (loading) request("appIcons") { result ->
+            icons = (result as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+            loading = false
+        }
+    }
+    if (icons.isEmpty() && !loading) kit.Action(tr("重新加载图标", "Reload icons")) { loading = true }
+    val groups = mapOf("classic" to tr("经典", "Classic"), "color" to tr("纯色", "Solid"), "gradient" to tr("渐变", "Gradient"))
+    icons.groupBy { it["group"] as String }.forEach { (group, items) ->
+        Section(groups[group] ?: group)
+        kit.Panel {
+            SettingsGrid(items) { item ->
+                val id = item["id"] as String
+                val data = item["preview"] as ByteArray
+                val image = remember(data) { BitmapFactory.decodeByteArray(data, 0, data.size).asImageBitmap() }
+                val chosen = id == env.str("appIcon", "default")
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).semantics { selected = chosen }
+                    .clickable(enabled = !switching && !chosen) {
+                        switching = true
+                        request("setAppIcon", json("icon" to id)) {
+                            switching = false
+                            command("status")
+                        }
+                    }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Box(Modifier.widthIn(max = 62.dp).fillMaxWidth().aspectRatio(1f)) {
+                        Image(image, null, Modifier.fillMaxSize().clip(RoundedCornerShape(25)))
+                        androidx.compose.animation.AnimatedVisibility(chosen, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp)) {
+                            Box(Modifier.size(22.dp).background(colors.primary, CircleShape).border(2.dp, colors.card, CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                Glyph(R.drawable.ic_card_check, colors.card, 14.dp)
+                            }
+                        }
+                    }
+                    kit.Label(item[tr("zh", "en")].toString(), size = 13, bold = chosen, color = if (chosen) colors.primary else colors.text)
+                }
+            }
+        }
+    }
+    Hint(tr("桌面图标可能需要几秒钟才会更新。", "Your launcher may take a few seconds to update the icon."))
+}

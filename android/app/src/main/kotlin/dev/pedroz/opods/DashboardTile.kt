@@ -50,7 +50,7 @@ internal fun PodsState.dashboardCards(): List<String> = buildList {
     for (key in listOf("hires", "wind", "lost", "spatial")) if (key in keys) add(key)
     if ("ring" in keys) add("finder")
     if ("fit" in keys) add("fit")
-    if (device.optJSONObject("posture") != null || "posture" in keys) add("posture")
+    if (device.optJSONObject("posture") != null || "posture" in keys || "postureMonitor" in keys) add("posture")
     if (keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }) add("gestures")
 }
 
@@ -87,7 +87,12 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     return when (id) {
         "codec" -> device.str("firmware").takeIf(String::isNotBlank)
             ?.let { tr("固件 $it", "Firmware $it") } ?: tr("固件未上报", "Firmware unavailable")
-        "finder" -> if (active) tr("正在响铃", "Ringing") else tr("摘下双耳后响铃", "Remove earbuds before ringing")
+        "finder" -> when {
+            ringSide == "left" -> tr("左耳响铃中", "Left ringing")
+            ringSide == "right" -> tr("右耳响铃中", "Right ringing")
+            active -> tr("正在响铃", "Ringing")
+            else -> null
+        }
         "fit" -> when {
             active -> tr("正在检测…", "Testing…")
             value("fitLeft") == null -> tr("未检测", "Not tested")
@@ -172,7 +177,8 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
             else -> id
         }
         val task = id == "finder" || id == "fit"
-        val enabled = s.ready || id == "posture" && s.saved != null || task && s.canStop(control)
+        val enabled = s.ready || id == "posture" && s.saved != null || task && s.canStop(control) ||
+            id == "finder" && s.ringSide.isNotEmpty()
         val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(200), label = "Device readiness")
         val card = modifier.graphicsLayer { alpha = opacity }
         if (id == "dual") MultipointCard(card)
@@ -185,6 +191,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     val toggle = id in listOf("wear", "game", "hires", "wind", "lost")
     val picker = id == "sound" || id == "spatial"
     val active = when {
+        id == "finder" -> s.canStop(control) || s.ringSide.isNotEmpty()
         task -> s.canStop(control)
         id == "codec" -> codec(s.value("codec")) != "—"
         id == "sound" -> s.effective("eq") != null
@@ -214,19 +221,34 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         onPauseOrDispose {
             confirm = null
             vm.closeTask(s, control)
+            if (id == "finder") command("stopRingSide")
         }
     }
-    confirm?.let { target ->
+    if (id == "finder") {
+        LaunchedEffect(s.canStop("ring"), s.anyWorn) {
+            if (s.canStop("ring") && s.anyWorn) write("ring", 0)
+        }
+        LaunchedEffect(s.ringSide, s.canRingSide(s.ringSide)) {
+            if (s.ringSide.isNotEmpty() && !s.canRingSide(s.ringSide)) command("stopRingSide")
+        }
+    }
+    if (confirm != null && id == "finder") {
+        FinderDialog { confirm = null }
+    } else confirm?.let { target ->
         val warning = when (id) {
-            "finder" -> tr("两只耳机将同时响铃。请先摘下耳机，放到远离耳朵的桌面上。",
-                "Both earbuds will ring. Take them out and place them on a table away from your ears.")
             "fit" -> tr("请戴好左右耳机并保持安静。", "Wear both earbuds and stay quiet.")
             else -> tr("将同时关闭 ", "This also turns off ") + affected.joinToString("、", transform = ::controlName)
         }
-        Confirm(title, warning, { confirm = null }) {
-            if (s.accepts(control, target) && affected.all { s.accepts(it, 0) }) {
-                affected.forEach { write(it, 0) }
-                write(control, target)
+        kit.Dialog(title, warning, { confirm = null }) {
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { confirm = null }
+                kit.Action(tr("确认", "Confirm"), Modifier.weight(1f), primary = true) {
+                    confirm = null
+                    if (s.accepts(control, target) && affected.all { s.accepts(it, 0) }) {
+                        affected.forEach { write(it, 0) }
+                        write(control, target)
+                    }
+                }
             }
         }
     }
@@ -237,6 +259,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         id == "codec" -> { { go(Page.Device) } }
         id == "gestures" -> { { go(Page.Gestures) } }
         id == "posture" -> { { go(Page.Posture) } }
+        id == "finder" && s.ringSide.isNotEmpty() -> { { command("stopRingSide") } }
         task && active -> { { write(control, 0) } }
         task && s.accepts(control, 1) -> { { requestValue(1) } }
         canToggle -> { { requestValue(next) } }
@@ -288,9 +311,12 @@ private object CardMenuPosition : PopupPositionProvider {
         AnimatedVisibility(visibleState = visible,
             enter = fadeIn(tween(160)) + scaleIn(tween(230), initialScale = .87f),
             exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .92f)) {
-            val shape = RoundedCornerShape(19.dp)
-            Column(Modifier.padding(8.dp).width(222.dp).heightIn(max = 308.dp).shadow(7.dp, shape)
-                .background(colors.card).verticalScroll(rememberScrollState()).padding(6.dp)) {
+            val shape = RoundedCornerShape(20.dp)
+            Column(Modifier.padding(8.dp).width(222.dp).heightIn(max = 308.dp)
+                .shadow(10.dp, shape, ambientColor = Color.Black.copy(.14f), spotColor = Color.Black.copy(.16f))
+                .background(colors.card, shape)
+                .border(.6.dp, colors.divider, shape)
+                .verticalScroll(rememberScrollState()).padding(6.dp)) {
                 choices.forEach { value ->
                     val selected = s.effective(control) == value
                     val tint = if (selected) colors.primary else colors.text
@@ -345,7 +371,7 @@ private object CardMenuPosition : PopupPositionProvider {
     onClick: (() -> Unit)?, trailing: @Composable () -> Unit,
 ) {
     val tint by animateColorAsState(if (active) colors.primary else colors.muted, tween(220), label = "Card accent")
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(20.dp)
     val scale = remember { Animatable(1f) }
     var last by remember { mutableStateOf(active) }
     LaunchedEffect(active) {
@@ -386,7 +412,7 @@ private fun JSONObject.peerRank(priority: Boolean) = when {
     else -> 4
 }
 
-private fun JSONObject.peerIcon(): Int {
+internal fun JSONObject.peerIcon(): Int {
     val name = str("name").lowercase()
     val type = optInt("deviceType")
     return when {
@@ -420,7 +446,7 @@ private fun JSONObject.peerIcon(): Int {
     fun priority(i: Int, peer: JSONObject) = s.value("priority") == i || peer.optBoolean("priority")
     val visible = entries.sortedBy { (i, p) -> p.peerRank(priority(i, p)) }.take(3)
     val details: (() -> Unit)? = if (s.ready) ({ go(Page.Peers) }) else null
-    kit.Panel(modifier) {
+    kit.Panel(modifier.cardSharedBounds("multipoint")) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).tilePress(details),

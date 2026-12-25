@@ -32,39 +32,19 @@ internal fun remaining(s: PodsState): String? {
     val columns = if (width < 300.dp || LocalDensity.current.fontScale > 1.45f) 1 else 2
     when (page) {
         Page.Board -> {
-            DashboardEditor(layout, available, default, columns)
-            return
-        }
-        Page.Device -> {
-            kit.Panel {
-                kit.Info(s.name, s.product)
-                kit.Info(tr("固件版本", "Firmware"), value = s.device.str("firmware", "—"))
-                kit.Info(controlName("codec"), value = codec(s.value("codec")))
-                if (!s.preview) kit.Info(tr("蓝牙地址", "Bluetooth address"), s.selected)
-                kit.Link(Page.Model.title, enabled = s.color != null) { go(Page.Model) }
-                kit.Link(Page.Unlock.title, enabled = s.ready) { go(Page.Unlock) }
-            }
-            val choices = s.artwork.arr("choices").objects()
-            if (choices.isNotEmpty()) kit.Panel {
-                choices.forEachIndexed { i, c ->
-                    kit.Link(c.str("name").ifBlank { tr("配色", "Color") + " " + (i + 1) }) {
-                        command("artworkSelect", "product" to s.product, "color" to s.color, "image" to c.str("image"))
-                    }
-                }
+            key(s.deviceId, s.session, s.ready) {
+                DashboardEditor(layout, available, default, columns)
             }
             return
         }
-        Page.Model -> { ModelViewer(); return }
+        Page.Device -> { EarbudInfo(); return }
         else -> Unit
     }
     if (!s.preview && s.product.isNotBlank()) LaunchedEffect(s.product, s.color) {
         command("artworkFetch", "product" to s.product, "color" to s.color)
     }
     if (s.deviceId.isBlank()) {
-        kit.Panel {
-            kit.Info(tr("尚未选择耳机", "Choose your earbuds"), tr("添加耳机或选择一款演示机型。", "Add earbuds or try a demo."))
-            kit.Link(Page.Lobby.title) { root(Page.Lobby) }
-        }
+        Lobby()
         return
     }
     Column(Modifier.fillMaxWidth()) {
@@ -77,6 +57,50 @@ internal fun remaining(s: PodsState): String? {
             }
             if (shown.isEmpty() && s.ready) kit.Panel { kit.Link(Page.Board.title) { go(Page.Board) } }
         }
+    }
+}
+
+@Composable private fun Screen.EarbudInfo() {
+    val art = s.artwork
+    kit.Panel {
+        DetailRow(R.drawable.ic_control_phones, tr("型号", "Model"), s.name.removePrefix("OPPO "))
+        DetailRow(R.drawable.ic_card_chip, tr("产品 ID", "Product ID"), s.product.ifBlank { "—" })
+        s.color?.let { id ->
+            DetailRow(R.drawable.ic_dash_theme, tr("耳机配色", "Earbud color"),
+                art.str("colorName").ifBlank { tr("配色编号 $id", "Color $id") })
+        }
+        DetailRow(R.drawable.ic_dash_info, tr("固件版本", "Firmware"),
+            s.device.str("firmware").ifBlank { tr("未上报", "Not reported") })
+        DetailRow(R.drawable.ic_card_codec, tr("音频编码", "Audio codec"), codec(s.value("codec")))
+        if (!s.preview && s.selected.isNotBlank()) {
+            DetailRow(R.drawable.ic_dash_bluetooth, tr("蓝牙地址", "Bluetooth address"), summary = s.selected)
+        }
+    }
+    val choices = art.arr("choices").objects()
+    if (choices.isNotEmpty()) {
+        Section(tr("选择耳机配色", "Choose earbud color"))
+        kit.Panel {
+            choices.forEachIndexed { i, choice ->
+                val image = choice.str("image")
+                val selected = image.isNotBlank() && image == art.str("selectedImage")
+                DetailRow(R.drawable.ic_dash_theme,
+                    choice.str("name").ifBlank { tr("配色", "Color") + " " + (i + 1) },
+                    value = if (selected) tr("当前配色", "Selected") else null,
+                    enabled = image.isNotBlank() && s.color != null) {
+                    command("artworkSelect", "product" to s.product, "color" to s.color, "image" to image)
+                }
+            }
+        }
+    }
+    Section(tr("进阶配置", "Advanced"))
+    kit.Panel {
+        val count = s.device.obj("discovery").arr("enabled").length()
+        val status = when {
+            !s.ready -> tr("需连接耳机", "Connect earbuds")
+            count > 0 -> tr("已启用 $count 项", "$count enabled")
+            else -> tr("默认", "Default")
+        }
+        DetailRow(R.drawable.ic_dash_sliders, Page.Unlock.title, value = status, enabled = s.ready) { go(Page.Unlock) }
     }
 }
 

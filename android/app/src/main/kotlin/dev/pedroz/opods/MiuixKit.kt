@@ -1,30 +1,82 @@
 package dev.pedroz.opods
 
+import android.os.Build
 import android.view.MotionEvent
-import androidx.compose.foundation.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.motionEventSpy
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.*
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.glassPanel
+import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.GlassStyles
 import top.yukonga.miuix.kmp.preference.*
 import top.yukonga.miuix.kmp.theme.*
+import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.window.WindowDialog
 
+internal val glassAvailable get() = Build.VERSION.SDK_INT >= 33
+internal val LocalGlassMode = staticCompositionLocalOf { GlassMode.Ultra }
+internal val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+internal val LocalPageBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+internal val bionicGlassStyle get() = GlassStyles.BionicMediumThin
+
 internal object MiuixKit : PodsKit {
+    private val LocalFont = staticCompositionLocalOf<FontFamily?> { null }
+    private val LocalPureBlack = staticCompositionLocalOf { false }
+
     @Composable override fun Theme(appearance: Appearance, content: @Composable () -> Unit) {
         val controller = remember(appearance) {
             ThemeController(
@@ -40,144 +92,599 @@ internal object MiuixKit : PodsKit {
         }
         val scheme = controller.currentColors()
         val font = remember(appearance.font) {
-            appearance.font.takeIf { it.isNotBlank() }?.let { FontFamily(android.graphics.Typeface.create(it, android.graphics.Typeface.NORMAL)) }
+            appearance.font.takeIf { it.isNotBlank() }?.let {
+                FontFamily(android.graphics.Typeface.create(it, android.graphics.Typeface.NORMAL))
+            }
         }
-        CompositionLocalProvider(LocalKit provides this, LocalFont provides font) {
-            // A very light tint keeps white cards distinct even with a custom seed.
-            val dark = appearance.dark
-            val defaultPalette = appearance.seed == Color(0xFF006D61) && appearance.style !in listOf("monochrome", "tinted")
-            val accent = when {
-                !defaultPalette -> scheme.primary
-                dark -> Color(0xFF10D4BF)
-                else -> appearance.seed
-            }
-            val background = when {
-                dark && appearance.black -> Color.Black
-                defaultPalette -> if (dark) Color(0xFF0E1A19) else Color(0xFFEEF4F3)
-                dark -> lerp(Color(0xFF101313), accent, .042f)
-                else -> lerp(Color(0xFFF7F8F9), accent, .038f)
-            }
-            val panel = if (dark) lerp(Color(0xFF1F2122), accent, .025f) else Color.White
-            MiuixTheme(colors = scheme.copy(surface = background, surfaceContainer = panel, primary = accent), content = content)
+        val dark = appearance.dark
+        val defaultPalette = appearance.seed == Color(0xFF006D61) && appearance.style !in listOf("monochrome", "tinted")
+        val accent = when {
+            !defaultPalette -> scheme.primary
+            dark -> Color(0xFF14C9B5)
+            else -> Color(0xFF006D61)
+        }
+        val background = when {
+            dark && appearance.black -> Color.Black
+            defaultPalette -> if (dark) Color(0xFF0C1212) else Color(0xFFF3F6F6)
+            dark -> lerp(Color(0xFF0F1112), accent, .035f)
+            else -> lerp(Color(0xFFF5F6F7), accent, .028f)
+        }
+        val panel = when {
+            dark && appearance.black -> Color(0xFF141717)
+            dark -> lerp(Color(0xFF1A1E1E), accent, .03f)
+            else -> Color.White
+        }
+        val panelHigh = when {
+            dark -> lerp(panel, Color.White, .06f)
+            else -> lerp(background, accent, .04f)
+        }
+        val onAccent = if (accent.luminance() > .42f) Color(0xFF061A17) else Color.White
+
+        val effectiveGlass = if (glassAvailable) appearance.glass else GlassMode.Off
+        CompositionLocalProvider(
+            LocalKit provides this,
+            LocalFont provides font,
+            LocalPureBlack provides (dark && appearance.black),
+            LocalGlassMode provides effectiveGlass,
+        ) {
+            MiuixTheme(
+                colors = scheme.copy(
+                    background = background,
+                    surface = background,
+                    surfaceContainer = panel,
+                    surfaceContainerHigh = panelHigh,
+                    primary = accent,
+                    onPrimary = onAccent,
+                ),
+                content = content,
+            )
         }
     }
-    private val LocalFont = staticCompositionLocalOf<FontFamily?> { null }
 
-    @Composable override fun palette() = with(MiuixTheme.colorScheme) {
-        Palette(surface, surfaceContainer, primary, onSurface, onSurfaceVariantSummary)
+    @Composable override fun palette(): Palette {
+        val s = MiuixTheme.colorScheme
+        val dark = s.surface.luminance() < .35f
+        val soft = lerp(s.surfaceContainer, s.primary, if (dark) .22f else .12f)
+        return Palette(
+            surface = s.surface,
+            card = s.surfaceContainer,
+            cardHigh = s.surfaceContainerHigh,
+            primary = s.primary,
+            primarySoft = soft,
+            onPrimary = s.onPrimary,
+            text = s.onSurface,
+            muted = s.onSurfaceVariantSummary,
+            divider = s.dividerLine,
+        )
     }
 
-    @Composable override fun Frame(title: String, back: (() -> Unit)?, actions: @Composable RowScope.() -> Unit,
-        tabs: List<Tab>, selected: Int, floating: Boolean, select: (Int) -> Unit, body: @Composable (PaddingValues) -> Unit) {
+    @Composable override fun Shell(
+        tabs: List<Tab>,
+        selected: Int,
+        floating: Boolean,
+        select: (Int) -> Unit,
+        bannerText: String?,
+        body: @Composable (PaddingValues) -> Unit,
+    ) {
+        val glassMode = LocalGlassMode.current
+        val glassOn = glassMode != GlassMode.Off && glassAvailable
+        val dark = colors.surface.luminance() < .35f
+        val backdrop = if (glassOn) rememberLayerBackdrop(backgroundColor = colors.surface) else null
+        CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+            Box(Modifier.fillMaxSize()) {
+                Scaffold(
+                    bottomBar = {
+                        if (tabs.isNotEmpty()) {
+                            if (floating) {
+                                when {
+                                    glassMode == GlassMode.Standard && backdrop != null -> {
+                                        Box(
+                                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            GlassNavigationBar(
+                                                items = tabs.map { GlassNavigationItem(icon = it.icon, label = it.title, contentDescription = it.title) },
+                                                selectedIndex = selected,
+                                                onSelect = select,
+                                                backdrop = backdrop,
+                                                modifier = Modifier.widthIn(max = 320.dp),
+                                                style = bionicGlassStyle,
+                                                material = null,
+                                                selectedColor = colors.primary,
+                                                unselectedColor = colors.muted,
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        Box(
+                                            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            IosLiquidGlassDock(
+                                                tabs = tabs,
+                                                selected = selected,
+                                                select = select,
+                                                backdrop = if (glassMode == GlassMode.Ultra) backdrop else null,
+                                                dark = dark,
+                                                modifier = Modifier.widthIn(max = 320.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                NavigationBar {
+                                    tabs.forEachIndexed { i, t ->
+                                        NavigationBarItem(i == selected, { select(i) }, t.icon, t.title)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ) { padding ->
+                    val mod = if (backdrop != null) Modifier.fillMaxSize().layerBackdrop(backdrop) else Modifier.fillMaxSize()
+                    Box(mod) {
+                        body(padding)
+                    }
+                }
+                GlassFloatingBanner(bannerText, backdrop, glassMode, dark, Modifier.align(Alignment.TopCenter))
+            }
+        }
+    }
+
+    @Composable private fun GlassFloatingBanner(
+        text: String?,
+        backdrop: Backdrop?,
+        glassMode: GlassMode,
+        dark: Boolean,
+        modifier: Modifier = Modifier,
+    ) {
+        AnimatedVisibility(
+            visible = !text.isNullOrBlank(),
+            modifier = modifier.statusBarsPadding().padding(top = 12.dp, start = 20.dp, end = 20.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 },
+        ) {
+            val pillMod = when {
+                backdrop != null && glassMode == GlassMode.Ultra ->
+                    Modifier.iosLiquidPill(backdrop, dark, CircleShape)
+                backdrop != null ->
+                    Modifier.glassPanel(backdrop = backdrop, shape = GlassShape(24.dp), style = bionicGlassStyle)
+                else ->
+                    Modifier.shadow(10.dp, CircleShape).background(colors.card, CircleShape).border(.6.dp, colors.divider, CircleShape)
+            }
+            Row(
+                pillMod.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(7.dp).background(colors.primary, CircleShape))
+                Label(text.orEmpty(), size = 13, color = colors.text, bold = true, maxLines = 2)
+            }
+        }
+    }
+
+    @Composable override fun PageFrame(
+        title: String,
+        headerStyle: HeaderStyle,
+        back: (() -> Unit)?,
+        actions: @Composable RowScope.() -> Unit,
+        body: @Composable (PaddingValues, Modifier) -> Unit,
+    ) {
+        if (headerStyle == HeaderStyle.None) {
+            body(PaddingValues(0.dp), Modifier)
+            return
+        }
+        val scrollBehavior = MiuixScrollBehavior()
+        val scrollModifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
+        val pageBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
+            rememberLayerBackdrop(backgroundColor = colors.surface)
+        } else null
+        val navIcon: @Composable () -> Unit = {
+            if (back != null) {
+                Box(Modifier.padding(start = 8.dp)) {
+                    if (pageBackdrop != null) {
+                        HeaderIcon(R.drawable.ic_sub_back, tr("返回", "Back"), pageBackdrop, click = back)
+                    } else {
+                        DetailAction(R.drawable.ic_sub_back, tr("返回", "Back"), back)
+                    }
+                }
+            }
+        }
         Scaffold(
             topBar = {
-                if (tabs.isEmpty()) SmallTopAppBar(title = title, navigationIcon = {
-                    if (back != null) {
-                        val label = tr("返回", "Back")
-                        Box(Modifier.size(48.dp).clickable(onClickLabel = label, onClick = back)
-                            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                            Label("‹", size = 34)
-                        }
+                if (pageBackdrop != null) {
+                    CompositionLocalProvider(LocalPageBackdrop provides pageBackdrop) {
+                        GlassTopAppBar(
+                            title = title,
+                            expandable = headerStyle == HeaderStyle.Large,
+                            progressiveBlur = true,
+                            backdrop = pageBackdrop,
+                            scrollBehavior = scrollBehavior,
+                            style = bionicGlassStyle,
+                            navigationIcon = navIcon,
+                            actions = actions,
+                        )
                     }
-                }, actions = actions)
-            },
-            bottomBar = {
-                if (tabs.isNotEmpty()) {
-                    if (floating) PodsDock(tabs, selected, select)
-                    else NavigationBar {
-                        tabs.forEachIndexed { i, t -> NavigationBarItem(i == selected, { select(i) }, t.icon, t.title) }
+                } else {
+                    when (headerStyle) {
+                        HeaderStyle.Large -> TopAppBar(
+                            title = title,
+                            color = MiuixTheme.colorScheme.surface,
+                            navigationIcon = navIcon,
+                            actions = actions,
+                            scrollBehavior = scrollBehavior,
+                        )
+                        HeaderStyle.Compact -> SmallTopAppBar(
+                            title = title,
+                            color = MiuixTheme.colorScheme.surface,
+                            navigationIcon = navIcon,
+                            actions = actions,
+                            scrollBehavior = scrollBehavior,
+                        )
+                        HeaderStyle.None -> Unit
                     }
                 }
             },
-            content = body
-        )
-    }
-    @Composable override fun Refresh(enabled: Boolean, refreshing: Boolean, refresh: () -> Unit, content: @Composable () -> Unit) {
-        if (enabled) PullToRefresh(isRefreshing = refreshing, onRefresh = refresh,
-            contentPadding = WindowInsets.statusBars.asPaddingValues(), content = content)
-        else content()
-    }
-    @Composable override fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-        val shape = RoundedCornerShape(21.dp)
-        Card(modifier = modifier.fillMaxWidth().border(1.dp, colors.text.copy(.055f), shape),
-            cornerRadius = 21.dp, content = content)
-    }
-    @Composable override fun Label(text: String, modifier: Modifier, size: Int, color: Color, bold: Boolean, maxLines: Int) {
-        Text(text, modifier, color = color, fontSize = size.sp, maxLines = maxLines, overflow = TextOverflow.Ellipsis, fontFamily = LocalFont.current,
-            lineHeight = (size * 1.35f).sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
-    }
-    @Composable override fun Info(title: String, summary: String?, value: String?) {
-        BasicComponent(title = title, summary = summary, endActions = {
-            if (value != null) Text(value, color = MiuixTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        })
-    }
-    private val rowInsets = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-
-    private fun leadingIcon(icon: Int?): (@Composable () -> Unit)? {
-        if (icon == null) return null
-        return {
-            val tint = colors.primary
-            Box(Modifier.padding(end = 6.dp).size(34.dp)
-                .background(tint.copy(.11f), RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center) { Glyph(icon, tint, 19.dp) }
+        ) { topPadding ->
+            val mod = if (pageBackdrop != null) Modifier.fillMaxSize().layerBackdrop(pageBackdrop) else Modifier.fillMaxSize()
+            Box(mod) {
+                body(topPadding, scrollModifier.overScrollVertical())
+            }
         }
     }
 
+    @Composable override fun Refresh(enabled: Boolean, refreshing: Boolean, refresh: () -> Unit, content: @Composable () -> Unit) {
+        if (!enabled) {
+            content()
+            return
+        }
+        val density = LocalDensity.current
+        val scope = rememberCoroutineScope()
+        val haptic = LocalHapticFeedback.current
+        val onRefresh by rememberUpdatedState(refresh)
+        val isRefreshing by rememberUpdatedState(refreshing)
+        val thresholdPx = with(density) { 74.dp.toPx() }
+        val maxPullPx = with(density) { 126.dp.toPx() }
+        val pull = remember { Animatable(0f) }
+        var armed by remember { mutableStateOf(false) }
+
+        LaunchedEffect(refreshing) {
+            if (refreshing) {
+                pull.animateTo(thresholdPx * 0.72f, spring(0.82f, 420f))
+            } else {
+                armed = false
+                pull.animateTo(0f, spring(0.85f, 420f))
+            }
+        }
+
+        val connection = remember(thresholdPx, maxPullPx) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (source != NestedScrollSource.UserInput || available.y >= 0f || pull.value <= 0f || isRefreshing) {
+                        return Offset.Zero
+                    }
+                    val next = (pull.value + available.y * 0.55f).coerceAtLeast(0f)
+                    if (next < thresholdPx) armed = false
+                    scope.launch { pull.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (source != NestedScrollSource.UserInput || available.y <= 0f || isRefreshing) {
+                        return Offset.Zero
+                    }
+                    val resistance = 0.48f * (1f - (pull.value / maxPullPx).coerceIn(0f, 0.72f))
+                    val next = (pull.value + available.y * resistance).coerceIn(0f, maxPullPx)
+                    if (!armed && next >= thresholdPx) {
+                        armed = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    scope.launch { pull.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (pull.value <= 0f) return Velocity.Zero
+                    if (!isRefreshing && pull.value >= thresholdPx) {
+                        onRefresh()
+                        pull.animateTo(thresholdPx * 0.72f, spring(0.82f, 420f))
+                    } else if (!isRefreshing) {
+                        armed = false
+                        pull.animateTo(0f, spring(0.85f, 420f))
+                    }
+                    return Velocity.Zero
+                }
+            }
+        }
+
+        Box(Modifier.fillMaxSize().nestedScroll(connection)) {
+            content()
+            val offset = pull.value
+            if (offset > 1f || refreshing) {
+                val fraction = (offset / thresholdPx).coerceIn(0f, 1f)
+                val dark = colors.surface.luminance() < .35f
+                val spin = if (refreshing && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    rememberInfiniteTransition(label = "RefreshSpin").animateFloat(
+                        initialValue = 0f,
+                        targetValue = 360f,
+                        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+                        label = "RefreshAngle",
+                    ).value
+                } else 0f
+                val accent = colors.primary
+                val track = colors.divider
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 6.dp)
+                        .graphicsLayer {
+                            translationY = offset * 0.62f - with(density) { 18.dp.toPx() } * (1f - fraction)
+                            alpha = fraction.coerceIn(0f, 1f)
+                            val s = 0.72f + 0.28f * fraction
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .size(38.dp)
+                        .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(if (dark) .28f else .12f))
+                        .background(colors.card.copy(alpha = if (dark) .90f else .96f), CircleShape)
+                        .border(.6.dp, Color.White.copy(alpha = if (dark) .14f else .75f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.size(18.dp).graphicsLayer { rotationZ = if (refreshing) spin else fraction * 220f }) {
+                        val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                        drawCircle(track.copy(alpha = 0.35f), style = stroke)
+                        drawArc(
+                            color = accent,
+                            startAngle = -90f,
+                            sweepAngle = if (refreshing) 260f else (fraction * 280f).coerceAtLeast(24f),
+                            useCenter = false,
+                            style = stroke,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable override fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+        val borderMod = if (LocalPureBlack.current) {
+            Modifier.border(.6.dp, colors.text.copy(.10f), RoundedCornerShape(20.dp))
+        } else Modifier
+        Card(
+            modifier = modifier.fillMaxWidth().then(borderMod),
+            cornerRadius = 20.dp,
+            content = content,
+        )
+    }
+
+    @Composable override fun SectionTitle(title: String) {
+        SmallTitle(
+            text = title,
+            insideMargin = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 4.dp),
+        )
+    }
+
+    @Composable override fun Divider(inset: Int) {
+        HorizontalDivider(
+            modifier = Modifier.padding(start = inset.dp, end = 16.dp),
+            thickness = .6.dp,
+            color = colors.divider,
+        )
+    }
+
+    @Composable override fun Label(
+        text: String,
+        modifier: Modifier,
+        size: Int,
+        color: Color,
+        bold: Boolean,
+        maxLines: Int,
+    ) {
+        Text(
+            text = text,
+            modifier = modifier,
+            color = color,
+            fontSize = size.sp,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            fontFamily = LocalFont.current,
+            lineHeight = (size * 1.35f).sp,
+            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+
+    private val rowInsets = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+
+    private fun leadingIcon(icon: Int?): (@Composable () -> Unit)? {
+        if (icon == null) return null
+        return { DetailIcon(icon, Modifier.padding(end = 6.dp)) }
+    }
+
+    @Composable override fun Info(title: String, summary: String?, value: String?) {
+        BasicComponent(
+            title = title,
+            summary = summary,
+            insideMargin = rowInsets,
+            endActions = {
+                if (value != null) {
+                    Text(
+                        text = value,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontSize = 14.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+        )
+    }
+
     @Composable override fun Link(title: String, summary: String?, enabled: Boolean, icon: Int?, click: () -> Unit) {
-        ArrowPreference(title = title, summary = summary, startAction = leadingIcon(icon), insideMargin = rowInsets, enabled = enabled, onClick = if (enabled) click else null)
+        ArrowPreference(
+            title = title,
+            summary = summary,
+            startAction = leadingIcon(icon),
+            insideMargin = rowInsets,
+            enabled = enabled,
+            onClick = if (enabled) click else null,
+        )
     }
+
     @Composable override fun Thumb(checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-        Switch(checked = checked, enabled = enabled, onCheckedChange = { if (enabled) change(it) })
+        if (LocalGlassMode.current == GlassMode.Ultra && glassAvailable) {
+            IosLiquidSwitch(checked = checked, enabled = enabled, change = change)
+        } else {
+            Switch(checked = checked, enabled = enabled, onCheckedChange = { if (enabled) change(it) })
+        }
     }
+
     @Composable override fun Toggle(title: String, checked: Boolean, summary: String?, enabled: Boolean, icon: Int?, change: (Boolean) -> Unit) {
-        SwitchPreference(checked = checked, startAction = leadingIcon(icon), insideMargin = rowInsets, onCheckedChange = { if (enabled) change(it) }, title = title, summary = summary, enabled = enabled)
+        if (LocalGlassMode.current == GlassMode.Ultra && glassAvailable) {
+            BasicComponent(
+                title = title,
+                summary = summary,
+                startAction = leadingIcon(icon),
+                insideMargin = rowInsets,
+                enabled = enabled,
+                onClick = if (enabled) ({ change(!checked) }) else null,
+                endActions = {
+                    IosLiquidSwitch(checked = checked, enabled = enabled, change = change)
+                },
+            )
+        } else {
+            SwitchPreference(
+                checked = checked,
+                startAction = leadingIcon(icon),
+                insideMargin = rowInsets,
+                onCheckedChange = { if (enabled) change(it) },
+                title = title,
+                summary = summary,
+                enabled = enabled,
+            )
+        }
     }
+
     @Composable override fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean, icon: Int?, select: (Int) -> Unit) {
-        if (items.isEmpty()) Info(title, null, "—")
-        else WindowDropdownPreference(items, index.coerceIn(items.indices), title, enabled = enabled, startAction = leadingIcon(icon), insideMargin = rowInsets,
-            onSelectedIndexChange = { if (enabled && it != index && it in items.indices) select(it) })
+        if (items.isEmpty()) return Info(title, null, "—")
+        val safeIndex = index.coerceIn(items.indices)
+        val backdrop = LocalGlassBackdrop.current
+        if (backdrop != null) {
+            GlassDropdownPreference(
+                items = items,
+                selectedIndex = safeIndex,
+                title = title,
+                backdrop = backdrop,
+                enabled = enabled,
+                startAction = leadingIcon(icon),
+                insideMargin = rowInsets,
+                onSelectedIndexChange = { if (enabled && it != index && it in items.indices) select(it) },
+            )
+        } else {
+            WindowDropdownPreference(
+                items = items,
+                selectedIndex = safeIndex,
+                title = title,
+                enabled = enabled,
+                startAction = leadingIcon(icon),
+                insideMargin = rowInsets,
+                onSelectedIndexChange = { if (enabled && it != index && it in items.indices) select(it) },
+            )
+        }
     }
+
     @Composable override fun Action(title: String, modifier: Modifier, enabled: Boolean, primary: Boolean, click: () -> Unit) {
-        TextButton(title, click, modifier, enabled = enabled, minWidth = 42.dp,
-            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-            colors = if (primary) ButtonDefaults.textButtonColorsPrimary() else ButtonDefaults.textButtonColors())
+        TextButton(
+            text = title,
+            onClick = click,
+            modifier = modifier,
+            enabled = enabled,
+            minWidth = 42.dp,
+            insideMargin = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+            colors = if (primary) ButtonDefaults.textButtonColorsPrimary() else ButtonDefaults.textButtonColors(),
+        )
     }
+
     @Suppress("DEPRECATION")
     @Composable override fun Input(title: String, value: String, change: (String) -> Unit) {
         TextField(value = value, onValueChange = change, label = title, singleLine = true, modifier = Modifier.fillMaxWidth())
     }
+
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable override fun Range(title: String, index: Int, values: List<String>, enabled: Boolean, commit: (Int) -> Unit) {
         if (values.size < 2) return Info(title, null, values.firstOrNull() ?: "—")
         var draft by remember(values, enabled) { mutableStateOf<Int?>(null) }
         val gesture = remember { SliderCommit() }
         val shown = (draft ?: index).coerceIn(values.indices)
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Label(title, Modifier.weight(1f))
-                Label(values[shown], color = colors.primary, bold = true)
+                Label(title, Modifier.weight(1f), 15, colors.text, bold = true)
+                Label(values[shown], size = 14, color = colors.primary, bold = true)
             }
-            Slider(
-                value = shown.toFloat(), valueRange = 0f..values.lastIndex.toFloat(), steps = values.size - 2,
-                enabled = enabled, onValueChange = { draft = it.roundToInt() },
-                modifier = Modifier.padding(top = 10.dp).fillMaxWidth().semantics { contentDescription = title }
-                    .motionEventSpy { event ->
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> gesture.down()
-                            MotionEvent.ACTION_UP -> gesture.up()
-                            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> { gesture.cancel(); draft = null }
-                        }
+            if (LocalGlassMode.current == GlassMode.Ultra && glassAvailable) {
+                IosLiquidSlider(
+                    title = title,
+                    index = index,
+                    values = values,
+                    enabled = enabled,
+                    onPreview = { draft = it },
+                    onCommit = commit,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            } else {
+                Slider(
+                    value = shown.toFloat(),
+                    valueRange = 0f..values.lastIndex.toFloat(),
+                    steps = values.size - 2,
+                    enabled = enabled,
+                    onValueChange = { draft = it.roundToInt() },
+                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth().semantics { contentDescription = title }
+                        .motionEventSpy { event ->
+                            when (event.actionMasked) {
+                                MotionEvent.ACTION_DOWN -> gesture.down()
+                                MotionEvent.ACTION_UP -> gesture.up()
+                                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                                    gesture.cancel()
+                                    draft = null
+                                }
+                            }
+                        },
+                    onValueChangeFinished = {
+                        val next = draft
+                        draft = null
+                        if (gesture.accept() && enabled && next != null && next != index) commit(next)
                     },
-                onValueChangeFinished = {
-                    val next = draft
-                    draft = null
-                    if (gesture.accept() && enabled && next != null && next != index) commit(next)
-                }
-            )
+                )
+            }
         }
     }
+
     @Composable override fun Dialog(title: String, message: String?, dismiss: () -> Unit, content: @Composable () -> Unit) {
-        WindowDialog(show = true, title = title, summary = message, onDismissRequest = dismiss, content = content)
+        val backdrop = LocalGlassBackdrop.current
+        val glassMode = LocalGlassMode.current
+        if (backdrop != null && glassMode == GlassMode.Ultra) {
+            val stroke = rememberGravityRotatedStroke(iosSpecular, extraDegrees = -45f)
+            GlassDialog(
+                show = true,
+                backdrop = backdrop,
+                title = title,
+                summary = message,
+                stroke = stroke.value,
+                onDismissRequest = dismiss,
+                content = content,
+            )
+        } else if (backdrop != null) {
+            GlassDialog(
+                show = true,
+                backdrop = backdrop,
+                title = title,
+                summary = message,
+                onDismissRequest = dismiss,
+                content = content,
+            )
+        } else {
+            WindowDialog(show = true, title = title, summary = message, onDismissRequest = dismiss, content = content)
+        }
     }
 }
 

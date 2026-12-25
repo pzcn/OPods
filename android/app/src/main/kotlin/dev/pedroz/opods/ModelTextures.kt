@@ -22,12 +22,22 @@ internal class ModelTexture(context: Context, private val file: File, private va
         surfaceTextureListener = this
     }
 
-    fun pose(yaw: Double, pitch: Double) { renderer?.pose(yaw, pitch) }
+    // Compose can deliver the initial pose before TextureView has a surface.
+    private var requestedYaw = 0.0
+    private var requestedPitch = FilamentModel.HOME_PITCH
+    fun pose(yaw: Double, pitch: Double) {
+        requestedYaw = yaw
+        requestedPitch = pitch
+        renderer?.pose(yaw, pitch)
+    }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-        val size = minOf(width, height).coerceIn(320, 1280)
-        texture.setDefaultBufferSize(size, size)
-        renderer = Renderer(context.applicationContext, texture, file, size, display?.refreshRate ?: 60f) { sender ->
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
+        texture.setDefaultBufferSize(w, h)
+        firstFrame = true
+        renderer = Renderer(context.applicationContext, texture, file, w, h, display?.refreshRate ?: 60f,
+            requestedYaw, requestedPitch) { sender ->
             if (renderer === sender) onError()
         }
     }
@@ -38,7 +48,14 @@ internal class ModelTexture(context: Context, private val file: File, private va
         old.close()
         return false
     }
-    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+
+    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
+        texture.setDefaultBufferSize(w, h)
+        renderer?.resize(w, h)
+    }
+
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
         if (firstFrame) {
             firstFrame = false
@@ -46,8 +63,8 @@ internal class ModelTexture(context: Context, private val file: File, private va
         }
     }
 
-    private class Renderer(app: Context, private val texture: SurfaceTexture, file: File, size: Int,
-        rate: Float, private val error: (Renderer) -> Unit) {
+    private class Renderer(app: Context, private val texture: SurfaceTexture, file: File, initialWidth: Int, initialHeight: Int,
+        rate: Float, initialYaw: Double, initialPitch: Double, private val error: (Renderer) -> Unit) {
         private val thread = HandlerThread("OPods-Filament", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
         private val worker = Handler(thread.looper)
         private val main = Handler(app.mainLooper)
@@ -55,8 +72,10 @@ internal class ModelTexture(context: Context, private val file: File, private va
         private val scheduled = AtomicBoolean()
         private var model: FilamentModel? = null
         @Volatile private var closed = false
-        @Volatile private var yaw = 0.0
-        @Volatile private var pitch = FilamentModel.HOME_PITCH
+        @Volatile private var yaw = initialYaw
+        @Volatile private var pitch = initialPitch
+        @Volatile private var width = initialWidth
+        @Volatile private var height = initialHeight
 
         fun pose(x: Double, y: Double) {
             if (closed || (x == yaw && y == pitch)) return
@@ -65,9 +84,18 @@ internal class ModelTexture(context: Context, private val file: File, private va
             draw()
         }
 
+        fun resize(w: Int, h: Int) {
+            if (closed || (w == width && h == height)) return
+            width = w
+            height = h
+            // The frame callback applies the latest size once, inside its error handler.
+            draw()
+        }
+
         private val callback = Choreographer.FrameCallback { time ->
             scheduled.set(false)
             if (!closed) runCatching {
+                model?.resize(width, height)
                 if (model?.draw(yaw, pitch, time) == false) draw()
             }.onFailure { main.post { if (!closed) error(this) } }
         }
@@ -78,9 +106,9 @@ internal class ModelTexture(context: Context, private val file: File, private va
                     require(ModelStill.validSource(File(app.filesDir, "artwork"), file))
                     require(file.length() in 28L..HeyMelodyArtwork.MAX_MODEL.toLong())
                     val document = checkNotNull(ModelDocument.parse(file.readBytes()))
-                    val scene = FilamentModel.create(document, size, rate.coerceIn(60f, 144f))
+                    val scene = FilamentModel.create(document, width, height, rate.coerceIn(60f, 144f))
                     model = scene
-                    scene.onHomeFrame = ArtworkStore.homeFrameWriter(app, file, size)
+                    scene.onHomeFrame = ArtworkStore.homeFrameWriter(app, file)
                     scene.attach(surface)
                     draw()
                 }.onFailure { main.post { if (!closed) error(this) } }

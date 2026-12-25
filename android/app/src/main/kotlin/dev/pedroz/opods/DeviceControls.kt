@@ -1,11 +1,20 @@
 package dev.pedroz.opods
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -27,15 +36,27 @@ internal fun PodsState.optionName(key: String, target: Int): String {
         }
         key == "priority" -> device.arr("peers").optJSONObject(target)?.str("name") ?: tr("自动", "Auto")
         options(key).toSet() == setOf(0, 1) -> if (target == 1) tr("开启", "On") else tr("关闭", "Off")
-        key.startsWith("cycle") -> cycleBits.filterKeys { target and it != 0 }.values.joinToString(" · ") { noiseName(it) }
+        key.startsWith("cycle") -> cycleBits.filter { target and it != 0 }.joinToString(" · ", transform = ::cycleLabel)
         else -> target.toString()
     }
 }
 
-private val cycleBits = mapOf(2 to 5, 8 to 4, 16 to 3, 1 to 1, 4 to 2, 2048 to 10)
+internal val cycleBits = listOf(2, 8, 16, 1, 4, 2048)
+internal fun cycleLabel(bit: Int) = when (bit) {
+    2 -> noiseName(5)
+    8 -> tr("强降噪", "Deep ANC")
+    16 -> tr("弱降噪", "Light ANC")
+    1 -> noiseName(1)
+    4 -> tr("通透", "Ambient")
+    2048 -> noiseName(10)
+    else -> bit.toString()
+}
+
 private val levels = listOf("low", "mid", "high", "boost", "prompt")
-private val audioKeys = listOf("eq", "spatial", "surround", "hires", "bass", "boost", "low", "mid", "high", "voice",
+internal val audioKeys = listOf("eq", "spatial", "surround", "hires", "bass", "boost", "low", "mid", "high", "voice",
     "autoVolume", "smartVolume", "virtualBass", "hearingAid", "golden", "gameEq", "gameAudio")
+private val soundRows = listOf("spatial", "surround", "hires", "game", "gaming", "gameAudio", "gameEq")
+internal val equalizerAudioKeys = audioKeys - (soundRows + listOf("eq", "golden")).toSet()
 private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conversation", "freeTalk", "personal")
 
 @Composable internal fun Screen.Controls(page: Page, quick: String) {
@@ -43,41 +64,29 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
     when (page) {
         Page.Quick -> {
             if (quick.isEmpty() || quick !in keys) Hint(tr("当前不可用", "Unavailable"))
+            else if (quick == "anc") NoiseSettings()
             else kit.Panel {
-                when (quick) {
-                    "anc" -> noiseKeys.filter(keys::contains).forEach { Setting(it) }
-                    "wind" -> listOf("wind", "windPlus").filter(keys::contains).forEach { Setting(it) }
-                    else -> Setting(quick)
-                }
+                if (quick == "wind") listOf("wind", "windPlus").filter(keys::contains).forEach { Setting(it, icon = controlIcon(it)) }
+                else Setting(quick)
             }
         }
-        Page.Noise -> kit.Panel { noiseKeys.filter(keys::contains).forEach { Setting(it) } }
-        Page.Gestures -> {
-            val gestures = keys.filter { it.startsWith("gesture.") }.sorted()
-            val cycles = keys.filter { it.startsWith("cycle") }
-            if (cycles.isNotEmpty()) kit.Panel { cycles.forEach { Setting(it) } }
-            gestures.groupBy { it.split(".").getOrNull(1) }.forEach { (ear, entries) ->
-                Section(when (ear) { "1" -> tr("左耳", "Left"); "2" -> tr("右耳", "Right"); else -> tr("双耳", "Both") })
-                kit.Panel {
-                    entries.forEach { k ->
-                        val parts = k.split(".")
-                        val prefix = if (parts.getOrNull(2) == "6") tr("通话 · ", "Calls · ") else ""
-                        Setting(k, prefix + gestureName(parts.last()))
-                    }
-                }
-            }
-        }
+        Page.Noise -> NoiseSettings()
+        Page.Gestures -> DeviceGestures()
         Page.Peers -> Peers()
         Page.EQ -> Equalizer()
         else -> ControlSections()
     }
 }
 
-@Composable private fun Screen.NoiseExtras(keys: List<String>) {
-    keys.forEach { Setting(it, icon = controlIcon(it)) }
+@Composable private fun Screen.NoiseSettings() {
+    val extras = (noiseKeys - "anc").filter(s.keys::contains)
+    val rows: @Composable () -> Unit = { extras.forEach { Setting(it, icon = controlIcon(it)) } }
+    when {
+        "anc" in s.keys -> NoiseCard(compactHeading = false, extra = rows.takeIf { extras.isNotEmpty() })
+        extras.isNotEmpty() -> kit.Panel { rows() }
+    }
 }
 
-private val soundRows = listOf("spatial", "surround", "hires", "game", "gaming", "gameAudio", "gameEq")
 private val fitRows = listOf("wear", "adaptiveEar", "holdVolume", "nod", "answer", "voiceCall", "callMic",
     "camera", "sleep", "prompt", "fit")
 private val connectionRows = listOf("ring", "phone", "lost", "swift")
@@ -92,18 +101,14 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     }
     ControlOverview()
     val keys = s.keys
-    val noise = (noiseKeys - "anc").filter(keys::contains)
+    val noise = noiseKeys.any(keys::contains)
     val sound = soundRows.filter(keys::contains)
-    val equalizer = audioKeys.any(keys::contains) || "bands" in keys || "curves" in keys ||
+    val equalizer = equalizerAudioKeys.any(keys::contains) || "bands" in keys || "curves" in keys ||
         s.device.arr("bands").length() > 0 || s.device.arr("curves").length() > 0
     val golden = s.device.has("golden") || s.device.optJSONArray("hearing") != null || "hearing" in keys || "golden" in keys
-    val showSound = equalizer || golden || sound.isNotEmpty()
-    if ("anc" in keys || noise.isNotEmpty() || showSound) Section(tr("声音", "Sound"))
-    when {
-        "anc" in keys && noise.isNotEmpty() -> NoiseCard(compactHeading = false) { NoiseExtras(noise) }
-        "anc" in keys -> NoiseCard(compactHeading = false)
-        noise.isNotEmpty() -> kit.Panel { NoiseExtras(noise) }
-    }
+    val showSound = "eq" in keys || equalizer || golden || sound.isNotEmpty()
+    if (noise || showSound) Section(tr("声音", "Sound"))
+    NoiseSettings()
 
     if (showSound) kit.Panel {
         if ("eq" in keys) MasterTuning()
@@ -162,7 +167,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     }
 }
 
-private fun controlIcon(key: String) = when (key) {
+internal fun controlIcon(key: String) = when (key) {
     "eq", "gameEq" -> R.drawable.ic_card_sound
     "game", "gaming" -> R.drawable.ic_card_game
     "windPlus" -> R.drawable.ic_tile_wind
@@ -200,24 +205,12 @@ private fun controlIcon(key: String) = when (key) {
     when {
         k in tasks && (actual != null || s.canStop(k)) -> Task(k, icon)
         actual == null -> kit.Info(label, value = "—")
-        k == "anc" -> Noise(actual, values)
         k == "codec" || values.isEmpty() -> kit.Info(label, value = s.optionName(k, actual))
         k in levels -> kit.Range(label, values.sorted().indexOf(actual), values.sorted().map(Int::toString), editable) {
             choose(values.sorted()[it])
         }
-        k.startsWith("cycle") -> {
-            kit.Info(title, s.optionName(k, actual))
-            val union = values.fold(actual) { a, b -> a or b }
-            cycleBits.forEach { (bit, mode) ->
-                if (bit and union != 0) kit.Toggle(noiseName(mode), bit and actual != 0, enabled = editable && values.size > 1) {
-                    val mask = actual xor bit
-                    if (mask in values) choose(mask) else message(tr("请保留要求的循环模式数量", "Select the required number of modes"))
-                }
-            }
-        }
-        values.toSet() == setOf(0, 1) && !k.startsWith("gesture.") && k != "eq" -> {
-            val detail = if (k == "hires" && actual == 1) codec(s.value("codec")).takeUnless { it == "—" } else null
-            kit.Toggle(label, actual == 1, detail, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
+        values.toSet() == setOf(0, 1) && !k.startsWith("gesture.") && k != "eq" && k != "priority" -> {
+            kit.Toggle(label, actual == 1, null, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
         }
         else -> {
             val custom = if (k == "eq") s.device.arr("curves").objects().mapNotNull { it.number("id") } else emptyList()
@@ -229,63 +222,215 @@ private fun controlIcon(key: String) = when (key) {
     }
 }
 
-@Composable private fun Screen.Noise(mode: Int, options: List<Int>) {
-    val levels = listOf(3, 8, 4, 7).filter(options::contains)
-    var last by remember(s.deviceId) { mutableIntStateOf(7) }
-    LaunchedEffect(s.value("anc")) { s.value("anc")?.takeIf(levels::contains)?.let { last = it } }
-    val anc = listOf(5, last, 7, 4, 8, 3).firstOrNull(options::contains)
-    val trans = listOf(2, 6).firstOrNull(options::contains)
-    kit.Info(controlName("anc"), value = noiseName(mode))
-    val groups = listOf(1 to 1, 2 to trans, 5 to anc, 10 to 10).filter { it.second in options }
-    val current = when (mode) { 3, 4, 7, 8 -> 5; 6 -> 2; else -> mode }
-    val can = s.canEdit("anc")
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        for ((group, target) in groups) {
-            kit.Action(noiseName(group), Modifier.weight(1f), enabled = can, primary = group == current) {
-                if (group != current && target != null) write("anc", target)
+@Composable internal fun Screen.FinderDialog(dismiss: () -> Unit) {
+    val hardwareActive = s.canStop("ring")
+    val ringSide = s.ringSide
+    val danger = Color(0xFFD94D4D)
+    val canRoute = s.preview || android.os.Build.VERSION.SDK_INT >= 28
+    val wearBanner = when {
+        !canRoute -> tr("此系统仅支持双耳响铃，请先摘下两只耳机", "Only dual ringing is supported. Remove both earbuds first.")
+        s.leftWorn && s.rightWorn -> tr("佩戴中不可以响铃，请先摘下耳机", "Cannot ring while worn. Remove earbuds first.")
+        s.leftWorn && s.canRingSide("right") -> tr("左耳佩戴中不可以响铃，可单独查找右耳", "Left earbud is worn and cannot ring. You can still ring the right earbud.")
+        s.rightWorn && s.canRingSide("left") -> tr("右耳佩戴中不可以响铃，可单独查找左耳", "Right earbud is worn and cannot ring. You can still ring the left earbud.")
+        !s.ringReady -> tr("仅可查找已确认摘下且不在盒内的耳机", "Only earbuds confirmed out of the case and not worn can ring.")
+        else -> null
+    }
+    fun cancelFinder() {
+        if (ringSide.isNotEmpty()) command("stopRingSide")
+        dismiss()
+    }
+    kit.Dialog(controlName("ring"), null, ::cancelFinder) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (wearBanner != null) {
+                kit.Label(
+                    wearBanner,
+                    Modifier.fillMaxWidth()
+                        .background(danger.copy(.11f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    size = 13,
+                    color = danger,
+                    bold = true,
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(
+                    Triple("left", tr("左耳", "Left"), R.drawable.ic_live_left to s.leftWorn),
+                    Triple("right", tr("右耳", "Right"), R.drawable.ic_live_right to s.rightWorn),
+                ).forEach { (side, name, meta) ->
+                    val (budIcon, worn) = meta
+                    val ringing = ringSide == side
+                    val enabled = ringing || (canRoute && s.canRingSide(side))
+                    val bg by animateColorAsState(
+                        when {
+                            ringing -> colors.primarySoft
+                            else -> colors.text.copy(.045f)
+                        },
+                        tween(180),
+                        label = "FinderSideBg",
+                    )
+                    val border by animateColorAsState(
+                        if (ringing) colors.primary else Color.Transparent,
+                        tween(180),
+                        label = "FinderSideBorder",
+                    )
+                    Column(
+                        Modifier.weight(1f)
+                            .alpha(if (enabled) 1f else .55f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(bg)
+                            .border(1.5.dp, border, RoundedCornerShape(18.dp))
+                            .clickable(enabled = enabled, role = Role.Button) {
+                                if (ringing) {
+                                    command("stopRingSide")
+                                } else {
+                                    request("ringSide", json("side" to side)) { started ->
+                                        if (started == false) message(tr("无法单耳响铃，请检查耳机状态和蓝牙音频输出",
+                                            "Cannot ring this earbud. Check its status and Bluetooth audio output."))
+                                    }
+                                }
+                            }
+                            .padding(vertical = 16.dp, horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(44.dp).background(
+                                if (ringing) colors.primary else if (worn) danger.copy(.14f) else colors.primarySoft,
+                                CircleShape,
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Glyph(budIcon, if (ringing) colors.onPrimary else if (worn) danger else colors.primary, 22.dp)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        kit.Label(name, size = 15, color = colors.text, bold = true)
+                        Spacer(Modifier.height(3.dp))
+                        kit.Label(
+                            when {
+                                ringing -> tr("响铃中 · 停止", "Ringing · Stop")
+                                worn -> tr("佩戴中不可以", "Worn · unavailable")
+                                !enabled -> tr("暂不可用", "Unavailable")
+                                else -> tr("点击响铃", "Tap to ring")
+                            },
+                            size = 12,
+                            color = when {
+                                worn -> danger
+                                ringing -> colors.primary
+                                else -> colors.muted
+                            },
+                            bold = ringing || worn,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                kit.Action(tr("取消", "Cancel"), Modifier.weight(1f), click = ::cancelFinder)
+                val canBoth = hardwareActive || (s.ringReady && s.accepts("ring", 1))
+                kit.Action(
+                    if (hardwareActive) tr("停止双耳", "Stop both") else tr("双耳响铃", "Ring both"),
+                    Modifier.weight(1f),
+                    enabled = canBoth,
+                    primary = true,
+                ) {
+                    if (hardwareActive) {
+                        write("ring", 0)
+                    } else {
+                        if (ringSide.isNotEmpty()) command("stopRingSide")
+                        write("ring", 1)
+                        dismiss()
+                    }
+                }
             }
         }
-    }
-    val sub = when (current) { 5 -> levels; 2 -> listOf(2, 6).filter(options::contains); else -> emptyList() }
-    if (sub.size > 1) {
-        val items = (sub + mode).distinct()
-        kit.Choice(tr("强度", "Level"), items.map(::noiseName), items.indexOf(mode), can) { write("anc", items[it]) }
     }
 }
 
 @Composable internal fun Screen.Task(k: String, icon: Int? = null) {
     var asking by remember(s.session, k) { mutableStateOf(false) }
     var countdown by remember(s.session, k) { mutableIntStateOf(0) }
+    val ringSide = if (k == "ring") s.ringSide else ""
     androidx.lifecycle.compose.LifecycleResumeEffect(s.session, s.deviceId, k) {
         onPauseOrDispose {
             countdown = 0
             vm.closeTask(s, k)
+            if (k == "ring") command("stopRingSide")
         }
     }
     val active = s.canStop(k)
+    if (k == "ring") {
+        LaunchedEffect(active, s.anyWorn) {
+            if (active && s.anyWorn) write("ring", 0)
+        }
+        LaunchedEffect(ringSide, s.canRingSide(ringSide)) {
+            if (ringSide.isNotEmpty() && !s.canRingSide(ringSide)) command("stopRingSide")
+        }
+    }
     val title = controlName(k)
     val stop = tr("停止", "Stop")
     val info = when {
+        k == "ring" && ringSide == "left" -> tr("左耳响铃中 · 点击停止", "Left ringing · Tap to stop")
+        k == "ring" && ringSide == "right" -> tr("右耳响铃中 · 点击停止", "Right ringing · Tap to stop")
         active -> stop
         countdown > 0 -> "$countdown"
-        k == "ring" -> tr("摘下双耳后响铃", "Remove both earbuds first")
+        k == "ring" -> null
         else -> tr("请佩戴双耳", "Wear both earbuds")
     }
-    kit.Link(title, info, active || s.canEdit(k), icon = icon) {
+    kit.Link(title, info, active || ringSide.isNotEmpty() || s.canEdit(k), icon = icon) {
         when {
+            k == "ring" && ringSide.isNotEmpty() -> command("stopRingSide")
             active -> write(k, 0)
             countdown > 0 -> countdown = 0
             else -> asking = true
         }
     }
-    if (asking) Confirm(title, when (k) {
-        "ring" -> tr("两只耳机将同时响铃。请先摘下耳机，放到远离耳朵的桌面上。", "Both earbuds will ring. Take them out and place them on a table away from your ears.")
-        "postureCalibrate" -> tr("请戴好两只耳机，坐直并平视前方。3 秒后开始校准。", "Wear both earbuds and look ahead. Calibration starts in 3 seconds.")
-        else -> tr("请戴好左右耳机并保持安静。", "Wear both earbuds and stay quiet.")
-    }, { asking = false }) {
-        if (k == "postureCalibrate" && s.worn) countdown = 3
-        else if (k == "postureCalibrate") message(failureLabel("wear"))
-        else write(k, 1)
+    if (asking && k == "ring") {
+        FinderDialog { asking = false }
+    } else if (asking) {
+        val statusPill = if (s.worn) tr("双耳已佩戴 · 准备就绪", "Both earbuds worn · Ready")
+        else tr("未检测到双耳佩戴", "Wear both earbuds to continue")
+        val guide = when (k) {
+            "postureCalibrate" -> tr("请戴好两只耳机，坐直并平视前方。确认后 3 秒自动开始校准。", "Wear both earbuds and look ahead. Calibration starts in 3 seconds.")
+            else -> tr("请戴好左右耳机并保持周围安静，检测约需数秒。", "Wear both earbuds and stay quiet for a few seconds.")
+        }
+        val heroIcon = when (k) {
+            "postureCalibrate" -> R.drawable.ic_health_ruler
+            else -> R.drawable.ic_card_fit
+        }
+        kit.Dialog(title, null, { asking = false }) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(64.dp).background(colors.primarySoft, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Glyph(heroIcon, colors.primary, 30.dp)
+                }
+                Spacer(Modifier.height(12.dp))
+                kit.Label(
+                    statusPill,
+                    Modifier.background(
+                        if (s.worn) colors.primarySoft else colors.text.copy(.07f),
+                        CircleShape,
+                    ).padding(horizontal = 12.dp, vertical = 5.dp),
+                    size = 12,
+                    color = if (s.worn) colors.primary else colors.muted,
+                    bold = true,
+                )
+                Spacer(Modifier.height(12.dp))
+                kit.Label(guide, size = 14, color = colors.muted)
+                Spacer(Modifier.height(18.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { asking = false }
+                    kit.Action(tr("确认", "Confirm"), Modifier.weight(1f), enabled = true, primary = true) {
+                        asking = false
+                        if (k == "postureCalibrate" && s.worn) countdown = 3
+                        else if (k == "postureCalibrate") message(failureLabel("wear"))
+                        else write(k, 1)
+                    }
+                }
+            }
+        }
     }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(countdown, s.worn) {
@@ -298,75 +443,5 @@ private fun controlIcon(key: String) = when (key) {
     if (k == "fit" && s.value("fitLeft") != null) {
         fun fit(key: String) = when (s.value(key)) { 1 -> tr("良好", "Good"); 0 -> tr("一般", "Fair"); 6 -> tr("请调整", "Adjust"); else -> "—" }
         Hint(tr("左耳", "Left") + " " + fit("fitLeft") + "     " + tr("右耳", "Right") + " " + fit("fitRight"))
-    }
-}
-
-@Composable private fun Screen.Peers() {
-    kit.Panel {
-        if ("dual" in s.keys) Setting("dual")
-        if ("priority" in s.keys) Setting("priority")
-    }
-    val peers = s.device.arr("peers").objects()
-    if (peers.isEmpty()) Hint(tr("暂无配对设备", "No paired devices"))
-    peers.forEachIndexed { i, peer ->
-        val name = peer.str("name").ifBlank { tr("设备", "Device") + " " + (i + 1) }
-        key(s.session, i, name) {
-            var remove by remember { mutableStateOf(false) }
-            kit.Panel {
-                if (s.controls.has("peer.$i") && !peer.optBoolean("local")) Setting("peer.$i", name)
-                else kit.Info(name, if (peer.optBoolean("local")) tr("本机", "This phone") else null)
-                if (s.controls.has("forget.$i") && !peer.optBoolean("connected") && !peer.optBoolean("local"))
-                    kit.Link(tr("移除配对", "Forget device"), enabled = s.canEdit("forget.$i")) { remove = true }
-            }
-            if (remove) Confirm(tr("移除配对？", "Forget device?"), name, { remove = false }) { write("forget.$i", 1) }
-        }
-    }
-}
-
-@Composable private fun Screen.Equalizer() = key(s.session, s.deviceId) { EqualizerContent() }
-
-@Composable private fun Screen.EqualizerContent() {
-    val curves = s.device.arr("curves").objects()
-    var editing by remember { mutableStateOf<Int?>(null) }
-    kit.Panel { audioKeys.filter(s.keys::contains).forEach { Setting(it) } }
-    if (curves.isEmpty() && s.device.arr("bands").length() == 0) return
-    Section(controlName("curve"))
-    kit.Panel {
-        curves.forEach { curve ->
-            kit.Link(curve.str("name"), curve.arr("gains").ints().joinToString("  "), s.canEdit("curve")) { editing = curve.number("id") }
-        }
-        if (curves.size >= 3) Hint(failureLabel("full"))
-        else if (s.device.arr("bands").length() > 0) kit.Link(
-            tr("新建预设", "Create preset"), enabled = s.accepts("curve", -1)
-        ) { editing = -1 }
-    }
-    editing?.let { id ->
-        val curve = curves.firstOrNull { it.number("id") == id }
-        if (id != -1 && curve == null) return@let
-        val bands = (curve?.arr("frequencies") ?: s.device.arr("bands")).ints()
-        val range = (curve?.number("low") ?: -6)..(curve?.number("high") ?: 6)
-        var gains by remember(id) { mutableStateOf(curve?.arr("gains")?.ints() ?: List(bands.size) { 0 }) }
-        var name by remember(id) { mutableStateOf(curve?.str("name") ?: tr("自定义", "Custom") + " " + (curves.size + 1)) }
-        var remove by remember(id) { mutableStateOf(false) }
-        val valid = name.trim().toByteArray().size in 1..32 && name.none { it.isISOControl() } &&
-            curves.none { it.number("id") != id && it.str("name") == name.trim() }
-        kit.Panel {
-            kit.Input(tr("预设名称", "Name"), name) { name = it }
-            if (!valid) Hint(tr("请输入不重复的名称，最多 32 字节", "Use a unique name up to 32 bytes"))
-            if (gains.size == bands.size) bands.forEachIndexed { i, hz ->
-                kit.Range("$hz Hz", gains[i] - range.first, range.map { "$it dB" }, s.canEdit("curve")) {
-                    gains = gains.toMutableList().apply { set(i, it + range.first) }
-                }
-            }
-            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (id >= 0) kit.Action(tr("删除", "Delete"), enabled = s.accepts("deleteCurve", id)) { remove = true }
-                kit.Action(tr("取消", "Cancel")) { editing = null }
-                kit.Action(tr("保存", "Save"), enabled = valid && s.accepts("curve", id) && bands.isNotEmpty() && bands.size == gains.size, primary = true) {
-                    write("curve", id, json("name" to name.trim(), "gains" to gains))
-                    editing = null
-                }
-            }
-        }
-        if (remove) Confirm(tr("删除预设？", "Delete preset?"), name, { remove = false }) { write("deleteCurve", id); editing = null }
     }
 }

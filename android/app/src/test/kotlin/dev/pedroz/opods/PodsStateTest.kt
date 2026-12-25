@@ -18,6 +18,25 @@ class PodsStateTest {
     private fun session(extra: JSONObject = JSONObject()) = PodsState(env, frame(extra = extra))
     private fun pending(key: String, value: Int) = json("pendingOps" to listOf(json("key" to key, "value" to value)))
 
+    @Test fun singleBudFinderRequiresConfirmedRemovalAndIdleControls() {
+        fun buds(wear: Int?, charging: Boolean = false) = json("parts" to listOf(
+            json("wear" to 2), json("wear" to wear, "charging" to charging)))
+        for (wear in listOf(null, 0, 2, 3, 4, 6, 7)) {
+            assertFalse(session(buds(wear)).canRingSide("right"))
+        }
+        for (wear in listOf(1, 5)) {
+            val s = session(buds(wear))
+            assertTrue(s.canRingSide("right"))
+            assertFalse(s.canRingSide("left"))
+            assertFalse(s.canRingSide("other"))
+            assertFalse(s.ringReady)
+            assertFalse(session(buds(wear, true)).canRingSide("right"))
+            assertFalse(session(buds(wear).merged(pending("ring", 1))).canRingSide("right"))
+            assertFalse(session(buds(wear).put("controlsReady", false)).canRingSide("right"))
+        }
+        assertFalse(session().canRingSide("right"))
+    }
+
     @Test fun offlineRecordsNeverImplyLiveValues() {
         val s = PodsState(env, frame(address = "BB"))
         assertEquals("Saved buds", s.name)
@@ -62,10 +81,33 @@ class PodsStateTest {
         assertFalse(session(op.put("verified", false)).accepts("ring", 0))
     }
 
+    @Test fun ringRechecksBothEarbudsAtDispatchEvenIfTheConfirmationIsStale() {
+        val sent = mutableListOf<Int>()
+        val vm = PodsViewModel { sent += it.getInt("value") }
+        fun report(wear: Int?, charging: Boolean = false) {
+            val parts = listOf(json("wear" to 1), json("wear" to wear, "charging" to charging))
+            vm.accept(frame(extra = json("parts" to parts)))
+        }
+        report(5)
+        val confirmation = vm.state.value
+        for (wear in listOf(null, 0, 3, 4, 7)) {
+            report(wear)
+            vm.change(confirmation, "ring", 1)
+        }
+        report(1, charging = true)
+        vm.change(confirmation, "ring", 1)
+        assertTrue(sent.isEmpty())
+        report(5)
+        vm.change(confirmation, "ring", 1)
+        report(7)
+        vm.closeTask(confirmation, "ring")
+        assertEquals(listOf(1, 0), sent)
+    }
+
     @Test fun exitingBeforeAckSendsJustOneStop() {
         val sent = mutableListOf<Int>()
         val vm = PodsViewModel { sent += it.getInt("value") }
-        vm.accept(frame())
+        vm.accept(frame(extra = json("parts" to listOf(json("wear" to 1), json("wear" to 5)))))
         val s = vm.state.value
         vm.change(s, "ring", 1)
         vm.closeTask(s, "ring")
@@ -76,7 +118,7 @@ class PodsStateTest {
     @Test fun oldPageCannotChangeOrStopNewSession() {
         val sent = mutableListOf<Long>()
         val vm = PodsViewModel { sent += it.getLong("id") }
-        vm.accept(frame())
+        vm.accept(frame(extra = json("parts" to listOf(json("wear" to 1), json("wear" to 5)))))
         val s = vm.state.value
         vm.change(s, "ring", 1)
         vm.accept(frame(id = 2, extra = pending("ring", 1)))

@@ -5,6 +5,8 @@ AndroidX, Kotlin, JetBrains Compose, Miuix, Poko, Guava and JSpecify
 https://developer.android.com/jetpack/androidx
 https://github.com/compose-miuix-ui/miuix
 https://github.com/JetBrains/compose-multiplatform
+The liquid controls adapt navigation and optics from Miuix and AndroidLiquidGlass.
+https://github.com/Kyant0/AndroidLiquidGlass
 Filament is documented separately.
 
 androidx.activity:activity-compose:1.12.4
@@ -87,7 +89,9 @@ org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0
 org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3
 org.jetbrains:annotations:23.0.0
 org.jspecify:jspecify:1.0.0
+top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc06
 top.yukonga.miuix.kmp:miuix-core-android:0.9.5-rc06
+top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc06
 top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc06
 top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc06
 top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc06

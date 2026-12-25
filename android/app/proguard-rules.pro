@@ -1,1 +1,4 @@
 -keep class dev.pedroz.opods.Native { *; }
+-keep class top.yukonga.miuix.kmp.material.** { *; }
+-keep class top.yukonga.miuix.kmp.blur.** { *; }
+-keep class top.yukonga.miuix.kmp.glass.** { *; }
