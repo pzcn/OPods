@@ -59,8 +59,8 @@ class QuickActionsTest {
     @Test fun ancUsesOneTargetPerGroupIncludingAdaptiveAndVoiceTransparency() {
         val options = intArrayOf(1, 3, 4, 5, 7, 8, 10, 6)
         val cycle = listOf(
-            Triple(1, 5, "降噪"), Triple(7, 10, "自适应"),
-            Triple(10, 6, "人声增强"), Triple(6, 1, "关闭通透"),
+            Triple(1, 5, "降噪开"), Triple(7, 10, "自适应"),
+            Triple(10, 6, "人声增强"), Triple(6, 1, "通透关"),
         )
         for ((current, next, label) in cycle) {
             control("anc", current, *options)
@@ -162,7 +162,7 @@ class QuickActionsTest {
     }
 
     @Test fun closingNoiseNamesTheCurrentModeWhenNoOtherGroupIsAvailable() {
-        for ((current, label) in listOf(2 to "关闭通透", 5 to "关闭降噪", 10 to "关闭自适应")) {
+        for ((current, label) in listOf(2 to "通透关", 5 to "降噪关", 10 to "自适应关")) {
             control("anc", current, 1, current)
             assertChange(actions().single(), "anc", 1, label)
         }
@@ -186,18 +186,18 @@ class QuickActionsTest {
     @Test fun gameUsesItsActualControlAndOldTapsCannotReverseTheChange() {
         control("gaming", 0, 0, 1)
         val enable = actions().first()
-        assertChange(enable, "gaming", 1, "开启低延迟")
+        assertChange(enable, "gaming", 1, "低延迟开")
         control("gaming", 1, 0, 1)
         assertNull(command(enable))
-        assertChange(actions().first(), "gaming", 0, "关闭低延迟")
+        assertChange(actions().first(), "gaming", 0, "低延迟关")
         controls.remove("gaming")
         control("game", 0, 0, 1)
         assertNull(command(enable))
-        assertChange(actions().first(), "game", 1, "开启低延迟")
+        assertChange(actions().first(), "game", 1, "低延迟开")
     }
 
     @Test fun spatialHasThreeModesWhileSurroundAndWindAreBinary() {
-        for ((mode, label) in listOf("固定声场", "头部追踪", "关闭空间音频").withIndex()) {
+        for ((mode, label) in listOf("固定声场", "头部追踪", "空间关").withIndex()) {
             control("spatial", mode, 0, 1, 2)
             assertChange(actions().first(), "spatial", (mode + 1) % 3, label)
         }
@@ -205,8 +205,8 @@ class QuickActionsTest {
         for (mode in 0..1) {
             control("surround", mode, 0, 1)
             control("wind", mode, 0, 1)
-            assertChange(actions()[0], "surround", 1 - mode, if (mode == 0) "开启空间音频" else "关闭空间音频")
-            assertChange(actions()[1], "wind", 1 - mode, if (mode == 0) "开启抗风噪" else "关闭抗风噪")
+            assertChange(actions()[0], "surround", 1 - mode, if (mode == 0) "空间开" else "空间关")
+            assertChange(actions()[1], "wind", 1 - mode, if (mode == 0) "抗风噪开" else "抗风噪关")
         }
     }
 
@@ -217,9 +217,9 @@ class QuickActionsTest {
         val enableGame = actions().first { it.key == "game" }
         snapshot.put("busy", "game")
         assertEquals("切换中…", actions().first { it.key == "game" }.label)
-        assertEquals("降噪", actions().first { it.key == "anc" }.label)
+        assertEquals("降噪开", actions().first { it.key == "anc" }.label)
         assertNull(command(enableGame))
-        assertChange(ancAction, "anc", 5, "降噪")
+        assertChange(ancAction, "anc", 5, "降噪开")
         snapshot.put("busy", JSONObject.NULL)
         for (task in listOf("fit", "personal", "postureCalibrate", "postureDetect")) {
             control(task, 1, 0, 1)
@@ -227,7 +227,7 @@ class QuickActionsTest {
             assertNull(command(ancAction))
             control(task, 0, 0, 1)
         }
-        assertChange(enableGame, "game", 1, "开启低延迟")
+        assertChange(enableGame, "game", 1, "低延迟开")
         snapshot.put("verified", false)
         assertNull(command(enableGame))
         assertTrue(actions().isEmpty())
@@ -245,7 +245,7 @@ class QuickActionsTest {
         assertEquals(2, both.size)
         val silence = both.single { it.key == "silence" }
         assertEquals("silence", QuickActions.command(snapshot, emptyList(), silence.token)?.getString("op"))
-        assertChange(both.single { it.key == "ring" }, "ring", 0, "停止耳机响铃")
+        assertChange(both.single { it.key == "ring" }, "ring", 0, "停耳机")
         control("ring", 0, 0, 1)
         assertNull(command(stop))
         assertEquals("silence", actions().single().key)

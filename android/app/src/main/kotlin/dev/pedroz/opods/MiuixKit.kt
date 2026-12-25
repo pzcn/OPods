@@ -26,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -560,22 +561,23 @@ internal object MiuixKit : PodsKit {
 
     private val rowInsets = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 
-    private fun leadingIcon(icon: Int?): (@Composable () -> Unit)? {
+    private fun leadingIcon(icon: Int?, enabled: Boolean = true): (@Composable () -> Unit)? {
         if (icon == null) return null
-        return { DetailIcon(icon, Modifier.padding(end = 6.dp)) }
+        return { DetailIcon(icon, Modifier.padding(end = 6.dp).alpha(if (enabled) 1f else 0.38f)) }
     }
 
-    @Composable override fun Info(title: String, summary: String?, value: String?, icon: Int?, locked: Boolean) {
+    @Composable override fun Info(title: String, summary: String?, value: String?, icon: Int?, locked: Boolean, enabled: Boolean) {
         BasicComponent(
             title = title,
             summary = summary,
-            startAction = leadingIcon(icon),
+            startAction = leadingIcon(icon, enabled),
             insideMargin = rowInsets,
+            enabled = enabled,
             endActions = {
                 if (value != null) {
                     Text(
                         text = value,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f, fill = false).alpha(if (enabled) 1f else 0.5f),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontSize = 14.sp,
                         maxLines = 2,
@@ -594,7 +596,7 @@ internal object MiuixKit : PodsKit {
         ArrowPreference(
             title = title,
             summary = summary,
-            startAction = leadingIcon(icon),
+            startAction = leadingIcon(icon, enabled),
             insideMargin = rowInsets,
             enabled = enabled,
             onClick = if (enabled) click else null,
@@ -607,7 +609,7 @@ internal object MiuixKit : PodsKit {
             title = title,
             titleColor = BasicComponentDefaults.titleColor(if (destructive) Color(0xFFD94D4D) else colors.primary),
             summary = summary,
-            startAction = leadingIcon(icon),
+            startAction = leadingIcon(icon, enabled),
             insideMargin = rowInsets,
             role = Role.Button,
             enabled = enabled,
@@ -632,7 +634,7 @@ internal object MiuixKit : PodsKit {
             BasicComponent(
                 title = title,
                 summary = summary,
-                startAction = leadingIcon(icon),
+                startAction = leadingIcon(icon, enabled),
                 insideMargin = rowInsets,
                 enabled = enabled,
                 onClick = if (enabled) ({ change(!checked) }) else null,
@@ -643,7 +645,7 @@ internal object MiuixKit : PodsKit {
         } else {
             SwitchPreference(
                 checked = checked,
-                startAction = leadingIcon(icon),
+                startAction = leadingIcon(icon, enabled),
                 insideMargin = rowInsets,
                 onCheckedChange = { if (enabled) change(it) },
                 title = title,
@@ -659,7 +661,7 @@ internal object MiuixKit : PodsKit {
             checked = checked,
             onCheckedChange = { if (enabled) change(it) },
             summary = summary,
-            startAction = leadingIcon(icon),
+            startAction = leadingIcon(icon, enabled),
             checkboxLocation = CheckboxLocation.End,
             insideMargin = rowInsets,
             enabled = enabled,
@@ -672,7 +674,7 @@ internal object MiuixKit : PodsKit {
             selected = selected,
             onClick = { if (enabled) click() },
             summary = summary,
-            startAction = leadingIcon(icon),
+            startAction = leadingIcon(icon, enabled),
             radioButtonLocation = RadioButtonLocation.End,
             insideMargin = rowInsets,
             enabled = enabled,
@@ -692,7 +694,7 @@ internal object MiuixKit : PodsKit {
                     Choice(title, items, index, enabled, icon, ChoiceStyle.Menu, descriptions, select)
                 } else {
                     BasicComponent(
-                        title = title, insideMargin = rowInsets, startAction = leadingIcon(icon), enabled = enabled,
+                        title = title, insideMargin = rowInsets, startAction = leadingIcon(icon, enabled), enabled = enabled,
                         bottomAction = {
                             val modifier = Modifier.padding(top = 10.dp)
                             SegmentedTabs(items, index, if (enabled) modifier else modifier.clearAndSetSemantics { disabled() }) {
@@ -716,18 +718,18 @@ internal object MiuixKit : PodsKit {
                 WindowSpinnerPreference(
                     items = rows, selectedIndex = index, title = title,
                     dialogButtonString = tr("取消", "Cancel"), enabled = enabled,
-                    startAction = leadingIcon(icon), insideMargin = rowInsets,
+                    startAction = leadingIcon(icon, enabled), insideMargin = rowInsets,
                     onSelectedIndexChange = choose,
                 )
             }
             backdrop != null -> GlassDropdownPreference(
                 items = items, selectedIndex = index, title = title, backdrop = backdrop,
-                enabled = enabled, startAction = leadingIcon(icon), insideMargin = rowInsets,
+                enabled = enabled, startAction = leadingIcon(icon, enabled), insideMargin = rowInsets,
                 onSelectedIndexChange = choose,
             )
             else -> WindowDropdownPreference(
                 items = items, selectedIndex = index, title = title, enabled = enabled,
-                startAction = leadingIcon(icon), insideMargin = rowInsets, onSelectedIndexChange = choose,
+                startAction = leadingIcon(icon, enabled), insideMargin = rowInsets, onSelectedIndexChange = choose,
             )
         }
     }

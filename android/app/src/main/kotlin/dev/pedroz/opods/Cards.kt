@@ -40,9 +40,9 @@ object Cards {
 
     private fun status(c: Context): String = when (Live.status) {
         "connected" -> tr("左 ", "L ") + label(0) + tr("   盒 ", "   Case ") + caseLabel(c) + tr("   右 ", "   R ") + label(1)
-        "connecting", "reconnecting" -> tr("正在连接耳机…", "Connecting to earbuds…")
-        "identifying" -> tr("正在读取型号与电量…", "Reading model and battery levels…")
-        else -> tr("点击连接耳机", "Tap to connect earbuds")
+        "connecting", "reconnecting" -> tr("连接中…", "Connecting…")
+        "identifying" -> tr("同步中…", "Syncing…")
+        else -> tr("点按连接", "Tap to connect")
     }
 
     fun config(c: Context): NotifConfig {
@@ -201,8 +201,8 @@ object Cards {
             R.id.adjust,
             when {
                 mode == null -> ""
-                ancPending -> CardLogic.noise(mode) + tr("  ·  切换中…", "  ·  Switching…")
-                else -> CardLogic.noise(mode) + tr("  ·  点按切换", "  ·  Tap to switch")
+                ancPending -> CardLogic.noise(mode) + tr(" · 切换中…", " · Switching…")
+                else -> CardLogic.noise(mode) + tr(" · 点按切换", " · Tap to switch")
             },
         )
         widget.setOnClickPendingIntent(R.id.adjust, if (mode != null && !ancPending) pending(c, "cycle") else open(c))

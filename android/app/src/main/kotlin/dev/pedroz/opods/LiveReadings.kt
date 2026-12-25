@@ -158,25 +158,25 @@ internal data class LiveReadings(
             val levels = setOf(3, 4, 5, 7, 8)
             val key = if (old.anc in levels && anc in levels) "strength" else "anc"
             if (options.enabled(key)) {
-                if (anc == 1 && (old.anc == 2 || old.anc == 6)) return tr("通透已关闭", "Off")
-                if (anc == 1 && old.anc == 10) return tr("自适应已关闭", "Off")
+                if (anc == 1 && (old.anc == 2 || old.anc == 6)) return tr("通透关", "Off")
+                if (anc == 1 && old.anc == 10) return tr("自适应关", "Off")
                 noise()?.let { return it }
             }
         }
         if (options.enabled("game") && changed(old.game, game) && game in 0..1)
-            return if (game == 1) tr("低延迟开启", "Low lag") else tr("低延迟关闭", "Lag off")
+            return if (game == 1) tr("低延迟开", "Low lag") else tr("低延迟关", "Lag off")
         if (options.enabled("spatial")) {
             if (changed(old.spatial, spatial)) return when (spatial) {
-                0 -> tr("空间音频关闭", "3D off")
+                0 -> tr("空间关", "3D off")
                 1 -> tr("固定声场", "Fixed")
                 2 -> tr("头部追踪", "Tracked")
                 else -> null
             }
             if (old.spatial == null && spatial == null && changed(old.surround, surround))
-                return if (surround == 1) tr("空间音频开启", "3D on") else tr("空间音频关闭", "3D off")
+                return if (surround == 1) tr("空间开", "3D on") else tr("空间关", "3D off")
         }
         if (options.enabled("wind") && changed(old.wind, wind) && wind in 0..1)
-            return if (wind == 1) tr("抗风噪开启", "Wind on") else tr("抗风噪关闭", "Wind off")
+            return if (wind == 1) tr("抗风噪开", "Wind on") else tr("抗风噪关", "Wind off")
         if (options.enabled("eq") && eq != null && changed(old.eq, eq)) return eqLabel(data, eq)
         if (options.enabled("codec") && changed(old.codec, codec)) return CardLogic.codecName(codec)
         if (options.enabled("peers") && peers != null && old.peers != null && peers != old.peers)

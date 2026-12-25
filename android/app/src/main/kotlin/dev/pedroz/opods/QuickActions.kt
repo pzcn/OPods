@@ -31,9 +31,9 @@ internal object QuickActions {
         val target = CardLogic.nextNoise(current, options(control)) ?: return null
         val label = if (target == 1) {
             when (current) {
-                2, 6 -> tr("关闭通透", "Turn off Transparency")
-                10 -> tr("关闭自适应", "Turn off Adaptive")
-                else -> tr("关闭降噪", "Turn off ANC")
+                2, 6 -> tr("通透关", "Transparency off")
+                10 -> tr("自适应关", "Adaptive off")
+                else -> tr("降噪关", "ANC off")
             }
         } else CardLogic.noise(target)
         return QuickAction("anc", label, current, target)
@@ -47,7 +47,7 @@ internal object QuickActions {
         val label = when (target) {
             1 -> tr("固定声场", "Fixed audio")
             2 -> tr("头部追踪", "Head tracking")
-            else -> tr("关闭空间音频", "Disable spatial audio")
+            else -> tr("空间关", "Spatial off")
         }
         return QuickAction("spatial", label, current, target)
     }
@@ -85,7 +85,7 @@ internal object QuickActions {
             val item = control(key) ?: return null
             val current = item.optInt("value", -1)
             if (current !in 0..1 || 1 - current !in options(item)) return null
-            val label = if (current == 0) tr("开启$name", "Enable $name") else tr("关闭$name", "Turn off $name")
+            val label = if (current == 0) tr("${name}开", "$name on") else tr("${name}关", "$name off")
             return QuickAction(key, label, current, 1 - current)
         }
 
@@ -94,17 +94,17 @@ internal object QuickActions {
         val verified = snapshot.optBoolean("ready") && snapshot.optBoolean("verified")
         val writable = verified && snapshot.optBoolean("controlsReady", true)
         if (phone || buds) {
-            if (phone) put("silence", QuickAction("silence", if (buds) tr("停止手机响铃", "Stop phone") else tr("停止响铃", "Stop ringing")))
+            if (phone) put("silence", QuickAction("silence", if (buds) tr("停手机", "Stop phone") else tr("停止响铃", "Stop ringing")))
             if (buds && verified && 0 in options(control("ring"))) {
-                put("ring", QuickAction("ring", if (phone) tr("停止耳机响铃", "Stop earbuds") else tr("停止响铃", "Stop ringing"), 1, 0))
+                put("ring", QuickAction("ring", if (phone) tr("停耳机", "Stop earbuds") else tr("停止响铃", "Stop ringing"), 1, 0))
             }
             return@buildMap
         }
         if (writable && activeTask(snapshot) == null) {
             noise(control("anc"))?.let { put("anc", it) }
             (toggle("game", tr("低延迟", "Low latency")) ?: toggle("gaming", tr("低延迟", "Low latency")))?.let { put("game", it) }
-            (spatial(control("spatial")) ?: toggle("surround", tr("空间音频", "Spatial audio")))?.let { put("spatial", it) }
-            toggle("wind", tr("抗风噪", "Wind reduction"))?.let { put("wind", it) }
+            (spatial(control("spatial")) ?: toggle("surround", tr("空间", "Spatial")))?.let { put("spatial", it) }
+            toggle("wind", tr("抗风噪", "Wind"))?.let { put("wind", it) }
         }
         // Keep buttons in place and only mark controls currently awaiting confirmation.
         val pending = pendingKeys(snapshot)

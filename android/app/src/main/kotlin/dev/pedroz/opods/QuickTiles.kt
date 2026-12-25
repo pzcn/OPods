@@ -52,7 +52,7 @@ internal data class TileReading(
             }
             val detail = when {
                 !connected -> tr("未连接", "Disconnected")
-                value == null -> tr("暂不可用", "Unavailable")
+                value == null -> tr("不可用", "Unavailable")
                 state == Tile.STATE_INACTIVE -> tr("已关闭", "Off")
                 id == "anc" -> CardLogic.noise(value)
                 action.key == "spatial" -> if (value == 2) tr("头部追踪", "Head tracking") else tr("固定声场", "Fixed audio")

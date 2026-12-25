@@ -123,7 +123,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         if ("eq" in keys) MasterTuning()
         if (equalizer) {
             val current = s.effective("eq")?.takeIf { it !in s.options("eq") }
-            kit.Link(Page.EQ.title, current?.let { s.optionName("eq", it) }, icon = R.drawable.ic_dash_sliders) { go(Page.EQ) }
+            kit.Link(Page.EQ.title, current?.let { s.optionName("eq", it) }, enabled = s.online, icon = R.drawable.ic_dash_sliders) { go(Page.EQ) }
         }
         if (golden) kit.Link(Page.Golden.title, icon = R.drawable.ic_dash_stars, enabled = s.online) { go(Page.Golden) }
         sound.forEach { Setting(it, icon = controlIcon(it)) }
@@ -137,7 +137,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
                     if (soundType != null) add(s.optionName("gameSound", soundType))
                     else if (s.effective("gameAudio") == 1) add(tr("音效强化", "Enhanced audio"))
                 }.joinToString(" · ").ifEmpty { null }
-                kit.Link(Page.Game.title, summary, icon = R.drawable.ic_card_game) { go(Page.Game) }
+                kit.Link(Page.Game.title, summary, enabled = s.online, icon = R.drawable.ic_card_game) { go(Page.Game) }
             }
         }
     }
@@ -152,7 +152,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     if (gestures || fit.isNotEmpty()) {
         Section(tr("操控与佩戴", "Controls and fit"))
         kit.Panel {
-            if (gestures) kit.Link(Page.Gestures.title, icon = R.drawable.ic_card_gestures) { go(Page.Gestures) }
+            if (gestures) kit.Link(Page.Gestures.title, enabled = s.online, icon = R.drawable.ic_card_gestures) { go(Page.Gestures) }
             fit.forEach { Setting(it, icon = controlIcon(it)) }
         }
     }
@@ -160,7 +160,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     if (peers || connection.isNotEmpty()) {
         Section(tr("连接与查找", "Connect and find"))
         kit.Panel {
-            if (peers) kit.Link(Page.Peers.title, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
+            if (peers) kit.Link(Page.Peers.title, enabled = s.online, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
             connection.forEach { Setting(it, icon = controlIcon(it)) }
         }
     }
@@ -202,7 +202,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     val title = controlName("eq") + if ("eq" in s.busy) " …" else ""
     val icon = R.drawable.ic_control_tuning
     if (current == null || presets.isEmpty()) {
-        kit.Info(title, value = "—", icon = icon)
+        kit.Link(title, null, enabled = false, icon = icon) {}
     } else {
         // A custom curve is not slot 0. An explicit final entry keeps Off selectable.
         val choices = if (current in presets) presets else presets + current
@@ -256,7 +256,15 @@ internal fun controlIcon(key: String) = when (key) {
     }
     when {
         k in tasks && (actual != null || s.canStop(k)) -> Task(k, icon)
-        actual == null -> kit.Info(label, value = "—", icon = icon)
+        actual == null -> when {
+            k in tasks -> kit.Link(label, null, enabled = false, icon = icon) {}
+            k in levels -> kit.Info(label, value = null, icon = icon, enabled = false)
+            k == "codec" -> kit.Info(label, value = "—", icon = icon, enabled = false)
+            k.startsWith("gesture.") || k.startsWith("cycle") ||
+                k in listOf("eq", "priority", "spatial", "anc", "gameSound") ->
+                kit.Link(label, null, enabled = false, icon = icon) {}
+            else -> kit.Toggle(label, checked = false, enabled = false, icon = icon) {}
+        }
         k == "codec" || values.none { it != actual } ->
             kit.Info(label, value = s.optionName(k, actual), icon = icon, locked = k != "codec" && values.isNotEmpty())
         k in levels && actual in values && values.size >= 2 -> {

@@ -658,6 +658,31 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals(listOf("refresh", "AA"), calls) }
     }
 
+    @Test fun offlineControlPageDisablesUnavailableControlsWithoutDashes() {
+        vm.environment(json(
+            ONBOARDING_COMPLETE to true,
+            "selectedDevice" to "AA",
+            "savedDevices" to listOf(json(
+                "address" to "AA",
+                "name" to "OPPO Enco X3",
+                "product" to "067410",
+                "controlKeys" to listOf("anc", "eq", "spatial", "hires", "wear", "lost", "ring", "game", "gesture.1.1.2", "dual"),
+            )),
+        ))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.runOnIdle { vm.accept(json("phase" to "idle", "id" to 0L)) }
+        ui.mainClock.advanceTimeBy(300)
+        ui.onAllNodesWithText("未连接").onFirst().assertExists()
+        ui.onNodeWithText("—").assertDoesNotExist()
+        ui.onNodeWithText("大师调音").performScrollTo().assertHasNoClickAction()
+        ui.onNodeWithText("Hi-Res 模式").performScrollTo().assertHasNoClickAction()
+        ui.onNodeWithText("佩戴检测").performScrollTo().assertHasNoClickAction()
+        ui.onNodeWithText("查找耳机").performScrollTo().assertHasNoClickAction()
+        capture("control-offline")
+    }
+
     @Test fun microphonePermissionDoesNotEnablePlaybackEffects() {
         val calls = mutableListOf<String>()
         val env = json(ONBOARDING_COMPLETE to true, "audioAllowed" to false)

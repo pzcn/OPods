@@ -93,9 +93,9 @@ private data class LiveEventGroup(
         else -> localOrder.take(3).map { key ->
             key to when (key) {
                 "anc" -> tr("通透", "Ambient")
-                "game" -> tr("开启低延迟", "Low latency on")
+                "game" -> tr("低延迟开", "Low latency on")
                 "spatial" -> tr("固定声场", "Fixed")
-                "wind" -> tr("开启抗风噪", "Wind reduction")
+                "wind" -> tr("抗风噪开", "Wind on")
                 else -> controlName(key)
             }
         }
@@ -841,11 +841,11 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
     } else null
 
     val finder = when {
-        scene == null && state.device.optBoolean("findPhone") -> tr("手机正在响铃", "Phone ringing")
-        scene == null -> if (state.canStop("ring")) tr("耳机正在响铃", "Earbuds ringing") else null
+        scene == null && state.device.optBoolean("findPhone") -> tr("手机响铃中", "Phone ringing")
+        scene == null -> if (state.canStop("ring")) tr("耳机响铃中", "Earbuds ringing") else null
         stopped -> null
-        scene == DemoScene.Ring -> tr("耳机正在响铃", "Earbuds ringing")
-        scene == DemoScene.Phone -> tr("手机正在响铃", "Phone ringing")
+        scene == DemoScene.Ring -> tr("耳机响铃中", "Earbuds ringing")
+        scene == DemoScene.Phone -> tr("手机响铃中", "Phone ringing")
         else -> null
     }
     val lowThreshold = env.optInt("lowThreshold", 20)
@@ -853,11 +853,11 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
     val lowLeft = lowAlert && !leftCharge && left != null && left <= lowThreshold
     val lowRight = lowAlert && !rightCharge && right != null && right <= lowThreshold
     val warning = when {
-        lowLeft && lowRight -> tr("双耳电量不足", "Both batteries low")
-        lowLeft -> tr("左耳电量不足", "Left battery low")
-        lowRight -> tr("右耳电量不足", "Right battery low")
+        lowLeft && lowRight -> tr("双耳低电量", "Both batteries low")
+        lowLeft -> tr("左耳低电量", "Left battery low")
+        lowRight -> tr("右耳低电量", "Right battery low")
         lowAlert && env.optBoolean("notifCase") && !caseCharge && box != null && box <= lowThreshold ->
-            tr("充电盒电量不足", "Case battery low")
+            tr("充电盒低电量", "Case battery low")
         else -> null
     }
 
@@ -908,10 +908,10 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
         scene == null && state.ready -> QuickActions.resolve(state.device, order).take(3).map { it.key to it.label }
         else -> order.take(3).map { key ->
             key to when (key) {
-                "anc" -> if (anc == 1) noiseName(7) else if (anc == 2) tr("关闭通透", "Ambient off") else noiseName(2)
-                "game" -> if (demoGame == 0) tr("开启低延迟", "Low latency on") else tr("关闭低延迟", "Low latency off")
-                "wind" -> if (demoWind == 0) tr("开启抗风噪", "Wind on") else tr("关闭抗风噪", "Wind off")
-                "spatial" -> if (demoSpatial == 0) tr("固定声场", "Fixed") else tr("关闭空间音频", "Spatial off")
+                "anc" -> if (anc == 1) noiseName(7) else if (anc == 2) tr("通透关", "Ambient off") else noiseName(2)
+                "game" -> if (demoGame == 0) tr("低延迟开", "Low latency on") else tr("低延迟关", "Low latency off")
+                "wind" -> if (demoWind == 0) tr("抗风噪开", "Wind on") else tr("抗风噪关", "Wind off")
+                "spatial" -> if (demoSpatial == 0) tr("固定声场", "Fixed") else tr("空间关", "Spatial off")
                 else -> controlName(key)
             }
         }
@@ -983,15 +983,15 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
                                     }
                                     "game" -> {
                                         demoGame = 1 - demoGame
-                                        onFeedback?.invoke(if (demoGame == 1) tr("低延迟开启", "Low lag on") else tr("低延迟关闭", "Low lag off"))
+                                        onFeedback?.invoke(if (demoGame == 1) tr("低延迟开", "Low lag on") else tr("低延迟关", "Low lag off"))
                                     }
                                     "wind" -> {
                                         demoWind = 1 - demoWind
-                                        onFeedback?.invoke(if (demoWind == 1) tr("抗风噪开启", "Wind on") else tr("抗风噪关闭", "Wind off"))
+                                        onFeedback?.invoke(if (demoWind == 1) tr("抗风噪开", "Wind on") else tr("抗风噪关", "Wind off"))
                                     }
                                     "spatial" -> {
                                         demoSpatial = 1 - demoSpatial
-                                        onFeedback?.invoke(if (demoSpatial == 1) tr("固定声场", "Fixed") else tr("空间音频关闭", "Spatial off"))
+                                        onFeedback?.invoke(if (demoSpatial == 1) tr("固定声场", "Fixed") else tr("空间关", "Spatial off"))
                                     }
                                 }
                             }

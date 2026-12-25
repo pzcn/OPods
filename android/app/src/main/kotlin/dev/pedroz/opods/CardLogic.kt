@@ -36,9 +36,9 @@ object CardLogic {
         val (left, right, box) = power
         val codec = if (config.showCodec) codecName(readings.codec) else null
         val ringing = when {
-            readings.findPhone && readings.findBuds -> tr("手机和耳机正在响铃", "Phone and earbuds ringing")
-            readings.findPhone -> tr("手机正在响铃", "Phone ringing")
-            readings.findBuds -> tr("耳机正在响铃", "Earbuds ringing")
+            readings.findPhone && readings.findBuds -> tr("双端响铃中", "Phone and earbuds ringing")
+            readings.findPhone -> tr("手机响铃中", "Phone ringing")
+            readings.findBuds -> tr("耳机响铃中", "Earbuds ringing")
             else -> null
         }
         if (ringing != null) return CardContent(ringing, model, null, LiveIcon.RING, null)
@@ -49,10 +49,10 @@ object CardLogic {
         val lowRight = low && power.sides and 2 != 0 && !right.charging && (right.percent ?: 101) <= threshold
         val warning = when {
             chip == LiveChip.DROP -> tr("耳机疑似掉落", "An earbud may have fallen out")
-            lowLeft && lowRight -> tr("双耳电量不足", "Both batteries low")
-            lowLeft -> tr("左耳电量不足", "Left battery low")
-            lowRight -> tr("右耳电量不足", "Right battery low")
-            low && config.showCase && !box.charging && (box.percent ?: 101) <= threshold -> tr("充电盒电量不足", "Case battery low")
+            lowLeft && lowRight -> tr("双耳低电量", "Both batteries low")
+            lowLeft -> tr("左耳低电量", "Left battery low")
+            lowRight -> tr("右耳低电量", "Right battery low")
+            low && config.showCase && !box.charging && (box.percent ?: 101) <= threshold -> tr("充电盒低电量", "Case battery low")
             else -> null
         }
         val icon = when {
@@ -143,7 +143,7 @@ object CardLogic {
     private val noiseGroups = listOf(listOf(1), listOf(5, 7, 4, 8, 3), listOf(10), listOf(2, 6))
 
     fun noise(mode: Int) = when (mode) {
-        1 -> tr("降噪已关闭", "ANC off")
+        1 -> tr("降噪关", "ANC off")
         2 -> tr("通透", "Transparency")
         6 -> tr("人声增强", "Voice boost")
         3 -> tr("轻度降噪", "Light ANC")
@@ -151,7 +151,7 @@ object CardLogic {
         7 -> tr("智能降噪", "Smart ANC")
         8 -> tr("中度降噪", "Moderate ANC")
         10 -> tr("自适应", "Adaptive")
-        else -> tr("降噪", "ANC")
+        else -> tr("降噪开", "ANC")
     }
 
     fun codecName(code: Int?): String? = when (code) {

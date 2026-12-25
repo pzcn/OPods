@@ -86,7 +86,7 @@ internal interface PodsKit {
         bold: Boolean = false,
         maxLines: Int = Int.MAX_VALUE,
     )
-    @Composable fun Info(title: String, summary: String? = null, value: String? = null, icon: Int? = null, locked: Boolean = false)
+    @Composable fun Info(title: String, summary: String? = null, value: String? = null, icon: Int? = null, locked: Boolean = false, enabled: Boolean = true)
     @Composable fun Link(title: String, summary: String? = null, enabled: Boolean = true, icon: Int? = null, click: () -> Unit)
     @Composable fun CommandRow(title: String, summary: String? = null, enabled: Boolean = true, icon: Int? = null,
         destructive: Boolean = false, click: () -> Unit)
