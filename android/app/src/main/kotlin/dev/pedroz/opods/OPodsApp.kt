@@ -146,7 +146,10 @@ private class PagePosition(
     fun snapshot() = PagePosition(ScrollState(scroll.value), bar.snapshot(), mutableFloatStateOf(bottomInset.floatValue))
 }
 
-private data class PeekSnapshot(val fromPage: Page, val page: Page, val depth: Int, val position: PagePosition)
+private data class PeekSnapshot(
+    val fromPage: Page, val page: Page, val depth: Int, val position: PagePosition,
+    val modelReturn: LobbyModelReturn? = null,
+)
 
 // Keep saveable state for tabs and the stack, including pages not currently composed.
 // A page opened from the device lobby can also exist as a separate root tab.
@@ -239,7 +242,12 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     fun capturePeek(): PeekSnapshot? {
         val prev = previousPage ?: return null
         val position = positions[prev to previousDepth] ?: return null
-        return PeekSnapshot(page, prev, previousDepth, position.snapshot())
+        val modelReturn = if (page == Page.Lobby && prev == Page.Home) {
+            // With no matching row, let a committed back use the regular lobby fade.
+            val saved = s.saved ?: return null
+            LobbyModelReturn(s.deviceId.lowercase(), s.lobbyThumbnail(saved))
+        } else null
+        return PeekSnapshot(page, prev, previousDepth, position.snapshot(), modelReturn)
     }
     // Consume repeated presses while the gesture owns the stack, including the last
     // frames before the destination takes over its back handler.
@@ -255,8 +263,8 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                     if (!moved) peeking = capturePeek()
                     moved = true
                 }
-                // Miuix / HyperOS predictive curve: follow swipe smoothly up to ~48% width before release.
-                backProgress.snapTo(p * 0.48f)
+                // Leave room to finish the motion after release even at maximum gesture progress.
+                backProgress.snapTo(p * if (peeking?.modelReturn != null) .8f else .48f)
             }
             val snap = peeking
             if (moved && snap != null && backProgress.value > 0.005f) {
@@ -265,7 +273,8 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 // (from backCommitting or canBack becoming false) never cancels the settle wait.
                 backScope.launch {
                     try {
-                        backProgress.animateTo(1f, tween(210, easing = MiuixNavEasing))
+                        val duration = if (snap.modelReturn != null) (320 - 140 * backProgress.value).toInt() else 210
+                        backProgress.animateTo(1f, tween(duration, easing = MiuixNavEasing))
                         if (stack === origin) {
                             back()
                             val committed = stack
@@ -281,7 +290,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                     } finally {
                         settledStack = null
                         peeking = null
-                        backProgress.snapTo(0f)
+                        // The overlay is still drawn until the next composition. Keep its
+                        // final pose through disposal. The next gesture sets its own progress.
+                        if (snap.modelReturn == null) backProgress.snapTo(0f)
                         backCommitting = false
                     }
                 }
@@ -480,8 +491,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             }
 
             SharedTransitionLayout(Modifier.fillMaxSize().padding(edgeInsets).imePadding()) {
-                CompositionLocalProvider(LocalSharedScope provides this) {
-                    val snap = peeking
+                val snap = peeking
+                val returning = snap?.modelReturn?.takeIf { it.device == s.deviceId.lowercase() }
+                CompositionLocalProvider(LocalSharedScope provides this, LocalModelReturn provides returning) {
                     Box(Modifier.fillMaxSize()) {
                         // Miuix / HyperOS underlying previous page with exact saved scroll & top-bar state
                         if (snap != null) {
@@ -492,17 +504,18 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                     .clearAndSetSemantics {}
                                     .graphicsLayer {
                                         val bp = backProgress.value
-                                        translationX = -sign * size.width * 0.25f * (1f - bp)
+                                        if (returning != null) alpha = ((bp - .25f) / .65f).coerceIn(0f, 1f)
+                                        else translationX = -sign * size.width * 0.25f * (1f - bp)
                                     }
                                     .drawWithContent {
                                         drawContent()
                                         val scrimAlpha = (0.26f * (1f - backProgress.value)).coerceIn(0f, 0.26f)
-                                        if (scrimAlpha > 0.002f) {
+                                        if (returning == null && scrimAlpha > 0.002f) {
                                             drawRect(Color.Black.copy(alpha = scrimAlpha))
                                         }
                                     },
                             ) {
-                                CompositionLocalProvider(LocalPageLeaving provides true) {
+                                CompositionLocalProvider(LocalPageLeaving provides true, LocalLobbyThumbnail provides returning?.thumbnail) {
                                     DestinationContent(
                                         remember(screen) { screen.backPreview() },
                                         snap.page,
@@ -583,6 +596,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             // Apply swipe translation ONLY to the outgoing page `fromPage`.
                             // During exit disposal `fromPage` remains strictly offscreen at +width while `toPage` enters at x = 0.
                             val itemMod = when {
+                                returning != null && destination == Page.Lobby -> Modifier.fillMaxSize()
+                                    .graphicsLayer { alpha = (1f - backProgress.value / .4f).coerceIn(0f, 1f) }
+                                    .background(colors.surface)
                                 snap != null && destination == snap.fromPage -> {
                                     val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
                                     Modifier
@@ -655,7 +671,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             Box(itemMod) {
                                 CompositionLocalProvider(
                                     LocalAnimatedScope provides this@AnimatedContent,
-                                    LocalLobbyThumbnail provides lobbyThumbnail,
+                                    LocalLobbyThumbnail provides (returning?.thumbnail ?: lobbyThumbnail),
                                     LocalPageLeaving provides leaving,
                                 ) {
                                     holder.SaveableStateProvider(destination.name) {
@@ -672,6 +688,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                 }
                             }
                         }
+                        returning?.Overlay { backProgress.value }
                     }
                 }
             }

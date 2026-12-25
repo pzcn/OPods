@@ -87,7 +87,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
                     key(s.deviceId) {
                         Box(Modifier.align(Alignment.TopCenter).size(model)
                             .onGloballyPositioned { modelCenterY = it.positionInRoot().y + it.size.height / 2f }
-                            .earbudHero(s.deviceId.lowercase())) {
+                            .earbudHero(s.deviceId.lowercase(), dashboard = true)) {
                             ProductStage(hasVisual, choose)
                         }
                         BatteryRing(0, Modifier.align(Alignment.BottomStart).width(side))
@@ -164,9 +164,10 @@ private fun secondaryAccent(primary: Color): Color {
     val fromLobby = LocalLobbyThumbnail.current != null
     var heroBounds by remember { mutableStateOf<Rect?>(null) }
     // A matched model is already visible in the list. Only animate its landing shadow.
-    val entrance = remember { Animatable(0f) }
+    val returning = LocalModelReturn.current != null
+    val entrance = remember { Animatable(if (returning) 1f else 0f) }
     LaunchedEffect(Unit) {
-        entrance.animateTo(1f, tween(390, easing = EaseOutCubic))
+        if (entrance.value < 1f) entrance.animateTo(1f, tween(390, easing = EaseOutCubic))
     }
     val opacity by animateFloatAsState(if (s.online || fromLobby) 1f else .76f, tween(260), label = "Device opacity")
     if (hasVisual) Canvas(Modifier.fillMaxSize()) {

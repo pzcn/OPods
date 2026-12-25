@@ -16,7 +16,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,11 +43,48 @@ internal val LocalAnimatedScope = staticCompositionLocalOf<AnimatedVisibilitySco
 internal val LocalLobbyThumbnail = compositionLocalOf<String?> { null }
 internal const val DeviceTransitionMillis = 420
 
+// The read-only predictive preview lives outside AnimatedContent. Measure its
+// actual model slot and the selected list row in the same coordinate space.
+internal class LobbyModelReturn(val device: String, val thumbnail: String) {
+    var row by mutableStateOf<Rect?>(null)
+    var dashboard by mutableStateOf<Rect?>(null)
+    val measured get() = row != null && dashboard != null
+}
+
+internal val LocalModelReturn = compositionLocalOf<LobbyModelReturn?> { null }
+
+@Composable internal fun LobbyModelReturn.Overlay(progress: () -> Float) {
+    var origin by remember(this) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    // Draw at dashboard resolution and transform only the layer as the finger moves.
+    Box(Modifier.size(248.dp).onGloballyPositioned { origin = it.positionInRoot() }
+        .graphicsLayer {
+            val start = row
+            val end = dashboard
+            if (start == null || end == null) {
+                alpha = 0f
+            } else {
+                val bounds = lerp(start, end, progress().coerceIn(0f, 1f))
+                scaleX = bounds.width / size.width
+                scaleY = bounds.height / size.height
+                translationX = bounds.center.x - origin.x - size.width / 2f
+                translationY = bounds.center.y - origin.y - size.height / 2f
+            }
+        }, contentAlignment = Alignment.Center) {
+        ProductImage(null, "", thumbnail, bundled = false, scaleIcon = true)
+    }
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
-internal fun Modifier.earbudHero(key: String): Modifier = composed {
+internal fun Modifier.earbudHero(key: String, dashboard: Boolean = false): Modifier = composed {
     val shared = LocalSharedScope.current
     val animated = LocalAnimatedScope.current
-    if (key.isBlank() || shared == null || animated == null) this
+    val returning = LocalModelReturn.current
+    if (returning != null && returning.device == key) {
+        this@composed.onGloballyPositioned {
+            val bounds = Rect(it.positionInRoot(), it.size.toSize())
+            if (dashboard) returning.dashboard = bounds else returning.row = bounds
+        }.graphicsLayer { alpha = if (returning.measured) 0f else 1f }
+    } else if (key.isBlank() || shared == null || animated == null) this
     else with(shared) {
         this@composed.sharedElement(
             sharedContentState = rememberSharedContentState(key = "earbud:$key"),

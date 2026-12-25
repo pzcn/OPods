@@ -823,7 +823,9 @@ class ComposeScreenTest {
                     json("address" to "BB", "name" to "Second", "product" to "067410", "color" to 1)),
                 "artwork" to json(ArtworkResolver.cacheKey("067410", 1) to json("modelPath" to file.path)))
             vm.environment(settings)
+            lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
             ui.setContent {
+                dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
                 OPodsApp(vm, { method, args, done ->
                     if (method == "selectDevice") vm.environment(settings.merged(json("selectedDevice" to args.getString("address"))))
                     done(true)
@@ -865,6 +867,46 @@ class ComposeScreenTest {
             org.junit.Assert.assertTrue(modelBounds().width() in (start.width() + 1) until end.width())
             ui.mainClock.advanceTimeBy(500)
             assertEquals(start, modelBounds())
+
+            // Back from My earbuds must move the selected model, never slide the list sideways.
+            val header = ui.onNodeWithText("我的耳机")
+            val headerX = header.fetchSemanticsNode().positionInRoot.x
+            fun drag(edge: Int, progress: Float, startGesture: Boolean = false): android.graphics.Rect {
+                val event = androidx.activity.BackEventCompat(0f, 400f, progress, edge)
+                ui.runOnUiThread {
+                    if (startGesture) dispatcher.dispatchOnBackStarted(event)
+                    dispatcher.dispatchOnBackProgressed(event)
+                }
+                ui.mainClock.advanceTimeBy(80)
+                assertEquals(headerX, header.fetchSemanticsNode().positionInRoot.x, 1f)
+                return modelBounds()
+            }
+            val left = androidx.activity.BackEventCompat.EDGE_LEFT
+            val right = androidx.activity.BackEventCompat.EDGE_RIGHT
+            val early = drag(left, .25f, startGesture = true)
+            val late = drag(left, .75f)
+            org.junit.Assert.assertTrue(start.width() < early.width() && early.width() < late.width() && late.width() < end.width())
+            org.junit.Assert.assertTrue(early.centerX() < late.centerX() && early.centerY() > late.centerY())
+            ui.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
+            ui.mainClock.advanceTimeBy(650)
+            assertEquals(start, modelBounds())
+            header.assertIsDisplayed()
+
+            val rightDrag = drag(right, .6f, startGesture = true)
+            org.junit.Assert.assertTrue(rightDrag.width() in (early.width() + 1) until late.width())
+            ui.runOnUiThread { dispatcher.onBackPressed() }
+            var previousWidth = rightDrag.width()
+            repeat(24) { frame ->
+                ui.mainClock.advanceTimeByFrame()
+                ui.waitForIdle()
+                val width = modelBounds().width()
+                org.junit.Assert.assertTrue("Model jumped on release at frame $frame: $previousWidth -> $width",
+                    width >= previousWidth - 8 && width <= end.width() + 8)
+                previousWidth = width
+            }
+            assertEquals(end, modelBounds())
+            header.assertDoesNotExist()
+            ui.onNodeWithContentDescription("切换耳机").assertIsDisplayed()
         } finally {
             ui.mainClock.autoAdvance = true
             file.delete()
