@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launch_background">#101516</color>
+    <color name="launch_background">#10141A</color>
     <style name="LaunchThemeBase" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@drawable/splash</item>
     </style>

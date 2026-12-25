@@ -2,21 +2,13 @@ package dev.pedroz.opods
 
 import android.os.Build
 import android.view.MotionEvent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -28,20 +20,15 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
@@ -50,15 +37,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -95,7 +79,7 @@ private class MiuixBarState(private val bar: TopAppBarState) : PageBarState {
 internal val bionicGlassStyle get() = GlassStyles.BionicMediumThin
 
 internal object MiuixKit : PodsKit {
-    private val LocalFont = staticCompositionLocalOf<FontFamily?> { null }
+    override val supportsGlass get() = glassAvailable
     private val LocalPureBlack = staticCompositionLocalOf { false }
 
     @Composable override fun Theme(appearance: Appearance, content: @Composable () -> Unit) {
@@ -112,39 +96,33 @@ internal object MiuixKit : PodsKit {
             )
         }
         val scheme = controller.currentColors()
-        val font = remember(appearance.font) {
-            appearance.font.takeIf { it.isNotBlank() }?.let {
-                FontFamily(android.graphics.Typeface.create(it, android.graphics.Typeface.NORMAL))
-            }
-        }
         val dark = appearance.dark
-        val defaultPalette = appearance.seed == Color(0xFF006D61) && appearance.style !in listOf("monochrome", "tinted")
+        val defaultPalette = appearance.seed == Color(DEFAULT_SEED_COLOR) && (appearance.style.isEmpty() || appearance.style == "vivid")
         val accent = when {
             !defaultPalette -> scheme.primary
-            dark -> Color(0xFF14C9B5)
-            else -> Color(0xFF006D61)
+            dark -> Color(0xFF3898FF)
+            else -> Color(DEFAULT_SEED_COLOR)
         }
         val background = when {
             dark && appearance.black -> Color.Black
-            defaultPalette -> if (dark) Color(0xFF0C1212) else Color(0xFFF3F6F6)
-            dark -> lerp(Color(0xFF0F1112), accent, .035f)
-            else -> lerp(Color(0xFFF5F6F7), accent, .028f)
+            defaultPalette -> if (dark) Color(0xFF0D1117) else Color(0xFFF3F6FA)
+            dark -> lerp(Color(0xFF0F1114), accent, .035f)
+            else -> lerp(Color(0xFFF5F6F8), accent, .028f)
         }
         val panel = when {
-            dark && appearance.black -> Color(0xFF141717)
-            dark -> lerp(Color(0xFF1A1E1E), accent, .03f)
+            dark && appearance.black -> Color(0xFF141619)
+            dark -> lerp(Color(0xFF1A1D21), accent, .03f)
             else -> Color.White
         }
         val panelHigh = when {
             dark -> lerp(panel, Color.White, .06f)
             else -> lerp(background, accent, .04f)
         }
-        val onAccent = if (accent.luminance() > .42f) Color(0xFF061A17) else Color.White
+        val onAccent = if (accent.luminance() > .42f) Color(0xFF061524) else Color.White
 
         val effectiveGlass = if (glassAvailable) appearance.glass else GlassMode.Off
         CompositionLocalProvider(
             LocalKit provides this,
-            LocalFont provides font,
             LocalPureBlack provides (dark && appearance.black),
             LocalGlassMode provides effectiveGlass,
         ) {
@@ -193,68 +171,41 @@ internal object MiuixKit : PodsKit {
         val glassOn = glassMode != GlassMode.Off && glassAvailable
         val dark = colors.surface.luminance() < .35f
         val backdrop = if (glassOn) rememberLayerBackdrop(backgroundColor = colors.surface) else null
-        val dockAnim = remember { Animatable(if (dockVisible) 1f else 0f) }
-        LaunchedEffect(dockVisible, dockPeekProgress) {
-            if (dockPeekProgress != null) {
-                snapshotFlow { dockPeekProgress().coerceIn(0f, 1f) }.collect { dockAnim.snapTo(it) }
-            } else {
-                val target = if (dockVisible) 1f else 0f
-                if (dockAnim.value != target) {
-                    dockAnim.animateTo(target, tween(if (dockVisible) 300 else 220, easing = MiuixNavEasing))
-                }
-            }
-        }
-        val dockOnScreen by remember { derivedStateOf { dockAnim.value > 0.005f } }
-        val dockEntered by remember { derivedStateOf { dockAnim.value > 0.85f } }
-        val interactive = dockVisible && dockPeekProgress == null && dockEntered
-        val selectTab: (Int) -> Unit = { if (interactive) select(it) }
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
             Box(Modifier.fillMaxSize()) {
                 Scaffold(
                     bottomBar = {
-                        if (tabs.isNotEmpty() && (dockVisible || dockPeekProgress != null || dockOnScreen)) {
-                            val dockMod = Modifier.fillMaxWidth()
-                                .then(if (floating) Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 10.dp) else Modifier)
-                                .graphicsLayer {
-                                    val p = (dockPeekProgress?.invoke() ?: dockAnim.value).coerceIn(0f, 1f)
-                                    alpha = p
-                                    translationY = (1f - p) * if (floating) 32.dp.toPx() else size.height
-                                    scaleX = if (floating) 0.92f + 0.08f * p else 1f
-                                    scaleY = scaleX
-                                }
-                                .then(if (interactive) Modifier else Modifier.clearAndSetSemantics {})
-                            Box(dockMod, contentAlignment = Alignment.Center) {
-                                if (floating) {
-                                    when {
-                                        glassMode == GlassMode.Standard && backdrop != null -> {
-                                            GlassNavigationBar(
-                                                items = tabs.map { GlassNavigationItem(icon = it.icon, label = it.title, contentDescription = it.title) },
-                                                selectedIndex = selected,
-                                                onSelect = selectTab,
-                                                backdrop = backdrop,
-                                                modifier = Modifier.widthIn(max = 320.dp),
-                                                style = bionicGlassStyle,
-                                                material = null,
-                                                selectedColor = colors.primary,
-                                                unselectedColor = colors.muted,
-                                            )
-                                        }
-                                        else -> {
-                                            IosLiquidGlassDock(
-                                                tabs = tabs,
-                                                selected = selected,
-                                                select = selectTab,
-                                                backdrop = if (glassMode == GlassMode.Ultra) backdrop else null,
-                                                dark = dark,
-                                                modifier = Modifier.widthIn(max = 320.dp),
-                                            )
-                                        }
+                        if (tabs.isNotEmpty()) AnimatedDock(dockVisible, dockPeekProgress, floating, 10.dp, select) { selectTab ->
+                            if (floating) {
+                                when {
+                                    glassMode == GlassMode.Standard && backdrop != null -> {
+                                        GlassNavigationBar(
+                                            items = tabs.map { GlassNavigationItem(icon = it.icon, label = it.title, contentDescription = it.title) },
+                                            selectedIndex = selected,
+                                            onSelect = selectTab,
+                                            backdrop = backdrop,
+                                            modifier = Modifier.widthIn(max = 320.dp),
+                                            style = bionicGlassStyle,
+                                            material = null,
+                                            selectedColor = colors.primary,
+                                            unselectedColor = colors.muted,
+                                        )
                                     }
-                                } else {
-                                    NavigationBar {
-                                        tabs.forEachIndexed { i, t ->
-                                            NavigationBarItem(i == selected, { selectTab(i) }, t.icon, t.title)
-                                        }
+                                    else -> {
+                                        IosLiquidGlassDock(
+                                            tabs = tabs,
+                                            selected = selected,
+                                            select = selectTab,
+                                            backdrop = if (glassMode == GlassMode.Ultra) backdrop else null,
+                                            dark = dark,
+                                            modifier = Modifier.widthIn(max = 320.dp),
+                                        )
+                                    }
+                                }
+                            } else {
+                                NavigationBar {
+                                    tabs.forEachIndexed { i, t ->
+                                        NavigationBarItem(i == selected, { selectTab(i) }, t.icon, t.title)
                                     }
                                 }
                             }
@@ -278,15 +229,7 @@ internal object MiuixKit : PodsKit {
         dark: Boolean,
         modifier: Modifier = Modifier,
     ) {
-        AnimatedVisibility(
-            visible = !text.isNullOrBlank(),
-            modifier = modifier.statusBarsPadding().padding(top = 12.dp, start = 20.dp, end = 20.dp),
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
-            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 },
-        ) {
-            // Keep the last message and its width until AnimatedVisibility disposes the pill.
-            var lastMessage by remember { mutableStateOf(text.orEmpty()) }
-            if (!text.isNullOrBlank()) SideEffect { lastMessage = text }
+        AnimatedBanner(text, modifier) { message ->
             val pillMod = when {
                 backdrop != null && glassMode == GlassMode.Ultra ->
                     Modifier.iosLiquidPill(backdrop, dark, CircleShape)
@@ -301,7 +244,7 @@ internal object MiuixKit : PodsKit {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.size(7.dp).background(colors.primary, CircleShape))
-                Label(text?.takeIf { it.isNotBlank() } ?: lastMessage, size = 13, color = colors.text, bold = true, maxLines = 2)
+                Label(message, size = 13, color = colors.text, bold = true, maxLines = 2)
             }
         }
     }
@@ -391,122 +334,49 @@ internal object MiuixKit : PodsKit {
 
     @Composable override fun Refresh(enabled: Boolean, refreshing: Boolean, topPadding: Dp,
         refresh: () -> Unit, content: @Composable () -> Unit) {
-        if (!enabled) {
-            content()
-            return
-        }
-        val density = LocalDensity.current
-        val scope = rememberCoroutineScope()
-        val haptic = LocalHapticFeedback.current
-        val onRefresh by rememberUpdatedState(refresh)
-        val isRefreshing by rememberUpdatedState(refreshing)
-        val thresholdPx = with(density) { 74.dp.toPx() }
-        val maxPullPx = with(density) { 126.dp.toPx() }
-        val pull = remember { Animatable(0f) }
-        var armed by remember { mutableStateOf(false) }
-
-        LaunchedEffect(refreshing) {
-            if (refreshing) {
-                pull.animateTo(thresholdPx * 0.72f, spring(0.82f, 420f))
-            } else {
-                armed = false
-                pull.animateTo(0f, spring(0.85f, 420f))
-            }
-        }
-
-        val connection = remember(thresholdPx, maxPullPx) {
-            object : NestedScrollConnection {
-                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    if (source != NestedScrollSource.UserInput || available.y >= 0f || pull.value <= 0f || isRefreshing) {
-                        return Offset.Zero
+        DashboardPull(enabled, refreshing, refresh, content) { offset, fraction ->
+            val dark = colors.surface.luminance() < .35f
+            val spin = if (refreshing && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                rememberInfiniteTransition(label = "RefreshSpin").animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+                    label = "RefreshAngle",
+                )
+            } else null
+            val accent = colors.primary
+            val track = colors.divider
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = topPadding + 6.dp)
+                    .graphicsLayer {
+                        translationY = offset * 0.58f - 18.dp.toPx() * (1f - fraction)
+                        alpha = fraction.coerceIn(0f, 1f)
+                        val s = 0.72f + 0.28f * fraction
+                        scaleX = s
+                        scaleY = s
                     }
-                    val consumed = available.y.coerceAtLeast(-pull.value / 0.55f)
-                    val next = (pull.value + consumed * 0.55f).coerceAtLeast(0f)
-                    if (next < thresholdPx) armed = false
-                    scope.launch { pull.snapTo(next) }
-                    return Offset(0f, consumed)
-                }
-
-                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    if (available.y <= 0f) return Offset.Zero
-                    if (isRefreshing) {
-                        // Consume repeated downward pulls while refreshing so the page never stretches or slides down.
-                        return Offset(0f, available.y)
+                    .size(38.dp)
+                    .semantics {
+                        contentDescription = if (refreshing) tr("正在刷新", "Refreshing")
+                            else tr("下拉刷新", "Pull to refresh")
                     }
-                    if (source != NestedScrollSource.UserInput) return Offset.Zero
-                    val resistance = 0.48f * (1f - (pull.value / maxPullPx).coerceIn(0f, 0.72f))
-                    val next = (pull.value + available.y * resistance).coerceIn(0f, maxPullPx)
-                    if (!armed && next >= thresholdPx) {
-                        armed = true
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                    scope.launch { pull.snapTo(next) }
-                    return Offset(0f, available.y)
-                }
-
-                override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (isRefreshing || pull.value <= 0f) return Velocity.Zero
-                    val trigger = armed
-                    armed = false
-                    if (trigger) onRefresh()
-                    // Reconnect and ignored pulls never enter the refreshing state.
-                    // Only an actual state change may pin the spinner on screen.
-                    scope.launch { pull.animateTo(0f, spring(0.85f, 420f)) }
-                    return Velocity(0f, available.y)
-                }
-            }
-        }
-
-        Box(Modifier.fillMaxSize().nestedScroll(connection)) {
-            CompositionLocalProvider(LocalOverscrollFactory provides null) {
-                content()
-            }
-            val offset = pull.value
-            if (offset > 1f || refreshing) {
-                val fraction = (offset / thresholdPx).coerceIn(0f, 1f)
-                val dark = colors.surface.luminance() < .35f
-                val spin = if (refreshing && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                    rememberInfiniteTransition(label = "RefreshSpin").animateFloat(
-                        initialValue = 0f,
-                        targetValue = 360f,
-                        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-                        label = "RefreshAngle",
+                    .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(if (dark) .28f else .12f))
+                    .background(colors.card.copy(alpha = if (dark) .92f else .97f), CircleShape)
+                    .border(.6.dp, Color.White.copy(alpha = if (dark) .14f else .75f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(18.dp).graphicsLayer { rotationZ = spin?.value ?: (fraction * 220f) }) {
+                    val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(track.copy(alpha = 0.35f), style = stroke)
+                    drawArc(
+                        color = accent,
+                        startAngle = -90f,
+                        sweepAngle = if (refreshing) 260f else (fraction * 280f).coerceAtLeast(24f),
+                        useCenter = false,
+                        style = stroke,
                     )
-                } else null
-                val accent = colors.primary
-                val track = colors.divider
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = topPadding + 6.dp)
-                        .graphicsLayer {
-                            translationY = offset * 0.58f - with(density) { 18.dp.toPx() } * (1f - fraction)
-                            alpha = fraction.coerceIn(0f, 1f)
-                            val s = 0.72f + 0.28f * fraction
-                            scaleX = s
-                            scaleY = s
-                        }
-                        .size(38.dp)
-                        .semantics {
-                            contentDescription = if (refreshing) tr("正在刷新", "Refreshing")
-                                else tr("下拉刷新", "Pull to refresh")
-                        }
-                        .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(if (dark) .28f else .12f))
-                        .background(colors.card.copy(alpha = if (dark) .92f else .97f), CircleShape)
-                        .border(.6.dp, Color.White.copy(alpha = if (dark) .14f else .75f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(Modifier.size(18.dp).graphicsLayer { rotationZ = spin?.value ?: (fraction * 220f) }) {
-                        val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                        drawCircle(track.copy(alpha = 0.35f), style = stroke)
-                        drawArc(
-                            color = accent,
-                            startAngle = -90f,
-                            sweepAngle = if (refreshing) 260f else (fraction * 280f).coerceAtLeast(24f),
-                            useCenter = false,
-                            style = stroke,
-                        )
-                    }
                 }
             }
         }
@@ -553,7 +423,6 @@ internal object MiuixKit : PodsKit {
             fontSize = size.sp,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
-            fontFamily = LocalFont.current,
             lineHeight = (size * 1.35f).sp,
             fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
         )
@@ -732,6 +601,46 @@ internal object MiuixKit : PodsKit {
                 startAction = leadingIcon(icon, enabled), insideMargin = rowInsets, onSelectedIndexChange = choose,
             )
         }
+    }
+
+    @Composable override fun Segmented(labels: List<String>, selected: Int, modifier: Modifier, select: (Int) -> Unit) {
+        if (labels.isEmpty()) return
+        val safeSelected = selected.coerceIn(labels.indices)
+        val mode = if (glassAvailable) LocalGlassMode.current else GlassMode.Off
+        when (mode) {
+            GlassMode.Ultra -> {
+                IosLiquidSegmentedControl(
+                    labels = labels,
+                    selectedIndex = safeSelected,
+                    tonal = true,
+                    modifier = modifier,
+                ) { if (it != selected) select(it) }
+            }
+            GlassMode.Standard -> {
+                val localBackdrop = rememberLayerBackdrop(backgroundColor = colors.surface)
+                top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow(
+                    tabs = labels,
+                    selectedIndex = safeSelected,
+                    onSelect = { if (it != selected) select(it) },
+                    backdrop = localBackdrop,
+                    modifier = modifier.fillMaxWidth(),
+                    style = bionicGlassStyle,
+                )
+            }
+            GlassMode.Off -> {
+                TabRowWithContour(
+                    tabs = labels,
+                    selectedTabIndex = safeSelected,
+                    onTabSelected = { if (it != selected) select(it) },
+                    modifier = modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+
+    @Composable override fun Progress(progress: Float?, modifier: Modifier) {
+        if (progress == null) LinearProgressIndicator(modifier = modifier)
+        else LinearProgressIndicator(progress = progress, modifier = modifier)
     }
 
     @Composable override fun NumberWheel(value: Int, range: IntRange, label: (Int) -> String, change: (Int) -> Unit) {

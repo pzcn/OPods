@@ -135,6 +135,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
     implementation("androidx.compose.foundation:foundation:1.13.0")
     implementation("androidx.compose.animation:animation:1.13.0")
+    implementation("androidx.compose.material3:material3:1.5.0")
     val filament = "1.82.0"
     implementation("com.google.android.filament:filament-android:$filament")
     implementation("com.google.android.filament:gltfio-android:$filament")

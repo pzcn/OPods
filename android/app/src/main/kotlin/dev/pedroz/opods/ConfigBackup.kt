@@ -25,6 +25,7 @@ internal object BackupCodec {
     private val choices = mapOf(
         "language" to setOf("system", "zh", "en"),
         "theme" to setOf("system", "light", "dark"),
+        "uiStyle" to setOf("miuix", "md3e"),
         "colorStyle" to setOf("vivid", "tinted", "soft", "monochrome"),
         "liquidGlass" to setOf("off", "standard", "ultra"),
     )

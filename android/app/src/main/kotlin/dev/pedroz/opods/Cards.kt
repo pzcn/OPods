@@ -98,7 +98,7 @@ object Cards {
         } else CardContent(model, status(c), null, LiveIcon.BUDS, null)
         val promote = Build.VERSION.SDK_INT >= 36 && chip != null && manager(c).canPostPromotedNotifications()
         val smallIcon = if (promote) chip.icon else content.icon
-        val seed = c.prefs().getInt("seedColor", 0xff006d61.toInt())
+        val seed = c.prefs().getInt("seedColor", DEFAULT_SEED_COLOR.toInt())
         val n = Notification.Builder(c, MAIN)
             .setSmallIcon(icon(smallIcon))
             .setContentTitle(content.title)

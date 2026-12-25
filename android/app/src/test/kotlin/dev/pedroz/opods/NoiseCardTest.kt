@@ -33,7 +33,7 @@ class NoiseCardTest {
         report(7)
         ui.setContent {
             val screen = Screen(vm.state.collectAsState().value, vm, { _, _, _ -> }, {}, {}, {})
-            MiuixKit.Theme(Appearance(false, Color(0xff006d61), "vivid", false, "")) {
+            MiuixKit.Theme(Appearance(false, Color(0xff006d61), "vivid", false)) {
                 screen.NoiseCard()
             }
         }

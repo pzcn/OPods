@@ -224,16 +224,10 @@ private fun secondaryAccent(primary: Color): Color {
                 root(Page.Lobby)
             } else command("selectDevice", "address" to s.selected)
         }
-    val fontName = env.str("fontFamily")
-    val font = remember(fontName) {
-        fontName.takeIf { it.isNotBlank() }?.let {
-            FontFamily(android.graphics.Typeface.create(it, android.graphics.Typeface.NORMAL))
-        }
-    }
     Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             BasicText(s.name.removePrefix("OPPO "), Modifier.clickable { go(Page.Device) },
-                style = TextStyle(color = c.text, fontFamily = font, fontSize = 23.sp, lineHeight = 30.sp,
+                style = TextStyle(color = c.text, fontSize = 23.sp, lineHeight = 30.sp,
                     fontWeight = FontWeight.ExtraBold, letterSpacing = (-.6).sp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))

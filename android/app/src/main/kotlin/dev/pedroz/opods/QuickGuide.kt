@@ -17,6 +17,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,13 +34,13 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Text
 
 private data class GuideSlide(val title: String, val body: String)
 
@@ -97,7 +98,7 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
     BackHandler(enabled = !standalone && current > 0) { goTo(current - 1) }
 
     Box(
-        Modifier.fillMaxSize().background(colors.surface).statusBarsPadding().navigationBarsPadding(),
+        Modifier.fillMaxSize().background(colors.surface).statusBarsPadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
@@ -171,7 +172,7 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
                 }
             }
 
-            Box(Modifier.fillMaxWidth().padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp)) {
+            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp)) {
                 kit.Action(
                     if (last) tr("完成", "Done") else tr("下一步", "Next"),
                     Modifier.fillMaxWidth().height(54.dp),
@@ -215,23 +216,27 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
                 }
             }
             Spacer(Modifier.height(28.dp))
-            Text(
+            BasicText(
                 text = slide.title,
                 modifier = Modifier.semantics { heading() },
-                textAlign = TextAlign.Center,
-                color = c.text,
-                fontSize = 28.sp,
-                lineHeight = 35.sp,
-                fontWeight = FontWeight.Bold,
+                style = TextStyle(
+                    textAlign = TextAlign.Center,
+                    color = c.text,
+                    fontSize = 28.sp,
+                    lineHeight = 35.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
             )
             Spacer(Modifier.height(12.dp))
-            Text(
+            BasicText(
                 text = slide.body,
-                textAlign = TextAlign.Center,
-                color = c.muted,
-                fontSize = 15.sp,
-                lineHeight = 23.sp,
-                fontWeight = FontWeight.Normal,
+                style = TextStyle(
+                    textAlign = TextAlign.Center,
+                    color = c.muted,
+                    fontSize = 15.sp,
+                    lineHeight = 23.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
             )
         }
     }
@@ -421,11 +426,13 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Glyph(R.drawable.ic_live_buds, Color.White, 18.dp)
-                    Text(
+                    BasicText(
                         text = "82%",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = TextStyle(
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                     )
                 }
 

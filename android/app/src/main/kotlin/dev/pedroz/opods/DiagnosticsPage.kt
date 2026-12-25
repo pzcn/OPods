@@ -9,19 +9,15 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.Badge
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.CheckboxLocation
-import top.yukonga.miuix.kmp.preference.CheckboxPreference
 
 /** Explicit allowlist. Never include the headset address, user alias, peers, profiles or EQ curves. */
 internal fun discoveryExport(s: PodsState): String {
@@ -226,15 +222,11 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
             (if (dark) Color(0xFFFF968A) else Color(0xFFC44234))
         BadgeTone.Neutral -> colors.text.copy(if (dark) .10f else .065f) to colors.muted
     }
-    Badge(containerColor = bg, contentColor = fg) {
-        Text(
-            text = text,
-            color = fg,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-        )
+    Box(
+        Modifier.clip(CircleShape).background(bg).padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        kit.Label(text = text, size = 11, color = fg, bold = true, maxLines = 1)
     }
 }
 
@@ -294,7 +286,7 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
                 ) { command("discover") }
             }
             if (running) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+                kit.Progress(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
             }
         }
     }
@@ -327,32 +319,31 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
                     else -> null
                 }
                 if (builtIn || keys.isEmpty()) {
-                    BasicComponent(
-                        title = name,
-                        insideMargin = rowPadding,
-                        endActions = {
-                            if (badge != null) StatusBadge(badge.first, badge.second)
-                            if (badge != null) Spacer(Modifier.width(8.dp))
-                            Glyph(R.drawable.ic_detail_lock, colors.muted, 15.dp)
-                        },
-                    )
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(rowPadding),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        kit.Label(name, Modifier.weight(1f), size = 15, bold = false)
+                        if (badge != null) StatusBadge(badge.first, badge.second)
+                        Glyph(R.drawable.ic_detail_lock, colors.muted, 15.dp)
+                    }
                 } else {
-                    CheckboxPreference(
-                        title = name,
-                        checked = checked,
-                        onCheckedChange = {
-                            if (editable) command("featureSelection", "keys" to keys, "enabled" to it)
-                        },
-                        checkboxLocation = CheckboxLocation.End,
-                        insideMargin = rowPadding,
-                        enabled = editable,
-                        endActions = {
-                            if (badge != null) {
-                                StatusBadge(badge.first, badge.second)
-                                Spacer(Modifier.width(4.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clickable(enabled = editable, role = Role.Checkbox) {
+                                command("featureSelection", "keys" to keys, "enabled" to !checked)
                             }
-                        },
-                    )
+                            .padding(rowPadding),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        kit.Label(name, Modifier.weight(1f), size = 15, color = if (editable) colors.text else colors.muted)
+                        if (badge != null) StatusBadge(badge.first, badge.second)
+                        kit.CheckMark(checked = checked, enabled = editable)
+                    }
                 }
             }
         }

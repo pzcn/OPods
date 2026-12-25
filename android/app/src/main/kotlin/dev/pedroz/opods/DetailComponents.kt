@@ -27,9 +27,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import top.yukonga.miuix.kmp.basic.TabRowWithContour
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 
 internal val LocalFilledIcons = staticCompositionLocalOf { true }
 
@@ -158,36 +155,5 @@ internal fun Modifier.cardSharedBounds(key: String): Modifier = composed {
 }
 
 @Composable internal fun SegmentedTabs(labels: List<String>, selected: Int, modifier: Modifier = Modifier, select: (Int) -> Unit) {
-    if (labels.isEmpty()) return
-    val safeSelected = selected.coerceIn(labels.indices)
-    val mode = if (glassAvailable) LocalGlassMode.current else GlassMode.Off
-    when (mode) {
-        GlassMode.Ultra -> {
-            IosLiquidSegmentedControl(
-                labels = labels,
-                selectedIndex = safeSelected,
-                tonal = true,
-                modifier = modifier,
-            ) { if (it != selected) select(it) }
-        }
-        GlassMode.Standard -> {
-            val localBackdrop = rememberLayerBackdrop(backgroundColor = colors.surface)
-            GlassSegmentedTabRow(
-                tabs = labels,
-                selectedIndex = safeSelected,
-                onSelect = { if (it != selected) select(it) },
-                backdrop = localBackdrop,
-                modifier = modifier.fillMaxWidth(),
-                style = bionicGlassStyle,
-            )
-        }
-        GlassMode.Off -> {
-            TabRowWithContour(
-                tabs = labels,
-                selectedTabIndex = safeSelected,
-                onTabSelected = { if (it != selected) select(it) },
-                modifier = modifier.fillMaxWidth(),
-            )
-        }
-    }
+    kit.Segmented(labels, selected, modifier, select)
 }

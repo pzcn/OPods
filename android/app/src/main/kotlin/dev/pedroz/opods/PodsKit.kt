@@ -31,12 +31,13 @@ internal fun parseGlassMode(raw: String): GlassMode = when (raw) {
     else -> GlassMode.Ultra
 }
 
+internal const val DEFAULT_SEED_COLOR = 0xFF007AFFL
+
 internal data class Appearance(
     val dark: Boolean,
     val seed: Color,
     val style: String,
     val black: Boolean,
-    val font: String,
     val glass: GlassMode = GlassMode.Ultra,
 )
 
@@ -52,6 +53,7 @@ internal interface PageBarState {
 
 /** Only this contract is visible to features. Renderers do not own device state, navigation or writes. */
 internal interface PodsKit {
+    val supportsGlass: Boolean get() = false
     @Composable fun Theme(appearance: Appearance, content: @Composable () -> Unit)
     @Composable fun palette(): Palette
     @Composable fun Shell(
@@ -97,6 +99,8 @@ internal interface PodsKit {
     @Composable fun Radio(title: String, selected: Boolean, summary: String? = null, enabled: Boolean = true, icon: Int? = null, click: () -> Unit)
     @Composable fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean = true, icon: Int? = null,
         style: ChoiceStyle = ChoiceStyle.Menu, descriptions: List<String> = emptyList(), select: (Int) -> Unit)
+    @Composable fun Segmented(labels: List<String>, selected: Int, modifier: Modifier = Modifier, select: (Int) -> Unit)
+    @Composable fun Progress(progress: Float? = null, modifier: Modifier = Modifier)
     @Composable fun NumberWheel(value: Int, range: IntRange, label: (Int) -> String, change: (Int) -> Unit)
     @Composable fun Action(title: String, modifier: Modifier = Modifier, enabled: Boolean = true, primary: Boolean = false, click: () -> Unit)
     @Composable fun Input(title: String, value: String, change: (String) -> Unit)

@@ -35,7 +35,6 @@ import kotlin.math.*
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 
 @Composable internal fun Screen.DefaultWhiteNoise(tracks: List<JSONObject>, selected: String) {
     kit.Choice(
@@ -901,7 +900,7 @@ private val scanErrors = setOf(
                         kit.Label("${step + 1} / 12", size = 13, color = colors.muted, bold = true)
                     }
                     Spacer(Modifier.height(12.dp))
-                    LinearProgressIndicator(progress = (step + 1) / 12f, modifier = Modifier.fillMaxWidth())
+                    kit.Progress(progress = (step + 1) / 12f, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(14.dp))
                     GoldenIllustration(
                         mode = GoldenVisualMode.Tone,

@@ -91,9 +91,15 @@ internal class Screen(
         else -> isSystemInDarkTheme()
     }
     val accent = env.optInt("accent").takeIf { it != 0 && env.optBoolean("dynamic") }
-        ?: env.optInt("seedColor", 0xFF006D61.toInt())
+        ?: env.optInt("seedColor", DEFAULT_SEED_COLOR.toInt())
     val density = LocalDensity.current
-    val scale = if (env.optBoolean("textScaleEnabled")) env.optDouble("textScale", 1.0).toFloat() else density.fontScale
+    val customScale = env.optDouble("textScale", 1.0).toFloat().coerceIn(0.85f, 1.50f)
+    val scale = if (kotlin.math.abs(customScale - 1.0f) > 0.01f) customScale else density.fontScale
+    val activeRenderer = when (env.str("uiStyle")) {
+        "md3e" -> Md3eKit
+        "miuix" -> MiuixKit
+        else -> renderer
+    }
     var bannerText by remember { mutableStateOf<String?>(null) }
     var bannerSeq by remember { mutableLongStateOf(0L) }
     SideEffect {
@@ -116,21 +122,25 @@ internal class Screen(
             bannerText = null
         }
     }
+    val navigationContent = remember(vm, dispatch) {
+        movableContentOf<PodsState, String?> { currentState, currentBanner ->
+            Navigation(vm, dispatch, currentState, currentBanner)
+        }
+    }
     CompositionLocalProvider(
         LocalDensity provides Density(density.density, scale),
         LocalFilledIcons provides env.optBoolean("filledIcons", true),
     ) {
-        renderer.Theme(
+        activeRenderer.Theme(
             Appearance(
                 dark = dark,
                 seed = Color(accent),
-                style = env.str("colorStyle"),
+                style = env.str("colorStyle", "vivid"),
                 black = env.optBoolean("pureBlack"),
-                font = env.str("fontFamily"),
                 glass = parseGlassMode(env.str("liquidGlass", "ultra")),
             ),
         ) {
-            Navigation(vm, dispatch, state, bannerText)
+            navigationContent(state, bannerText)
         }
     }
 }
@@ -161,7 +171,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     val positions = mutableMapOf<Pair<Page, Int>, PagePosition>()
     for (route in routes) key(route.first.name, route.second) {
         val scroll = rememberScrollState()
-        val bar = kit.rememberPageBarState()
+        val bar = key(kit) { kit.rememberPageBarState() }
         val bottom = rememberSaveable { mutableFloatStateOf(0f) }
         positions[route] = remember(scroll, bar, bottom) { PagePosition(scroll, bar, bottom) }
     }
@@ -382,8 +392,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 // An exiting or previewing dock still occupies the scaffold slot. Its
                 // height belongs to the root page only, never to a detail page.
                 val shellBottom = when {
-                    overlay -> 0.dp
-                    !primary -> navBottom
+                    overlay || !primary -> 0.dp
                     else -> shellPadding.calculateBottomPadding()
                 }
                 val awaitingDock = primary && !overlay && shellBottom <= navBottom
@@ -406,7 +415,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                         if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                     }
                 } else if (destination == Page.About) {
-                    Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
+                    Box(Modifier.fillMaxSize()) {
                         screen.AboutScreen(scroll = scroll)
                         if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                     }
@@ -416,11 +425,6 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                     back = if (!primary && !lobbyView && destCanBack) screen.back else null,
                     overScroll = !(destination == Page.Home && s.deviceId.isNotBlank()),
                     actions = {
-                        if (destination == Page.Control) {
-                            Box(Modifier.padding(end = 10.dp)) {
-                                HeaderIcon(R.drawable.ic_dash_devices, tr("切换耳机", "Switch earbuds")) { screen.go(Page.Lobby) }
-                            }
-                        }
                         if (destination == Page.Actions) {
                             Box(Modifier.padding(end = 6.dp)) {
                                 DetailAction(R.drawable.ic_dash_refresh, tr("恢复默认", "Reset")) {
@@ -447,7 +451,11 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 ) { framePadding, scrollModifier ->
                     val margin = if (dashboard) 0.dp else 16.dp
                     val dockHeight = navBottom + 80.dp
-                    val bottom = if (overlay) dockHeight + 24.dp else 20.dp
+                    val bottom = when {
+                        overlay -> dockHeight + 24.dp
+                        !primary -> navBottom + 20.dp
+                        else -> 20.dp
+                    }
                     val topPad = when {
                         dashboard -> 0.dp
                         destination == Page.Board || lobbyView ->

@@ -27,21 +27,6 @@ class MainActivity : ComponentActivity() {
     private val state by viewModels<PodsViewModel>()
     private val listener: (JSONObject) -> Unit = { state.accept(it) }
     private val backup = ConfigBackup(this)
-
-    private val fontFamilies by lazy {
-        val names = linkedSetOf("sans-serif", "serif", "monospace", "sans-serif-condensed", "cursive")
-        runCatching {
-            java.io.File("/system/etc/fonts.xml").inputStream().use { stream ->
-                val parser = android.util.Xml.newPullParser()
-                parser.setInput(stream, null)
-                while (parser.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-                    if (parser.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "family")
-                        parser.getAttributeValue(null, "name")?.let { names.add(it) }
-                }
-            }
-        }
-        names.toList()
-    }
     private var permission: ActionResult? = null
     private var companionResult: ActionResult? = null
     private var audioImportResult: ActionResult? = null
@@ -679,16 +664,18 @@ class MainActivity : ComponentActivity() {
                     if (j.has("dynamic")) {
                         editor.putBoolean("dynamic", j.getBoolean("dynamic"))
                     }
-                    if (j.has("textScaleEnabled")) {
-                        editor.putBoolean("textScaleEnabled", j.getBoolean("textScaleEnabled"))
+                    if (j.has("uiStyle")) {
+                        val ui = j.getString("uiStyle")
+                        require(ui in setOf("miuix", "md3e"))
+                        editor.putString("uiStyle", ui)
                     }
                     if (j.has("textScale")) {
                         val scale = j.getDouble("textScale").toFloat().coerceIn(0.85f, 1.35f)
                         editor.putFloat("textScale", scale)
+                        editor.putBoolean("textScaleEnabled", kotlin.math.abs(scale - 1.0f) > 0.01f)
                     }
                     for (key in listOf("floatingBar", "filledIcons"))
                         if (j.has(key)) editor.putBoolean(key, j.getBoolean(key))
-                    if (j.has("fontFamily")) editor.putString("fontFamily", j.getString("fontFamily"))
                     if (j.has("customColors")) editor.putString("customColors", j.getJSONArray("customColors").toString())
                     if (j.has("liquidGlass")) {
                         val glass = j.getString("liquidGlass")
@@ -807,19 +794,19 @@ class MainActivity : ComponentActivity() {
         out.put("language", prefs().getString("language", "system"))
         out.put("theme", prefs().getString("theme", "system"))
         out.put("colorStyle", prefs().getString("colorStyle", "vivid"))
-        out.put("seedColor", prefs().getInt("seedColor", 0xFF006D61.toInt()).toLong() and 0xFFFFFFFFL)
+        out.put("seedColor", prefs().getInt("seedColor", DEFAULT_SEED_COLOR.toInt()).toLong() and 0xFFFFFFFFL)
         out.put("pureBlack", prefs().getBoolean("pureBlack", false))
         out.put("mistStyle", prefs().getInt("mistStyle", 0))
         val audioAllowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         out.put("audioAllowed", audioAllowed)
         out.put("playbackEffects", prefs().getBoolean("playbackEffects", true))
         out.put("musicReactive", prefs().getBoolean("musicReactive", false) && audioAllowed)
-        out.put("textScaleEnabled", prefs().getBoolean("textScaleEnabled", false))
-        out.put("textScale", prefs().getFloat("textScale", 1.0f).toDouble())
+        out.put("uiStyle", prefs().getString("uiStyle", "miuix"))
+        val rawScale = prefs().getFloat("textScale", 1.0f)
+        val effectiveScale = if (prefs().contains("textScaleEnabled") && !prefs().getBoolean("textScaleEnabled", true)) 1.0f else rawScale
+        out.put("textScale", effectiveScale.toDouble())
         for (key in listOf("floatingBar", "filledIcons"))
             out.put(key, prefs().getBoolean(key, true))
-        out.put("fonts", JSONArray(fontFamilies))
-        out.put("fontFamily", prefs().getString("fontFamily", "")?.takeIf { it in fontFamilies }.orEmpty())
         out.put("customColors", JSONArray(prefs().getString("customColors", "[]") ?: "[]"))
         out.put("liquidGlass", prefs().getString("liquidGlass", "ultra"))
         val notif = Cards.config(this)

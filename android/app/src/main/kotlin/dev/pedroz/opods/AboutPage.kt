@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,6 +32,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -39,7 +41,6 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @Composable
@@ -75,6 +76,7 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
         compactTitleAlpha = { scrollProgress },
     ) { innerPadding, scrollModifier ->
         val topPad = innerPadding.calculateTopPadding()
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Box(Modifier.fillMaxSize().background(c.surface), contentAlignment = Alignment.TopCenter) {
             AboutAmbientGlow(
                 primary = c.primary,
@@ -85,10 +87,10 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
 
             Column(
                 modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()
-                    .scrollEndHaptic()
+                    .then(if (kit === MiuixKit) Modifier.scrollEndHaptic() else Modifier)
                     .then(scrollModifier)
                     .verticalScroll(scroll)
-                    .padding(start = 16.dp, end = 16.dp, top = topPad, bottom = 28.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = topPad, bottom = navBottom + 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // On short screens let the header scroll naturally so its links stay reachable.
@@ -139,11 +141,9 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
                         ) { open("swift-lee/heymelody-windows") }
                     }
                 }
-                Text(
+                BasicText(
                     text = tr("独立开发，与设备厂商无隶属关系。", "Independently developed. Unaffiliated with the manufacturers."),
-                    fontSize = 12.sp,
-                    color = c.muted,
-                    textAlign = TextAlign.Center,
+                    style = TextStyle(fontSize = 12.sp, color = c.muted, textAlign = TextAlign.Center),
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp),
                 )
             }
@@ -191,12 +191,14 @@ private fun AboutHeader(
             )
         }
 
-        Text(
+        BasicText(
             text = "OPods",
-            fontSize = 34.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.8).sp,
-            color = c.text,
+            style = TextStyle(
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.8).sp,
+                color = c.text,
+            ),
             modifier = Modifier
                 .padding(top = 16.dp, bottom = 4.dp)
                 .graphicsLayer {
@@ -223,30 +225,24 @@ private fun AboutHeader(
                 horizontalArrangement = Arrangement.Center,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(
+                BasicText(
                     text = version,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = c.muted,
+                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.muted),
                     modifier = Modifier.clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = interactive, onClick = onVersion)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
-                Text(
+                BasicText(
                     text = "GPL-3.0 ↗",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = c.primary,
+                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.primary),
                     modifier = Modifier.clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = interactive, onClick = onLicense)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
             }
-            Text(
+            BasicText(
                 text = tr("OPPO 与一加耳机伴侣", "Companion for OPPO and OnePlus earbuds"),
-                fontSize = 13.sp,
-                color = c.muted.copy(alpha = .82f),
-                textAlign = TextAlign.Center,
+                style = TextStyle(fontSize = 13.sp, color = c.muted.copy(alpha = .82f), textAlign = TextAlign.Center),
             )
         }
     }

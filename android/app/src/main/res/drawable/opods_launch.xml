@@ -5,15 +5,15 @@
         <vector android:width="288dp" android:height="288dp"
             android:viewportWidth="216" android:viewportHeight="216">
             <group android:translateX="54" android:translateY="54">
-                <path android:fillColor="#106B60"
+                <path android:fillColor="#007AFF"
                     android:pathData="M54,0 C76,0 88,0 98,10 S108,32 108,54 S108,88 98,98 S76,108 54,108 S20,108 10,98 S0,76 0,54 S0,20 10,10 S32,0 54,0 Z" />
-                <path android:name="ring" android:strokeColor="#E1FFF4"
+                <path android:name="ring" android:strokeColor="#EEF6FF"
                     android:strokeWidth="9" android:strokeLineCap="round"
                     android:pathData="M74,57 A21,21 0,1 1,53 33" />
                 <group android:name="dot" android:translateX="69" android:translateY="39">
-                    <path android:name="pulse" android:fillAlpha="0" android:fillColor="#A2F1CE"
+                    <path android:name="pulse" android:fillAlpha="0" android:fillColor="#9ED4FF"
                         android:pathData="M0,-16 a16,16 0,1 0,0 32 a16,16 0,1 0,0 -32" />
-                    <path android:fillColor="#A2F1CE"
+                    <path android:fillColor="#9ED4FF"
                         android:pathData="M0,-7 a7,7 0,1 0,0 14 a7,7 0,1 0,0 -14" />
                 </group>
             </group>

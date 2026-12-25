@@ -1,7 +1,7 @@
 <resources>
     <string name="launcher_ring" translatable="false">M74,57 A21,21 0,1 1,53 33</string>
     <string name="launcher_dot" translatable="false">M69,32a7,7 0,1 0,0 14a7,7 0,1 0,0 -14</string>
-    <color name="launcher_bg_default">#106B60</color>
+    <color name="launcher_bg_default">#007AFF</color>
     <color name="launcher_bg_porcelain">#FAFBFB</color>
     <color name="launcher_bg_onyx">#101114</color>
     <color name="launcher_bg_silver">#C7CCD5</color>

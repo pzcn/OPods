@@ -208,10 +208,14 @@ class ComposeScreenTest {
         org.junit.Assert.assertTrue(gameX() < original)
     }
 
-    @Test fun bannerKeepsMessageDuringExitThenDisposes() {
+    @Test fun bannerKeepsMessageDuringExitThenDisposes() = checkBannerExit(MiuixKit)
+
+    @Test fun md3eBannerKeepsMessageDuringExit() = checkBannerExit(Md3eKit)
+
+    private fun checkBannerExit(renderer: PodsKit) {
         vm.environment(json(ONBOARDING_COMPLETE to true))
         vm.accept(demoFrame())
-        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.setContent { OPodsApp(vm, dispatch, renderer) }
         ui.waitForIdle()
         ui.mainClock.autoAdvance = false
         try {
@@ -460,7 +464,7 @@ class ComposeScreenTest {
         ui.onNodeWithText("Enco X3").assertExists()
     }
 
-    private val liquidAppearance = Appearance(false, Color(0xff006d61), "vivid", false, "")
+    private val liquidAppearance = Appearance(false, Color(0xff006d61), "vivid", false)
 
     @Test fun liquidSwitchDragCommitsOnceAndIgnoresVerticalScroll() {
         val changes = mutableListOf<Boolean>()
@@ -478,17 +482,27 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals(listOf(true, true), changes) }
     }
 
-    @Test fun miuixSliderPreferenceCancelsAndCommitsOnce() {
+    @Test fun miuixSliderPreferenceCancelsAndCommitsOnce() = checkSliderCommit(MiuixKit)
+
+    @Test fun md3eSliderPreferenceCancelsAndCommitsOnce() = checkSliderCommit(Md3eKit)
+
+    private fun checkSliderCommit(renderer: PodsKit) {
         val changes = mutableListOf<Int>()
         ui.setContent {
-            MiuixKit.Theme(liquidAppearance.copy(glass = GlassMode.Off)) {
+            renderer.Theme(liquidAppearance.copy(glass = GlassMode.Off)) {
                 kit.Range("Gain", 0, listOf("0", "1", "2", "3"), true) { changes += it }
             }
         }
         val slider = ui.onNode(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo(0f, 0f..3f, 2)))
-        slider.performTouchInput { down(centerLeft); moveTo(centerRight); cancel() }
+        // Material's accessibility bounds extend beyond the touchable track.
+        val inset = if (renderer === Md3eKit) .08f else 0f
+        slider.performTouchInput {
+            down(centerLeft.copy(x = width * inset))
+            moveTo(centerRight.copy(x = centerRight.x - width * inset))
+            cancel()
+        }
         ui.runOnIdle { assertEquals(emptyList<Int>(), changes) }
-        slider.performTouchInput { swipeRight() }
+        slider.performTouchInput { swipeRight(startX = width * inset, endX = centerRight.x - width * inset) }
         ui.runOnIdle { assertEquals(listOf(3), changes) }
     }
 
@@ -629,7 +643,11 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals(false, vm.state.value.ready) }
     }
 
-    @Test fun controlHasNoPullToRefreshAndHomePullReconnectsOnlyAnIdleSavedDevice() {
+    @Test fun controlHasNoPullToRefreshAndHomePullReconnectsOnlyAnIdleSavedDevice() = checkDashboardPull(MiuixKit)
+
+    @Test fun md3eIgnoredPullAndReconnectSettle() = checkDashboardPull(Md3eKit)
+
+    private fun checkDashboardPull(renderer: PodsKit) {
         val calls = mutableListOf<String>()
         vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
             "savedDevices" to listOf(json("address" to "AA", "name" to "Saved buds"))))
@@ -638,7 +656,7 @@ class ComposeScreenTest {
             if (method == "selectDevice") calls += args.getString("address")
             if (method == "refresh") calls += "refresh"
             done(true)
-        }, MiuixKit) }
+        }, renderer) }
         fun pull() {
             ui.onRoot().performTouchInput { swipeDown(startY = height * .22f, endY = height * .84f) }
             ui.waitForIdle()
@@ -805,12 +823,17 @@ class ComposeScreenTest {
         openAbout()
         ui.onNodeWithContentDescription("返回").performClick()
         ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithContentDescription("切换耳机").assertDoesNotExist()
         ui.onNodeWithContentDescription("仪表盘").performClick()
         ui.onNodeWithContentDescription("切换耳机").performClick()
         ui.runOnIdle { assertEquals(listOf(false, true), visibility) }
     }
 
-    @Test fun selectedLobbyModelStaysVisibleAndMovesIntoDashboard() {
+    @Test fun selectedLobbyModelStaysVisibleAndMovesIntoDashboard() = checkLobbyModel(MiuixKit)
+
+    @Test fun md3eLobbyModelReturnsWithGesture() = checkLobbyModel(Md3eKit)
+
+    private fun checkLobbyModel(renderer: PodsKit) {
         // Track a unique color in the rendered overlay. Semantics bounds jump straight to the target.
         val file = java.io.File.createTempFile("lobby-model", ".png")
         try {
@@ -829,7 +852,7 @@ class ComposeScreenTest {
                 OPodsApp(vm, { method, args, done ->
                     if (method == "selectDevice") vm.environment(settings.merged(json("selectedDevice" to args.getString("address"))))
                     done(true)
-                }, MiuixKit)
+                }, renderer)
             }
             fun modelBounds(): android.graphics.Rect {
                 val bitmap = ui.onRoot().captureToImage().asAndroidBitmap()
@@ -1199,6 +1222,52 @@ class ComposeScreenTest {
         ui.onNodeWithText("取消").performClick()
     }
 
+    @Test fun md3eThemeSwitchesLiveHidesGlassAndRendersPages() {
+        var env = json(ONBOARDING_COMPLETE to true, "uiStyle" to "miuix", "liquidGlass" to "ultra")
+        vm.environment(env)
+        vm.accept(demoFrame())
+        ui.setContent {
+            OPodsApp(vm, { method, args, done ->
+                if (method == "theme") {
+                    if (args.has("uiStyle")) env = env.merged(json("uiStyle" to args.getString("uiStyle")))
+                    if (args.has("textScale")) env = env.merged(json("textScale" to args.getDouble("textScale")))
+                    vm.environment(env)
+                }
+                done(true)
+            }, MiuixKit)
+        }
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("主题").performScrollTo().performClick()
+        ui.onNodeWithText("界面风格").assertExists()
+        ui.onNodeWithText("晴空蓝").performScrollTo().assertIsSelected()
+        ui.onNodeWithText("系统字体").assertDoesNotExist()
+        ui.onNodeWithText("自定义字号").assertDoesNotExist()
+        capture("theme-miuix-top")
+        ui.onNodeWithText("液态玻璃").performScrollTo().assertExists()
+        ui.onNodeWithText("字体缩放").performScrollTo().assertExists()
+        capture("theme-miuix")
+
+        ui.onRoot().performTouchInput { swipeDown(startY = height * .25f, endY = height * .92f) }
+        ui.onRoot().performTouchInput { swipeDown(startY = height * .25f, endY = height * .92f) }
+        ui.onNodeWithText("MD3E").performClick()
+        ui.mainClock.advanceTimeBy(300)
+        ui.onNodeWithText("液态玻璃").assertDoesNotExist()
+        capture("theme-md3e")
+
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.mainClock.advanceTimeBy(450)
+        ui.onNodeWithContentDescription("仪表盘").performClick()
+        ui.mainClock.advanceTimeBy(450)
+        ui.onNodeWithText("降噪强度").assertIsDisplayed()
+        capture("md3e-dashboard")
+
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.mainClock.advanceTimeBy(450)
+        ui.onNodeWithContentDescription("切换耳机").assertDoesNotExist()
+        ui.onNodeWithText("大师调音").performScrollTo().assertExists()
+        capture("md3e-control")
+    }
+
     @Test fun liquidHeaderRejectsCancelledAndMultiTouchClicks() {
         var clicks = 0
         ui.setContent {
@@ -1453,10 +1522,14 @@ class ComposeScreenTest {
         ui.onNodeWithText("降噪强度").assertIsDisplayed()
     }
 
-    @Test fun exitingFixedDockIgnoresTapOnPreviousTabPosition() {
+    @Test fun exitingFixedDockIgnoresTapOnPreviousTabPosition() = checkExitingFixedDock(MiuixKit)
+
+    @Test fun md3eExitingFixedDockIgnoresTap() = checkExitingFixedDock(Md3eKit)
+
+    private fun checkExitingFixedDock(renderer: PodsKit) {
         vm.environment(json(ONBOARDING_COMPLETE to true, "floatingBar" to false))
         vm.accept(demoFrame())
-        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.setContent { OPodsApp(vm, dispatch, renderer) }
         ui.onNodeWithText("设置").performClick()
         ui.onNodeWithText("关于").performScrollTo()
         ui.onRoot().performTouchInput { swipeUp(startY = height * .60f, endY = height * .10f) }
@@ -1569,13 +1642,16 @@ class ComposeScreenTest {
         ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed()
     }
 
-    private fun checkScrolledBackPreview(floating: Boolean) {
+    @Test fun md3ePredictiveBackKeepsPositionAboveFixedDock() =
+        checkScrolledBackPreview(floating = false, renderer = Md3eKit)
+
+    private fun checkScrolledBackPreview(floating: Boolean, renderer: PodsKit = MiuixKit) {
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev", "floatingBar" to floating))
         vm.accept(demoFrame())
         lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
         ui.setContent {
             dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
-            OPodsApp(vm, dispatch, MiuixKit)
+            OPodsApp(vm, dispatch, renderer)
         }
         if (floating) ui.onNodeWithContentDescription("设置").performClick()
         else ui.onNodeWithText("设置").performClick()
@@ -1593,7 +1669,8 @@ class ComposeScreenTest {
             dispatcher.dispatchOnBackProgressed(gesture)
         }
         ui.mainClock.advanceTimeBy(64)
-        capture(if (floating) "predictive-back-mid" else "predictive-back-fixed", settle = false)
+        capture(if (floating) "predictive-back-mid" else if (renderer === Md3eKit) "md3e-back-fixed" else "predictive-back-fixed", settle = false)
+        if (!floating) ui.onNodeWithText("控制", useUnmergedTree = true).assertExists()
         val previewY = rowY()
         ui.runOnIdle { dispatcher.onBackPressed() }
         ui.mainClock.advanceTimeBy(400)
