@@ -762,9 +762,10 @@ class MainActivity : ComponentActivity() {
         out.put("seedColor", prefs().getInt("seedColor", 0xFF006D61.toInt()).toLong() and 0xFFFFFFFFL)
         out.put("pureBlack", prefs().getBoolean("pureBlack", false))
         out.put("mistStyle", prefs().getInt("mistStyle", 0))
+        val audioAllowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        out.put("audioAllowed", audioAllowed)
         out.put("playbackEffects", prefs().getBoolean("playbackEffects", true))
-        out.put("musicReactive", prefs().getBoolean("musicReactive", false) &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        out.put("musicReactive", prefs().getBoolean("musicReactive", false) && audioAllowed)
         out.put("textScaleEnabled", prefs().getBoolean("textScaleEnabled", false))
         out.put("textScale", prefs().getFloat("textScale", 1.0f).toDouble())
         for (key in listOf("floatingBar", "filledIcons"))
@@ -844,6 +845,7 @@ class MainActivity : ComponentActivity() {
             val result = permission
             permission = null
             result?.success(results.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            refreshEnvironment()
             return
         }
         if (code == 41) {

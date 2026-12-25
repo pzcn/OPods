@@ -363,13 +363,11 @@ private data class LiveEventGroup(
     val supported = env.optBoolean("liveSupported")
     val granted = env.optBoolean("promotable")
     val enabled = supported && env.optBoolean("live")
-    val statusDetail = s.frame.str("liveStatus").ifBlank {
-        when {
-            !supported -> tr("当前系统版本不支持", "Not supported on this Android version")
-            !enabled -> tr("关闭后仍保留普通耳机通知", "Regular notifications stay active when off")
-            !granted -> tr("需要授予实时通知权限", "Grant Live Updates permission")
-            else -> tr("已就绪", "Ready")
-        }
+    val statusDetail = when {
+        !supported -> tr("当前系统版本不支持", "Not supported on this Android version")
+        !enabled -> tr("关闭后仍保留普通耳机通知", "Regular notifications stay active when off")
+        !granted -> tr("需要授予实时通知权限", "Grant Live Updates permission")
+        else -> null
     }
 
     val scenes = rememberLiveScenes(liveOpt, s)
@@ -390,7 +388,7 @@ private data class LiveEventGroup(
             kit.Divider(66)
             kit.Link(
                 tr("开启系统实时通知权限", "Allow Live Updates"),
-                s.frame.str("liveLastStatus").ifBlank { tr("前往系统设置授予权限", "Open system settings") },
+                tr("前往系统设置授予权限", "Open system settings"),
                 icon = R.drawable.ic_dash_settings,
             ) { system("live") }
         }

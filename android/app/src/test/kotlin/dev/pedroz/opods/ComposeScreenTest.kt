@@ -107,6 +107,9 @@ class ComposeScreenTest {
         capture("settings")
         ui.onNodeWithText("连接与后台").performScrollTo().performClick()
         ui.onNodeWithText("自动连接").assertExists()
+        ui.onNodeWithText("录音权限").performScrollTo().assertExists()
+        ui.onNodeWithText("已管理设备").assertDoesNotExist()
+        ui.onNodeWithContentDescription("刷新").assertDoesNotExist()
         ui.onNodeWithContentDescription("返回").performClick()
         ui.onNodeWithText("应用图标").assertExists()
     }
@@ -305,14 +308,15 @@ class ComposeScreenTest {
         vm.accept(demoFrame(clip = true))
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
         ui.onNodeWithContentDescription("控制").performClick()
-        ui.onNodeWithContentDescription("刷新耳机设置").assertExists()
+        ui.onNodeWithText("Enco Clip2").assertExists()
+        ui.onNodeWithContentDescription("刷新耳机设置").assertDoesNotExist()
         ui.onNodeWithText("颈椎健康").assertDoesNotExist()
         capture("controls")
         ui.onNodeWithText("均衡器与音效").performScrollTo().performClick()
         ui.onNodeWithText("内置预设").assertDoesNotExist()
         ui.onNodeWithText("Hi-Res 模式").assertDoesNotExist()
         ui.onNodeWithContentDescription("返回").performClick()
-        ui.onNodeWithContentDescription("刷新耳机设置").assertExists()
+        ui.onNodeWithText("Enco Clip2").assertExists()
     }
 
     @Test fun manualUnlockIsSeparateFromReportCollection() {
@@ -366,7 +370,7 @@ class ComposeScreenTest {
             if (page == Page.Golden || page == Page.White || page == Page.Gestures) capture(page.name.lowercase())
             ui.onNodeWithContentDescription("返回").performClick()
         }
-        ui.onNodeWithContentDescription("刷新耳机设置").assertExists()
+        ui.onNodeWithText("Enco X3").assertExists()
     }
 
     private val liquidAppearance = Appearance(false, Color(0xff006d61), "vivid", false, "")
@@ -493,6 +497,57 @@ class ComposeScreenTest {
         ui.onNodeWithText("降噪强度").assertIsDisplayed()
     }
 
+    @Test fun controlPullReconnectsOnlyAnIdleSavedDevice() {
+        val calls = mutableListOf<String>()
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
+            "savedDevices" to listOf(json("address" to "AA", "name" to "Saved buds"))))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, { method, args, done ->
+            if (method == "selectDevice") calls += args.getString("address")
+            if (method == "refresh") calls += "refresh"
+            done(true)
+        }, MiuixKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        fun pull() {
+            ui.onRoot().performTouchInput { swipeDown(startY = height * .22f, endY = height * .84f) }
+            ui.waitForIdle()
+        }
+        pull()
+        ui.runOnIdle {
+            assertEquals(listOf("refresh"), calls)
+            vm.accept(json("phase" to "idle", "id" to 0L))
+        }
+        ui.onNodeWithText("Saved buds").assertExists()
+        pull()
+        ui.runOnIdle {
+            assertEquals(listOf("refresh", "AA"), calls)
+            vm.accept(json("phase" to "connecting", "id" to 31L, "address" to "AA"))
+        }
+        pull()
+        ui.runOnIdle { assertEquals(listOf("refresh", "AA"), calls) }
+    }
+
+    @Test fun microphonePermissionDoesNotEnablePlaybackEffects() {
+        val calls = mutableListOf<String>()
+        val env = json(ONBOARDING_COMPLETE to true, "audioAllowed" to false)
+        vm.environment(env)
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, { method, args, done ->
+            when (method) {
+                "settings" -> calls += args.getString("target")
+                "requestMusicAccess", "playbackEffect" -> calls += method
+            }
+            done(false)
+        }, MiuixKit) }
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("连接与后台").performScrollTo().performClick()
+        ui.onNodeWithText("录音权限").performScrollTo().performClick()
+        ui.onNodeWithText("录音权限未授予，可在应用权限详情中开启").assertExists()
+        ui.runOnIdle { vm.environment(env.merged(json("audioAllowed" to true))) }
+        ui.onNodeWithText("已允许 · 用于随声波动频谱").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf("requestMusicAccess", "app"), calls) }
+    }
+
     @Test fun tappingHeroModelZoomsInPlaceWithBlurredBackdrop() {
         vm.environment(json(ONBOARDING_COMPLETE to true))
         vm.accept(demoFrame())
@@ -531,6 +586,30 @@ class ComposeScreenTest {
         preview.assertDoesNotExist()
         ui.onNodeWithText("Enco Clip2").assertIsDisplayed()
         ui.onNodeWithText("降噪强度").assertDoesNotExist()
+    }
+
+    @Test fun predictiveBackCanCancelThenDismissModel() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(demoFrame())
+        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        ui.setContent {
+            dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            OPodsApp(vm, dispatch, MiuixKit)
+        }
+        ui.onNodeWithContentDescription("OPPO Enco X3").performClick()
+        val preview = ui.onNodeWithContentDescription("耳机模型预览")
+        preview.assertIsDisplayed()
+        val gesture = androidx.activity.BackEventCompat(0f, 300f, .65f, androidx.activity.BackEventCompat.EDGE_LEFT)
+        ui.runOnIdle {
+            dispatcher.dispatchOnBackStarted(gesture)
+            dispatcher.dispatchOnBackProgressed(gesture)
+        }
+        ui.mainClock.advanceTimeBy(100)
+        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        preview.assertIsDisplayed()
+        ui.runOnIdle { dispatcher.onBackPressed() }
+        preview.assertDoesNotExist()
+        ui.onNodeWithText("降噪强度").assertIsDisplayed()
     }
 
     @Test fun shortcutDismissesModelBeforeOpeningQuickControl() {

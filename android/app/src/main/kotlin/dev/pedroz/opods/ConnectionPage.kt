@@ -32,6 +32,8 @@ import kotlin.math.sin
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
 @Composable internal fun Screen.ConnectionPage(page: Page) {
     when (page) {
@@ -624,7 +626,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     }
     Section(tr("权限与后台保活", "Permissions & background"))
     kit.Panel {
-        PermissionLinks()
+        PermissionLinks(includeAudio = true)
         kit.Divider(66)
         BluetoothLink()
         kit.Divider(66)
@@ -633,12 +635,6 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         }
         kit.Divider(66)
         kit.Link(tr("应用权限详情", "App permissions"), icon = R.drawable.ic_dash_settings) { system("app") }
-    }
-    Section(tr("已管理设备", "Managed earbuds"))
-    kit.Panel {
-        kit.Link(Page.Lobby.title, tr("添加、切换或授权后台伴随设备", "Add, switch or authorize companion earbuds"), icon = R.drawable.ic_dash_devices) {
-            go(Page.Lobby)
-        }
     }
 }
 
@@ -675,9 +671,10 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     }
 }
 
-@Composable private fun Screen.PermissionLinks() {
+@Composable private fun Screen.PermissionLinks(includeAudio: Boolean = false) {
     val allowed = env.optBoolean("allowed")
     val notices = env.optBoolean("notices")
+    val audioAllowed = env.optBoolean("audioAllowed")
     kit.Link(
         tr("附近设备权限", "Nearby devices"),
         if (allowed) tr("已允许", "Allowed") else tr("未授权 · 点击开启", "Not allowed · Tap to enable"),
@@ -690,6 +687,20 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         icon = R.drawable.ic_dash_bell,
     ) {
         if (!notices && env.optInt("api") >= 33) command("authorizeNotifications") else system("channel")
+    }
+    if (includeAudio) {
+        kit.Divider(66)
+        kit.Link(
+            tr("录音权限", "Microphone"),
+            if (audioAllowed) tr("已允许 · 用于随声波动频谱", "Allowed · For sound wave effects")
+            else tr("未授权 · 用于随声波动动效", "Not allowed · For sound wave effects"),
+            icon = R.drawable.ic_card_sound,
+        ) {
+            if (audioAllowed) system("app") else request("requestMusicAccess") { granted ->
+                if (granted == false) message(tr("录音权限未授予，可在应用权限详情中开启",
+                    "Microphone access denied. You can enable it in App permissions."))
+            }
+        }
     }
 }
 
@@ -711,18 +722,25 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     var pairing by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable(saved.isEmpty()) { mutableStateOf(false) }
     BackHandler(enabled = editing) { editing = false }
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Image(
-            painterResource(R.drawable.ic_opods),
-            contentDescription = null,
-            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
-        )
-        kit.Label("OPods", Modifier.weight(1f), size = 24, bold = true)
-        HeaderIcon(R.drawable.ic_dash_settings, Page.Settings.title) { go(Page.Settings) }
+    val headerBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
+        rememberLayerBackdrop(backgroundColor = colors.surface)
+    } else null
+    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        val bgMod = if (headerBackdrop != null) Modifier.matchParentSize().layerBackdrop(headerBackdrop) else Modifier.matchParentSize()
+        Box(bgMod.background(colors.surface))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Image(
+                painterResource(R.drawable.ic_opods),
+                contentDescription = null,
+                modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
+            )
+            kit.Label("OPods", Modifier.weight(1f), size = 24, bold = true)
+            HeaderIcon(R.drawable.ic_dash_settings, Page.Settings.title, headerBackdrop) { go(Page.Settings) }
+        }
     }
     if (saved.isEmpty()) {
         Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {

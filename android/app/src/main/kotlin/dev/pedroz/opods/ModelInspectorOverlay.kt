@@ -1,10 +1,11 @@
 package dev.pedroz.opods
 
 import android.os.Build
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOutCubic
 import androidx.compose.animation.core.EaseOutCubic
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,6 +60,7 @@ import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -74,7 +76,9 @@ internal class ModelInspectState {
         private set
     private var onDismissed: (() -> Unit)? = null
     val progress = Animatable(0f)
-    val expansion: Float get() = progress.value.coerceIn(0f, 1f)
+    // Cancelling a back gesture must not cancel the animation that finishes dismissal.
+    val backProgress = Animatable(0f)
+    val expansion: Float get() = progress.value.coerceIn(0f, 1f) * (1f - backProgress.value.coerceIn(0f, 1f) * .45f)
 
     fun show(bounds: Rect?, yaw: Double) {
         if (active) return
@@ -115,11 +119,21 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
             state.progress.animateTo(1f, tween(380, easing = EaseOutCubic))
         } else {
             state.progress.animateTo(0f, tween(290, easing = EaseInOutCubic))
+            state.backProgress.snapTo(0f)
             state.finishClose()
         }
     }
 
-    BackHandler { state.dismiss() }
+    PredictiveBackHandler(enabled = state.open) { events ->
+        try {
+            events.collect { event ->
+                state.backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            state.dismiss()
+        } catch (_: CancellationException) {
+            if (state.open) scope.launch { state.backProgress.animateTo(0f, spring(0.8f, 450f)) }
+        }
+    }
 
     var paths by remember { mutableStateOf<List<String>?>(null) }
     var attempt by remember { mutableIntStateOf(0) }

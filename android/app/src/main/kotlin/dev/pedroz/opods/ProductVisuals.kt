@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -93,10 +94,12 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     return 2 * PI * speed * dt.coerceIn(0.0, .1) * (3 - 2 * t) * t * t
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable internal fun Screen.HeroProduct(modifier: Modifier, paused: Boolean, onClick: (Double) -> Unit) = key(s.deviceId, s.product, s.color) {
     var paths by remember { mutableStateOf(emptyList<String>()) }
     var index by remember { mutableIntStateOf(0) }
     val color = s.color
+    val stillFile = s.artwork.str("modelPath").ifBlank { s.artwork.str("path") }
     val auto = env.optBoolean("artworkAuto", true)
     LaunchedEffect(auto) {
         if (color != null && s.product.isNotBlank()) {
@@ -108,6 +111,8 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     }
     val path = paths.getOrNull(index)
     val owner = LocalLifecycleOwner.current
+    val leaving = LocalPageLeaving.current
+    val sharedTransitioning = LocalSharedScope.current?.isTransitionActive == true
     var visible by remember { mutableStateOf(true) }
     var width by remember { mutableFloatStateOf(1f) }
     var angle by remember(path) { mutableDoubleStateOf(0.0) }
@@ -115,9 +120,12 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     var loaded by remember(path) { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var release by remember { mutableStateOf<Float?>(null) }
+    val mesh = path?.endsWith(".mesh") == true
+    var frozenFrame by remember(path) { mutableStateOf<Bitmap?>(null) }
     val drag = rememberDraggableState { dx -> angle += dx / width * 2 * PI }
-    LaunchedEffect(owner, path, loaded, visible, s.online, dragging, paused) {
-        if (paused || !loaded || !visible || dragging || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+    val freezeTexture = leaving || sharedTransitioning
+    LaunchedEffect(owner, path, loaded, visible, s.online, dragging, paused, freezeTexture) {
+        if (paused || freezeTexture || !loaded || !visible || dragging || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             release?.let { velocity ->
                 release = null
@@ -149,17 +157,40 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     Box(modifier.onGloballyPositioned {
         width = it.size.width.coerceAtLeast(1).toFloat()
         visible = !it.boundsInWindow().isEmpty
-    }.clickable(enabled = !paused) { onClick(angle) }
-        .draggable(drag, Orientation.Horizontal, enabled = loaded && !paused,
+    }.clickable(enabled = !paused && !leaving) { onClick(angle) }
+        .draggable(drag, Orientation.Horizontal, enabled = loaded && !paused && !freezeTexture,
             onDragStarted = { dragging = true }, onDragStopped = { release = it; dragging = false }),
         contentAlignment = Alignment.Center) {
-        if (!loaded) ProductPhoto(fullBleed = true)
+        val snap = frozenFrame
+        // WebP keeps its current frame while paused. Only a detached mesh needs a still.
+        if (!loaded || (mesh && freezeTexture)) {
+            if (snap != null && !snap.isRecycled) {
+                Image(snap.asImageBitmap(), s.name, Modifier.fillMaxSize())
+            } else {
+                ProductPhoto(fullBleed = true)
+            }
+        } else if (mesh && !s.preview && stillFile.isNotBlank()) {
+            LaunchedEffect(stillFile) { ProductBitmapCache.load(stillFile) }
+        }
         if (path != null) key(path) {
             val fail = { if (paths.getOrNull(index) == path) index++ }
-            if (path.endsWith(".mesh")) {
-                AndroidView(factory = { ctx ->
-                    ModelTexture(ctx, File(path), onFirstFrame = { loaded = true }, onError = fail)
-                }, modifier = Modifier.fillMaxSize(), update = { it.pose(angle, FilamentModel.HOME_PITCH) })
+            if (mesh) {
+                // Unmount Filament TextureView during shared-element transitions so GL swapchain resizes cannot fight Compose bounds morphing.
+                if (!freezeTexture) {
+                    AndroidView(
+                        factory = { ctx ->
+                            ModelTexture(ctx, File(path), onFirstFrame = { loaded = true; frozenFrame = null }, onError = fail)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        update = { it.pose(angle, FilamentModel.HOME_PITCH) },
+                        onRelease = { view ->
+                            if (loaded && frozenFrame == null && view.isAvailable && view.width > 0 && view.height > 0) {
+                                frozenFrame = runCatching { view.bitmap }.getOrNull()
+                            }
+                            loaded = false
+                        },
+                    )
+                }
             } else {
                 Turntable(path, { angle }, width.roundToInt(), ready = { rate -> speed = rate; loaded = true }, fail = fail)
             }

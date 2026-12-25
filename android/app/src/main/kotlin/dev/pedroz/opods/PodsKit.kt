@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal data class Palette(
@@ -62,7 +63,7 @@ internal interface PodsKit {
         actions: @Composable RowScope.() -> Unit,
         body: @Composable (PaddingValues, Modifier) -> Unit,
     )
-    @Composable fun Refresh(enabled: Boolean, refreshing: Boolean, refresh: () -> Unit, content: @Composable () -> Unit)
+    @Composable fun Refresh(enabled: Boolean, refreshing: Boolean, topPadding: Dp, refresh: () -> Unit, content: @Composable () -> Unit)
     @Composable fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit)
     @Composable fun SectionTitle(title: String)
     @Composable fun Divider(inset: Int = 16)

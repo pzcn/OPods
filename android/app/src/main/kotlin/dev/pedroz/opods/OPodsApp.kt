@@ -1,11 +1,13 @@
 package dev.pedroz.opods
 
 import android.app.Activity
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -27,6 +29,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal enum class Page(val zh: String, val en: String) {
@@ -117,6 +120,8 @@ internal class Screen(
     }
 }
 
+internal val LocalPageLeaving = staticCompositionLocalOf { false }
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable private fun Navigation(vm: PodsViewModel, dispatch: Dispatch, s: PodsState, bannerText: String?) {
     val initial = when {
@@ -163,14 +168,19 @@ internal class Screen(
     val main = stack.size == 1 && page in tabs || page == Page.Board
     val floating = main && s.env.optBoolean("floatingBar", true)
     val canBack = stack.size > 1 || main && page != Page.Home
-    var backProgress by remember { mutableFloatStateOf(0f) }
+    val backScope = rememberCoroutineScope()
+    val backProgress = remember { Animatable(0f) }
+    var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     PredictiveBackHandler(enabled = canBack) { events ->
         try {
-            events.collect { event -> backProgress = event.progress.coerceIn(0f, 1f) }
-            backProgress = 0f
+            events.collect { event ->
+                backEdge = event.swipeEdge
+                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            backProgress.snapTo(0f)
             back()
         } catch (_: CancellationException) {
-            backProgress = 0f
+            backScope.launch { backProgress.animateTo(0f, spring(0.8f, 450f)) }
         }
     }
     val holder = rememberSaveableStateHolder()
@@ -191,14 +201,19 @@ internal class Screen(
                 end = shellPadding.calculateEndPadding(dir),
             )
             SharedTransitionLayout(
-                Modifier.fillMaxSize().padding(edgeInsets).imePadding().graphicsLayer {
-                    if (backProgress > 0f && page != Page.Lobby && page != Page.Peers) {
-                        val sScale = 1f - backProgress * .06f
-                        scaleX = sScale
-                        scaleY = sScale
-                        translationX = backProgress * size.width * .09f
-                    }
-                },
+                Modifier.fillMaxSize().padding(edgeInsets).imePadding()
+                    .graphicsLayer {
+                        val bp = backProgress.value
+                        if (bp > 0.001f) {
+                            val sScale = 1f - bp * .06f
+                            val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                            scaleX = sScale
+                            scaleY = sScale
+                            translationX = sign * bp * size.width * .075f
+                            clip = true
+                            shape = RoundedCornerShape((bp * 28f).dp)
+                        }
+                    },
             ) {
                 CompositionLocalProvider(LocalSharedScope provides this) {
                     AnimatedContent(
@@ -232,7 +247,11 @@ internal class Screen(
                         },
                         label = "Navigation",
                     ) { (destination, depth) ->
-                        CompositionLocalProvider(LocalAnimatedScope provides this@AnimatedContent) {
+                        val leaving = destination != page
+                        CompositionLocalProvider(
+                            LocalAnimatedScope provides this@AnimatedContent,
+                            LocalPageLeaving provides leaving,
+                        ) {
                             holder.SaveableStateProvider(destination.name) {
                                 val primary = depth == 1 && destination in tabs || destination == Page.Board
                                 val dashboard = destination == Page.Home && s.deviceId.isNotBlank()
@@ -251,7 +270,6 @@ internal class Screen(
                                     destination == Page.Control -> tr("耳机控制", "Earbud controls")
                                     else -> destination.title
                                 }
-                                val leaving = destination != page
                                 val shellBottom = if (overlay) 0.dp else shellPadding.calculateBottomPadding()
                                 var lastBottom by remember { mutableStateOf(shellBottom) }
                                 if (!leaving && lastBottom != shellBottom) SideEffect { lastBottom = shellBottom }
@@ -277,11 +295,6 @@ internal class Screen(
                                                 DetailAction(R.drawable.ic_dash_refresh, tr("恢复默认", "Reset")) {
                                                     screen.command("notification", "notifActions" to QuickActions.defaults)
                                                 }
-                                            }
-                                        }
-                                        if (destination == Page.Connect) {
-                                            Box(Modifier.padding(end = 6.dp)) {
-                                                DetailAction(R.drawable.ic_dash_refresh, tr("刷新", "Refresh")) { screen.command("status") }
                                             }
                                         }
                                         if (destination == Page.Posture && s.ready && s.device.has("posture") && s.task == null) {
@@ -311,14 +324,20 @@ internal class Screen(
                                             WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
                                         else -> framePadding.calculateTopPadding() + 4.dp
                                     }
-                                    val refreshable = destination == Page.Home || destination == Page.Control
+                                    val refreshable = (destination == Page.Home || destination == Page.Control) &&
+                                        s.deviceId.isNotBlank()
                                     Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
                                         if (destination == Page.Board) {
                                             Box(Modifier.fillMaxSize().padding(top = topPad), contentAlignment = Alignment.TopCenter) {
                                                 screen.Dashboard(destination)
                                             }
-                                        } else kit.Refresh(refreshable, s.device.optBoolean("refreshing"), {
-                                            if (s.ready) screen.command("refresh")
+                                        } else kit.Refresh(refreshable, s.device.optBoolean("refreshing"),
+                                            if (dashboard) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else topPad, {
+                                            val current = vm.state.value
+                                            if (!leaving && current.session == s.session && current.deviceId == s.deviceId) {
+                                                if (current.ready) screen.command("refresh")
+                                                else if (current.canReconnect) screen.command("selectDevice", "address" to current.selected)
+                                            }
                                         }) {
                                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                                                 Column(

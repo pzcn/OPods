@@ -1,6 +1,7 @@
 package dev.pedroz.opods
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutCubic
@@ -108,6 +109,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
 private val chargingColor = Color(0xFFE59819)
 private val connectingPhases = setOf("connecting", "identifying", "reconnecting")
+internal val PodsState.canReconnect get() = !online && saved != null && phase !in connectingPhases
 
 /** Shift the seed toward its neighboring hue, retaining neutral themes. */
 private fun secondaryAccent(primary: Color): Color {
@@ -154,13 +156,17 @@ private fun secondaryAccent(primary: Color): Color {
         .72f to c.surface.copy(0f), 1f to c.surface)))
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable private fun Screen.ProductStage(hasVisual: Boolean, choose: Boolean) {
     val dark = colors.surface.luminance() < .35f
     val inspector = LocalModelInspect.current
     val inspecting = inspector?.active == true
+    val sharedActive = LocalSharedScope.current?.isTransitionActive == true
     var heroBounds by remember { mutableStateOf<Rect?>(null) }
-    val entrance = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(390, easing = EaseOutCubic)) }
+    val entrance = remember { Animatable(if (sharedActive) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (entrance.value < 1f) entrance.animateTo(1f, tween(390, easing = EaseOutCubic))
+    }
     val opacity by animateFloatAsState(if (s.online) 1f else .76f, tween(260), label = "Device opacity")
     if (hasVisual) Canvas(Modifier.fillMaxSize()) {
         val position = Offset(center.x, size.height * .95f - 2.dp.toPx())
@@ -204,7 +210,7 @@ private fun secondaryAccent(primary: Color): Color {
     }
     val action = when {
         s.preview -> tr("退出演示", "Exit demo")
-        !s.online && !working && s.saved != null -> tr("重新连接", "Reconnect")
+        s.canReconnect -> tr("重新连接", "Reconnect")
         else -> null
     }
     val tap = if (action == null) Modifier else Modifier.semantics { contentDescription = action }
@@ -356,9 +362,6 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
     kit.Panel {
         val refreshing = s.device.optBoolean("refreshing")
         val working = !s.online && s.phase in connectingPhases
-        val reconnect = !s.online && !working && s.saved != null
-        val enabled = reconnect || (s.ready && !refreshing)
-        val action = if (reconnect) tr("重新连接", "Reconnect") else tr("刷新耳机设置", "Refresh settings")
         Row(Modifier.fillMaxWidth().clickable { go(Page.Device) }
             .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(34.dp).background(colors.primary.copy(.1f), RoundedCornerShape(11.dp)),
@@ -379,6 +382,8 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
                     }
                 }
                 when {
+                    s.canReconnect -> kit.Label(tr("未连接 · 下拉重连", "Disconnected · Pull to reconnect"),
+                        size = 12, color = colors.muted)
                     !s.online -> kit.Label(if (working) tr("正在连接…", "Connecting…") else tr("未连接", "Disconnected"),
                         size = 12, color = colors.muted)
                     !s.ready || refreshing -> kit.Label(tr("正在同步…", "Syncing…"), size = 12, color = colors.muted)
@@ -389,12 +394,6 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
                         MiniBattery(1, tr("右", "R"))
                     }
                 }
-            }
-            Box(Modifier.size(42.dp).clip(CircleShape).semantics { contentDescription = action }
-                .clickable(enabled = enabled, role = Role.Button) {
-                    if (reconnect) command("selectDevice", "address" to s.selected) else command("refresh")
-                }, contentAlignment = Alignment.Center) {
-                Glyph(R.drawable.ic_dash_refresh, if (enabled) colors.primary else colors.muted.copy(.5f), 19.dp)
             }
             Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)
         }
