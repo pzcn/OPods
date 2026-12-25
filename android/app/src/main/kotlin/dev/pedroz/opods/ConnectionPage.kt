@@ -39,7 +39,6 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
     when (page) {
         Page.Lobby -> Lobby()
         Page.Connect -> ConnectionSettings()
-        Page.Guide -> QuickGuide()
         Page.Welcome -> Welcome()
         else -> Unit
     }
@@ -198,15 +197,11 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                 }
                 Hint(tr("OPods 仅在本地与耳机通信，不会上传任何配对或健康数据。", "OPods communicates locally with your earbuds and never uploads personal data."))
             }
-            else -> OnboardingSubStage(
-                title = tr("使用指南", "Quick guide"),
+            else -> QuickGuideScreen(
+                standalone = false,
+                onDone = ::finishOnboarding,
                 onBack = ::goBack,
-                onSkip = ::finishOnboarding,
-                cta = tr("进入我的耳机", "Continue"),
-                onCta = ::finishOnboarding,
-            ) {
-                QuickGuideBody()
-            }
+            )
         }
     }
 }
@@ -635,39 +630,6 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         }
         kit.Divider(66)
         kit.Link(tr("应用权限详情", "App permissions"), icon = R.drawable.ic_dash_settings) { system("app") }
-    }
-}
-
-@Composable private fun Screen.QuickGuideBody() {
-    kit.Panel {
-        DetailRow(
-            R.drawable.ic_dash_bluetooth,
-            tr("1. 配对并添加耳机", "1. Pair and add earbuds"),
-            summary = tr("先在系统蓝牙中完成配对，再到「我的耳机」选择你的设备。", "Pair in system Bluetooth first, then select your earbuds in My earbuds."),
-        )
-        kit.Divider(66)
-        DetailRow(
-            R.drawable.ic_dash_grid,
-            tr("2. 定制首页卡片", "2. Customize dashboard"),
-            summary = tr("点首页右上角编辑图标，可长按拖拽排序或增删快捷卡片。", "Tap Edit on the dashboard to reorder, add, or hide cards."),
-        )
-        kit.Divider(66)
-        DetailRow(
-            R.drawable.ic_dash_bolt,
-            tr("3. 通知栏与快捷磁贴", "3. Notifications & Quick Tiles"),
-            summary = tr("下拉系统控制中心添加 OPods 磁贴，或开启实时通知查看电量。", "Add OPods Quick Settings tiles or enable Live Updates for at-a-glance status."),
-        )
-    }
-}
-
-@Composable private fun Screen.QuickGuide() {
-    Section(tr("三步上手", "Getting started"))
-    QuickGuideBody()
-    Section(tr("常用入口", "Helpful links"))
-    kit.Panel {
-        kit.Link(Page.Connect.title, icon = R.drawable.ic_dash_bluetooth) { go(Page.Connect) }
-        kit.Divider(66)
-        kit.Link(Page.Lobby.title, icon = R.drawable.ic_dash_devices) { go(Page.Lobby) }
     }
 }
 

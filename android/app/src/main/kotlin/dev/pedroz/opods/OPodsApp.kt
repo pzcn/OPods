@@ -389,6 +389,11 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                         with(screen) { ConnectionPage(Page.Welcome) }
                         if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                     }
+                } else if (destination == Page.Guide) {
+                    Box(Modifier.fillMaxSize()) {
+                        screen.QuickGuideScreen(standalone = true, onDone = screen.back)
+                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
+                    }
                 } else if (destination == Page.About) {
                     Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
                         screen.AboutScreen(scroll = scroll)
