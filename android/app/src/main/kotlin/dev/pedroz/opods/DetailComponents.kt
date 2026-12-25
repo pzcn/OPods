@@ -32,6 +32,11 @@ internal val LocalSharedScope = staticCompositionLocalOf<SharedTransitionScope?>
 
 internal val LocalAnimatedScope = staticCompositionLocalOf<AnimatedVisibilityScope?> { null }
 
+// The shared overlay draws the incoming content from frame one. A blank path is
+// the generic earbuds icon, whereas null means there is no matching lobby row.
+internal val LocalLobbyThumbnail = compositionLocalOf<String?> { null }
+internal const val DeviceTransitionMillis = 420
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 internal fun Modifier.earbudHero(key: String): Modifier = composed {
     val shared = LocalSharedScope.current
@@ -41,7 +46,7 @@ internal fun Modifier.earbudHero(key: String): Modifier = composed {
         this@composed.sharedElement(
             sharedContentState = rememberSharedContentState(key = "earbud:$key"),
             animatedVisibilityScope = animated,
-            boundsTransform = { _, _ -> tween(380, easing = FastOutSlowInEasing) },
+            boundsTransform = { _, _ -> tween(DeviceTransitionMillis, easing = FastOutSlowInEasing) },
         )
     }
 }

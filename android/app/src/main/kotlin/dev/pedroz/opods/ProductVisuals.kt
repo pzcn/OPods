@@ -71,10 +71,14 @@ internal object ProductBitmapCache {
 }
 
 @Composable internal fun ProductImage(name: String?, product: String, file: String = "", fullBleed: Boolean = true,
-    bundled: Boolean = true) = key(file) {
-    val cached = remember { ProductBitmapCache.peek(file) }
-    val state by produceState(cached to (cached != null || file.isBlank())) {
-        if (cached == null && file.isNotBlank()) value = ProductBitmapCache.load(file) to true
+    bundled: Boolean = true, scaleIcon: Boolean = false) {
+    val cached = remember(file) { ProductBitmapCache.peek(file) }
+    // Keep the previous still while a higher quality image for the same device decodes.
+    // The lobby and dashboard key the image by device. Other uses are scoped to the file.
+    val state by key(if (scaleIcon) product else file) {
+        produceState(cached to (cached != null || file.isBlank()), file) {
+            value = (cached ?: ProductBitmapCache.load(file)) to true
+        }
     }
     val (current, settled) = state
     val asset = when (product) {
@@ -85,7 +89,9 @@ internal object ProductBitmapCache {
     if (current != null) Image(current.asImageBitmap(), name, Modifier.fillMaxSize().padding(if (fullBleed) 0.dp else 12.dp))
     else if (!settled) Spacer(Modifier.fillMaxSize())
     else if (bundled && asset != null) Image(painterResource(asset), name, Modifier.fillMaxSize().padding(if (fullBleed) 0.dp else 6.dp))
-    else Image(painterResource(R.drawable.ic_pods_buds), name, Modifier.size(if (fullBleed) 46.dp else 118.dp), colorFilter = ColorFilter.tint(colors.primary))
+    else Image(painterResource(R.drawable.ic_pods_buds), name,
+        if (scaleIcon) Modifier.fillMaxSize(46f / 72f) else Modifier.size(if (fullBleed) 46.dp else 118.dp),
+        colorFilter = ColorFilter.tint(colors.primary))
 }
 
 /** Same ramp and friction as the original turntable. Angular speeds are in turns per second. */
@@ -123,7 +129,8 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     val mesh = path?.endsWith(".mesh") == true
     var frozenFrame by remember(path) { mutableStateOf<Bitmap?>(null) }
     val drag = rememberDraggableState { dx -> angle += dx / width * 2 * PI }
-    val freezeTexture = leaving || sharedTransitioning
+    val thumbnail = LocalLobbyThumbnail.current
+    val freezeTexture = leaving || sharedTransitioning || thumbnail != null
     LaunchedEffect(owner, path, loaded, visible, s.online, dragging, paused, freezeTexture) {
         if (paused || freezeTexture || !loaded || !visible || dragging || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -167,12 +174,14 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
             if (snap != null && !snap.isRecycled) {
                 Image(snap.asImageBitmap(), s.name, Modifier.fillMaxSize())
             } else {
-                ProductPhoto(fullBleed = true)
+                ProductImage(s.name, s.product, thumbnail ?: if (s.preview) "" else stillFile,
+                    bundled = s.preview, scaleIcon = true)
             }
         } else if (mesh && !s.preview && stillFile.isNotBlank()) {
             LaunchedEffect(stillFile) { ProductBitmapCache.load(stillFile) }
         }
-        if (path != null) key(path) {
+        // Decode the first turntable frame at its final size, never at thumbnail resolution.
+        if (path != null && (loaded || !freezeTexture)) key(path) {
             val fail = { if (paths.getOrNull(index) == path) index++ }
             if (mesh) {
                 // Unmount Filament TextureView during shared-element transitions so GL swapchain resizes cannot fight Compose bounds morphing.

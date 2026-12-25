@@ -774,6 +774,67 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals(listOf(false, true), visibility) }
     }
 
+    @Test fun selectedLobbyModelStaysVisibleAndMovesIntoDashboard() {
+        // Track a unique color in the rendered overlay. Semantics bounds jump straight to the target.
+        val file = java.io.File.createTempFile("lobby-model", ".png")
+        try {
+            val marker = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+            marker.eraseColor(android.graphics.Color.MAGENTA)
+            file.outputStream().use { marker.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            kotlinx.coroutines.runBlocking { ProductBitmapCache.load(file.path) }
+            val settings = json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
+                "savedDevices" to listOf(json("address" to "AA", "name" to "First"),
+                    json("address" to "BB", "name" to "Second", "product" to "067410", "color" to 1)),
+                "artwork" to json(ArtworkResolver.cacheKey("067410", 1) to json("modelPath" to file.path)))
+            vm.environment(settings)
+            ui.setContent {
+                OPodsApp(vm, { method, args, done ->
+                    if (method == "selectDevice") vm.environment(settings.merged(json("selectedDevice" to args.getString("address"))))
+                    done(true)
+                }, MiuixKit)
+            }
+            fun modelBounds(): android.graphics.Rect {
+                val bitmap = ui.onRoot().captureToImage().asAndroidBitmap()
+                val bounds = android.graphics.Rect()
+                val row = IntArray(bitmap.width)
+                for (y in 0 until bitmap.height step 8) {
+                    bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+                    for (x in row.indices step 8) {
+                        if (row[x] == android.graphics.Color.MAGENTA) bounds.union(x, y, x + 1, y + 1)
+                    }
+                }
+                org.junit.Assert.assertFalse("Model disappeared or faded during transfer", bounds.isEmpty)
+                return bounds
+            }
+            ui.mainClock.advanceTimeBy(600)
+            val start = modelBounds()
+            ui.mainClock.autoAdvance = false
+            ui.onNodeWithText("Second").performClick()
+            ui.mainClock.advanceTimeByFrame()
+            assertEquals(start, modelBounds())
+            // Live identification can arrive while the selected model is in flight.
+            ui.runOnUiThread {
+                vm.accept(json("id" to 9L, "phase" to "connected", "address" to "BB",
+                    "device" to json("model" to "Second", "product" to "067410", "color" to 1)))
+            }
+            ui.mainClock.advanceTimeBy(160)
+            val mid = modelBounds()
+            ui.mainClock.advanceTimeBy(500)
+            val end = modelBounds()
+            org.junit.Assert.assertTrue(start.width() < mid.width() && mid.width() < end.width())
+            org.junit.Assert.assertTrue(start.centerX() < mid.centerX() && mid.centerX() < end.centerX())
+            org.junit.Assert.assertTrue(start.centerY() > mid.centerY() && mid.centerY() > end.centerY())
+            ui.onNodeWithContentDescription("切换耳机").performClick()
+            ui.mainClock.advanceTimeBy(180)
+            org.junit.Assert.assertTrue(modelBounds().width() in (start.width() + 1) until end.width())
+            ui.mainClock.advanceTimeBy(500)
+            assertEquals(start, modelBounds())
+        } finally {
+            ui.mainClock.autoAdvance = true
+            file.delete()
+        }
+    }
+
     @Test fun lobbyMatchesStartupPageWhenOpenedFromDashboard() {
         vm.environment(json(ONBOARDING_COMPLETE to true))
         vm.accept(demoFrame())

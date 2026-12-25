@@ -1,7 +1,6 @@
 package dev.pedroz.opods
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutCubic
@@ -57,7 +56,9 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
         !it.optBoolean("local") && it.optBoolean("connected") && it.optBoolean("playing")
     }
     val choose = s.artwork.str("status") == "choose" && s.artwork.arr("choices").length() > 0
-    val hasVisual = s.preview || s.artwork.str("path").isNotBlank() || s.artwork.str("modelPath").isNotBlank()
+    val thumbnail = LocalLobbyThumbnail.current
+    val hasVisual = if (thumbnail != null) thumbnail.isNotBlank()
+        else s.preview || s.artwork.str("path").isNotBlank() || s.artwork.str("modelPath").isNotBlank()
     val accent = secondaryAccent(colors.primary)
     val heroBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
         rememberLayerBackdrop(backgroundColor = colors.surface)
@@ -156,18 +157,18 @@ private fun secondaryAccent(primary: Color): Color {
         .72f to c.surface.copy(0f), 1f to c.surface)))
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable private fun Screen.ProductStage(hasVisual: Boolean, choose: Boolean) {
     val dark = colors.surface.luminance() < .35f
     val inspector = LocalModelInspect.current
     val inspecting = inspector?.active == true
-    val sharedActive = LocalSharedScope.current?.isTransitionActive == true
+    val fromLobby = LocalLobbyThumbnail.current != null
     var heroBounds by remember { mutableStateOf<Rect?>(null) }
-    val entrance = remember { Animatable(if (sharedActive) 1f else 0f) }
+    // A matched model is already visible in the list. Only animate its landing shadow.
+    val entrance = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        if (entrance.value < 1f) entrance.animateTo(1f, tween(390, easing = EaseOutCubic))
+        entrance.animateTo(1f, tween(390, easing = EaseOutCubic))
     }
-    val opacity by animateFloatAsState(if (s.online) 1f else .76f, tween(260), label = "Device opacity")
+    val opacity by animateFloatAsState(if (s.online || fromLobby) 1f else .76f, tween(260), label = "Device opacity")
     if (hasVisual) Canvas(Modifier.fillMaxSize()) {
         val position = Offset(center.x, size.height * .95f - 2.dp.toPx())
         scale(1f, .14f, position) {
@@ -179,9 +180,10 @@ private fun secondaryAccent(primary: Color): Color {
     HeroProduct(Modifier.fillMaxSize()
         .onGloballyPositioned { heroBounds = Rect(it.positionInRoot(), it.size.toSize()) }
         .graphicsLayer {
-            alpha = if (inspecting) 0f else entrance.value * opacity
-            translationY = (1f - entrance.value) * 12.dp.toPx()
-            scaleX = .92f + .08f * entrance.value
+            val progress = if (fromLobby) 1f else entrance.value
+            alpha = if (inspecting) 0f else progress * opacity
+            translationY = (1f - progress) * 12.dp.toPx()
+            scaleX = .92f + .08f * progress
             scaleY = scaleX
         }, paused = inspecting) { yaw ->
         if (choose || (s.color == null && !s.preview)) go(Page.Device)

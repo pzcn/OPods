@@ -713,6 +713,11 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     ) { system("bluetooth") }
 }
 
+internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
+    val art = env.obj("artwork").obj(ArtworkResolver.cacheKey(item.str("product"), item.number("color")))
+    return art.str("modelPath").ifBlank { art.str("path") }
+}
+
 @Composable internal fun Screen.Lobby() {
     val saved = env.arr("savedDevices").objects()
     val connected = env.arr("connectedAddresses").strings()
@@ -778,8 +783,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     else -> tr("未连接", "Disconnected")
                 }
                 val product = item.str("product")
-                val art = env.obj("artwork").obj(ArtworkResolver.cacheKey(product, item.number("color")))
-                val path = art.str("modelPath").ifBlank { art.str("path") }
+                val path = s.lobbyThumbnail(item)
                 if (index > 0) kit.Divider(100)
                 Row(
                     Modifier.fillMaxWidth().clickable(enabled = !editing) {
@@ -789,7 +793,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.size(72.dp).earbudHero(addr.lowercase()), contentAlignment = Alignment.Center) {
-                        key(addr, path) { ProductImage(null, product, path, bundled = false) }
+                        key(addr, path) { ProductImage(null, product, path, bundled = false, scaleIcon = true) }
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                         kit.Label(item.str("name").removePrefix("OPPO "), size = 17, bold = true)

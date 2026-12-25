@@ -528,7 +528,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                     from == Page.Board || to == Page.Board ->
                                         (fadeIn(tween(190)) + scaleIn(tween(240), initialScale = .96f)) togetherWith fadeOut(tween(130))
                                     (from == Page.Lobby && to == Page.Home) || (from == Page.Home && to == Page.Lobby) ->
-                                        fadeIn(tween(380, easing = EaseOutCubic)) togetherWith fadeOut(tween(320, easing = EaseInCubic))
+                                        // Clear the old header before the new title appears behind the moving model.
+                                        fadeIn(tween(DeviceTransitionMillis - 110, delayMillis = 110, easing = EaseOutCubic)) togetherWith
+                                            fadeOut(tween(145, easing = FastOutSlowInEasing))
                                     (from == Page.Home && to == Page.Peers) || (from == Page.Peers && to == Page.Home) ->
                                         fadeIn(tween(320, easing = EaseOutCubic)) togetherWith fadeOut(tween(260, easing = EaseInCubic))
                                     from == Page.Welcome || to == Page.Welcome ->
@@ -556,6 +558,11 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             val leaving = destination != page
                             val (fromPage, fromDepth) = navTransition.currentState
                             val (toPage, toDepth) = navTransition.targetState
+                            // Capture the selected row before connection updates can replace its artwork.
+                            val transferring = destination == Page.Home && fromPage == Page.Lobby && toPage == Page.Home && snap == null
+                            val lobbyThumbnail = remember(transferring, s.deviceId) {
+                                if (transferring) s.saved?.let { s.lobbyThumbnail(it) } else null
+                            }
                             val isModalPair = fromPage == Page.Board || toPage == Page.Board ||
                                 fromPage == Page.Welcome || toPage == Page.Welcome ||
                                 (fromPage == Page.Lobby && toPage == Page.Home) || (fromPage == Page.Home && toPage == Page.Lobby) ||
@@ -643,6 +650,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             Box(itemMod) {
                                 CompositionLocalProvider(
                                     LocalAnimatedScope provides this@AnimatedContent,
+                                    LocalLobbyThumbnail provides lobbyThumbnail,
                                     LocalPageLeaving provides leaving,
                                 ) {
                                     holder.SaveableStateProvider(destination.name) {
