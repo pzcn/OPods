@@ -314,7 +314,7 @@ private object CardMenuPosition : PopupPositionProvider {
             enter = fadeIn(tween(160)) + scaleIn(tween(230), initialScale = .87f),
             exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .92f)) {
             val shape = RoundedCornerShape(20.dp)
-            Column(Modifier.padding(8.dp).width(222.dp).heightIn(max = 308.dp)
+            Column(Modifier.padding(8.dp).widthIn(min = 128.dp, max = 236.dp).width(IntrinsicSize.Max).heightIn(max = 308.dp)
                 .shadow(10.dp, shape, ambientColor = Color.Black.copy(.14f), spotColor = Color.Black.copy(.16f))
                 .background(colors.card, shape)
                 .border(.6.dp, colors.divider, shape)
@@ -330,9 +330,12 @@ private object CardMenuPosition : PopupPositionProvider {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 choose(value)
                             }
-                        }.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        }.padding(horizontal = 13.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
                         kit.Label(s.optionName(control, value), Modifier.weight(1f), 15, tint, selected, maxLines = 2)
                         if (selected) Glyph(R.drawable.ic_card_check, tint, 17.dp)
+                        else Spacer(Modifier.width(17.dp))
                     }
                 }
             }
@@ -440,7 +443,7 @@ internal fun JSONObject.peerIcon(): Int {
     val status = when {
         !s.online -> null
         off && count == 0 -> tr("已关闭", "Off")
-        off -> tr("已关闭 · 已连 $count 台", "Off · $count connected")
+        off -> tr("已关闭 · 已连接 $count 台", "Off · $count connected")
         entries.isEmpty() -> if (s.value("dual") == 1) tr("已开启", "On") else null
         count == 0 -> tr("未连接", "No devices connected")
         else -> tr("已连接 $count 台", "$count connected")
@@ -512,7 +515,7 @@ internal fun JSONObject.peerIcon(): Int {
         local -> tr("本机", "This device")
         playing -> tr("播放中", "Playing")
         connected -> tr("已连接", "Connected")
-        priority -> tr("优先 · 未连", "Preferred · Offline")
+        priority -> tr("优先 · 未连接", "Preferred · Offline")
         else -> tr("未连接", "Disconnected")
     }
     val action = when {

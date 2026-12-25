@@ -380,7 +380,7 @@ class SmartLiveTest {
         value("ring", 1)
         assertEquals(LiveChip("耳机响铃", LiveIcon.RING), chipAt(900))
         data.put("findPhone", true)
-        assertEquals(LiveChip("两端响铃", LiveIcon.RING), chipAt(925))
+        assertEquals(LiveChip("双端响铃", LiveIcon.RING), chipAt(925))
         value("ring", 0)
         assertEquals(LiveChip("手机响铃", LiveIcon.RING), chipAt(950))
         data.put("findPhone", false)

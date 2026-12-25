@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -404,9 +405,12 @@ internal object MiuixKit : PodsKit {
                 }
 
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    if (source != NestedScrollSource.UserInput || available.y <= 0f || isRefreshing) {
-                        return Offset.Zero
+                    if (available.y <= 0f) return Offset.Zero
+                    if (isRefreshing) {
+                        // Consume repeated downward pulls while refreshing so the page never stretches or slides down.
+                        return Offset(0f, available.y)
                     }
+                    if (source != NestedScrollSource.UserInput) return Offset.Zero
                     val resistance = 0.48f * (1f - (pull.value / maxPullPx).coerceIn(0f, 0.72f))
                     val next = (pull.value + available.y * resistance).coerceIn(0f, maxPullPx)
                     if (!armed && next >= thresholdPx) {
@@ -418,7 +422,7 @@ internal object MiuixKit : PodsKit {
                 }
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (pull.value <= 0f || isRefreshing) return Velocity.Zero
+                    if (isRefreshing || pull.value <= 0f) return Velocity.Zero
                     val trigger = armed
                     armed = false
                     if (trigger) onRefresh()
@@ -431,7 +435,9 @@ internal object MiuixKit : PodsKit {
         }
 
         Box(Modifier.fillMaxSize().nestedScroll(connection)) {
-            content()
+            CompositionLocalProvider(LocalOverscrollFactory provides null) {
+                content()
+            }
             val offset = pull.value
             if (offset > 1f || refreshing) {
                 val fraction = (offset / thresholdPx).coerceIn(0f, 1f)

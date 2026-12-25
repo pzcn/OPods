@@ -2,6 +2,7 @@ package dev.pedroz.opods
 
 import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothLeAudio
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -18,6 +19,19 @@ import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
+
+// These ports indicate availability, not which pair is playing media.
+internal fun AudioManager?.bluetoothOutputs(): Set<String> {
+    if (this == null || Build.VERSION.SDK_INT < 28) return emptySet()
+    return runCatching {
+        getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapNotNullTo(mutableSetOf<String>()) { port ->
+            val bluetooth = port.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                port.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                (Build.VERSION.SDK_INT >= 31 && port.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+            if (bluetooth) port.address else null
+        }
+    }.getOrDefault(emptySet())
+}
 
 /** Watch only the foreground picker. The service continues to own its control session. */
 @Suppress("MissingPermission")
@@ -84,6 +98,7 @@ internal class DeviceLobby(
             // Includes LE connections on Android 12, before the profile broadcast.
             addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothA2dp.ACTION_PLAYING_STATE_CHANGED)
             if (Build.VERSION.SDK_INT >= 33) addAction(BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED)
         }
@@ -155,6 +170,7 @@ internal class DeviceLobby(
             fun match(address: String) = saved.firstOrNull { it.equals(address, ignoreCase = true) }
             if (enabled && saved.isNotEmpty()) {
                 ready = bind(BluetoothProfile.A2DP)
+                if (!bind(BluetoothProfile.HEADSET)) ready = false
                 if (Build.VERSION.SDK_INT >= 33) {
                     val le = runCatching { adapter?.isLeAudioSupported }.getOrNull()
                     if (le == BluetoothStatusCodes.FEATURE_SUPPORTED && !bind(BluetoothProfile.LE_AUDIO)) ready = false
@@ -172,16 +188,7 @@ internal class DeviceLobby(
                                 .getOrDefault(false)) outputs.add(address)
                     }
                 }
-                if (Build.VERSION.SDK_INT >= 31) {
-                    // Android 12 exposes LE output devices before it exposes
-                    // the public LE Audio Bluetooth profile proxy.
-                    val ports = runCatching { audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull()
-                    for (port in ports.orEmpty()) {
-                        if (port.type == AudioDeviceInfo.TYPE_BLE_HEADSET) {
-                            match(port.address)?.let { available.add(it) }
-                        }
-                    }
-                }
+                audio.bluetoothOutputs().mapNotNullTo(available, ::match)
                 if (Build.VERSION.SDK_INT >= 33) {
                     val routed = runCatching { audio?.getAudioDevicesForAttributes(media) }.getOrNull()
                     for (device in routed.orEmpty()) {

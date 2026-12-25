@@ -31,6 +31,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -144,7 +145,7 @@ private class PagePosition(
     fun snapshot() = PagePosition(ScrollState(scroll.value), bar.snapshot(), mutableFloatStateOf(bottomInset.floatValue))
 }
 
-private data class PeekSnapshot(val page: Page, val depth: Int, val position: PagePosition)
+private data class PeekSnapshot(val fromPage: Page, val page: Page, val depth: Int, val position: PagePosition)
 
 // Keep saveable state for tabs and the stack, including pages not currently composed.
 // A page opened from the device lobby can also exist as a separate root tab.
@@ -198,7 +199,10 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             }
         }
     }
-    LaunchedEffect(page, auto) { screen.command("lobby", "visible" to (page == Page.Lobby), "automatic" to auto) }
+    val showLobby = page == Page.Lobby
+    LaunchedEffect(showLobby, showLobby && auto) {
+        screen.command("lobby", "visible" to showLobby, "automatic" to auto)
+    }
     LaunchedEffect(page, s.online, auto) {
         if (page == Page.Lobby && auto && s.online) root(Page.Home)
     }
@@ -224,10 +228,17 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
         }
     }
     val previousDepth = if (stack.size > 1) stack.size - 1 else 1
+    val navTransition = updateTransition(page to stack.size, label = "Navigation")
+    LaunchedEffect(page) {
+        if (!backCommitting && peeking != null && peeking?.fromPage != page) {
+            peeking = null
+            backProgress.snapTo(0f)
+        }
+    }
     fun capturePeek(): PeekSnapshot? {
         val prev = previousPage ?: return null
         val position = positions[prev to previousDepth] ?: return null
-        return PeekSnapshot(prev, previousDepth, position.snapshot())
+        return PeekSnapshot(page, prev, previousDepth, position.snapshot())
     }
     PredictiveBackHandler(enabled = canBack && !backCommitting) { events ->
         val origin = stack
@@ -243,21 +254,31 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 // Miuix / HyperOS predictive curve: follow swipe smoothly up to ~48% width before release.
                 backProgress.snapTo(p * 0.48f)
             }
-            if (moved && backProgress.value > 0.005f) {
+            val snap = peeking
+            if (moved && snap != null && backProgress.value > 0.005f) {
                 backCommitting = true
-                try {
-                    backProgress.animateTo(1f, tween(210, easing = MiuixNavEasing))
-                    if (stack === origin) {
-                        back()
-                        settledStack = stack
+                // Run commit & settle cleanup on backScope so flipping enabled = false
+                // (from backCommitting or canBack becoming false) never cancels the settle wait.
+                backScope.launch {
+                    try {
+                        backProgress.animateTo(1f, tween(210, easing = MiuixNavEasing))
+                        if (stack === origin) {
+                            back()
+                            val committed = stack
+                            settledStack = committed
+                            // Keep the outgoing page offscreen until disposal. A shortcut or redirect
+                            // can replace the destination before the transition ever reaches it.
+                            snapshotFlow {
+                                stack !== committed || (navTransition.currentState == navTransition.targetState &&
+                                    navTransition.currentState == (snap.page to snap.depth))
+                            }.first { it }
+                            withFrameNanos { }
+                        }
+                    } finally {
+                        peeking = null
+                        backProgress.snapTo(0f)
+                        backCommitting = false
                     }
-                    backProgress.snapTo(0f)
-                    // Keep peeking snapshot underneath for 2 frames while AnimatedContent draws its first frame.
-                    withFrameNanos { }
-                    withFrameNanos { }
-                } finally {
-                    peeking = null
-                    backCommitting = false
                 }
             } else {
                 backProgress.snapTo(0f)
@@ -265,9 +286,11 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 if (stack === origin) back()
             }
         } catch (_: CancellationException) {
-            backScope.launch {
-                backProgress.animateTo(0f, spring(0.86f, 480f))
-                if (!backCommitting) peeking = null
+            if (!backCommitting) {
+                backScope.launch {
+                    backProgress.animateTo(0f, spring(0.86f, 480f))
+                    if (!backCommitting) peeking = null
+                }
             }
         }
     }
@@ -340,7 +363,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                     title = destTitle,
                     headerStyle = headerStyle,
                     back = if (!primary && !lobbyView && destCanBack) screen.back else null,
-                    overScroll = !((destination == Page.Home || destination == Page.Control) && s.deviceId.isNotBlank()),
+                    overScroll = !(destination == Page.Home && s.deviceId.isNotBlank()),
                     actions = {
                         if (destination == Page.Control) {
                             Box(Modifier.padding(end = 10.dp)) {
@@ -380,8 +403,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
                         else -> framePadding.calculateTopPadding() + 4.dp
                     }
-                    val refreshable = (destination == Page.Home || destination == Page.Control) &&
-                        s.deviceId.isNotBlank()
+                    val refreshable = destination == Page.Home && s.deviceId.isNotBlank()
                     Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
                         if (destination == Page.Board) {
                             Box(Modifier.fillMaxSize().padding(top = topPad), contentAlignment = Alignment.TopCenter) {
@@ -391,7 +413,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             if (dashboard) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else topPad, {
                             val current = vm.state.value
                             if (!leaving && current.session == s.session && current.deviceId == s.deviceId) {
-                                if (current.ready) screen.command("refresh")
+                                if (current.ready && current.task == null && !current.device.optBoolean("refreshing")) screen.command("refresh")
                                 else if (current.canReconnect) screen.command("selectDevice", "address" to current.selected)
                             }
                         }) {
@@ -420,9 +442,6 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             SharedTransitionLayout(Modifier.fillMaxSize().padding(edgeInsets).imePadding()) {
                 CompositionLocalProvider(LocalSharedScope provides this) {
                     val snap = peeking
-                    val swipingBack by remember(snap) {
-                        derivedStateOf { backProgress.value > 0.001f && snap != null }
-                    }
                     Box(Modifier.fillMaxSize()) {
                         // Miuix / HyperOS underlying previous page with exact saved scroll & top-bar state
                         if (snap != null) {
@@ -432,13 +451,12 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                     .fillMaxSize()
                                     .clearAndSetSemantics {}
                                     .graphicsLayer {
-                                        val effectiveBp = if (backCommitting && backProgress.value <= 0.001f) 1f else backProgress.value
-                                        translationX = -sign * size.width * 0.25f * (1f - effectiveBp)
+                                        val bp = backProgress.value
+                                        translationX = -sign * size.width * 0.25f * (1f - bp)
                                     }
                                     .drawWithContent {
                                         drawContent()
-                                        val effectiveBp = if (backCommitting && backProgress.value <= 0.001f) 1f else backProgress.value
-                                        val scrimAlpha = (0.26f * (1f - effectiveBp)).coerceIn(0f, 0.26f)
+                                        val scrimAlpha = (0.26f * (1f - backProgress.value)).coerceIn(0f, 0.26f)
                                         if (scrimAlpha > 0.002f) {
                                             drawRect(Color.Black.copy(alpha = scrimAlpha))
                                         }
@@ -456,52 +474,17 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             }
                         }
 
-                        // Active page with Miuix / HyperOS slide + corner rounding + leading edge shadow
-                        val topMod = if (swipingBack) {
-                            val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                            Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    val bp = backProgress.value
-                                    val radius = (bp.coerceIn(0f, 0.48f) / 0.48f * 26f).dp
-                                    translationX = sign * bp * size.width
-                                    clip = true
-                                    shape = RoundedCornerShape(radius)
-                                    shadowElevation = 20.dp.toPx() * (1f - bp * 0.6f)
-                                }
-                                .drawWithContent {
-                                    drawContent()
-                                    val edgeW = 14.dp.toPx()
-                                    val edgeAlpha = 0.14f * (1f - backProgress.value)
-                                    if (edgeAlpha > 0.002f) {
-                                        if (sign > 0f) {
-                                            drawRect(
-                                                Brush.horizontalGradient(
-                                                    listOf(Color.Black.copy(alpha = edgeAlpha), Color.Transparent),
-                                                    startX = 0f,
-                                                    endX = edgeW,
-                                                ),
-                                            )
-                                        } else {
-                                            drawRect(
-                                                Brush.horizontalGradient(
-                                                    listOf(Color.Transparent, Color.Black.copy(alpha = edgeAlpha)),
-                                                    startX = size.width - edgeW,
-                                                    endX = size.width,
-                                                ),
-                                            )
-                                        }
-                                    }
-                                }
-                        } else Modifier.fillMaxSize()
-
-                        AnimatedContent(
-                            page to stack.size,
-                            topMod,
+                        navTransition.AnimatedContent(
+                            Modifier.fillMaxSize(),
                             contentKey = { it.first },
                             transitionSpec = {
                                 if (settledStack === stack) {
-                                    return@AnimatedContent (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                                    return@AnimatedContent ContentTransform(
+                                        targetContentEnter = EnterTransition.None,
+                                        initialContentExit = ExitTransition.None,
+                                        targetContentZIndex = 1f,
+                                        sizeTransform = null,
+                                    )
                                 }
                                 val (from, before) = initialState
                                 val (to, after) = targetState
@@ -527,23 +510,65 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                             (slideOutHorizontally(tween(360, easing = MiuixNavEasing)) { -it / 4 } + fadeOut(tween(300, easing = MiuixNavEasing), targetAlpha = 0.78f))
                                 }.using(null)
                             },
-                            label = "Navigation",
                         ) { (destination, depth) ->
                             val leaving = destination != page
-                            CompositionLocalProvider(
-                                LocalAnimatedScope provides this@AnimatedContent,
-                                LocalPageLeaving provides leaving,
-                            ) {
-                                holder.SaveableStateProvider(destination.name) {
-                                    // A popped page can still be visible during its exit animation.
-                                    val current = positions[destination to depth]
-                                    val retained = remember { current }
-                                    val position = current ?: retained ?: return@SaveableStateProvider
-                                    // Remeasuring a departing page without its dock must not clamp its saved scroll.
-                                    val displayed = remember(position, leaving) {
-                                        if (leaving) position.snapshot() else position
+                            // Apply swipe translation ONLY to the outgoing page `fromPage`.
+                            // During exit disposal `fromPage` remains strictly offscreen at +width while `toPage` enters at x = 0.
+                            val itemMod = if (snap != null && destination == snap.fromPage) {
+                                val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val bp = backProgress.value
+                                        val radius = (bp.coerceIn(0f, 0.48f) / 0.48f * 26f).dp
+                                        translationX = sign * bp * size.width
+                                        alpha = if (bp >= 0.999f) 0f else 1f
+                                        clip = true
+                                        shape = RoundedCornerShape(radius)
+                                        shadowElevation = 20.dp.toPx() * (1f - bp)
                                     }
-                                    DestinationContent(screen, destination, depth, leaving, displayed)
+                                    .drawWithContent {
+                                        drawContent()
+                                        val edgeW = 14.dp.toPx()
+                                        val edgeAlpha = 0.14f * (1f - backProgress.value)
+                                        if (edgeAlpha > 0.002f) {
+                                            if (sign > 0f) {
+                                                drawRect(
+                                                    Brush.horizontalGradient(
+                                                        listOf(Color.Black.copy(alpha = edgeAlpha), Color.Transparent),
+                                                        startX = 0f,
+                                                        endX = edgeW,
+                                                    ),
+                                                )
+                                            } else {
+                                                drawRect(
+                                                    Brush.horizontalGradient(
+                                                        listOf(Color.Transparent, Color.Black.copy(alpha = edgeAlpha)),
+                                                        startX = size.width - edgeW,
+                                                        endX = size.width,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
+                            } else Modifier.fillMaxSize()
+
+                            Box(itemMod) {
+                                CompositionLocalProvider(
+                                    LocalAnimatedScope provides this@AnimatedContent,
+                                    LocalPageLeaving provides leaving,
+                                ) {
+                                    holder.SaveableStateProvider(destination.name) {
+                                        // A popped page can still be visible during its exit animation.
+                                        val current = positions[destination to depth]
+                                        val retained = remember { current }
+                                        val position = current ?: retained ?: return@SaveableStateProvider
+                                        // Remeasuring a departing page without its dock must not clamp its saved scroll.
+                                        val displayed = remember(position, leaving) {
+                                            if (leaving) position.snapshot() else position
+                                        }
+                                        DestinationContent(screen, destination, depth, leaving, displayed)
+                                    }
                                 }
                             }
                         }
@@ -600,7 +625,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             s.preview -> tr("模拟耳机", "Simulated earbuds")
             s.online -> tr("正在同步耳机设置…", "Syncing settings…")
             s.phase in listOf("connecting", "identifying", "reconnecting") -> tr("连接中…", "Connecting…")
-            else -> tr("耳机离线", "Offline")
+            else -> tr("耳机未连接", "Disconnected")
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             kit.Label(msg, Modifier.weight(1f), 13, colors.muted)

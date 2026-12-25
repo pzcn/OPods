@@ -278,7 +278,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
 @Composable private fun Screen.WhitePageContent() {
     if (!s.online) {
         kit.Panel {
-            EmptyHealth(R.drawable.ic_control_lotus, tr("耳机离线", "Earbuds offline"), tr("连接耳机后即可播放与管理专注白噪音。", "Connect your earbuds to play and manage white noise."))
+            EmptyHealth(R.drawable.ic_control_lotus, tr("耳机未连接", "Earbuds disconnected"), tr("连接耳机后即可播放与管理专注白噪音。", "Connect your earbuds to play and manage white noise."))
         }
         return
     }
@@ -566,7 +566,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
         kit.Panel {
             EmptyHealth(
                 R.drawable.ic_control_lotus,
-                tr("暂无声音", "No sounds yet"),
+                tr("暂无音源", "No sounds yet"),
                 tr("点击右上角更新目录或导入本地音频。", "Refresh the catalog or import a local audio file."),
             )
         }
@@ -711,7 +711,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
         val subtitle = buildList {
             add(if (custom) tr("本地音频", "Local audio") else if (cached) tr("已缓存至本地", "Cached offline") else tr("欢律云端音源", "HeyMelody cloud"))
             if (sizeText.isNotEmpty()) add(sizeText)
-            if (supportsFocus && isDefault) add(tr("当前手势默认", "Gesture default"))
+            if (supportsFocus && isDefault) add(tr("当前默认白噪音", "Current default"))
         }.joinToString(" · ")
         kit.Sheet(track.str("name"), { menuTrack = null }) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -772,7 +772,7 @@ private val scanErrors = setOf(
 @Composable private fun Screen.GoldenPageContent() {
     if (!s.online) {
         kit.Panel {
-            EmptyHealth(R.drawable.ic_dash_stars, tr("耳机离线", "Earbuds offline"), tr("连接并佩戴双耳后可进行黄金听感检测。", "Connect and wear both earbuds to run Golden Sound."))
+            EmptyHealth(R.drawable.ic_dash_stars, tr("耳机未连接", "Earbuds disconnected"), tr("连接并佩戴双耳后可进行黄金听感检测。", "Connect and wear both earbuds to run Golden Sound."))
         }
         return
     }

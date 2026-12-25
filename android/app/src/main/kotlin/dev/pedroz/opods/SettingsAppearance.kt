@@ -92,7 +92,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
         val glassModes = listOf("off", "standard", "ultra")
         val glassLabels = listOf(tr("无", "None"), tr("轻量", "Light"), tr("极致", "Ultra"))
         val glassHints = listOf(
-            tr("纯实体材质", "Solid surfaces"),
+            tr("关闭玻璃效果", "Glass effects off"),
             tr("Miuix 原生玻璃", "Miuix native glass"),
             tr("iOS 液态玻璃", "iOS liquid glass"),
         )

@@ -224,7 +224,7 @@ internal fun mobilityCount(record: JSONObject): String {
                     tint = colors.primary,
                 )
                 Spacer(Modifier.height(12.dp))
-                kit.Action(tr("结束本项", "Finish direction"), Modifier.fillMaxWidth(), primary = true) {
+                kit.Action(tr("结束检测", "Finish direction"), Modifier.fillMaxWidth(), primary = true) {
                     write("postureDetect", 0)
                     peak?.let { results = results + (mobilityKeys[selected] to it) }
                     selected = -1

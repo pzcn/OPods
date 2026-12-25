@@ -247,7 +247,7 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
                         bold = true,
                     )
                     kit.Label(
-                        tr("归零", "Flatten"),
+                        tr("重置", "Reset"),
                         Modifier
                             .clip(CircleShape)
                             .background(if (isFlat) colors.text.copy(.04f) else colors.primarySoft)

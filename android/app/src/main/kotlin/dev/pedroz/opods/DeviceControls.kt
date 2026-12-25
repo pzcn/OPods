@@ -132,7 +132,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
             game.isNotEmpty() -> {
                 val summary = buildList {
                     if (s.effective("gaming") == 1) add(tr("已开启", "On"))
-                    else if (s.effective("game") == 1) add(tr("低延迟已开", "Low latency"))
+                    else if (s.effective("game") == 1) add(tr("低延迟已开启", "Low latency"))
                     val soundType = s.effective("gameSound")?.takeIf { it > 0 }
                     if (soundType != null) add(s.optionName("gameSound", soundType))
                     else if (s.effective("gameAudio") == 1) add(tr("音效强化", "Enhanced audio"))
@@ -290,12 +290,12 @@ internal fun controlIcon(key: String) = when (key) {
     val danger = Color(0xFFD94D4D)
     val canRoute = s.preview || android.os.Build.VERSION.SDK_INT >= 28
     val wearBanner = when {
-        !canRoute -> tr("此系统仅支持双耳响铃，请先摘下两只耳机", "Only dual ringing is supported. Remove both earbuds first.")
-        s.leftWorn && s.rightWorn -> tr("佩戴中不可以响铃，请先摘下耳机", "Cannot ring while worn. Remove earbuds first.")
-        s.leftWorn && s.canRingSide("right") -> tr("左耳佩戴中不可以响铃，可单独查找右耳", "Left earbud is worn and cannot ring. You can still ring the right earbud.")
-        s.rightWorn && s.canRingSide("left") -> tr("右耳佩戴中不可以响铃，可单独查找左耳", "Right earbud is worn and cannot ring. You can still ring the left earbud.")
-        s.leftWorn -> tr("左耳佩戴中不可以响铃", "Left earbud is worn and cannot ring.")
-        s.rightWorn -> tr("右耳佩戴中不可以响铃", "Right earbud is worn and cannot ring.")
+        !canRoute -> tr("当前系统仅支持双耳响铃，请先摘下耳机", "Only dual ringing is supported. Remove both earbuds first.")
+        s.leftWorn && s.rightWorn -> tr("佩戴中不可查找，请先摘下耳机", "Cannot ring while worn. Remove earbuds first.")
+        s.leftWorn && s.canRingSide("right") -> tr("左耳佩戴中不可查找，可单独查找右耳", "Left earbud is worn and cannot ring. You can still ring the right earbud.")
+        s.rightWorn && s.canRingSide("left") -> tr("右耳佩戴中不可查找，可单独查找左耳", "Right earbud is worn and cannot ring. You can still ring the left earbud.")
+        s.leftWorn -> tr("左耳佩戴中不可查找", "Left earbud is worn and cannot ring.")
+        s.rightWorn -> tr("右耳佩戴中不可查找", "Right earbud is worn and cannot ring.")
         else -> null
     }
     fun cancelFinder() {
@@ -378,7 +378,7 @@ internal fun controlIcon(key: String) = when (key) {
                         kit.Label(
                             when {
                                 ringing -> tr("响铃中 · 停止", "Ringing · Stop")
-                                worn -> tr("佩戴中不可以", "Worn · unavailable")
+                                worn -> tr("佩戴中不可查找", "Worn · unavailable")
                                 !enabled -> tr("暂不可用", "Unavailable")
                                 else -> tr("点击响铃", "Tap to ring")
                             },
@@ -399,7 +399,7 @@ internal fun controlIcon(key: String) = when (key) {
                 kit.Action(tr("取消", "Cancel"), Modifier.weight(1f), click = ::cancelFinder)
                 val canBoth = hardwareActive || (s.ringReady && s.accepts("ring", 1))
                 kit.Action(
-                    if (hardwareActive) tr("停止双耳", "Stop both") else tr("双耳响铃", "Ring both"),
+                    if (hardwareActive) tr("停止响铃", "Stop ringing") else tr("双耳响铃", "Ring both"),
                     Modifier.weight(1f),
                     enabled = canBoth,
                     primary = true,

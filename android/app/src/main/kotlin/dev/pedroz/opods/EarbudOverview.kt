@@ -243,7 +243,7 @@ private fun secondaryAccent(primary: Color): Color {
                     Spacer(Modifier.width(4.dp))
                     Glyph(R.drawable.ic_dash_close, c.muted, 12.dp)
                 } else if (!s.online && !working && !env.optBoolean("autoConnect", true)) {
-                    kit.Label(tr(" · 后台自动感知已关闭", " · Background detection off"), size = 11, color = c.muted)
+                    kit.Label(tr(" · 自动连接已关闭", " · Auto-connect off"), size = 11, color = c.muted)
                 }
             }
         }
@@ -382,8 +382,6 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
                     }
                 }
                 when {
-                    s.canReconnect -> kit.Label(tr("未连接 · 下拉重连", "Disconnected · Pull to reconnect"),
-                        size = 12, color = colors.muted)
                     !s.online -> kit.Label(if (working) tr("正在连接…", "Connecting…") else tr("未连接", "Disconnected"),
                         size = 12, color = colors.muted)
                     !s.ready || refreshing -> kit.Label(tr("正在同步…", "Syncing…"), size = 12, color = colors.muted)

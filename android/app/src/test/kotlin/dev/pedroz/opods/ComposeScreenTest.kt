@@ -169,6 +169,20 @@ class ComposeScreenTest {
         ui.onNodeWithContentDescription("编辑").assertExists()
     }
 
+    @Test fun spatialCardPopupFitsCompactContent() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "dashboards" to json("preview:x3" to listOf("sound", "spatial"))))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("空间音频").performClick()
+        ui.mainClock.advanceTimeBy(300)
+        val option = ui.onNode(hasText("头部追踪") and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        capture("spatial-popup")
+        val rowWidthDp = option.fetchSemanticsNode().boundsInRoot.width / ui.density.density
+        org.junit.Assert.assertTrue("Spatial popup row should hug short text (was ${rowWidthDp}dp)", rowWidthDp < 185f)
+        ui.onNode(hasText("关闭") and hasAnyAncestor(isPopup())).performClick()
+        ui.runOnIdle { assertEquals(listOf("spatial" to 0), writes) }
+    }
+
     @Test fun customFinderCardConfirmsAndStopsWhenLeaving() {
         val sideCalls = mutableListOf<String>()
         vm.environment(json(ONBOARDING_COMPLETE to true, "dashboards" to json("preview:x3" to listOf("finder", "fit"))))
@@ -190,7 +204,7 @@ class ComposeScreenTest {
         ui.onNodeWithText("佩戴中，请先摘下").assertDoesNotExist()
         // While both earbuds are worn, ringing must stay blocked and warn user.
         ui.onNodeWithText("查找耳机").performClick()
-        ui.onNodeWithText("佩戴中不可以响铃，请先摘下耳机").assertExists()
+        ui.onNodeWithText("佩戴中不可查找，请先摘下耳机").assertExists()
         ui.onNodeWithText("双耳响铃").assertIsNotEnabled()
         capture("finder-worn")
         ui.onNodeWithText("取消").performClick()
@@ -203,7 +217,7 @@ class ComposeScreenTest {
         }
         ui.runOnIdle { vm.accept(rightRemoved) }
         ui.onNodeWithText("查找耳机").performClick()
-        ui.onNodeWithText("左耳佩戴中不可以响铃，可单独查找右耳").assertExists()
+        ui.onNodeWithText("左耳佩戴中不可查找，可单独查找右耳").assertExists()
         ui.onNodeWithText("双耳响铃").assertIsNotEnabled()
         ui.onNodeWithText("右耳").performClick()
         ui.runOnIdle { assertEquals(listOf("right"), sideCalls) }
@@ -231,7 +245,7 @@ class ComposeScreenTest {
         }
         ui.onNodeWithText("查找耳机").performClick()
         ui.onNodeWithText("双耳已摘下").assertDoesNotExist()
-        ui.onNodeWithText("佩戴中不可以").assertDoesNotExist()
+        ui.onNodeWithText("佩戴中不可查找").assertDoesNotExist()
         capture("finder-unworn")
         ui.onNodeWithText("双耳响铃").performClick()
         ui.runOnIdle { assertEquals(listOf("ring" to 1), writes) }
@@ -497,7 +511,7 @@ class ComposeScreenTest {
         ui.onNodeWithText("降噪强度").assertIsDisplayed()
     }
 
-    @Test fun controlPullReconnectsOnlyAnIdleSavedDevice() {
+    @Test fun controlHasNoPullToRefreshAndHomePullReconnectsOnlyAnIdleSavedDevice() {
         val calls = mutableListOf<String>()
         vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
             "savedDevices" to listOf(json("address" to "AA", "name" to "Saved buds"))))
@@ -507,18 +521,27 @@ class ComposeScreenTest {
             if (method == "refresh") calls += "refresh"
             done(true)
         }, MiuixKit) }
-        ui.onNodeWithContentDescription("控制").performClick()
         fun pull() {
             ui.onRoot().performTouchInput { swipeDown(startY = height * .22f, endY = height * .84f) }
             ui.waitForIdle()
             ui.onNodeWithContentDescription("下拉刷新").assertDoesNotExist()
+        }
+        // Page.Control must not support pull-to-refresh at all.
+        ui.onNodeWithContentDescription("控制").performClick()
+        pull()
+        ui.runOnIdle { assertEquals(emptyList<String>(), calls) }
+        ui.onNodeWithContentDescription("仪表盘").performClick()
+        ui.runOnIdle { vm.accept(demoFrame().apply { getJSONObject("device").put("activeTask", "fit") }) }
+        pull()
+        ui.runOnIdle {
+            assertEquals(emptyList<String>(), calls)
+            vm.accept(demoFrame())
         }
         pull()
         ui.runOnIdle {
             assertEquals(listOf("refresh"), calls)
             vm.accept(json("phase" to "idle", "id" to 0L))
         }
-        ui.onNodeWithText("Saved buds").assertExists()
         pull()
         ui.runOnIdle {
             assertEquals(listOf("refresh", "AA"), calls)
@@ -624,6 +647,24 @@ class ComposeScreenTest {
         preview.assertDoesNotExist()
         ui.onNodeWithText("查找耳机").assertIsDisplayed()
         ui.runOnIdle { assertEquals(emptyList<Pair<String, Int>>(), writes) }
+    }
+
+    @Test fun subpagesAndTabsDoNotRestartLobbyDetection() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(demoFrame())
+        val visibility = mutableListOf<Boolean>()
+        ui.setContent {
+            OPodsApp(vm, { method, args, done ->
+                if (method == "lobby") visibility += args.getBoolean("visible")
+                done(true)
+            }, MiuixKit)
+        }
+        openAbout()
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithContentDescription("仪表盘").performClick()
+        ui.onNodeWithContentDescription("切换耳机").performClick()
+        ui.runOnIdle { assertEquals(listOf(false, true), visibility) }
     }
 
     @Test fun lobbyMatchesStartupPageWhenOpenedFromDashboard() {
@@ -1044,7 +1085,7 @@ class ComposeScreenTest {
         ui.onNodeWithText("新建自定义曲线").performScrollTo().performClick()
         ui.mainClock.advanceTimeBy(300)
         ui.onNodeWithText("新建自定义均衡器").assertExists()
-        ui.onNodeWithText("归零").assertExists()
+        ui.onNodeWithText("重置").assertExists()
         // Sculpt curve directly by dragging nodes on the interactive EQ canvas
         val canvas = ui.onNodeWithContentDescription("均衡器曲线画布")
         canvas.performTouchInput {
@@ -1054,9 +1095,9 @@ class ComposeScreenTest {
             up()
         }
         ui.mainClock.advanceTimeBy(150)
-        ui.onNodeWithText("归零").assertIsEnabled()
+        ui.onNodeWithText("重置").assertIsEnabled()
         capture("equalizer-sheet")
-        ui.onNodeWithText("归零").performClick().assertIsNotEnabled()
+        ui.onNodeWithText("重置").performClick().assertIsNotEnabled()
         ui.onNodeWithText("取消").performClick()
         ui.runOnIdle { org.junit.Assert.assertTrue(writes.none { it.first == "curve" }) }
     }
@@ -1136,6 +1177,82 @@ class ComposeScreenTest {
     @Test fun predictiveBackPreservesScrolledPreviousPage() = checkScrolledBackPreview(floating = true)
 
     @Test fun predictiveBackKeepsPositionAboveFixedDock() = checkScrolledBackPreview(floating = false)
+
+    @Test fun predictiveBackAcceptsNewBackAfterShortcutDuringCommit() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(demoFrame())
+        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        ui.setContent {
+            dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            OPodsApp(vm, dispatch, MiuixKit)
+        }
+        openAbout()
+        val gesture = androidx.activity.BackEventCompat(0f, 400f, 0.7f, androidx.activity.BackEventCompat.EDGE_LEFT)
+        ui.runOnIdle {
+            dispatcher.dispatchOnBackStarted(gesture)
+            dispatcher.dispatchOnBackProgressed(gesture)
+        }
+        ui.mainClock.advanceTimeBy(32)
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnUiThread { dispatcher.onBackPressed() }
+            ui.mainClock.advanceTimeBy(240)
+            ui.runOnUiThread { vm.accept(json("shortcut" to "find")) }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.onNodeWithText("快捷控制").assertIsDisplayed()
+        ui.runOnIdle { dispatcher.onBackPressed() }
+        ui.onNodeWithText("快捷控制").assertDoesNotExist()
+        ui.onNodeWithText("降噪强度").assertIsDisplayed()
+    }
+
+    @Test fun predictiveBackNeverFlashesOutgoingPageDuringCommit() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev"))
+        vm.accept(demoFrame())
+        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        ui.setContent {
+            dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            OPodsApp(vm, dispatch, MiuixKit)
+        }
+        openAbout()
+        ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed()
+        val gesture = androidx.activity.BackEventCompat(0f, 400f, 0.7f, androidx.activity.BackEventCompat.EDGE_LEFT)
+        ui.runOnIdle {
+            dispatcher.dispatchOnBackStarted(gesture)
+            dispatcher.dispatchOnBackProgressed(gesture)
+        }
+        ui.mainClock.advanceTimeBy(32)
+        val startX = ui.onNodeWithText("GPL-3.0 ↗").fetchSemanticsNode().positionInRoot.x
+        org.junit.Assert.assertTrue("Outgoing page should already be shifted right (x=$startX)", startX > 50f)
+
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnUiThread { dispatcher.onBackPressed() }
+            var maxX = startX
+            var disposed = false
+            for (frame in 0 until 45) {
+                ui.mainClock.advanceTimeByFrame()
+                ui.waitForIdle()
+                val nodes = ui.onAllNodesWithText("GPL-3.0 ↗", useUnmergedTree = true).fetchSemanticsNodes()
+                if (nodes.isEmpty()) {
+                    disposed = true
+                    break
+                }
+                val node = nodes.first()
+                val x = node.positionInRoot.x
+                org.junit.Assert.assertTrue(
+                    "Frame $frame: outgoing page jumped back toward screen (x=$x < maxX=$maxX, bounds=${node.boundsInRoot})",
+                    x >= maxX - 1f,
+                )
+                maxX = maxOf(maxX, x)
+            }
+            org.junit.Assert.assertTrue("Outgoing page should be disposed after commit (maxX=$maxX)", disposed)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.onNodeWithText("外观").assertExists()
+    }
 
     private fun checkScrolledBackPreview(floating: Boolean) {
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev", "floatingBar" to floating))

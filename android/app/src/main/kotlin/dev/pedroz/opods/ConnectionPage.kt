@@ -618,7 +618,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         ) { command("companionSync", "autoConnect" to it) }
         kit.Divider(66)
         kit.Toggle(
-            tr("补充电量读数", "Supplement battery readings"),
+            tr("系统蓝牙电量补充", "Supplement battery readings"),
             env.optBoolean("fast"),
             tr("在握手完成前尝试读取系统蓝牙电量", "Use system Bluetooth battery hints before full sync"),
             icon = R.drawable.ic_dash_power,

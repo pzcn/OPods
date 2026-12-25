@@ -9,9 +9,11 @@ import android.app.NotificationManager
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -53,29 +55,76 @@ class MainActivity : ComponentActivity() {
             startMonitor(target, silent = true, onLaunch = true)
         }
     }
-    private var routeCheck: BluetoothProfile.ServiceListener? = null
+    private var routeCheckToken = 0L
+    private var navigationReady = false
+    private var launchPending = true
 
-    // A foreground return needs one connection check. The service owns playback.
-    @Suppress("MissingPermission")
-    private fun connectIfRouted(target: String) {
-        val adapter = getSystemService(BluetoothManager::class.java)?.adapter ?: return
-        val callback = object : BluetoothProfile.ServiceListener {
-            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-                try {
-                    if (routeCheck !== this) return
-                    routeCheck = null
-                    if (canAutoConnect(target) && runCatching {
-                            proxy.connectedDevices.any { it.address.equals(target, true) }
-                        }.getOrDefault(false)) startMonitor(target, silent = true)
-                } finally {
-                    runCatching { adapter.closeProfileProxy(profile, proxy) }
-                }
-            }
-            override fun onServiceDisconnected(profile: Int) = Unit
+    // Wait for Compose to report the restored page before starting either connection path.
+    private fun resumeConnection() {
+        if (!prefs().getBoolean(ONBOARDING_COMPLETE, false)) return
+        val onLaunch = launchPending
+        launchPending = false
+        if (lobby.visible) {
+            lobby.resume()
+            return
         }
-        routeCheck = callback
-        if (!runCatching { adapter.getProfileProxy(this, callback, BluetoothProfile.A2DP) }.getOrDefault(false))
-            routeCheck = null
+        if (Live.preview) return
+        val service = Live.service
+        if (service != null) {
+            Live.publish()
+            val device = Live.snapshot
+            if (Live.status == "connected" && device.optBoolean("controlsReady") &&
+                !device.optBoolean("refreshing") && QuickActions.activeTask(device) == null &&
+                QuickActions.pendingKeys(device).isEmpty()) {
+                service.command(JSONObject().put("op", "refresh"))
+            }
+            return
+        }
+        val target = DeviceStore.selectedAddress(this) ?: return
+        if (!canAutoConnect(target, onLaunch = onLaunch)) return
+        // A single saved pair can be probed before Android has populated its profile lists.
+        if ((onLaunch && DeviceStore.savedDevices(this).length() == 1) ||
+            getSystemService(AudioManager::class.java).bluetoothOutputs().any { it.equals(target, true) }) {
+            startMonitor(target, silent = true, onLaunch = onLaunch)
+        } else {
+            connectIfRouted(target, onLaunch)
+        }
+    }
+
+    @Suppress("MissingPermission")
+    private fun connectIfRouted(target: String, onLaunch: Boolean) {
+        val adapter = getSystemService(BluetoothManager::class.java)?.adapter ?: return
+        if (!runCatching { adapter.isEnabled }.getOrDefault(false)) return
+        val token = ++routeCheckToken
+        val profiles = buildList {
+            add(BluetoothProfile.A2DP)
+            add(BluetoothProfile.HEADSET)
+            if (Build.VERSION.SDK_INT >= 33 &&
+                runCatching { adapter.isLeAudioSupported == BluetoothStatusCodes.FEATURE_SUPPORTED }.getOrDefault(false)
+            ) {
+                add(BluetoothProfile.LE_AUDIO)
+            }
+        }
+        for (profileId in profiles) {
+            val callback = object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    try {
+                        if (routeCheckToken != token) return
+                        val matched = runCatching {
+                            proxy.connectedDevices.any { it.address.equals(target, true) }
+                        }.getOrDefault(false)
+                        if (matched && canAutoConnect(target, onLaunch = onLaunch)) {
+                            routeCheckToken++
+                            startMonitor(target, silent = true, onLaunch = onLaunch)
+                        }
+                    } finally {
+                        runCatching { adapter.closeProfileProxy(profile, proxy) }
+                    }
+                }
+                override fun onServiceDisconnected(profile: Int) = Unit
+            }
+            runCatching { adapter.getProfileProxy(this, callback, profileId) }
+        }
     }
 
     override fun onStart() {
@@ -96,25 +145,19 @@ class MainActivity : ComponentActivity() {
         resumed = true
         refreshEnvironment()
         Live.music?.resumed = true
-        if (!prefs().getBoolean(ONBOARDING_COMPLETE, false)) return
-        if (lobby.visible) {
-            lobby.resume()
-            return
-        }
-        val target = DeviceStore.selectedAddress(this) ?: return
-        // Returning to the dashboard must not switch devices.
-        if (canAutoConnect(target)) connectIfRouted(target)
+        if (navigationReady) resumeConnection()
     }
 
     override fun onPause() {
         resumed = false
         Live.music?.resumed = false
         lobby.pause()
-        routeCheck = null
+        routeCheckToken++
         super.onPause()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        launchPending = savedInstanceState == null
         if (savedInstanceState == null) pendingShortcut = SystemShortcuts.read(intent)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -222,8 +265,13 @@ class MainActivity : ComponentActivity() {
                 "completeOnboarding" -> prefs().edit().putBoolean(ONBOARDING_COMPLETE, true).apply()
                 "featureUnlockDisclaimer" -> prefs().edit().putBoolean(FEATURE_UNLOCK_ACCEPTED, j.getBoolean("accepted")).apply()
                 "lobby" -> {
-                    routeCheck = null
-                    lobby.show(j.getBoolean("visible"), j.optBoolean("automatic", true), resumed)
+                    routeCheckToken++
+                    val showLobby = j.getBoolean("visible")
+                    lobby.show(showLobby, j.optBoolean("automatic", true), resumed && navigationReady)
+                    if (!navigationReady) {
+                        navigationReady = true
+                        if (resumed) resumeConnection()
+                    }
                     result.success(null)
                     return
                 }
@@ -441,7 +489,7 @@ class MainActivity : ComponentActivity() {
                     return
                 }
                 "authorize", "authorizeNotifications" -> {
-                    if (permission != null) { result.error("busy", tr("已有权限请求", "A permission request is already in progress")); return }
+                    if (permission != null) { result.error("busy", tr("权限请求进行中", "A permission request is already in progress")); return }
                     val needed = when {
                         method == "authorize" && !btGranted() -> Manifest.permission.BLUETOOTH_CONNECT
                         method == "authorizeNotifications" && Build.VERSION.SDK_INT >= 33 &&
@@ -499,7 +547,7 @@ class MainActivity : ComponentActivity() {
                 "companionAssociate" -> {
                     val address = j.getString("address")
                     if (companionResult != null) {
-                        result.error("busy", tr("已有伴随设备绑定请求", "A pairing request is already in progress"))
+                        result.error("busy", tr("后台授权请求进行中", "A pairing request is already in progress"))
                         return
                     }
                     companionResult = result
@@ -864,7 +912,7 @@ class MainActivity : ComponentActivity() {
         }
         backup.dispose()
         lobby.pause()
-        routeCheck = null
+        routeCheckToken++
         if (Live.sink === listener) Live.sink = null
         permission = null
         companionResult = null

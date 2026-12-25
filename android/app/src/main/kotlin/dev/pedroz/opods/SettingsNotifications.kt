@@ -338,7 +338,7 @@ private data class LiveEventGroup(
         val lowOn = env.optBoolean("low")
         kit.Toggle(tr("低电量提醒", "Low battery alert"), lowOn, icon = R.drawable.ic_dash_power) { update("low", it) }
         AnimatedVisibility(lowOn) {
-            kit.Range(tr("提醒电量", "Alert level"), lowIndex, lowSteps.map { "$it%" }, true) {
+            kit.Range(tr("低电量阈值", "Alert level"), lowIndex, lowSteps.map { "$it%" }, true) {
                 update("lowThreshold", lowSteps[it])
             }
         }

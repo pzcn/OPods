@@ -137,7 +137,7 @@ internal class SmartLive {
         if (notice?.event == Event.DROP) return notice?.chip
         val phone = current.findPhone && options.enabled("findPhone")
         val buds = current.findBuds && options.enabled("findBuds")
-        if (phone && buds) return LiveChip(tr("两端响铃", "Both"), LiveIcon.RING)
+        if (phone && buds) return LiveChip(tr("双端响铃", "Both"), LiveIcon.RING)
         if (phone) return LiveChip(tr("手机响铃", "Phone"), LiveIcon.RING)
         if (buds) return LiveChip(tr("耳机响铃", "Earbuds"), LiveIcon.RING)
         notice?.let { return it.chip }

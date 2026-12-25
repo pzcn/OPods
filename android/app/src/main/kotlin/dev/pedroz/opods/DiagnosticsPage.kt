@@ -117,7 +117,7 @@ internal fun discoveryExport(s: PodsState): String {
     kit.Panel {
         kit.Info(if (running) tr("正在检测", "Scanning") else tr("检测结果", "Results"), report.str("current"), "${records.size}")
         kit.CommandRow(tr("重新检测", "Scan again"), enabled = canScan && !running, icon = R.drawable.ic_dash_refresh) { command("discover") }
-        if (timeouts.isNotEmpty()) kit.CommandRow(tr("重试无响应项", "Retry timeouts"), enabled = canScan && !running) {
+        if (timeouts.isNotEmpty()) kit.CommandRow(tr("重试未响应项", "Retry timeouts"), enabled = canScan && !running) {
             command("discover", "keys" to timeouts)
         }
         kit.CommandRow(tr("移除全部手动选项", "Reset manual selections"), destructive = true, enabled = canScan && !running) {
