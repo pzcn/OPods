@@ -280,6 +280,11 @@ internal val LocalPageLeaving = staticCompositionLocalOf { false }
                                         with(screen) { ConnectionPage(Page.Welcome) }
                                         if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                                     }
+                                } else if (destination == Page.About) {
+                                    Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
+                                        screen.AboutScreen()
+                                        if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
+                                    }
                                 } else kit.PageFrame(
                                     title = destTitle,
                                     headerStyle = headerStyle,

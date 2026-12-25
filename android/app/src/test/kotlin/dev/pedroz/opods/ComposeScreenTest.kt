@@ -996,6 +996,72 @@ class ComposeScreenTest {
         capture("unlock-badges")
     }
 
+    private fun openAbout() {
+        ui.onNodeWithContentDescription("设置").performClick()
+        // Scroll past the floating dock even when a single swipe cannot reach the last row.
+        ui.onNodeWithText("关于").performScrollTo()
+        ui.onRoot().performTouchInput { swipeUp(startY = height * .60f, endY = height * .10f) }
+        ui.onNodeWithText("关于").assertIsDisplayed().performClick()
+        ui.mainClock.advanceTimeBy(500)
+    }
+
+    @Test fun aboutPageRendersMiuixHeroAndCredits() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev"))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        openAbout()
+        ui.onNodeWithText("OPods").assertIsDisplayed()
+        ui.onNodeWithText("0.11.0-dev").assertIsDisplayed().assertHasClickAction()
+        ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed().assertHasClickAction()
+        ui.onNodeWithText("项目主页").assertExists()
+        ui.onNodeWithText("InstallerX Revived").assertExists()
+        capture("about-light")
+        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev", "theme" to "dark"))
+        ui.mainClock.advanceTimeBy(300)
+        capture("about-dark")
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText("外观").assertExists()
+    }
+
+    @Test fun aboutVersionAndLicenseHaveIndependentTapTargets() {
+        val urls = mutableListOf<String>()
+        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.44-preview"))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, { method, args, done ->
+            if (method == "openGitHub") urls += args.getString("url")
+            done(true)
+        }, MiuixKit) }
+        openAbout()
+        ui.onNodeWithText("OPods").performTouchInput { click() }
+        ui.onNodeWithText("GPL-3.0 ↗").performTouchInput { click() }
+        ui.runOnIdle { assertEquals(listOf("https://github.com/pzcn/OPods/blob/main/LICENSE"), urls) }
+        val version = ui.onNodeWithText("0.11.44-preview")
+        repeat(6) { version.performTouchInput { click() } }
+        ui.onNodeWithText("首次使用引导").assertDoesNotExist()
+        version.performTouchInput { click() }
+        ui.onNodeWithText("首次使用引导").assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回").performClick()
+        version.assertIsDisplayed()
+        ui.onNodeWithText("开源许可").performClick()
+        ui.onNodeWithText("OPods · GPL-3.0").assertIsDisplayed()
+    }
+
+    @Config(qualifiers = "w360dp-h260dp-xhdpi")
+    @Test fun aboutLinksStayReachableOnShortScreensWithLargeText() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "textScaleEnabled" to true, "textScale" to 1.5,
+            "liquidGlass" to "off", "appVersion" to "0.11.44-1234567"))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        openAbout()
+        ui.onNodeWithText("GPL-3.0 ↗").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        capture("about-short")
+        ui.onNodeWithText("HeyMelody for Windows").performScrollTo().assertIsDisplayed()
+        capture("about-scrolled")
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.onNodeWithText("外观").assertExists()
+    }
+
     @Test fun shortcutStillRequiresConfirmation() {
         vm.environment(json(ONBOARDING_COMPLETE to true, "floatingBar" to false, "theme" to "dark"))
         vm.accept(demoFrame())

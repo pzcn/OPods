@@ -8,13 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -144,46 +141,6 @@ import kotlinx.coroutines.withContext
             DisposableEffect(Unit) { onDispose { if (inspect) command("backupCancel") } }
         }
         Page.Notices, Page.LiveSettings, Page.Actions -> Notifications(page)
-        Page.About -> {
-            var taps by remember { mutableIntStateOf(0) }
-            fun open(path: String) = command("openGitHub", "url" to "https://github.com/$path")
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(painterResource(R.drawable.ic_opods), null, Modifier.size(88.dp).clip(RoundedCornerShape(23.dp)))
-                kit.Label("OPods", Modifier.padding(top = 14.dp), size = 26, bold = true)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                    Row(Modifier.clickable {
-                        taps++
-                        if (taps >= 7) {
-                            taps = 0
-                            go(Page.Debug)
-                        } else if (taps >= 4) {
-                            val n = 7 - taps
-                            message(tr("再点击 $n 次打开调试设置", "$n more taps for debug settings"))
-                        }
-                    }.padding(vertical = 8.dp).background(colors.primary, CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        kit.Label(tr("版本号", "Version"), size = 13, color = colors.card, bold = true)
-                        kit.Label(env.str("appVersion", BuildConfig.VERSION_NAME), size = 13, color = colors.card, bold = true)
-                    }
-                    kit.Label("GPL-3.0 ↗", Modifier.clickable { open("pzcn/OPods/blob/main/LICENSE") }
-                        .padding(vertical = 8.dp).background(colors.card, CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 5.dp), size = 13, color = colors.muted, bold = true)
-                }
-                kit.Label(tr("OPPO 与一加耳机伴侣", "Companion for OPPO and OnePlus earbuds"), color = colors.muted)
-            }
-            kit.Panel {
-                kit.Link(tr("项目主页", "Project homepage"), "pzcn/OPods", icon = R.drawable.ic_dash_grid) { open("pzcn/OPods") }
-                kit.Link(tr("问题反馈", "Report an issue"), icon = R.drawable.ic_control_chat) { open("pzcn/OPods/issues") }
-                kit.Link(Page.Licenses.title, icon = R.drawable.ic_dash_guide) { go(Page.Licenses) }
-            }
-            Section(tr("致谢", "Credits"))
-            kit.Panel {
-                kit.Link("HeyMelody for Windows", icon = R.drawable.ic_card_laptop) { open("swift-lee/heymelody-windows") }
-                kit.Link("Miuix", icon = R.drawable.ic_dash_theme) { open("compose-miuix-ui/miuix") }
-            }
-            Hint(tr("独立开发，与设备厂商无隶属关系。", "Independently developed. Unaffiliated with the manufacturers."))
-        }
         Page.Licenses -> {
             val context = LocalContext.current
             val names = remember { context.assets.list("licenses").orEmpty().sorted() }

@@ -259,13 +259,14 @@ internal object MiuixKit : PodsKit {
         headerStyle: HeaderStyle,
         back: (() -> Unit)?,
         actions: @Composable RowScope.() -> Unit,
+        compactTitleAlpha: (() -> Float)?,
         body: @Composable (PaddingValues, Modifier) -> Unit,
     ) {
         if (headerStyle == HeaderStyle.None) {
             body(PaddingValues(0.dp), Modifier)
             return
         }
-        val scrollBehavior = MiuixScrollBehavior()
+        val scrollBehavior = MiuixScrollBehavior(canScroll = { compactTitleAlpha == null })
         val scrollModifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
         val pageBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
             rememberLayerBackdrop(backgroundColor = colors.surface)
@@ -288,6 +289,7 @@ internal object MiuixKit : PodsKit {
                         GlassTopAppBar(
                             title = title,
                             expandable = headerStyle == HeaderStyle.Large,
+                            titleAlpha = compactTitleAlpha ?: { 1f },
                             progressiveBlur = true,
                             backdrop = pageBackdrop,
                             scrollBehavior = scrollBehavior,
@@ -305,13 +307,17 @@ internal object MiuixKit : PodsKit {
                             actions = actions,
                             scrollBehavior = scrollBehavior,
                         )
-                        HeaderStyle.Compact -> SmallTopAppBar(
-                            title = title,
-                            color = MiuixTheme.colorScheme.surface,
-                            navigationIcon = navIcon,
-                            actions = actions,
-                            scrollBehavior = scrollBehavior,
-                        )
+                        HeaderStyle.Compact -> {
+                            val alpha = compactTitleAlpha?.invoke() ?: 1f
+                            SmallTopAppBar(
+                                title = title,
+                                color = MiuixTheme.colorScheme.surface.copy(alpha = alpha),
+                                titleColor = MiuixTheme.colorScheme.onSurface.copy(alpha = alpha),
+                                navigationIcon = navIcon,
+                                actions = actions,
+                                scrollBehavior = scrollBehavior,
+                            )
+                        }
                         HeaderStyle.None -> Unit
                     }
                 }
