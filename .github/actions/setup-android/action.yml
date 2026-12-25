@@ -20,6 +20,11 @@ runs:
       run: |
         set -euo pipefail
         NDK_VER="28.2.13676358"
-        SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1)"
-        (yes || true) | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-        (yes || true) | "$SDKMANAGER" "platforms;android-37.2" "build-tools;37.0.0" "ndk;$NDK_VER"
+        SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        if [[ ! -x "$SDKMANAGER" ]]; then
+          SDKMANAGER="$(command -v sdkmanager)"
+        fi
+        (yes || true) | "$SDKMANAGER" --licenses >/dev/null
+        "$SDKMANAGER" "platforms;android-37.2" "build-tools;37.0.0" "ndk;$NDK_VER"
+        test -f "$ANDROID_HOME/platforms/android-37.2/android.jar"
+        test -x "$ANDROID_HOME/ndk/$NDK_VER/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"

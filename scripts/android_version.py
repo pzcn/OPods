@@ -45,7 +45,10 @@ def resolve(release="", preview=False, base=BASE):
     for distance, sha in enumerate(history[1:total], 1):
         if sha in by_commit:
             previous = by_commit[sha]
-            series = previous.rsplit(".", 1)[0]
+            # A new minor in VERSION takes precedence over an older release tag.
+            tagged_series = previous.rsplit(".", 1)[0]
+            if tuple(map(int, tagged_series.split("."))) >= tuple(map(int, series.split("."))):
+                series = tagged_series
             count = distance
             break
 
@@ -62,7 +65,11 @@ def resolve(release="", preview=False, base=BASE):
         if head in by_commit and by_commit[head] != release:
             raise ValueError("This commit already has a different release version")
 
-    name = release or f"{series}.{count}-{head[:7]}"
+    if previous and previous.rsplit(".", 1)[0] == series:
+        development = f"{series}.{count}"
+    else:
+        development = f"{series}.0-dev.{total}"
+    name = release or f"{development}-{head[:7]}"
     code = int(initial_code) + 2 * total - (0 if release else 1)
     prefix = "OPods-preview" if preview else "OPods"
     return name, code, f"{prefix}-{name}-arm64"
@@ -70,7 +77,7 @@ def resolve(release="", preview=False, base=BASE):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release", default="", help="Explicit numeric release, e.g. 0.11.0")
+    parser.add_argument("--release", default="", help="Explicit numeric release, e.g. 0.13.0")
     parser.add_argument("--debug-apk", action="store_true", help="Build a local development APK")
     args = parser.parse_args()
     if args.release and args.debug_apk:

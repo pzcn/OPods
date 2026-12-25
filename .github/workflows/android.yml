@@ -56,7 +56,8 @@ jobs:
 
       - name: Build release APK
         run: |
-          bash android/gradlew -p android :app:assembleRelease
+          set -euo pipefail
+          bash android/gradlew -p android --max-workers=2 :app:assembleRelease
           mkdir -p dist
           if [[ "$OBUDS_PREVIEW" == true ]]; then
             cp android/app/build/outputs/apk/release/app-release.apk "dist/$APK_NAME.apk"
@@ -88,10 +89,12 @@ jobs:
           apk="dist/$APK_NAME.apk"
           package=dev.pedroz.opods
           [[ "$OBUDS_PREVIEW" != true ]] || package+=.preview
-          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='$package'" "$RUNNER_TEMP/badging.txt"
           grep -F "versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$RUNNER_TEMP/badging.txt"
           grep -F "targetSdkVersion:'37'" "$RUNNER_TEMP/badging.txt"
+          grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging.txt"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libopods.so'
           "$tools/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
           if [[ "$OBUDS_PREVIEW" != true ]]; then
             [[ "$EXPECTED_CERT" =~ ^[a-fA-F0-9]{64}$ ]]

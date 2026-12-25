@@ -95,13 +95,14 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    val baseline = providers.fileContents(rootProject.layout.projectDirectory.file("../VERSION")).asText.get().trim()
     defaultConfig {
         applicationId = "dev.pedroz.opods"
         manifestPlaceholders["opodsLabel"] = "OPods"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: 120
-        versionName = providers.environmentVariable("VERSION_NAME").getOrElse("0.11.0-dev")
+        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toInt() ?: baseline.substringAfter("+").toInt()
+        versionName = providers.environmentVariable("VERSION_NAME").getOrElse(baseline.substringBefore("+"))
         ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }
     }
     sourceSets.getByName("main").jniLibs.srcDir(rustOutput.get().asFile)

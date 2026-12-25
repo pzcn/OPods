@@ -31,10 +31,34 @@ class AndroidVersionTest(unittest.TestCase):
         self.first = self.commit()
 
     def test_first_development_and_release(self):
-        name = f"0.11.1-{self.first[:7]}"
+        name = f"0.11.0-dev.1-{self.first[:7]}"
         self.assertEqual(resolve(base=self.base), (name, 121, f"OPods-{name}-arm64"))
         self.assertEqual(resolve(preview=True, base=self.base)[2], f"OPods-preview-{name}-arm64")
         self.assertEqual(resolve("0.11.0", base=self.base), ("0.11.0", 122, "OPods-0.11.0-arm64"))
+
+    def test_minor_bump_across_flutter_merge(self):
+        self.git("switch", "-qc", "flutter")
+        self.commit()
+        self.git("tag", "-a", "v0.12.0", "-m", "Flutter")
+        self.git("switch", "-q", "main")
+        Path("VERSION").write_text("0.13.0-dev+120\n", encoding="utf-8")
+        self.git("add", "VERSION")
+        self.commit()
+        self.git("merge", "-q", "-s", "ours", "-m", "Compose", "flutter")
+        sha = self.git("rev-parse", "HEAD")
+        self.assertEqual(resolve(base=self.base)[:2], (f"0.13.0-dev.3-{sha[:7]}", 125))
+        self.assertEqual(resolve("0.13.0", base=self.base)[:2], ("0.13.0", 126))
+        self.git("tag", "v0.13.0")
+        sha = self.commit()
+        self.assertEqual(resolve(base=self.base)[:2], (f"0.13.1-{sha[:7]}", 127))
+
+    def test_new_baseline_wins_over_old_first_parent_tag(self):
+        self.git("tag", "v0.12.0")
+        Path("VERSION").write_text("0.13.0-dev+120\n", encoding="utf-8")
+        sha = self.commit()
+        self.assertEqual(resolve(base=self.base)[:2], (f"0.13.0-dev.2-{sha[:7]}", 123))
+        with self.assertRaises(ValueError):
+            resolve("0.12.1", base=self.base)
 
     def test_tag_resets_only_display_counter(self):
         self.commit()

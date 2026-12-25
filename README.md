@@ -2,9 +2,9 @@
 
 OPods 是面向 **OPPO 和一加（OnePlus）** 耳机的独立 Android 管理应用。首批真机验证对象为 OPPO Enco X3 和 Enco Clip2。realme 暂缓，不纳入本阶段适配与验收。
 
-**当前开发版本为 0.11 系列，适用于 Android 8 及以上的 ARM64 手机。** 型号库收录了 92 个候选产品 ID，具体功能取决于耳机型号和固件。真机兼容性仍在验证中。
+**当前开发版本为 0.13.0，适用于 Android 8 及以上的 ARM64 手机。** 型号库收录了 92 个候选产品 ID，具体功能取决于耳机型号和固件。真机兼容性仍在验证中。
 
-本分支采用原生 Jetpack Compose，当前组件库为 [Miuix 0.9.5-rc06](https://github.com/compose-miuix-ui/miuix/releases/tag/v0.9.5-rc06)。首次打开可以恢复备份，或点「开始使用」查看指南、选择外观并配置权限。没有耳机时，可在「我的耳机」选择 Enco X3 或 Enco Clip2 试用。演示使用本地数据。
+主分支采用原生 Jetpack Compose，旧版代码保留在 [flutter 分支](https://github.com/pzcn/OPods/tree/flutter)。界面可选 Material 3 Expressive 或 [Miuix 0.9.5-rc06](https://github.com/compose-miuix-ui/miuix/releases/tag/v0.9.5-rc06)。首次打开可以恢复备份，或点「开始使用」查看指南、选择外观并配置权限。没有耳机时，可在「我的耳机」选择 Enco X3 或 Enco Clip2 试用。演示使用本地数据。
 
 先在系统蓝牙设置中配对并连接耳机，再回到 OPods 点「添加耳机」。下次启动时，如果后台已有可用连接，应用会直接进入这副耳机的仪表盘。否则「我的耳机」会显示已添加的耳机，自动连接当前正在使用的那一副。多副耳机同时在线时，优先选择当前媒体输出设备，无法确定时可在列表中选择。
 

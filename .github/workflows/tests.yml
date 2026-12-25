@@ -39,4 +39,4 @@ jobs:
         uses: ./.github/actions/setup-android
       - name: Run Android and Compose tests
         working-directory: android
-        run: bash gradlew :app:testDebugUnitTest
+        run: bash gradlew --max-workers=2 :app:testDebugUnitTest
