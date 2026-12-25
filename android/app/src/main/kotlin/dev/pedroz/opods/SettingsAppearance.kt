@@ -4,6 +4,11 @@ import android.graphics.BitmapFactory
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -461,7 +466,12 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                     verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Box(Modifier.widthIn(max = 62.dp).fillMaxWidth().aspectRatio(1f)) {
                         Image(image, null, Modifier.fillMaxSize().clip(RoundedCornerShape(25)))
-                        androidx.compose.animation.AnimatedVisibility(chosen, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp)) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = chosen,
+                            modifier = Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp),
+                            enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = .7f),
+                            exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .7f),
+                        ) {
                             Box(Modifier.size(22.dp).background(colors.primary, CircleShape).border(2.dp, colors.card, CircleShape),
                                 contentAlignment = Alignment.Center) {
                                 Glyph(R.drawable.ic_card_check, colors.card, 14.dp)

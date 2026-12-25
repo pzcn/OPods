@@ -803,8 +803,12 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
             }
         }
     }
-    AnimatedVisibility(pairing || !radio || !allowed) {
-        kit.Panel(Modifier.animateContentSize()) {
+    AnimatedVisibility(
+        visible = pairing || !radio || !allowed,
+        enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = EaseOutCubic), expandFrom = Alignment.Top),
+        exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = EaseInCubic), shrinkTowards = Alignment.Top),
+    ) {
+        kit.Panel {
             if (pairing && radio && allowed) {
                 val available = env.arr("devices").objects().filter { item -> saved.none { it.str("address") == item.str("address") } }
                 if (available.isEmpty()) Hint(tr("没有其他已配对的耳机", "No other paired earbuds"))

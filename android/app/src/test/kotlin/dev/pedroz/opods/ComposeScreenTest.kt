@@ -1679,6 +1679,30 @@ class ComposeScreenTest {
         assertEquals("Returned page should keep scrolled position", beforeY, afterY, 2f)
     }
 
+    @Test fun soundWavesSkipsConfirmWhenAudioPermissionAlreadyGranted() {
+        val calls = mutableListOf<String>()
+        val env = json(ONBOARDING_COMPLETE to true, "audioAllowed" to true, "playbackEffects" to true, "musicReactive" to false)
+        vm.environment(env)
+        vm.accept(demoFrame())
+        ui.setContent {
+            OPodsApp(vm, { method, args, done ->
+                if (method == "playbackEffect" || method == "requestMusicAccess") {
+                    calls += "$method:${args.optBoolean("musicReactive")}"
+                }
+                done(true)
+            }, MiuixKit)
+        }
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("播放动效").performScrollTo().performClick()
+        ui.onNodeWithText("随声波动").performClick()
+        ui.onNodeWithText("启用随声波动？").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(listOf("playbackEffect:true"), calls) }
+
+        vm.environment(env.merged(json("audioAllowed" to false)))
+        ui.onNodeWithText("随声波动").performClick()
+        ui.onNodeWithText("启用随声波动？").assertExists()
+    }
+
     @Test fun featureUnlockDistinguishesOfficialAndOpodsAdaptedBadges() {
         vm.environment(json(ONBOARDING_COMPLETE to true, FEATURE_UNLOCK_ACCEPTED to true))
         val frame = demoFrame()

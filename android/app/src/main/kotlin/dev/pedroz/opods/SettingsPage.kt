@@ -2,6 +2,13 @@ package dev.pedroz.opods
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.EaseInCubic
+import androidx.compose.animation.core.EaseOutCubic
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
@@ -87,12 +94,21 @@ import kotlinx.coroutines.withContext
             }
             Section(tr("模式", "Mode"))
             SegmentedTabs(listOf(tr("关闭", "Off"), tr("自由流动", "Ambient"), tr("随声波动", "Sound waves")), mode) {
-                if (it == 2) confirm = true
-                else command("playbackEffect", "playbackEffects" to (it == 1), "musicReactive" to false)
+                if (it == 2) {
+                    if (env.optBoolean("audioAllowed")) {
+                        command("playbackEffect", "playbackEffects" to true, "musicReactive" to true)
+                    } else {
+                        confirm = true
+                    }
+                } else command("playbackEffect", "playbackEffects" to (it == 1), "musicReactive" to false)
             }
             Hint(tr("仅「随声波动」需录音权限。只分析频谱，不保存音频。",
                 "Only Sound waves requires audio permission. OPods analyzes the playback spectrum without saving audio."))
-            AnimatedVisibility(mode != 0) {
+            AnimatedVisibility(
+                visible = mode != 0,
+                enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = EaseOutCubic), expandFrom = Alignment.Top),
+                exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = EaseInCubic), shrinkTowards = Alignment.Top),
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Section(tr("样式", "Style"))
                     val styles = listOf(R.drawable.ic_dash_stars to tr("漫雾", "Drift"),
