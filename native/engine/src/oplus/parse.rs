@@ -36,11 +36,13 @@ pub(super) const SWITCHES: &[(u8, &str)] = &[
     (11, "golden"),
     (12, "personalized"),
     (13, "camera"),
+    (15, "offlineZen"),
     (17, "dual"),
     (21, "freeTalk"),
     (22, "lost"),
     (23, "eco"),
     (24, "hires"),
+    (25, "voiceCommand"),
     (26, "wind"),
     (27, "surround"),
     (28, "smartVolume"),
@@ -493,7 +495,7 @@ impl Oplus {
                 }
                 return true;
             }
-            0x129 if self.can_posture() => {
+            0x129 if self.can_posture() && b[0] <= 1 => {
                 let posture = self.state.posture.get_or_insert_with(PostureState::default);
                 posture.calibrated = Some(b[0] != 0);
                 self.confirm_posture();

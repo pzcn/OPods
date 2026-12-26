@@ -135,6 +135,9 @@ pub struct Oplus {
     pending_golden: Option<golden::PendingGolden>,
     focus_trigger_seq: u32,
     last_focus_trigger_ms: Option<u64>,
+    camera_update: Option<bool>,
+    camera_ready: bool,
+    last_shutter_ms: Option<u64>,
     spatial_v2_rejected: bool,
     reload_pending: bool,
 }
@@ -191,6 +194,9 @@ impl Oplus {
             pending_golden: None,
             focus_trigger_seq: 0,
             last_focus_trigger_ms: None,
+            camera_update: None,
+            camera_ready: false,
+            last_shutter_ms: None,
             spatial_v2_rejected: false,
             reload_pending: false,
         }
@@ -202,7 +208,20 @@ impl Oplus {
         action: u8,
         now: u64,
     ) {
-        // A gesture and its focus notification can arrive in either order.
+        // Either the gesture or its notification can arrive first. For
+        // offline Zen, refresh the earbud switch without starting phone audio.
+        let manual_phone_binding = self.probe.enabled.contains("phoneLinkGestures")
+            && self.keys.iter().any(|row| row[1] == 1 && row[3] == 18);
+        if self.has("offlineZen") && !manual_phone_binding {
+            if self.native_switch(15) {
+                self.enqueue_low(Query {
+                    cmd: 0x10d,
+                    data: vec![1, 15],
+                    log: false,
+                });
+            }
+            return;
+        }
         // Never discard an explicit stop just because a toggle preceded it.
         if self
             .last_focus_trigger_ms
@@ -384,6 +403,7 @@ impl Oplus {
     pub(super) fn sync_feature_sources(&mut self) {
         self.state.default_features.clear();
         self.state.override_features.clear();
+        self.state.voice_conversation_mutex = self.has("voiceConversationMutex");
         let Some(p) = self.profile.as_deref() else {
             return;
         };
@@ -437,6 +457,9 @@ impl Oplus {
         if self.has_hold_volume() && !p.l3_switches.contains(&53) {
             record("holdVolume", false);
         }
+        if p.has("whiteNoise") {
+            record("white", p.l3_traits.iter().any(|t| t == "whiteNoise"));
+        }
         self.state.default_features = defaults.into_iter().collect();
         self.state.override_features = overrides.into_iter().collect();
     }
@@ -448,18 +471,28 @@ impl Oplus {
             if self.bit(8) && !p.modes.is_empty() {
                 v.push(query(0x10c));
             }
-            if !p.switches.is_empty() || self.has_hold_volume() {
-                let mut data = vec![p.switches.len() as u8];
-                data.extend(&p.switches);
+            if !p.switches.is_empty() || self.has_hold_volume() || self.native_switch(13) {
+                let mut data = vec![0];
+                data.extend(
+                    p.switches
+                        .iter()
+                        .copied()
+                        .filter(|&id| id != 25 || self.native_switch(id)),
+                );
                 if self.has_hold_volume() && !p.switches.contains(&53) {
                     data.push(53);
-                    data[0] += 1;
                 }
-                v.push(Query {
-                    cmd: 0x10d,
-                    data,
-                    log: false,
-                })
+                if self.native_switch(13) && !p.switches.contains(&13) {
+                    data.push(13);
+                }
+                if data.len() > 1 {
+                    data[0] = (data.len() - 1) as u8;
+                    v.push(Query {
+                        cmd: 0x10d,
+                        data,
+                        log: false,
+                    })
+                }
             }
             if self.bit(47) && self.can_spatial() {
                 v.push(query(0x12a));
@@ -1120,6 +1153,14 @@ impl Oplus {
         if self.stop.is_some_and(|(_, key)| key == "ring") {
             return;
         }
+        // Camera availability is transient. Only send the most recent value,
+        // never interrupt a control write, its readback or an urgent stop.
+        if let Some(ready) = self.camera_update.take() {
+            if !ready || self.camera_enabled() {
+                self.send_wire(Self::camera_status(ready), None, now, out);
+                return;
+            }
+        }
         // Lane 2: bootstrap, manual refresh, SyncPosture, and explicit probes.
         if self.reload_pending {
             self.reload_whitelist(now);
@@ -1160,6 +1201,13 @@ impl Oplus {
         }
         let waiting = self.waiting.take().unwrap();
         let q = waiting.q;
+        if q.cmd == 0x40f {
+            self.camera_ready = q.data == [0]
+                && p.data.first() == Some(&0)
+                && self.camera_enabled()
+                && self.camera_update != Some(false);
+            return;
+        }
         if waiting.golden_write {
             self.golden_reply(&q, Some(&p.data), now);
             return;
@@ -1436,6 +1484,16 @@ impl Oplus {
             data: discovery::hex(&data[..data.len().min(64)]),
         });
     }
+    fn camera_enabled(&self) -> bool {
+        self.state.ready && self.native_switch(13) && self.state.value("camera") == Some(1)
+    }
+    fn camera_status(ready: bool) -> Query {
+        Query {
+            cmd: 0x40f,
+            data: vec![u8::from(!ready)],
+            log: false,
+        }
+    }
     fn receive(&mut self, p: Packet, now: u64, out: &mut Batch) {
         if p.cmd & 0x8000 != 0 {
             self.response(p, now);
@@ -1479,6 +1537,24 @@ impl Oplus {
         }
         if self.state.product.is_empty() {
             return;
+        }
+        if self.camera_enabled() {
+            match (p.cmd, p.data.as_slice()) {
+                (0x501, _) => out.camera_query = true,
+                // The reference app forwards operation requests wholesale.
+                // Accept only short camera signals while armed, never finder
+                // actions 5/6, unrecognized payloads or a switch notification.
+                (0x502, [0 | 1]) if self.camera_ready => {
+                    if self
+                        .last_shutter_ms
+                        .is_none_or(|t| now.saturating_sub(t) >= 500)
+                    {
+                        self.last_shutter_ms = Some(now);
+                        out.camera_shutter = true;
+                    }
+                }
+                _ => {}
+            }
         }
         // Only a write awaiting confirmation needs a per-push state copy.
         // Gesture and mode-cycle writes always require their own readback.
@@ -1542,6 +1618,11 @@ impl Driver for Oplus {
                 }
             }
             Event::Configure(probe) => self.configure(probe),
+            Event::CameraReady(ready) => {
+                if self.camera_enabled() || (!ready && self.camera_ready) {
+                    self.camera_update = Some(ready);
+                }
+            }
             Event::ReloadWhitelist => self.reload_whitelist(now),
             Event::Discover(keys) => report_requested = self.discover(&keys),
             Event::QueryVendor { oppo } => {
@@ -1663,6 +1744,17 @@ impl Driver for Oplus {
             Event::Silence => self.state.find_phone = false,
             Event::DemoCase => {}
             Event::Halt => {
+                if self.camera_ready
+                    || self.camera_update == Some(false)
+                    || self
+                        .waiting
+                        .as_ref()
+                        .is_some_and(|w| w.q.cmd == 0x40f && w.q.data == [0])
+                {
+                    self.enqueue_urgent(Self::camera_status(false));
+                }
+                self.camera_ready = false;
+                self.camera_update = None;
                 self.cancel_wear_check();
                 self.golden_write = None;
                 self.cancel_golden();
@@ -1691,6 +1783,18 @@ impl Driver for Oplus {
                 self.sync_op_state();
                 return out;
             }
+        }
+        if !self.camera_enabled() {
+            out.camera_query = false;
+            out.camera_shutter = false;
+            if self.camera_ready {
+                self.camera_update = Some(false);
+            } else if self.camera_update == Some(true) {
+                self.camera_update = None;
+            }
+        }
+        if self.camera_update == Some(false) {
+            self.camera_ready = false;
         }
         self.pump(now, &mut out);
         self.sync_op_state();

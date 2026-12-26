@@ -15,9 +15,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 
 @Composable internal fun DeviceDivider(inset: Int = 16) = kit.Divider(inset)
@@ -37,6 +39,23 @@ import kotlinx.coroutines.delay
             }
             key(k, s.session, s.deviceId) { CycleOptions(k, title) }
         }
+    }
+
+    val showCamera = s.value("camera") != null
+    if (showCamera) {
+        val access by vm.privileges(LocalContext.current).state.collectAsStateWithLifecycle()
+        val summary = when {
+            s.preview -> null
+            20 !in s.device.arr("capabilities").ints() ->
+                tr("仅控制耳机内置的拍照开关", "Controls the built-in earbud switch only")
+            access.status == AccessStatus.READY ->
+                tr("解锁手机并打开相机，双击或双捏耳机拍照", "Unlock your phone, open Camera and double-tap or double-press an earbud.")
+            else -> tr("可开启耳机手势。如需 OPods 模拟快门，请在高级设置中授权",
+                "You can enable the gesture now. Authorize OPods in Advanced settings to send the shutter key.")
+        }
+        val notice = if (s.preview || access.status == AccessStatus.READY || 20 !in s.device.arr("capabilities").ints()) null
+            else tr("模拟快门需在高级设置中授权 Shizuku 或 Root", "Authorize Shizuku or root in Advanced settings to send the shutter key.")
+        kit.Panel { Setting("camera", toggleSummary = summary, enableNotice = notice) }
     }
 
     val ears = mapOf("1" to tr("左耳", "Left"), "2" to tr("右耳", "Right"), "4" to tr("双耳", "Both earbuds"))
@@ -94,7 +113,9 @@ import kotlinx.coroutines.delay
             ) { go(Page.White) }
         }
     }
-    if (cycles.isEmpty() && groups.isEmpty() && !showFocus) Hint(tr("暂无可用的手势设置", "No gesture settings available"))
+    if (cycles.isEmpty() && groups.isEmpty() && !showCamera && !showFocus) {
+        Hint(tr("暂无可用的手势设置", "No gesture settings available"))
+    }
 }
 
 @Composable private fun Screen.CycleOptions(k: String, title: String) {

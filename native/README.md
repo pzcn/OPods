@@ -16,7 +16,7 @@
 
 1. **L1 内置配置**。先载入 [52 个旧型号和 realme 条目](engine/src/legacy_fallback.json)，再应用 [HeyMelody 快照](engine/src/heymelody_snapshot.json)中的 85 个产品 ID。当前快照版本为 `2610120001`。
 2. **L2 在线白名单**。Android 侧通过 `HeyMelodyWhitelist` 和 `WhitelistStore` 检查 `v1/earphone/new/latestWhiteList`。已有有效缓存时，自动检查间隔为 24 小时。下载时校验 CDN 和 JSON 内容，通过临时文件替换缓存。JNI `loadWhitelist` 按产品 ID 整条替换对应配置，保留在线列表未列出的内置条目。
-3. **L3 项目覆盖项**。[whitelist_overrides.json](engine/src/whitelist_overrides.json)为 Enco X3（`067410`）额外声明动态低音和颈椎健康的候选能力。
+3. **L3 项目覆盖项**。[whitelist_overrides.json](engine/src/whitelist_overrides.json)按产品 ID 补充系统版目录中的拍照、白噪音、耳机专注和颈椎健康条目，保留 Enco X3（`067410`）的动态低音配置。两份目录的版本和逐机型标记见[型号表](../docs/DEVICES.md#白噪音耳机专注与遥控拍照)。
 4. **L4 用户手动解锁**。驱动在运行时读取用户选择的隐藏功能。最终能否控制仍取决于协议实现、`0x0100` 能力位图及耳机实际应答。
 
 ### 点头、摇头与拍照
@@ -25,11 +25,29 @@
 
 当前内置快照中，只有 Enco X4（`06EC10`）和 OnePlus Buds Pro 4（`067814`）声明了 `function.headMotion`。该字段仅决定是否查询开关。来电动作映射、试用结果与连续姿态的区别见[头部动作调查](../docs/HEAD_MOTION.md)。下文的活动度检测也有独立的指令和结果格式。
 
-拍照开关由 `clickTakePic` 或 `clickTakePicNew` 声明。当前内置目录没有默认声明该开关的型号，在线白名单和隐藏功能检测可能提供额外证据。手机端通过 Shizuku 触发相机快门属于单独的开发计划。
+系统版目录（channel 1）里有 88 个产品 ID 声明 `clickTakePic` 或 `clickTakePicNew`。兼容版（channel 2）缺少这两个字段。L3 为相应 ID 加入开关 13 的查询。已识别且支持 `0x040F`（bit 20）的其他耳机也会查询该开关。自动显示要求 bit 20 和有效的 0 或 1 回包，写入另需 bit 7。手机品牌不参与判断。
+
+耳机通过 `0x0501` 请求状态，手机通过 `0x040F` 同步就绪状态（0 就绪、1 未就绪）。已授权时，Android 端根据相机占用、前台相机包名与解锁状态更新这一状态。仅在开关 13 已开启且耳机确认就绪后，驱动才把候选快门请求作为单次事件交给连接服务。事件不写入设备快照。手机再次检查窗口、连接、授权和锁屏状态，超过 1.2 秒的请求直接丢弃。
+
+原应用 17.8.1 将 `0x0502` 转发至相机逻辑时未保留具体动作值。[QuickBuds 协议记录](https://github.com/spizganed/QuickBuds/blob/main/docs/OPPO-PROTOCOL.md)也记录了 realme 查找手机共用这一命令。当前仅对单字节 `00` 或 `01` 做快门候选处理，两者均需真机确认。500 毫秒内重复事件合并。查找手机的 `05`、`06`、长度异常和其他值不会发出快门键。授权本身和耳机开关回读均不触发按键。
+
+### 白噪音与耳机专注
+
+- `whiteNoise=1` 代表官方声音入口。OPods 的手机播放器适用于所有机型，该字段只记录配置来源。
+- `zenMode>0` 时查询开关 15。`zenMode=1` 的耳机可以播放已保存的声音，OPods 需见到 bit 21 和有效的开关回包才会显示该项。写入另需 bit 7，并按通用开关协议回读。暂不向耳机传输音频文件。
+- `zenMode=2/3` 的四款机型在系统版普通三击菜单中包含掩码 `65536`。L3 只向已有的 `action=18` 菜单补充这个位。设备具备 bit 3、bit 21，且返回可编辑的普通组三击行时，OPods 才会提供功能 18（耳机专注）。手机端接收手势后切换该设备默认的白噪音。
+
+### 快捷语音指令
+
+开关 `0x19` 控制整组耳机语音指令。Enco X2 使用 `voiceCommand=1`。第二代配置 `voiceCommand=2` 还需耳机声明能力位 65（`0xEF09`）。通过 `0x010D` 读取，只有返回 0 或 1 才显示。写入要求 bit 7，使用 `0x0403` 并回读确认。与人声增强（开关 9）、来电语音控制（开关 57）和唤醒手机助手分开处理。`mutexFunctions` 声明与对话感知互斥时，界面先请求确认。
+
+### 官方硬件检查协议
+
+原应用 17.8.1 的诊断路径通过 `0x0F03` 发送带 `cmd` 的 UTF-8 JSON，成功的 `0x8F03` 回复在状态字节后附带 JSON。温度、历史记录和充电信息为查询项，麦克风、佩戴、开盖和按键等为测试项。项目清单和阈值无法确定实际数据字段、单位或刷新频率。OPods 尚未接入这条诊断通道。
 
 ### 手势配置
 
-手势规则由 L1/L2 型号配置的 `control`、`callControl`、`controlList`、`longPressType` 自动解析，早期 OnePlus 的 `oldTrackBytes`、无顶层降噪分组时的 `holdAncOne` 由通用解析器直接识别。ColorOS 专注/AI 互联手势由 L4 隐藏功能结合耳机固件能力位（Bit 21/55/58）动态开放。功能编号沿用 [QuickBuds 第 15 节](https://github.com/spizganed/QuickBuds/blob/368291b214c3235864d635dfacdeba1b70ec1d4b/docs/OPPO-PROTOCOL.md#15-gestures) 的约定。
+手势规则由 L1/L2 型号配置的 `control`、`callControl`、`controlList`、`longPressType` 自动解析，早期 OnePlus 的 `oldTrackBytes`、无顶层降噪分组时的 `holdAncOne` 由通用解析器直接识别。AI 互联手势仍需单独手动解锁。功能编号沿用 [QuickBuds 第 15 节](https://github.com/spizganed/QuickBuds/blob/368291b214c3235864d635dfacdeba1b70ec1d4b/docs/OPPO-PROTOCOL.md#15-gestures) 的约定。
 
 `controlList` 按耳机固件版本选择匹配的手势菜单；版本未读到时保留基础菜单。在线配置更新会等待当前操作和任务结束，再清除旧控件并重新读取。空间音频的普通控制还要求 bit 43 声明耳机侧渲染能力；需要手机系统处理而尚未实现系统控制的情况，不开放耳机侧开关。姿态监测的读取和推送使用相同的功能门控。
 

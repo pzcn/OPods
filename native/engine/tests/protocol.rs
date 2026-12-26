@@ -696,6 +696,69 @@ fn different_brands_decode_modes_by_slot() {
 }
 
 #[test]
+fn camera_status_and_shutter_are_session_scoped_and_separate_from_phone_finder() {
+    for product in ["067410", "06E010", "060C14"] {
+        // 060C14 has no static camera entry. Require both capability and a live switch.
+        let mut d = driver_with_capabilities(resolve(product, "").unwrap(), &[7, 20]);
+        let trigger = encode(0x502, 255, &[1]);
+        let request = encode(0x501, 255, &[]);
+        assert!(d.update(Event::CameraReady(true), 80).frames.is_empty());
+        assert!(!d.update(Event::Received(&request), 81).camera_query);
+        assert!(
+            !d.update(Event::Received(&encode(0x503, 255, &[1, 13, 1])), 90)
+                .camera_shutter
+        );
+        assert!(!d.update(Event::Received(&trigger), 91).camera_shutter);
+        let query = d.update(Event::Received(&request), 92);
+        assert!(query.camera_query && !query.camera_shutter && query.frames.is_empty());
+        let ready = d.update(Event::CameraReady(true), 93);
+        let ready = Stream::default().feed(&ready.frames[0]).remove(0);
+        assert_eq!((ready.cmd, ready.data), (0x40f, vec![0]));
+        assert!(!d.update(Event::Received(&trigger), 94).camera_shutter);
+        d.update(Event::Received(&encode(0x840f, ready.seq, &[0])), 95);
+        for bytes in [&[][..], &[5], &[6], &[0x19], &[0xff], &[1, 0]] {
+            assert!(
+                !d.update(Event::Received(&encode(0x502, 255, bytes)), 96)
+                    .camera_shutter
+            );
+        }
+        assert!(d.update(Event::Received(&trigger), 100).camera_shutter);
+        assert!(!d.update(Event::Received(&trigger), 101).camera_shutter);
+        assert!(!d.update(Event::Poll, 102).camera_shutter);
+        assert!(
+            d.update(Event::Received(&encode(0x502, 255, &[0])), 650)
+                .camera_shutter
+        );
+        let off = d.update(Event::CameraReady(false), 700);
+        let off = Stream::default().feed(&off.frames[0]).remove(0);
+        assert_eq!((off.cmd, off.data), (0x40f, vec![1]));
+        assert!(!d.update(Event::Received(&trigger), 1300).camera_shutter);
+    }
+}
+
+#[test]
+fn camera_rejects_failed_ack_and_does_not_arm_after_switch_off() {
+    let mut d = driver_with_capabilities(resolve("067410", "").unwrap(), &[7, 20]);
+    d.update(Event::Received(&encode(0x503, 255, &[1, 13, 1])), 100);
+    let frame = d.update(Event::CameraReady(true), 101);
+    let seq = Stream::default().feed(&frame.frames[0])[0].seq;
+    d.update(Event::Received(&encode(0x840f, seq, &[1])), 102);
+    assert!(
+        !d.update(Event::Received(&encode(0x502, 255, &[1])), 103)
+            .camera_shutter
+    );
+    let frame = d.update(Event::CameraReady(true), 104);
+    let seq = Stream::default().feed(&frame.frames[0])[0].seq;
+    d.update(Event::Received(&encode(0x503, 255, &[1, 13, 0])), 105);
+    d.update(Event::Received(&encode(0x840f, seq, &[0])), 106);
+    assert!(
+        !d.update(Event::Received(&encode(0x502, 255, &[1])), 107)
+            .camera_shutter
+    );
+    assert!(d.update(Event::CameraReady(true), 108).frames.is_empty());
+}
+
+#[test]
 fn phone_finder_requires_confirmed_model_and_switch() {
     let mut d = Oplus::new("realme Buds Air7 Pro");
     d.update(Event::Poll, 0);
@@ -848,7 +911,9 @@ fn discovery_reports_only_extensions_without_enabling_them() {
         assert_eq!(status("sleep"), Some("timeout"));
         assert_eq!(status("nod"), Some("unknown"));
         assert_eq!(status("callMic"), Some("condition"));
-        assert_eq!(status("camera"), Some("unsupported"));
+        // L3 already schedules the read. Neither demo returns switch 13.
+        assert_eq!(status("camera"), None);
+        assert_eq!(after.value("camera"), None);
         assert_eq!(status("wear"), None);
         assert_eq!(status("eq"), clip.then_some("ok"));
         assert_eq!(status("spatial"), clip.then_some("ok"));
@@ -3630,6 +3695,53 @@ fn focus_gesture_0xf1_and_0x0a_deduplicate_into_single_trigger() {
     let trig3 = d.current().focus_trigger.as_ref().unwrap();
     assert_eq!(trig3.seq, 3);
     assert_eq!(trig3.kind, "toggle");
+}
+
+#[test]
+fn camera_offline_zen_and_voice_commands_only_write_reported_switches_and_read_back() {
+    for (product, bit, id, key) in [
+        ("067410", 20, 13, "camera"),
+        ("061410", 20, 13, "camera"),
+        ("062014", 21, 15, "offlineZen"),
+        ("06E010", 65, 25, "voiceCommand"),
+    ] {
+        let mut d = driver_with_capabilities(resolve(product, "").unwrap(), &[7, bit]);
+        assert!(d.update(change(key, 1), 100).frames.is_empty());
+        d.update(Event::Received(&encode(0x503, 255, &[1, id, 0])), 110);
+        assert_eq!(d.current().value(key), Some(0));
+        let write = d.update(change(key, 1), 120);
+        let write = Stream::default().feed(&write.frames[0]).remove(0);
+        assert_eq!((write.cmd, write.data), (0x403, vec![id, 1]));
+        let read = d.update(Event::Received(&encode(0x8403, write.seq, &[0])), 130);
+        let read = Stream::default().feed(&read.frames[0]).remove(0);
+        assert_eq!((read.cmd, read.data), (0x10d, vec![1, id]));
+        assert_eq!(d.current().value(key), Some(0));
+        d.update(
+            Event::Received(&encode(0x810d, read.seq, &[0, 1, id, 1])),
+            140,
+        );
+        assert_eq!(d.current().value(key), Some(1));
+        assert_eq!(d.current().result, "confirmed");
+    }
+}
+
+#[test]
+fn offline_zen_does_not_launch_phone_playback_or_leak_to_phone_backed_models() {
+    let mut d = driver_with_capabilities(resolve("062014", "").unwrap(), &[7, 21]);
+    let refresh = d.update(Event::Received(&encode(0x204, 255, &[0x0a, 1])), 100);
+    assert!(d.current().focus_trigger.is_none());
+    let read = Stream::default().feed(&refresh.frames[0]).remove(0);
+    assert_eq!((read.cmd, read.data), (0x10d, vec![1, 15]));
+    d.update(
+        Event::Received(&encode(0x204, 255, &[0xf1, 2, 1, 3, 18])),
+        110,
+    );
+    assert!(d.current().focus_trigger.is_none());
+    for product in ["067410", "06EC10", "06E010"] {
+        let mut d = driver_with_capabilities(resolve(product, "").unwrap(), &[7, 21]);
+        d.update(Event::Received(&encode(0x503, 255, &[1, 15, 1])), 100);
+        assert_eq!(d.current().value("offlineZen"), None);
+    }
 }
 
 #[test]

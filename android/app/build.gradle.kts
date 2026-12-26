@@ -93,7 +93,7 @@ android {
     }
     testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "dev.pedroz.opods"
-    buildFeatures { buildConfig = true; compose = true }
+    buildFeatures { buildConfig = true; compose = true; aidl = true }
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildToolsVersion = "37.0.0"
     ndkVersion = ndkRevision
@@ -127,6 +127,9 @@ android {
 tasks.named("preBuild").configure { dependsOn(buildRust, prepareArtworkModels, prepareNotices) }
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
 dependencies {
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation("com.github.topjohnwu.libsu:core:6.0.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     val miuix = "0.9.5-rc06"
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuix")
@@ -147,6 +150,7 @@ dependencies {
     implementation("com.google.android.filament:gltfio-android:$filament")
     implementation("com.google.android.filament:filament-utils-android:$filament")
     testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("androidx.compose.ui:ui-test-junit4:$compose")
     debugImplementation("androidx.compose.ui:ui-test-manifest:$compose")
     testImplementation("junit:junit:4.13.2")

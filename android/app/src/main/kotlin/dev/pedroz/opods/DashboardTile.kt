@@ -242,7 +242,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     }
     var showChoices by remember(choices, s.canEdit(control)) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Int?>(null) }
-    val affected = conflicts[control].orEmpty().filter { (s.effective(it) ?: 0) > 0 }
+    val affected = s.activeConflicts(control)
     val feedback = LocalHapticFeedback.current
     fun requestValue(target: Int) {
         if (target == s.effective(control) || !s.accepts(control, target)) return

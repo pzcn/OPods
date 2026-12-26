@@ -833,6 +833,26 @@ class ComposeScreenTest {
         }
     }
 
+    @Test fun miuixCameraSwitchAloneOpensGestures() = checkCameraSwitch(MiuixKit)
+
+    @Test fun md3eCameraSwitchAloneOpensGestures() = checkCameraSwitch(Md3eKit)
+
+    private fun checkCameraSwitch(renderer: PodsKit) {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "floatingBar" to false))
+        val frame = demoFrame()
+        frame.getJSONObject("device").put("controls", json(
+            "camera" to json("value" to 0, "options" to listOf(0, 1)),
+        ))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, renderer) }
+        ui.onNodeWithText("控制").performClick()
+        ui.onNodeWithText("遥控拍照").assertDoesNotExist()
+        ui.onNodeWithText("耳机手势").performScrollTo().performClick()
+        ui.onNodeWithText("暂无可用的手势设置").assertDoesNotExist()
+        ui.onNodeWithText("遥控拍照").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf("camera" to 1), writes) }
+    }
+
     @Test fun gestureActionsUseMiuixDropdown() = checkGestureMenu(MiuixKit)
 
     @Test fun gestureActionsUseMiuixDropdownWithoutGlass() = checkGestureMenu(MiuixKit, glass = false)
@@ -1988,6 +2008,60 @@ class ComposeScreenTest {
         ui.runOnIdle {
             assertEquals("25", calls.single { it.first == "whiteNoiseSelect" }.second.getString("trackId"))
             assertEquals(0, calls.count { it.first == "whiteNoisePlay" })
+        }
+    }
+
+    @Test fun voiceCommandsUseOneEarbudSwitchOnClip2() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        val frame = demoFrame(clip = true)
+        frame.obj("device").obj("controls").put("voiceCommand", json("value" to 0, "options" to listOf(0, 1)))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onRoot().performTouchInput { swipeUp() }
+        ui.onNodeWithText("快捷语音指令").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf("voiceCommand" to 1), writes) }
+    }
+
+    @Test fun voiceCommandsRequireConfirmationBeforeDisablingConversation() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        val frame = demoFrame()
+        frame.obj("device").put("voiceConversationMutex", true).obj("controls")
+            .put("voiceCommand", json("value" to 0, "options" to listOf(0, 1)))
+            .put("conversation", json("value" to 1, "options" to listOf(0, 1)))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, Md3eKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onRoot().performTouchInput { swipeUp() }
+        ui.onNodeWithText("快捷语音指令").performScrollTo().performClick()
+        ui.onNodeWithText("将同时关闭 对话感知").assertExists()
+        ui.onNodeWithText("取消").performClick()
+        ui.runOnIdle { assertEquals(0, writes.size) }
+        ui.onNodeWithText("快捷语音指令").performScrollTo().performClick()
+        ui.onNodeWithText("确认").performClick()
+        ui.runOnIdle { assertEquals(listOf("conversation" to 0, "voiceCommand" to 1), writes) }
+    }
+
+    @Test fun offlineZenUsesTheEarbudSwitchWithoutStartingPhoneAudio() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        val frame = demoFrame().put("whiteNoise", sampleWhiteNoise())
+        frame.getJSONObject("device").getJSONObject("controls")
+            .put("offlineZen", json("value" to 0, "options" to listOf(0, 1)))
+        vm.accept(frame)
+        val requests = mutableListOf<String>()
+        ui.setContent {
+            OPodsApp(vm, { method, args, done ->
+                requests += method
+                dispatch(method, args, done)
+            }, MiuixKit)
+        }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("播放耳机内的白噪音").assertDoesNotExist()
+        ui.onNodeWithText("白噪音").performScrollTo().performClick()
+        ui.onNodeWithText("播放耳机内的白噪音").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(listOf("offlineZen" to 1), writes)
+            org.junit.Assert.assertFalse("whiteNoisePlay" in requests || "whiteNoiseDownload" in requests)
         }
     }
 

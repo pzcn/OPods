@@ -247,6 +247,9 @@ pub struct Device {
     /// Features enabled via L3 OPods overrides (e.g. Enco X3 BassWave & posture).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub override_features: Vec<String>,
+    /// The product's voice commands and conversation awareness share earbud resources.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub voice_conversation_mutex: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub supported_events: Vec<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -318,6 +321,8 @@ pub enum Event<'a> {
     Poll,
     Refresh,
     RefreshWear,
+    /// Host-side foreground camera availability, scoped to this connection.
+    CameraReady(bool),
     Configure(Probe),
     ReloadWhitelist,
     Discover(Vec<String>),
@@ -372,6 +377,11 @@ fn is_zero(value: &u8) -> bool {
 
 #[derive(Default, Serialize)]
 pub struct Batch {
+    /// One-shot requests. Never persist or replay these in device snapshots.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub camera_query: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub camera_shutter: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub power: Vec<PowerReading>,
     /// Valid wear reports in this batch, even if unchanged. Bit 0 left, bit 1 right.

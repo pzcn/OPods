@@ -65,6 +65,17 @@ internal fun Screen.PrivacyPage() {
         ),
     )
     PolicySection(
+        tr("特权模式", "Privileged access"),
+        tr(
+            "通过 Shizuku 或 Root 授权并开启遥控拍照后，OPods 在本机核对相机占用状态和前台应用包名。仅在手机解锁且相机位于前台时，耳机的拍照指令才会触发模拟快门。OPods 不保存前台应用记录，不读取照片。授权设置不随备份恢复。",
+            "When you authorize Shizuku or root and enable camera control, OPods checks camera availability and the foreground app’s package name locally. An earbud shutter request sends a camera key only while the phone is unlocked and a camera app is in front. OPods does not store foreground app history or read photos. Backups exclude access settings.",
+        ),
+        tr(
+            "点「断开连接」可结束当前会话。要撤销授权，请在 Shizuku 或 Root 管理器中操作。",
+            "Tap Disconnect to end the session. To revoke access, use Shizuku or your root manager.",
+        ),
+    )
+    PolicySection(
         tr("备份与恢复", "Backup and restore"),
         tr(
             "你主动创建的备份包含设置、耳机名称和蓝牙地址、个性化音频档案、健康及电量记录。备份不含系统蓝牙配对密钥、WebDAV 凭据或导入的音频文件。",

@@ -93,8 +93,8 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
     }
 }
 
-private val fitRows = listOf("wear", "adaptiveEar", "holdVolume", "nod", "answer", "voiceCall", "callMic",
-    "camera", "sleep", "prompt", "fit")
+private val fitRows = listOf("wear", "adaptiveEar", "holdVolume", "nod", "voiceCommand", "answer", "voiceCall", "callMic",
+    "sleep", "prompt", "fit")
 private val connectionRows = listOf("ring", "phone", "lost", "swift")
 
 @Composable private fun Screen.ControlSections() {
@@ -141,10 +141,10 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         }
     }
 
-    val gestures = keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }
+    val gestures = s.value("camera") != null || keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }
     val peers = "dual" in keys || "peers" in keys || s.device.arr("peers").length() > 0
     val known = audioKeys + noiseKeys + soundRows + gameKeys + fitRows + connectionRows + listOf("eco", "dual", "priority",
-        "codec", "codecs", "fitLeft", "fitRight", "personalSaved", "peers", "bands", "curves", "hearing")
+        "camera", "offlineZen", "codec", "codecs", "fitLeft", "fitRight", "personalSaved", "peers", "bands", "curves", "hearing")
     // Keep new controls accessible even before they are assigned a dedicated position.
     val other = keys.filter { it !in known && !it.contains('.') && !it.startsWith("posture") && !it.startsWith("cycle") }
     val fit = fitRows.filter(keys::contains) + other.sorted()
@@ -220,7 +220,7 @@ internal fun controlIcon(key: String) = when (key) {
     "eq", "gameEq" -> R.drawable.ic_card_sound
     "game", "gaming" -> R.drawable.ic_card_game
     "windPlus" -> R.drawable.ic_tile_wind
-    "conversation", "freeTalk" -> R.drawable.ic_control_chat
+    "conversation", "freeTalk", "voiceCommand" -> R.drawable.ic_control_chat
     "personal", "personalized" -> R.drawable.ic_dash_stars
     "swift" -> R.drawable.ic_dash_bluetooth
     "phone" -> R.drawable.ic_card_phone
@@ -230,7 +230,10 @@ internal fun controlIcon(key: String) = when (key) {
     else -> R.drawable.ic_dash_sliders
 }
 
-@Composable internal fun Screen.Setting(k: String, title: String = controlName(k), icon: Int? = null) = key(k, s.deviceId, s.session) {
+@Composable internal fun Screen.Setting(
+    k: String, title: String = controlName(k), icon: Int? = null, toggleSummary: String? = null,
+    enableNotice: String? = null,
+) = key(k, s.deviceId, s.session) {
     val actual = s.effective(k)
     val values = s.options(k).distinct()
     var requested by remember { mutableStateOf<Int?>(null) }
@@ -238,11 +241,12 @@ internal fun controlIcon(key: String) = when (key) {
     val label = if (k in s.busy) "$title …" else title
     fun choose(v: Int) {
         if (v == actual) return
-        if (v > 0 && conflicts[k].orEmpty().any { (s.effective(it) ?: 0) > 0 }) requested = v
+        if (v == 1 && enableNotice != null) vm.notify(enableNotice)
+        if (v > 0 && s.activeConflicts(k).isNotEmpty()) requested = v
         else write(k, v)
     }
     requested?.let { v ->
-        val active = conflicts[k].orEmpty().filter { (s.effective(it) ?: 0) > 0 }
+        val active = s.activeConflicts(k)
         Confirm(title, tr("将同时关闭", "This also turns off") + " " + active.joinToString(tr("、", ", "), transform = ::controlName),
             { requested = null }) {
             if (s.accepts(k, v) && active.all { s.accepts(it, 0) }) {
@@ -272,7 +276,7 @@ internal fun controlIcon(key: String) = when (key) {
         }
         values.toSet() == setOf(0, 1) && actual in values && !k.startsWith("gesture.") &&
             k !in listOf("eq", "priority", "spatial", "anc", "gameSound") -> {
-            kit.Toggle(label, actual == 1, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
+            kit.Toggle(label, actual == 1, summary = toggleSummary, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
         }
         else -> {
             val custom = if (k == "eq") s.device.arr("curves").objects().mapNotNull { it.number("id") } else emptyList()

@@ -50,6 +50,7 @@ import kotlinx.coroutines.withContext
             kit.Panel {
                 kit.Link(Page.Connect.title, icon = R.drawable.ic_dash_bluetooth) { go(Page.Connect) }
                 kit.Link(Page.Backup.title, icon = R.drawable.ic_dash_backup) { go(Page.Backup) }
+                kit.Link(Page.Advanced.title, icon = R.drawable.ic_dash_sliders) { go(Page.Advanced) }
                 kit.Link(Page.Guide.title, icon = R.drawable.ic_dash_guide) { go(Page.Guide) }
                 kit.Link(Page.About.title, icon = R.drawable.ic_dash_info) { go(Page.About) }
             }
@@ -127,6 +128,7 @@ import kotlinx.coroutines.withContext
             }
         }
         Page.Backup -> BackupPage()
+        Page.Advanced -> AdvancedSettings()
         Page.Privacy -> PrivacyPage()
         Page.Notices, Page.LiveSettings, Page.Actions -> Notifications(page)
         Page.Licenses -> {

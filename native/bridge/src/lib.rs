@@ -153,6 +153,7 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
         "silence" => Event::Silence,
         "refresh" => Event::Refresh,
         "refreshWear" => Event::RefreshWear,
+        "cameraReady" => Event::CameraReady(req["ready"].as_bool()?),
         "change" => Event::Change(serde_json::from_value(req).ok()?),
         "goldenScan" => Event::GoldenScan {
             start: req["start"].as_bool().unwrap_or(false),

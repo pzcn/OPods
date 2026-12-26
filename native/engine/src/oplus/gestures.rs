@@ -11,6 +11,7 @@ const HOLD: u8 = 4;
 const SLIDE: u8 = 5;
 const ANC: u32 = 128;
 const NONE: u32 = 512;
+const FOCUS: u32 = 1 << 16;
 // Bits in the source menu are not firmware function numbers. Unknown bits
 // (including actions requiring a phone-side service) grant no write access.
 const ACTIONS: &[(u32, i32)] = &[
@@ -27,10 +28,11 @@ const ACTIONS: &[(u32, i32)] = &[
     (16, 12),
     (4096, 13),
     (8192, 17),
+    (FOCUS, 18),
     (32768, 22),
 ];
 const CALL_ACTIONS: &[(u32, i32)] = &[(NONE, 0), (262144, 28), (524288, 29)];
-const PHONE_LINK_ACTIONS: &[(u32, i32)] = &[(65536, 18), (1048576, 26), (2097152, 27)];
+const PHONE_LINK_ACTIONS: &[(u32, i32)] = &[(1048576, 26), (2097152, 27)];
 const PHONE_LINK_CALL_ACTIONS: &[(u32, i32)] = &[(131072, 25)];
 
 #[derive(Default)]
@@ -314,7 +316,7 @@ impl Oplus {
             if phone_link && !fixed_call && action == 3 {
                 if group == MAIN {
                     if self.bit(21) {
-                        mask |= 65536;
+                        mask |= FOCUS;
                     }
                     if self.bit(58) {
                         mask |= 1048576 | 2097152;
@@ -340,12 +342,18 @@ impl Oplus {
                             extra |= 4 | 32 | 64;
                         }
                         if phone_link && action == 3 {
-                            extra |= 65536 | 1048576 | 2097152;
+                            extra |= FOCUS | 1048576 | 2097152;
                         }
                         extra
                     }
                     _ => 0,
                 };
+            }
+            // Without an explicit user unlock, only an advertised normal
+            // triple press on a Zen-capable headset can start phone audio.
+            let supports_focus = group == MAIN && action == 3 && self.bit(21);
+            if !phone_link && !supports_focus {
+                mask &= !FOCUS;
             }
             if !anc {
                 mask &= !ANC;

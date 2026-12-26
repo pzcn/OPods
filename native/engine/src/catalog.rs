@@ -328,9 +328,9 @@ fn apply_override(profile: &mut Profile, ov: &ModelOverride) {
                 let Ok(style) = style_key.parse::<u8>() else {
                     continue;
                 };
-                if let Some(row) = gestures.normal.iter_mut().find(|r| r.style == style) {
-                    row.mask |= extra_mask;
-                } else if let Some(row) = gestures.calls.iter_mut().find(|r| r.style == style) {
+                // A missing ordinary gesture must not borrow a matching call
+                // style. Older cloud menus may also have separate left/right rows.
+                for row in gestures.normal.iter_mut().filter(|r| r.style == style) {
                     row.mask |= extra_mask;
                 }
             }
@@ -604,6 +604,10 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
     if int_field(fn_obj, "utcTimeZone") > 0 {
         push_unique_str(&mut traits, "tz");
     }
+    // A phone sound library entry does not imply a writable earbud gesture.
+    if int_field(fn_obj, "whiteNoise") == 1 {
+        push_unique_str(&mut traits, "whiteNoise");
+    }
 
     // 4. Queryable switches (0x010D).
     let mut switches = Vec::new();
@@ -623,8 +627,13 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
     if int_field(fn_obj, "clickTakePic") > 0 || int_field(fn_obj, "clickTakePicNew") > 0 {
         push_unique_u8(&mut switches, 0x0d);
     }
-    if int_field(fn_obj, "zenMode") > 0 {
+    let zen_mode = int_field(fn_obj, "zenMode");
+    if zen_mode > 0 {
         push_unique_u8(&mut switches, 0x0f);
+    }
+    // Only the first generation plays an audio file stored on the earbuds.
+    if zen_mode == 1 {
+        push_unique_str(&mut traits, "offlineZen");
     }
     if int_field(fn_obj, "multiDevicesConnect") > 0 {
         push_unique_u8(&mut switches, 0x11);
@@ -641,8 +650,26 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
     if int_field(fn_obj, "highToneQuality") > 0 || int_field(fn_obj, "highAudio") > 0 {
         push_unique_u8(&mut switches, 0x18);
     }
-    if int_field(fn_obj, "voiceCommand") > 0 {
+    let voice_command = int_field(fn_obj, "voiceCommand");
+    if matches!(voice_command, 1 | 2) {
         push_unique_u8(&mut switches, 0x19);
+        if voice_command == 2 {
+            push_unique_str(&mut traits, "voiceCommandV2");
+        }
+        if fn_obj
+            .get("mutexFunctions")
+            .and_then(Value::as_array)
+            .is_some_and(|pairs| {
+                pairs.iter().any(|pair| {
+                    matches!(
+                        pair.as_str(),
+                        Some("speechPerception:voiceCommand" | "voiceCommand:speechPerception")
+                    )
+                })
+            })
+        {
+            push_unique_str(&mut traits, "voiceConversationMutex");
+        }
     }
     if int_field(fn_obj, "gameMode") > 0 {
         push_unique_u8(&mut switches, 0x06);
@@ -1069,7 +1096,7 @@ fn layered_priority_l2_replaces_l1_and_l3_overrides_l2() {
     // Feed a cloud L2 update where:
     // 1. 067410 (Enco X3) removes wearDetection and changes EQ to a single new slot 9.
     //    L2 must replace L1a wholesale (removing switch 0x04 and old EQ slots),
-    //    while L3 override still re-applies Focus/AI triple-tap bits (style 18).
+    //    while L3 still adds the Focus bit to the triple-press menu (style 18).
     // 2. 06FE10 (brand-new Enco X5) is added solely from L2 cloud.
     let cloud_json = r#"{
         "compatVersionCode": 117006099,
@@ -1125,10 +1152,13 @@ fn layered_priority_l2_replaces_l1_and_l3_overrides_l2() {
     assert!(!x3.switches.contains(&0x04));
     assert_eq!(x3.eq.len(), 1);
     assert_eq!(x3.eq[0].slot, 9);
-    // ...and L3 override still won on top of L2 (bass + posture + switch 0x1D)!
+    // L3 restores the system-only entries without enabling the AI actions.
     assert!(x3.has("bass"));
     assert!(x3.has("posture"));
-    assert!(x3.switches.contains(&0x1d));
+    for id in [13, 15, 29] {
+        assert!(x3.l3_switches.contains(&id));
+    }
+    assert_eq!(x3.gesture_spec("").unwrap().normal[0].mask, 8801 | 65536);
 
     // Brand-new L2 cloud model works cleanly with full traits & aliases.
     let x5 = &state.by_id["06FE10"];
@@ -1139,6 +1169,69 @@ fn layered_priority_l2_replaces_l1_and_l3_overrides_l2() {
     assert!(x5.has("bass"));
     assert!(x5.has("host"));
     assert!(x5.has("tz"));
+}
+
+#[test]
+fn focus_overlay_preserves_app_menus_and_fills_only_normal_triple_press_rows() {
+    let profiles = compose_catalog(&BUILTIN, None);
+    for id in ["06EC10", "067814", "067410", "064014"] {
+        let original = BUILTIN.snapshot.iter().find(|p| p.id == id).unwrap();
+        let app_menu = original.gesture_spec("").unwrap();
+        let menu = profiles.by_id[id].gesture_spec("").unwrap();
+        let native = matches!(id, "06EC10" | "067814");
+        assert_eq!(menu.calls, app_menu.calls);
+        assert_eq!(menu.normal.len(), app_menu.normal.len());
+        let triple = app_menu.normal.iter().find(|r| r.style == 18).unwrap();
+        assert_eq!(triple.mask & 65536 != 0, native);
+        for (before, after) in app_menu.normal.iter().zip(&menu.normal) {
+            assert_eq!(before.style, after.style);
+            let extra = if before.style == 18 { 65536 } else { 0 };
+            assert_eq!(after.mask, before.mask | extra);
+        }
+
+        let mut cloud = translate_heymelody_entry(&serde_json::json!({
+            "id": id, "name": original.name,
+            "function": {
+                "control": [{"action": 17, "support": 512}],
+                "callControl": [{"action": 18, "support": 512}],
+                "controlList": [{"version": 100, "control": [
+                    {"action": 18, "ear": 1, "support": 32},
+                    {"action": 18, "ear": 2, "support": 64}
+                ]}]
+            }
+        }))
+        .unwrap();
+        apply_override(&mut cloud, &BUILTIN.overrides[id]);
+        let old = cloud.gesture_spec("99").unwrap();
+        assert_eq!(old.normal.len(), 1);
+        assert_eq!(old.normal[0].mask, 512);
+        assert_eq!(old.calls[0].mask, 512);
+        let new = cloud.gesture_spec("100").unwrap();
+        assert_eq!(new.calls, old.calls);
+        assert_eq!(new.normal[0].mask, 32 | 65536);
+        assert_eq!(new.normal[1].mask, 64 | 65536);
+    }
+}
+
+#[test]
+fn system_catalog_distinguishes_camera_phone_audio_and_earbud_zen() {
+    let profiles = &compose_catalog(&BUILTIN, None).by_id;
+    let count =
+        |predicate: fn(&Profile) -> bool| profiles.values().filter(|p| predicate(p)).count();
+    assert_eq!(count(|p| p.switches.contains(&13)), 88);
+    assert_eq!(count(|p| p.has("whiteNoise")), 12);
+    assert_eq!(count(|p| p.switches.contains(&15)), 8);
+    assert_eq!(count(|p| p.has("offlineZen")), 4);
+    assert_eq!(
+        count(|p| p.has("whiteNoise") && p.switches.contains(&15)),
+        2
+    );
+    // clickTakePicNew shares the normal camera switch.
+    for id in ["061410", "061810", "061C10"] {
+        assert!(profiles[id].l3_switches.contains(&13));
+    }
+    assert!(!profiles["060C14"].switches.contains(&13));
+    assert!(!profiles["067410"].has("whiteNoise"));
 }
 
 #[test]

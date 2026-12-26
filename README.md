@@ -13,7 +13,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-2563eb" alt="GPL-3.0-only"></a>
 </p>
 
-OPods lets you switch noise control modes, tune the sound and manage multipoint connections from your phone. It talks directly to your earbuds over Bluetooth. No vendor account, root access or Shizuku required.
+OPods lets you switch noise control modes, tune the sound and manage multipoint connections from your phone. It talks directly to your earbuds over Bluetooth. Everyday earbud controls require no vendor account, root access or Shizuku.
 
 <p align="center">
   <img src="docs/images/compose-x3-en.png" width="31%" alt="Enco X3 dashboard with noise control and multipoint">

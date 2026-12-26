@@ -533,6 +533,10 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
         }
     }
 
+    if (s.value("offlineZen") != null) {
+        kit.Panel { Setting("offlineZen", icon = R.drawable.ic_control_lotus) }
+    }
+
     // Visual sound library section
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, end = 4.dp, bottom = 2.dp),

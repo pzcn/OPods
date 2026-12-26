@@ -303,7 +303,62 @@ fn cycle_options_follow_slot_order_and_minimum_for_each_family() {
 }
 
 #[test]
-fn phone_link_gestures_unlock_focus_summary_and_translation_opt_in() {
+fn system_focus_requires_a_real_editable_triple_press_and_zen_capability() {
+    for id in ["067410", "064014", "06EC10", "067814"] {
+        let mut d = headset(id);
+        assert!(d.gestures(&[1, 1, 1, 3, 5]));
+        assert!(!d.state.controls["gesture.1.1.3"].options.contains(&18));
+        d.bitmap.push(1 << 5); // Bit 21
+        assert!(d.gestures(&[2, 1, 1, 3, 5, 2, 1, 2, 3]));
+        assert!(d.state.controls["gesture.1.1.3"].options.contains(&18));
+        assert!(!d.state.controls["gesture.2.1.2"].options.contains(&18));
+        assert!(!d.state.controls.contains_key("gesture.2.1.3"));
+        d.bitmap[0] = 0;
+        d.sync_gestures();
+        assert!(d.state.controls["gesture.1.1.3"].options.is_empty());
+    }
+    // A white-noise entry (Clip2) or an older Zen mode (Buds Pro 2)
+    // without a corresponding menu item must not grant a new write.
+    for id in ["06E010", "062014"] {
+        let mut d = headset(id);
+        d.bitmap.push(1 << 5);
+        assert!(d.gestures(&[1, 1, 1, 3, 5]));
+        assert!(!d.state.controls["gesture.1.1.3"].options.contains(&18));
+        configure(&mut d, &["phoneLinkGestures"]);
+        assert!(d.state.controls["gesture.1.1.3"].options.contains(&18));
+    }
+}
+
+#[test]
+fn all_phone_focus_models_round_trip_the_binding_and_emit_one_playback_trigger() {
+    for id in ["067410", "064014", "06EC10", "067814"] {
+        let mut d = headset(id);
+        d.bitmap.push(1 << 5);
+        let mut table = [2, 1, 1, 2, 3, 2, 1, 3, 6];
+        assert!(d.gestures(&table));
+        let write = frame(d.update(change("gesture.2.1.3", 18), 10));
+        table[8] = 18;
+        assert_eq!(write.cmd, 0x401);
+        assert_eq!(write.data, table);
+        let read = frame(reply(&mut d, &write, &[0], 11));
+        assert_eq!(read.cmd, 0x108);
+        reply(&mut d, &read, &[&[0][..], &table].concat(), 12);
+        assert_eq!(d.state.result, "confirmed");
+        assert_eq!(d.state.value("gesture.2.1.3"), Some(18));
+
+        let gesture = wire::encode(0x204, 255, &[0xf1, 2, 1, 3, 18]);
+        let event = d.update(Event::Received(&gesture), 100);
+        let trigger = event.snapshot.unwrap().focus_trigger.unwrap();
+        assert_eq!(trigger.kind, "toggle");
+        assert_eq!((trigger.side, trigger.action), (2, 3));
+        let duplicate = wire::encode(0x204, 255, &[0x0a, 1]);
+        d.update(Event::Received(&duplicate), 110);
+        assert_eq!(d.state.focus_trigger.as_ref(), Some(&trigger));
+    }
+}
+
+#[test]
+fn system_focus_writes_without_unlocking_summary_or_translation() {
     // Enco X3 firmware declares Bit 21 (Focus), Bit 55 (AI Summary) and Bit 58 (AI Translate).
     let mut x3 = headset("067410");
     x3.bitmap = vec![0; 8];
@@ -316,16 +371,10 @@ fn phone_link_gestures_unlock_focus_summary_and_translation_opt_in() {
         x3.state.raw_gestures,
         vec![[1, 1, 3, 5], [2, 1, 3, 6], [4, 6, 3, 0]]
     );
-    assert!(!x3.state.controls["gesture.1.1.3"].options.contains(&18));
+    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&18));
     assert!(!x3.state.controls["gesture.1.1.3"].options.contains(&26));
     assert!(!x3.state.controls["gesture.1.1.3"].options.contains(&27));
     assert!(x3.state.controls["gesture.4.6.3"].options.is_empty());
-
-    configure(&mut x3, &["phoneLinkGestures"]);
-    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&18));
-    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&26));
-    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&27));
-    assert_eq!(x3.state.controls["gesture.4.6.3"].options, [0, 25]);
 
     // Write Focus (18) and confirm via 0x108 readback.
     let write = frame(x3.update(change("gesture.1.1.3", 18), 10));
@@ -340,6 +389,12 @@ fn phone_link_gestures_unlock_focus_summary_and_translation_opt_in() {
     assert_eq!(x3.state.value("gesture.1.1.3"), Some(18));
     assert_eq!(x3.state.raw_gestures[0], [1, 1, 3, 18]);
 
+    configure(&mut x3, &["phoneLinkGestures"]);
+    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&18));
+    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&26));
+    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&27));
+    assert_eq!(x3.state.controls["gesture.4.6.3"].options, [0, 25]);
+
     // Write Call AI Summary (25) and confirm via 0x108 readback.
     let write = frame(x3.update(change("gesture.4.6.3", 25), 20));
     updated[12] = 25;
@@ -351,7 +406,8 @@ fn phone_link_gestures_unlock_focus_summary_and_translation_opt_in() {
 
     // Disabling revokes experimental writes immediately.
     configure(&mut x3, &[]);
-    assert!(x3.update(change("gesture.1.1.3", 18), 30).frames.is_empty());
+    assert!(x3.state.controls["gesture.1.1.3"].options.contains(&18));
+    assert!(x3.update(change("gesture.1.1.3", 26), 30).frames.is_empty());
     assert_eq!(x3.state.result, "unsupported");
     assert!(x3.state.controls["gesture.4.6.3"].options.is_empty());
 

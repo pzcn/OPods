@@ -42,6 +42,18 @@ pub(super) fn posture_window_since(since: u32) -> [u8; 8] {
 
 impl Oplus {
     pub(super) fn native_switch(&self, id: u8) -> bool {
+        // A headset declaring setSystemCameraStatus can advertise the native
+        // gesture even before its product is added to the camera whitelist.
+        if id == 13 {
+            return self.profile.is_some() && self.bit(20);
+        }
+        if id == 15 && !(self.has("offlineZen") && self.bit(21)) {
+            return false;
+        }
+        // Voice command v2 needs EF09 (capability bit 65). X2 uses v1.
+        if id == 25 && self.has("voiceCommandV2") && !self.bit(65) {
+            return false;
+        }
         // Bit 43 declares earbud-side spatial rendering. A readable 0x1B
         // switch alone can instead depend on an unsupported phone spatializer.
         if id == 27 && !self.bit(43) {
@@ -55,6 +67,12 @@ impl Oplus {
     }
 
     pub(super) fn switch_enabled(&self, id: u8, key: &str) -> bool {
+        // For phone-backed Zen modes, 0x0F is diagnostic only, even with
+        // manual unlocks. Do not turn it into a second playback control.
+        // Do not bypass the voice-command generation or capability with a probe.
+        if matches!(id, 15 | 25) {
+            return self.native_switch(id);
+        }
         self.native_switch(id)
             || (self.bit(7)
                 && (self.probe.enabled.contains(key)
@@ -100,7 +118,7 @@ impl Oplus {
             add("cycleRight", 8, false, 0x10c, &[2, 2]);
         }
         for &(id, key) in parse::SWITCHES {
-            if matches!(id, 34 | 35 | 36 | 60)
+            if matches!(id, 15 | 25 | 34 | 35 | 36 | 60)
                 || self.native_switch(id)
                 || (id == 27 && p.has("spatial") && self.bit(47) && self.bit(43))
             {
@@ -111,7 +129,9 @@ impl Oplus {
         // Read-only research queries for ColorOS-linked earbud capabilities.
         add("vendorId", 0, true, 0x102, &[0xff, 0xff]);
         add("focusAudio", 21, true, 0x119, &[]);
-        add("focusSwitch", 21, true, 0x10d, &[1, 0x0f]);
+        if !self.native_switch(15) {
+            add("focusSwitch", 21, true, 0x10d, &[1, 0x0f]);
+        }
         add("postureCalibration", 40, true, 0x129, &[]);
         let history_window = posture_history_window();
         add("postureHistory", 40, true, 0x126, &history_window);
@@ -473,6 +493,110 @@ mod tests {
         assert!(d.state.override_features.iter().any(|k| k == "posture"));
         assert!(!d.state.default_features.iter().any(|k| k == "bass"));
         assert!(!d.state.default_features.iter().any(|k| k == "posture"));
+    }
+
+    #[test]
+    fn posture_profiles_require_the_capability_and_a_reply_before_exposing_controls() {
+        for (product, from_override) in [
+            ([0x14, 0x20, 0x06], true),  // Buds Pro 2
+            ([0x14, 0x40, 0x06], true),  // Buds Pro 3
+            ([0x10, 0x74, 0x06], true),  // Enco X3
+            ([0x14, 0x78, 0x06], false), // Buds Pro 4
+            ([0x10, 0xec, 0x06], false), // Enco X4
+        ] {
+            let mut d = handshake("", product, &[7, 40]);
+            assert_eq!(
+                d.state.override_features.iter().any(|k| k == "posture"),
+                from_override
+            );
+            assert!(d.deferred_reads().iter().any(|q| q.cmd == 0x129));
+            assert!(!d.state.controls.contains_key("postureDetect"));
+            assert!(d.apply(0x10d, &[1, 34, 0xff], 10));
+            assert!(!d.apply(0x129, &[0xff], 10));
+            assert!(d.state.posture.is_none());
+            assert!(d.apply(0x10d, &[1, 34, 0], 11));
+            assert_eq!(d.state.value("postureMonitor"), Some(0));
+            assert!(d.state.controls.contains_key("postureDetect"));
+            let mut missing_bit = handshake("", product, &[7]);
+            assert!(!missing_bit.deferred_reads().iter().any(|q| q.cmd == 0x129));
+            assert!(missing_bit.apply(0x10d, &[1, 34, 1], 10));
+            assert!(missing_bit.state.posture.is_none());
+        }
+        // Buds Pro 2 Lite and 2R explicitly have spineHealth=0.
+        for product in [[0x14, 0x30, 0x06], [0x14, 0x34, 0x06]] {
+            let d = handshake("", product, &[7, 40]);
+            assert!(!d.can_posture());
+        }
+    }
+
+    #[test]
+    fn voice_command_follows_the_profile_and_the_v2_capability() {
+        let reads_voice = |d: &Oplus| {
+            d.core_reads()
+                .iter()
+                .any(|q| q.cmd == 0x10d && q.data[1..].contains(&25))
+        };
+        for (product, mutex) in [
+            ([0x10, 0xe0, 0x06], false), // Enco Clip2
+            ([0x10, 0xe4, 0x06], false), // Buds Clip
+            ([0x10, 0xec, 0x06], true),  // Enco X4
+            ([0x14, 0x78, 0x06], true),  // Buds Pro 4
+        ] {
+            let mut d = handshake("", product, &[7, 65]);
+            assert!(reads_voice(&d));
+            assert_eq!(d.state.voice_conversation_mutex, mutex);
+            assert!(d.apply(0x10d, &[1, 25, 0xff], 10));
+            assert_eq!(d.state.value("voiceCommand"), None);
+            assert!(d.apply(0x10d, &[1, 25, 1], 11));
+            assert_eq!(d.state.controls["voiceCommand"].options, [0, 1]);
+
+            let mut missing_bit = handshake("", product, &[7, 64, 66]);
+            assert!(!reads_voice(&missing_bit));
+            assert!(missing_bit.apply(0x10d, &[1, 25, 1], 10));
+            assert_eq!(missing_bit.state.value("voiceCommand"), None);
+        }
+        let mut x2 = handshake("", [0x10, 0x3c, 0x06], &[7]);
+        assert!(reads_voice(&x2));
+        assert!(x2.apply(0x10d, &[1, 25, 0], 10));
+        assert_eq!(x2.state.value("voiceCommand"), Some(0));
+        let mut clip = handshake("", [0x10, 0xe0, 0x06], &[65]);
+        assert!(clip.apply(0x10d, &[1, 25, 1], 10));
+        assert!(clip.state.controls["voiceCommand"].options.is_empty());
+        let mut x3 = handshake("", [0x10, 0x74, 0x06], &[7, 65]);
+        assert!(!reads_voice(&x3));
+        assert!(x3.apply(0x10d, &[1, 25, 0], 10));
+        assert_eq!(x3.state.value("voiceCommand"), None);
+    }
+
+    #[test]
+    fn camera_requires_system_camera_capability_and_a_valid_switch_reply() {
+        let mut d = handshake("OPPO Enco Clip2", [0x10, 0xe0, 0x06], &[7, 20]);
+        assert!(d.state.default_features.iter().any(|k| k == "white"));
+        assert!(d.state.override_features.iter().any(|k| k == "camera"));
+        let reads = d.core_reads();
+        let switches = reads.iter().find(|q| q.cmd == 0x10d).unwrap();
+        assert_eq!(switches.data[1..].iter().filter(|&&id| id == 13).count(), 1);
+        assert!(!switches.data[1..].contains(&15));
+        assert!(d.apply(0x10d, &[1, 13, 0xff], 10));
+        assert_eq!(d.state.value("camera"), None);
+        assert!(d.apply(0x10d, &[1, 13, 0], 11));
+        assert_eq!(d.state.controls["camera"].options, [0, 1]);
+
+        let mut unsupported = handshake("OPPO Enco X3", [0x10, 0x74, 0x06], &[7]);
+        assert!(unsupported.apply(0x10d, &[1, 13, 1], 10));
+        assert_eq!(unsupported.state.value("camera"), None);
+        let mut read_only = handshake("OPPO Enco X3", [0x10, 0x74, 0x06], &[20]);
+        assert!(read_only.apply(0x10d, &[1, 13, 0], 10));
+        assert!(read_only.state.controls["camera"].options.is_empty());
+        let mut extra = handshake("OnePlus Buds Pro", [0x14, 0x0c, 0x06], &[7, 20]);
+        assert!(!extra.profile.as_ref().unwrap().switches.contains(&13));
+        let reads = extra.core_reads();
+        let request = reads.iter().find(|q| q.cmd == 0x10d).unwrap();
+        assert_eq!(usize::from(request.data[0]), request.data.len() - 1);
+        assert!(request.data[1..].contains(&13));
+        assert_eq!(extra.state.value("camera"), None);
+        assert!(extra.apply(0x10d, &[1, 13, 0], 11));
+        assert_eq!(extra.state.controls["camera"].options, [0, 1]);
     }
 
     #[test]

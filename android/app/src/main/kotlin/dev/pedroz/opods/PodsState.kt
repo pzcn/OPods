@@ -1,5 +1,6 @@
 package dev.pedroz.opods
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,13 +34,22 @@ internal fun JSONObject.merged(other: JSONObject) = JSONObject(this, keys().asSe
 }
 
 internal val tasks = setOf("ring", "personal", "fit", "postureCalibrate", "postureDetect")
-internal val conflicts = mapOf(
+private val conflicts = mapOf(
     "hires" to listOf("spatial", "surround"),
     "spatial" to listOf("hires", "gameAudio"),
     "surround" to listOf("hires", "gameAudio"),
     "gameAudio" to listOf("spatial", "surround", "hearingAid"),
     "hearingAid" to listOf("gameAudio"),
 )
+
+internal fun PodsState.activeConflicts(key: String): List<String> {
+    val candidates = when {
+        key == "voiceCommand" && device.optBoolean("voiceConversationMutex") -> listOf("conversation")
+        key == "conversation" && device.optBoolean("voiceConversationMutex") -> listOf("voiceCommand")
+        else -> conflicts[key].orEmpty()
+    }
+    return candidates.filter { (effective(it) ?: 0) > 0 }
+}
 
 /** Only a matching active session supplies control values. Offline entries contain names only. */
 internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSONObject = JSONObject()) {
@@ -185,6 +195,15 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
 }
 
 internal class PodsViewModel(private val send: (JSONObject) -> Unit = Live::action) : ViewModel() {
+    private var privilegeController: PrivilegeController? = null
+    fun privileges(context: Context) = privilegeController
+        ?: PrivilegeSession.acquire(context).also { privilegeController = it }
+
+    override fun onCleared() {
+        privilegeController?.let(PrivilegeSession::release)
+        privilegeController = null
+    }
+
     private val current = MutableStateFlow(PodsState())
     val state = current.asStateFlow()
     private val messages = Channel<String>(Channel.UNLIMITED)

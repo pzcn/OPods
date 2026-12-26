@@ -5,6 +5,7 @@ AndroidX, Kotlin, JetBrains Compose, Miuix, Poko, Guava, JSpecify, OkHttp and Ok
 https://developer.android.com/jetpack/androidx
 https://github.com/square/okhttp
 https://github.com/square/okio
+https://github.com/topjohnwu/libsu
 https://github.com/compose-miuix-ui/miuix
 https://github.com/JetBrains/compose-multiplatform
 The liquid controls adapt navigation and optics from Miuix and AndroidLiquidGlass.
@@ -69,6 +70,7 @@ androidx.tracing:tracing:1.2.0
 androidx.versionedparcelable:versionedparcelable:1.1.1
 androidx.window:window-core-android:1.5.0
 androidx.window:window:1.5.0
+com.github.topjohnwu.libsu:core:6.0.0
 com.google.guava:listenablefuture:1.0
 com.squareup.okhttp3:okhttp-android:5.5.1
 com.squareup.okio:okio-jvm:3.18.1
@@ -287,9 +289,16 @@ Apache License
 com.materialkolor:material-color-utilities-android:6.1.0
 https://github.com/jordond/materialkolor
 
+dev.rikka.shizuku:api:13.1.5
+dev.rikka.shizuku:provider:13.1.5
+dev.rikka.shizuku:shared:13.1.5
+dev.rikka.shizuku:aidl:13.1.5
+https://github.com/RikkaApps/Shizuku-API
+
 MIT License
 
 Copyright (c) 2026 Jordon de Hoog
+Copyright (c) 2021 RikkaW (Shizuku API)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

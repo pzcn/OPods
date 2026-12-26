@@ -72,6 +72,35 @@ class MonitorService : Service() {
     private val wearReports = WearReports()
     internal fun freshWear(side: String) = wearReports.fresh(side, SystemClock.elapsedRealtime())
     private var lastFocusTriggerSeq = 0
+    private lateinit var privilege: PrivilegeController
+    private var cameraLink: CameraLink? = null
+
+    private fun syncCamera(batch: JSONObject, receivedAt: Long) {
+        fun enabled() = active && opened && Live.service === this && Live.status == "connected" &&
+            Live.snapshot.obj("controls").obj("camera").number("value") == 1 &&
+            20 in Live.snapshot.arr("capabilities").ints()
+        if (!enabled()) {
+            cameraLink?.close()
+            cameraLink = null
+            return
+        }
+        if (cameraLink == null) {
+            val ticket = attempt
+            fun current() = ticket == attempt && enabled() &&
+                SessionPolicy.currentSelection(Live.address, DeviceStore.selectedAddress(this), Live.preview)
+            lateinit var link: CameraLink
+            link = CameraLink(applicationContext, privilege, ::current) { ready ->
+                // Never re-enter command() while it is consuming a Bluetooth batch.
+                loop.post {
+                    if (cameraLink === link && ticket == attempt && (!ready || current())) {
+                        command(json("op" to "cameraReady", "ready" to ready))
+                    }
+                }
+            }
+            cameraLink = link
+        }
+        cameraLink?.onRequest(batch.optBoolean("camera_query"), batch.optBoolean("camera_shutter"), receivedAt)
+    }
     private var listening: ListeningObserver? = null
     private var listeningHealth: ListeningHealthTracker? = null
     private var power: PowerSession? = null
@@ -126,7 +155,10 @@ class MonitorService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             if (!active) return
             when (intent.action) {
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> refreshCapsule()
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF, Intent.ACTION_USER_PRESENT -> {
+                    cameraLink?.screenChanged(intent.action != Intent.ACTION_SCREEN_OFF)
+                    refreshCapsule()
+                }
                 AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
                     WhiteNoiseManager.stop()
                     EarbudFinderAudio.stop()
@@ -174,6 +206,7 @@ class MonitorService : Service() {
     override fun onBind(i: Intent?) = null
     override fun onCreate() {
         super.onCreate()
+        privilege = PrivilegeSession.acquire(this)
         WhitelistStore.ensureLoaded(this)
         Cards.channels(this)
         val filter = IntentFilter().apply {
@@ -183,6 +216,7 @@ class MonitorService : Service() {
             addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -280,6 +314,8 @@ class MonitorService : Service() {
     }
 
     private fun releaseLink() {
+        cameraLink?.close()
+        cameraLink = null
         wearReports.reset()
         lastFocusTriggerSeq = 0
         WhiteNoiseManager.resetSession()
@@ -535,6 +571,9 @@ class MonitorService : Service() {
             // should not redraw the earbud notification for every reply.
             if (discoveryOnly) Live.publish() else render(savedDevice)
         }
+        if (batch.has("snapshot") || batch.has("camera_query") || batch.has("camera_shutter")) {
+            syncCamera(batch, receivedAt)
+        }
         if (power != null) {
             batch.optJSONArray("power")?.let { reports ->
                 for (i in 0 until reports.length()) recordPower(receivedAt, reports.getJSONObject(i))
@@ -663,6 +702,7 @@ class MonitorService : Service() {
             receiverRegistered = false
         }
         if (active) end("idle")
+        PrivilegeSession.release(privilege)
         writes.shutdown()
         super.onDestroy()
     }
