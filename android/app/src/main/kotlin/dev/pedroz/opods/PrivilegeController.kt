@@ -2,6 +2,7 @@ package dev.pedroz.opods
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.os.Bundle
 import android.os.PowerManager
 import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
@@ -129,6 +130,21 @@ internal class PrivilegeController(
             }
             mutable.value = state.value.copy(status = status, busy = false)
         }
+    }
+
+    // Use an existing Shizuku session only. A missing audio API must not
+    // disable the camera or trigger another grant request.
+    suspend fun audioCodec(address: String, request: Bundle? = null, canSubmit: () -> Boolean = { true }): Bundle? {
+        val channel = transport as? ShizukuShutter ?: return null
+        val s = state.value
+        if (s.method != PrivilegeMethod.SHIZUKU || s.status != AccessStatus.READY || s.busy) return null
+        val reply = channel.audioCodec(address, request, canSubmit)
+        if (transport !== channel) return null
+        if (channel.current() != AccessStatus.READY) {
+            lostAccess()
+            return null
+        }
+        return reply
     }
 
     suspend fun foregroundCamera(packages: Set<String>): Boolean {

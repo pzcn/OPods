@@ -43,6 +43,7 @@ internal class ListeningObserver(
     context: Context,
     private val address: String,
     private val onCallChanged: (Boolean) -> Unit = {},
+    private val onA2dpChanged: (BluetoothA2dp?) -> Unit = {},
     private val onChanged: (String) -> Unit,
 ) : BluetoothProfile.ServiceListener {
     private val app = context.applicationContext
@@ -113,10 +114,14 @@ internal class ListeningObserver(
             return
         }
         profiles[profile] = proxy
+        if (proxy is BluetoothA2dp) onA2dpChanged(proxy)
         refresh()
     }
 
-    override fun onServiceDisconnected(profile: Int) = schedule()
+    override fun onServiceDisconnected(profile: Int) {
+        if (active && profile == BluetoothProfile.A2DP) onA2dpChanged(null)
+        schedule()
+    }
 
     private fun refresh() {
         if (!active) return
@@ -158,6 +163,7 @@ internal class ListeningObserver(
 
     fun stop() {
         active = false
+        onA2dpChanged(null)
         main.removeCallbacks(update)
         releases.forEach { runCatching { it() } }
         releases.clear()

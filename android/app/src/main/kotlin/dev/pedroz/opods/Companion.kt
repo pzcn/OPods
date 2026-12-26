@@ -107,6 +107,7 @@ object DeviceStore {
         val dashboards = dashboards(c)
         dashboards.remove(address)
         Diagnostics.clear(c, address)
+        AudioPreferenceStore.clear(c, address)
         PowerLog.remove(c, address)
         PostureLog.remove(c, address)
         val editor = c.prefs().edit()

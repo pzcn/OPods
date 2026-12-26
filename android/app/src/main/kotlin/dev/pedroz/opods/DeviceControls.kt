@@ -73,6 +73,7 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
         Page.Peers -> Peers()
         Page.EQ -> Equalizer()
         Page.Game -> GameModePage()
+        Page.BluetoothAudio -> BluetoothAudioPage()
         else -> ControlSections()
     }
 }
@@ -149,12 +150,11 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         }
     }
     val connection = connectionRows.filter(keys::contains)
-    if (peers || connection.isNotEmpty()) {
-        Section(tr("连接与查找", "Connect and find"))
-        kit.Panel {
-            if (peers) kit.Link(Page.Peers.title, enabled = s.online, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
-            connection.forEach { Setting(it, icon = controlIcon(it)) }
-        }
+    Section(tr("连接与查找", "Connect and find"))
+    kit.Panel {
+        BluetoothAudioLink()
+        if (peers) kit.Link(Page.Peers.title, enabled = s.online, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
+        connection.forEach { Setting(it, icon = controlIcon(it)) }
     }
 }
 

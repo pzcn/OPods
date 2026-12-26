@@ -38,6 +38,7 @@ The [device catalog](docs/DEVICES.md) lists 92 candidate product IDs. Controls d
 
 - **Dashboard** · The **Listening & battery** card shows today’s listening time and 24-hour battery history for each earbud and the case. Tap either section for details. Each pair has its own layout.
 - **Sound and controls** · Adjust noise cancellation, transparency, EQ, spatial audio and gestures where supported.
+- **Bluetooth audio** · On Android 13 and later, view the negotiated A2DP codec and save per-device settings where available. OPods checks authorized Shizuku access first, then companion access. Reapplying settings on reconnect is optional.
 - **Android integration** · Use Quick Settings tiles, widgets and notification actions. Live Updates are available on compatible Android 16+ devices.
 - **Listening and posture** · Review listening history, play white noise with a timer and track posture on supported models.
 - **Appearance** · Choose Material 3 Expressive or Miuix, with light and dark themes, custom colors and app icons.

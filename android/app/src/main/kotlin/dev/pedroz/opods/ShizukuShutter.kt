@@ -1,22 +1,34 @@
 package dev.pedroz.opods
 
 import android.content.ComponentName
+import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
+import android.os.SystemClock
 import android.view.KeyEvent
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 
-/** Created by Shizuku in its own non-daemon process. The binder accepts no command or key parameters. */
-class ShutterUserService : IShutterService.Stub() {
+/** Shizuku 13+ supplies the Context. Older servers still support the camera. */
+class ShutterUserService @JvmOverloads constructor(private val context: Context? = null) : IShutterService.Stub() {
+    override fun audioCodec(address: String, request: Bundle?, deadline: Long, lease: IAudioLease): Bundle? {
+        if (Build.VERSION.SDK_INT < 33 || context == null) return null
+        return ShizukuAudio.exchange(context, address, request, deadline, lease)
+    }
+
     override fun foregroundPackage(): String? {
         val process = try {
             ProcessBuilder("/system/bin/sh", "-c", FOCUS_QUERY).start()
@@ -59,8 +71,9 @@ internal class ShizukuShutter(
     private val connected = CompletableDeferred<Boolean>()
     private val permission = CompletableDeferred<Boolean>()
     private var binding = false
-    private var closed = false
-    private var service: IShutterService? = null
+    @Volatile private var closed = false
+    @Volatile private var service: IShutterService? = null
+    private val audioWorker = Dispatchers.IO.limitedParallelism(1).asExecutor()
     private val dead = Shizuku.OnBinderDeadListener { disconnected() }
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -118,6 +131,36 @@ internal class ShizukuShutter(
         }
     } catch (_: Exception) {
         AccessStatus.UNAVAILABLE
+    }
+
+    suspend fun audioCodec(address: String, request: Bundle?, canSubmit: () -> Boolean = { true }): Bundle? {
+        if (Build.VERSION.SDK_INT < 33) return null
+        val active = service ?: return null
+        val mac = ShizukuAudio.target(address) ?: return null
+        val deadline = SystemClock.elapsedRealtime() + ShizukuAudio.TIMEOUT_MS
+        // A blocked Binder transaction cannot be interrupted. Let cancellation
+        // revoke this operation even if the remote side is still binding A2DP.
+        return withTimeoutOrNull(ShizukuAudio.TIMEOUT_MS) {
+            suspendCancellableCoroutine<Bundle?> { continuation ->
+                val lease = object : IAudioLease.Stub() {
+                    override fun valid(submitting: Boolean): Boolean =
+                        continuation.isActive && service === active && current() == AccessStatus.READY &&
+                            (!submitting || request != null && canSubmit()) &&
+                            SystemClock.elapsedRealtime() < deadline && continuation.isActive
+                }
+                audioWorker.execute {
+                    val reply = try {
+                        if (!lease.valid(false) || Shizuku.getVersion() < 13) null
+                        else active.audioCodec(mac, request, deadline, lease)?.takeIf { lease.valid(false) }
+                    } catch (_: Exception) {
+                        null
+                    } catch (_: LinkageError) {
+                        null
+                    }
+                    continuation.resume(reply)
+                }
+            }
+        }
     }
 
     override suspend fun foregroundPackage(): String? {

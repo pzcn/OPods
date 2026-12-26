@@ -19,7 +19,7 @@ internal fun Screen.PrivacyPage() {
                 "OPods 由 pzcn 维护，无需注册账号。耳机档案、设置和健康记录保存在本机的应用私有空间，不会自动上传给开发者。应用不含广告或第三方行为分析工具。",
                 "OPods is maintained by pzcn. No account is required. Earbud profiles, settings and health records stay in private app storage on this device unless you export or back them up. OPods includes no ads or third-party analytics.",
             ),
-            updated = tr("更新于 2026 年 12 月 26 日", "Updated December 26, 2026"),
+            updated = tr("更新于 2026 年 12 月 27 日", "Updated December 27, 2026"),
         )
     }
 
@@ -66,6 +66,10 @@ internal fun Screen.PrivacyPage() {
     )
     PolicySection(
         tr("特权模式", "Privileged access"),
+        tr(
+            "OPods 优先通过已授权的 Shizuku 读取当前耳机的蓝牙音频参数，其次使用这副耳机的后台伴随授权。只有你点「应用」或开启「重连时自动应用」后，OPods 才会请求更改编码参数。偏好按耳机地址保存在本机，不随备份导出。",
+            "OPods reads Bluetooth audio settings for the selected earbuds through an authorized Shizuku session or, if unavailable, their companion association. OPods requests changes only when you tap Apply or enable Apply on reconnect. Preferences are stored locally by Bluetooth address and excluded from exports.",
+        ),
         tr(
             "通过 Shizuku 或 Root 授权并开启遥控拍照后，OPods 在本机核对相机占用状态和前台应用包名。仅在手机解锁且相机位于前台时，耳机的拍照指令才会触发模拟快门。OPods 不保存前台应用记录，不读取照片。授权设置不随备份恢复。",
             "When you authorize Shizuku or root and enable camera control, OPods checks camera availability and the foreground app’s package name locally. An earbud shutter request sends a camera key only while the phone is unlocked and a camera app is in front. OPods does not store foreground app history or read photos. Backups exclude access settings.",

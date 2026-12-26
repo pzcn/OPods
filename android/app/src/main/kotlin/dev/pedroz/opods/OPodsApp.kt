@@ -46,7 +46,7 @@ internal enum class Page(val zh: String, val en: String) {
     Actions("快捷操作", "Quick actions"), LiveSettings("实时通知", "Live updates"), Debug("调试设置", "Debug settings"),
     Unlock("功能解锁", "Feature unlock"), Features("隐藏功能", "Hidden features"), Device("耳机信息", "Earbud information"), Board("编辑仪表盘", "Edit dashboard"),
     Noise("降噪控制", "Noise control"), Gestures("耳机手势", "Gestures"), EQ("均衡器与音效", "Equalizer"),
-    Game("游戏模式", "Game mode"),
+    Game("游戏模式", "Game mode"), BluetoothAudio("蓝牙音频", "Bluetooth audio"),
     Peers("多设备连接", "Multipoint"), Power("电量与续航", "Battery history"), Listening("听音健康", "Listening health"),
     PowerDay("电量变化", "Battery levels"),
     Posture("颈椎健康", "Neck health"), Mobility("活动度检测", "Mobility"),
@@ -433,6 +433,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                     back = if (!primary && !lobbyView && destCanBack) screen.back else null,
                     overScroll = !(destination == Page.Home && s.deviceId.isNotBlank()),
                     actions = {
+                        if (destination == Page.BluetoothAudio && !leaving) screen.AudioRefreshAction()
                         if (destination == Page.Actions) {
                             Box(Modifier.padding(end = 6.dp)) {
                                 DetailAction(R.drawable.ic_dash_refresh, tr("恢复默认", "Reset")) {
@@ -730,7 +731,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
         Page.Home -> Lobby()
         Page.Device -> EarbudInfo()
         Page.Quick -> if (expired) Hint(tr("耳机连接已变化", "Earbuds changed")) else Controls(page, shortcut)
-        Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Game, Page.Peers -> Controls(page, shortcut)
+        Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Game, Page.Peers, Page.BluetoothAudio -> Controls(page, shortcut)
         Page.Unlock, Page.Features, Page.Debug -> DebugPage(page)
         Page.Golden -> GoldenPage()
         Page.White -> WhitePage()

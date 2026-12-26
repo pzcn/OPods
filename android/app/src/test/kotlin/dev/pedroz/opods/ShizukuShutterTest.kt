@@ -4,12 +4,19 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Bundle
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -28,9 +35,12 @@ class ShizukuShutterTest {
             var queries = 0
             var result = true
             var bound = false
+            var serverVersion = 13
+            var exchanges = 0
+            var onAudio: (IAudioLease) -> Unit = {}
             var listener: Shizuku.OnRequestPermissionResultListener? = null
             var dead: Shizuku.OnBinderDeadListener? = null
-            @JvmStatic @Implementation fun getVersion() = 13
+            @JvmStatic @Implementation fun getVersion() = serverVersion
             @JvmStatic @Implementation fun pingBinder() = true
             @JvmStatic @Implementation fun checkSelfPermission() =
                 if (granted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
@@ -61,6 +71,15 @@ class ShizukuShutterTest {
                     object : IShutterService.Stub() {
                         override fun foregroundPackage(): String { queries++; return "com.android.camera" }
                         override fun pressCameraKey(): Boolean { presses++; return result }
+                        override fun audioCodec(address: String, request: Bundle?, deadline: Long, lease: IAudioLease): Bundle? {
+                            exchanges++
+                            onAudio(lease)
+                            if (!lease.valid(request != null)) return null
+                            return Bundle().apply {
+                                putString("address", address)
+                                putString("codec", request?.getString("codec"))
+                            }
+                        }
                         override fun destroy() = Unit
                     })
             }
@@ -77,6 +96,69 @@ class ShizukuShutterTest {
         Server.queries = 0
         Server.result = true
         Server.bound = false
+        Server.serverVersion = 13
+        Server.exchanges = 0
+        Server.onAudio = {}
+    }
+
+    @Test fun audioUsesOnlyAnExistingShizukuGrantAndRejectsInvalidAddresses() = runBlocking {
+        val controller = PrivilegeController(RuntimeEnvironment.getApplication(), this)
+        val mac = "ac:34:56:78:90:be"
+        assertNull(controller.audioCodec(mac))
+        assertEquals(0, Server.requests)
+        Server.granted = true
+        controller.perform(PrivilegeAction.AUTHORIZE)
+        yield()
+        for (bad in listOf("", "12:34:56", "02:00:00:00:00:00", "00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF")) {
+            assertNull(controller.audioCodec(bad))
+        }
+        Server.serverVersion = 12
+        assertNull(controller.audioCodec(mac))
+        assertEquals(AccessStatus.READY, controller.state.value.status)
+        assertEquals(0, Server.exchanges)
+        Server.serverVersion = 13
+        val read = controller.audioCodec(mac)
+        assertEquals(mac.uppercase(), read?.getString("address"))
+        assertNull(read?.getString("codec"))
+        assertEquals("sbc", controller.audioCodec(mac, Bundle().apply { putString("codec", "sbc") })?.getString("codec"))
+        assertNull(controller.audioCodec(mac, Bundle().apply { putString("codec", "aac") }) { false })
+        assertEquals(AccessStatus.READY, controller.state.value.status)
+        Server.granted = false
+        assertNull(controller.audioCodec(mac))
+        assertEquals(AccessStatus.UNAVAILABLE, controller.state.value.status)
+        controller.perform(PrivilegeAction.SELECT_ROOT)
+        assertNull(controller.audioCodec(mac))
+        assertEquals(3, Server.exchanges)
+        assertEquals(0, Server.requests)
+        assertEquals(0, Server.presses)
+        controller.close()
+    }
+
+    @Test fun cancellingWhileWaitingForProfileRevokesTheWriteLease() = runBlocking {
+        val transport = ShizukuShutter("dev.pedroz.opods", false) {}
+        Server.granted = true
+        assertEquals(AccessStatus.READY, transport.authorize())
+        val bound = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        lateinit var lease: IAudioLease
+        Server.onAudio = {
+            lease = it
+            bound.countDown()
+            proceed.await(3, TimeUnit.SECONDS)
+        }
+        val call = launch(start = CoroutineStart.UNDISPATCHED) {
+            transport.audioCodec("AC:34:56:78:90:BE", Bundle().apply { putString("codec", "aac") })
+        }
+        try {
+            assertTrue(bound.await(2, TimeUnit.SECONDS))
+            assertTrue(lease.valid(true))
+            call.cancel()
+            assertFalse(lease.valid(true))
+        } finally {
+            proceed.countDown()
+            call.join()
+            transport.close()
+        }
     }
 
     @Test fun focusReadRequiresCurrentGrantAndNeverSendsAKey() = runBlocking {

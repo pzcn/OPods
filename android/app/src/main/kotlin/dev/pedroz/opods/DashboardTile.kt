@@ -100,7 +100,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
 }
 
 @Composable private fun Screen.EarbudInfoCard(modifier: Modifier, compact: Boolean, editPreview: Boolean) {
-    val encoding = codec(s.value("codec")).takeUnless { it == "—" }
+    val encoding = currentCodecLabel().takeUnless { it == "—" }
     val firmware = s.device.str("firmware").takeIf(String::isNotBlank)
     val title = encoding ?: if (firmware != null) cardTitle("codec") else Page.Device.title
     val icon = if (encoding == null && firmware == null) R.drawable.ic_control_phones else cardIcon("codec")

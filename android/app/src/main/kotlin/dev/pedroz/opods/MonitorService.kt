@@ -71,6 +71,7 @@ class MonitorService : Service() {
     private var syncedDevice: SavedDeviceInfo? = null
     private var lastFocusTriggerSeq = 0
     private lateinit var privilege: PrivilegeController
+    internal var audioLink: BluetoothAudio.Session? = null
     private var cameraLink: CameraLink? = null
 
     private fun syncCamera(batch: JSONObject, receivedAt: Long) {
@@ -141,8 +142,13 @@ class MonitorService : Service() {
             }
         }
         listeningHealth = tracker
-        listening = ListeningObserver(this, address, onCallChanged = { inCall ->
-            if (session === power) syncZenPlayback(inCall)
+        listening = ListeningObserver(this, address, onA2dpChanged = {
+            BluetoothAudio.profile(this, it)
+        }, onCallChanged = { inCall ->
+            if (session === power) {
+                syncZenPlayback(inCall)
+                if (!inCall) BluetoothAudio.refresh(address)
+            }
         }) { state ->
             if (session === power) {
                 Live.outputs = if (state == "playing") setOf(address) else emptySet()
@@ -317,6 +323,7 @@ class MonitorService : Service() {
                 return START_NOT_STICKY
             }
             endpoint = device
+            BluetoothAudio.attach(this, device, privilege)
             pairedName = device.name.orEmpty()
             offeredUuids = emptyList()
             syncSdpUuids(device.uuids?.asList())
@@ -539,6 +546,7 @@ class MonitorService : Service() {
                 silent = false
                 Live.address?.let { WhiteNoiseManager.attach(this, it) }
                 beginListening()
+                Live.address?.let(BluetoothAudio::refresh)
                 syncFastPair()
                 loop.postDelayed({ if (ticket == attempt) failures = 0 }, 60000)
             }
@@ -695,6 +703,7 @@ class MonitorService : Service() {
     }
 
     fun end(reason: String) {
+        BluetoothAudio.detach(this)
         finishPresence(if (reason == "idle") "interrupted" else reason, reason != "idle")
         haltSignals()
         releaseLink()

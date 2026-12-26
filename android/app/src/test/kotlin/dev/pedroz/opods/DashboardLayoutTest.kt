@@ -201,8 +201,8 @@ class DashboardEditorWidthTest {
             "ready" to true, "verified" to true, "controlsReady" to true,
             "controls" to json("anc" to json("value" to 1, "options" to listOf(1, 5, 2))))))
         val shown = listOf("white", "anc", "batteryTrend")
+        val screen = Screen(vm.state.value, vm, { _, _, _ -> }, {}, {}, {})
         ui.setContent {
-            val screen = Screen(vm.state.value, vm, { _, _, _ -> }, {}, {}, {})
             MiuixKit.Theme(Appearance(false, Color(0xff006d61), "", false, GlassMode.Off)) {
                 screen.DashboardEditor(shown, shown + "listening", shown, 2)
             }
@@ -225,8 +225,8 @@ class DashboardEditorWidthTest {
         vm.accept(json("phase" to "preview", "id" to 12L, "device" to json(
             "ready" to true, "verified" to true, "controlsReady" to true)))
         val defaults = listOf("usage", "codec", "white")
+        val screen = Screen(vm.state.value, vm, { _, _, _ -> }, {}, {}, {})
         ui.setContent {
-            val screen = Screen(vm.state.value, vm, { _, _, _ -> }, {}, {}, {})
             MiuixKit.Theme(Appearance(false, Color(0xff006d61), "", false, GlassMode.Off)) {
                 screen.DashboardEditor(listOf("listening"), defaults, defaults, 2)
             }

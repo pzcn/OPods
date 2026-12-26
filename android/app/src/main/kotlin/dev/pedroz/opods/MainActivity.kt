@@ -230,6 +230,7 @@ class MainActivity : ComponentActivity() {
 
     private fun finishCompanion() {
         CompanionBridge.syncPresence(this)
+        Live.address?.let(BluetoothAudio::refresh)
         val pending = companionResult
         companionResult = null
         pending?.success(environment())

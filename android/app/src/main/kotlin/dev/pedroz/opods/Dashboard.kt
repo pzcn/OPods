@@ -156,7 +156,7 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
             icon = R.drawable.ic_dash_info,
         )
         kit.Divider(66)
-        kit.Info(tr("音频编码", "Audio codec"), value = codec(s.value("codec")), icon = R.drawable.ic_card_codec)
+        kit.Info(tr("音频编码", "Audio codec"), value = currentCodecLabel(), icon = R.drawable.ic_card_codec)
         if (!s.preview && s.selected.isNotBlank()) {
             kit.Divider(66)
             kit.Info(tr("蓝牙地址", "Bluetooth address"), summary = s.selected, icon = R.drawable.ic_dash_bluetooth)
