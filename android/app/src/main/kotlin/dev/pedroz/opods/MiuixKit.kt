@@ -178,7 +178,7 @@ internal object MiuixKit : PodsKit {
             Box(Modifier.fillMaxSize()) {
                 Scaffold(
                     bottomBar = {
-                        if (tabs.isNotEmpty()) AnimatedDock(dockVisible, dockPeekProgress, floating, 10.dp, select) { selectTab ->
+                        if (tabs.isNotEmpty()) AnimatedDock(dockVisible, dockPeekProgress, floating, 10.dp, selected, select) { selectTab ->
                             if (floating) {
                                 when {
                                     glassMode == GlassMode.Standard && backdrop != null -> {
@@ -791,6 +791,14 @@ internal object MiuixKit : PodsKit {
             if (backdrop == null) WindowTitle(title)
             content()
         }
+        val sheetBody: @Composable (PaddingValues) -> Unit = { padding ->
+            Column(
+                Modifier.fillMaxWidth().padding(padding)
+                    .sheetSafeArea()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = if (backdrop == null) 16.dp else 12.dp),
+            ) { body() }
+        }
         if (backdrop != null && glassMode == GlassMode.Ultra) {
             val stroke = rememberGravityRotatedStroke(iosSpecular, extraDegrees = -45f)
             GlassBottomSheet(
@@ -799,27 +807,17 @@ internal object MiuixKit : PodsKit {
                 backdrop = backdrop,
                 title = title,
                 stroke = stroke.value,
-            ) { innerPadding ->
-                Column(Modifier.fillMaxWidth().padding(innerPadding).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
-                    body()
-                }
-            }
+            ) { innerPadding -> sheetBody(innerPadding) }
         } else if (backdrop != null) {
             GlassBottomSheet(
                 onDismissRequest = dismiss,
                 show = true,
                 backdrop = backdrop,
                 title = title,
-            ) { innerPadding ->
-                Column(Modifier.fillMaxWidth().padding(innerPadding).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
-                    body()
-                }
-            }
+            ) { innerPadding -> sheetBody(innerPadding) }
         } else {
             WindowBottomSheet(show = true, onDismissRequest = dismiss) {
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-                    body()
-                }
+                sheetBody(PaddingValues(0.dp))
             }
         }
     }

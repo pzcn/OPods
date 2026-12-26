@@ -147,9 +147,8 @@ internal fun mobilityCount(record: JSONObject): String {
         kit.Panel {
             reminders.sortedBy { icons.keys.indexOf(it) }.forEach { Setting(it, icon = icons[it] ?: R.drawable.ic_dash_bell) }
             kit.Toggle(
-                tr("手机通知提醒", "Phone notifications"),
+                tr("在手机上显示姿态提醒", "Show posture alerts on phone"),
                 env.optBoolean("postureAlert"),
-                tr("在手机上显示耳机发出的姿态提醒", "Show posture alerts from your earbuds on this phone"),
                 enabled = !s.preview,
                 icon = R.drawable.ic_dash_bell,
             ) { command("notification", "postureAlert" to it) }
@@ -245,16 +244,9 @@ internal fun mobilityCount(record: JSONObject): String {
                 MobilityIllustration(preview, demo = true, angle = null, height = 144.dp)
                 Spacer(Modifier.height(12.dp))
                 kit.Label(
-                    if (guided) tr("颈椎六向完整评估", "Six-direction assessment") else tr("颈椎活动度检测", "Neck mobility check"),
-                    size = 18,
-                    bold = true,
-                )
-                kit.Label(
-                    tr("戴好双耳，选择下方任意方向缓慢活动至舒适极限。结果仅用于个人参考。",
-                        "Wear both earbuds, choose a direction below and move slowly to a comfortable limit."),
-                    Modifier.padding(top = 6.dp),
-                    13,
-                    colors.muted,
+                    tr("戴好双耳，按所选方向缓慢活动，以舒适为限。结果仅供参考。",
+                        "Wear both earbuds and move slowly in the selected direction, only as far as feels comfortable. Results are for reference only."),
+                    size = 13, color = colors.muted,
                 )
             }
         }
@@ -334,7 +326,7 @@ internal fun mobilityCount(record: JSONObject): String {
             EmptyHealth(
                 R.drawable.ic_dash_history,
                 tr("暂无活动度记录", "No mobility records"),
-                tr("完成颈椎活动度检测并保存后，将在此展示历史对比。", "Completed mobility assessments will appear here."),
+                tr("保存检测结果后可对比记录。", "Save a measurement to compare results."),
             )
         }
         return

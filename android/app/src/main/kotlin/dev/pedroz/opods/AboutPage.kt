@@ -168,12 +168,10 @@ private fun Screen.AboutContent(scroll: ScrollState) {
                                     ) { open("pzcn/OPods") }
                                     kit.Link(
                                         tr("问题反馈", "Report an issue"),
-                                        tr("提交 Bug 或功能建议", "Submit a bug report or feature request"),
                                         icon = R.drawable.ic_control_chat,
                                     ) { open("pzcn/OPods/issues") }
                                     kit.Link(
                                         Page.Licenses.title,
-                                        tr("项目与第三方组件许可", "Project and third-party licenses"),
                                         icon = R.drawable.ic_dash_guide,
                                     ) { go(Page.Licenses) }
                                 }

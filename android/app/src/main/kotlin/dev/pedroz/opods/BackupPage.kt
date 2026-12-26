@@ -249,7 +249,7 @@ private fun backupError(error: Exception): String = when ((error as? BackupFailu
         return
     }
     kit.Sheet(tr("服务器设置", "Server settings"), dismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).imePadding(),
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             DavInput(tr("WebDAV 目录地址", "WebDAV directory URL"), url, busy, KeyboardType.Uri) {
                 // Never reuse a saved login with a different endpoint.

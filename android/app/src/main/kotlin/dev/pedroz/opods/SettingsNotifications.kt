@@ -412,7 +412,7 @@ private val actionReflow = BoundsTransform { _, _ -> tween(210) }
     val statusDetail = when {
         !supported -> tr("当前系统版本不支持", "Not supported on this Android version")
         !enabled -> tr("关闭后仍保留普通耳机通知", "Regular notifications stay active when off")
-        !granted -> tr("需要授予实时通知权限", "Grant Live Updates permission")
+        !granted -> tr("尚未授权", "Permission required")
         else -> null
     }
 
@@ -433,8 +433,7 @@ private val actionReflow = BoundsTransform { _, _ -> tween(210) }
         if (supported && !granted) {
             kit.Divider(66)
             kit.Link(
-                tr("开启系统实时通知权限", "Allow Live Updates"),
-                tr("前往系统设置授予权限", "Open system settings"),
+                tr("设置实时通知权限", "Manage Live Updates permission"),
                 icon = R.drawable.ic_dash_settings,
             ) { system("live") }
         }
@@ -535,12 +534,10 @@ private val actionReflow = BoundsTransform { _, _ -> tween(210) }
             kit.Divider(66)
         }
         kit.Link(
-            tr("各品牌系统兼容说明", "Device compatibility"),
-            tr("查看小米、华为、荣耀、OPPO、vivo、三星等适配差异", "Xiaomi, Huawei, Honor, OPPO, vivo, Samsung & Pixel notes"),
+            tr("系统兼容性", "Device compatibility"),
             icon = R.drawable.ic_card_phone,
         ) { showCompat = true }
     }
-    Hint(tr("实际胶囊展示由系统决定，关闭后仍保留普通耳机通知。", "Your system controls whether a status-bar chip appears. Turning this off keeps regular notifications."))
 
     if (showCompat) {
         val brand = env.str("brand")
@@ -555,7 +552,7 @@ private val actionReflow = BoundsTransform { _, _ -> tween(210) }
         val sorted = entries.sortedByDescending { (key, _, _) ->
             brand.contains(key) || (key == "oppo" && brand.contains("oneplus")) || (key == "xiaomi" && brand.contains("redmi"))
         }
-        kit.Sheet(tr("各品牌系统兼容说明", "Device compatibility"), { showCompat = false }) {
+        kit.Sheet(tr("系统兼容性", "Device compatibility"), { showCompat = false }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 kit.Label(
                     tr("OPods 使用 Android 16 原生「实时通知」接口，能否显示为状态栏胶囊由手机系统决定。",

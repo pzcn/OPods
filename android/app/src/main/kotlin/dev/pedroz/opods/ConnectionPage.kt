@@ -30,6 +30,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -57,28 +58,24 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     var returning by remember { mutableStateOf(false) }
     var skipping by remember { mutableStateOf(false) }
     var fromT by remember { mutableFloatStateOf(0f) }
-    var effectMode by rememberSaveable {
-        mutableIntStateOf(
-            when {
-                !env.optBoolean("playbackEffects", true) -> 0
-                env.optBoolean("musicReactive") -> 2
-                else -> 1
-            }
-        )
+    // An untouched demo ends on Sound waves. Keep a manual choice across navigation and recreation.
+    var selectedEffect by rememberSaveable {
+        mutableStateOf<Int?>(if (env.optBoolean("playbackEffects", true)) null else 0)
     }
-    var compareOverride by remember { mutableStateOf<Int?>(null) }
-    val film = remember { Animatable(0f) }
+    var awaitingAccess by remember { mutableStateOf<Any?>(null) }
+    var audioFallback by rememberSaveable { mutableStateOf(false) }
+    // After recreation there is no running animation to finish docking the controls.
+    val film = remember { Animatable(if (step == OnboardingStep.Welcome) 0f else 1f) }
     val scope = rememberCoroutineScope()
     val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
 
     fun startShowcase() {
         step = OnboardingStep.Appearance
-        compareOverride = null
         forward = true
         returning = false
         skipping = false
         scope.launch {
-            if (reduced) film.snapTo(1f)
+            if (reduced || selectedEffect == 0) film.snapTo(1f)
             else film.animateTo(1f, tween(4400, easing = LinearEasing))
         }
     }
@@ -99,7 +96,40 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         }
     }
 
+    fun applyEffect(mode: Int) {
+        command("playbackEffect", "playbackEffects" to (mode != 0), "musicReactive" to (mode == 2))
+    }
+
+    fun continueAppearance() {
+        if (step != OnboardingStep.Appearance || awaitingAccess != null) return
+        fun advance(mode: Int, fallback: Boolean = false) {
+            selectedEffect = mode
+            audioFallback = fallback
+            applyEffect(mode)
+            forward = true
+            step = OnboardingStep.Access
+        }
+        val mode = selectedEffect ?: 2
+        if (mode != 2 || env.optBoolean("audioAllowed")) {
+            advance(mode)
+            return
+        }
+        val pending = Any()
+        awaitingAccess = pending
+        request("requestMusicAccess") { granted ->
+            // A later selection, Back or Skip supersedes a delayed permission result.
+            if (!scope.isActive || awaitingAccess !== pending || step != OnboardingStep.Appearance) return@request
+            awaitingAccess = null
+            if (granted == true) advance(2) else advance(1, fallback = true)
+        }
+    }
+
     fun finishOnboarding() {
+        awaitingAccess = null
+        if (step == OnboardingStep.Appearance) {
+            // Skip never opens a permission dialog or enables an unapproved effect.
+            selectedEffect?.takeIf { it != 2 || env.optBoolean("audioAllowed") }?.let(::applyEffect)
+        }
         request("completeOnboarding") { if (it != null) root(Page.Lobby) }
     }
 
@@ -107,6 +137,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         when (step) {
             OnboardingStep.Welcome -> Unit
             OnboardingStep.Appearance -> {
+                awaitingAccess = null
                 forward = false
                 skipping = false
                 step = OnboardingStep.Welcome
@@ -158,30 +189,17 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                 returning = returning,
                 skipping = skipping,
                 fromT = fromT,
-                effectMode = effectMode,
-                compareOverride = compareOverride,
+                selectedEffect = selectedEffect,
+                awaitingAccess = awaitingAccess != null,
                 onStart = ::startShowcase,
                 onSkipPreview = ::skipPreview,
                 onFinish = ::finishOnboarding,
                 onBack = ::goBack,
                 onSelectEffect = { mode ->
-                    effectMode = mode
-                    compareOverride = mode
-                    command("playbackEffect", "playbackEffects" to (mode != 0), "musicReactive" to (mode == 2))
+                    awaitingAccess = null
+                    selectedEffect = mode
                 },
-                onContinue = {
-                    if (effectMode == 2) {
-                        request("requestMusicAccess") { granted ->
-                            command("playbackEffect", "playbackEffects" to true, "musicReactive" to (granted == true))
-                            forward = true
-                            step = OnboardingStep.Access
-                        }
-                    } else {
-                        command("playbackEffect", "playbackEffects" to (effectMode == 1), "musicReactive" to false)
-                        forward = true
-                        step = OnboardingStep.Access
-                    }
-                },
+                onContinue = ::continueAppearance,
             )
             1 -> OnboardingSubStage(
                 title = tr("权限与服务", "Permissions & services"),
@@ -190,6 +208,10 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                 cta = tr("继续", "Continue"),
                 onCta = { forward = true; step = OnboardingStep.Guide },
             ) {
+                if (audioFallback && !env.optBoolean("audioAllowed")) {
+                    Hint(tr("未获录音权限，已使用「自由流动」。可返回重新选择「随声波动」。",
+                        "Microphone access wasn't granted. Ambient is active. Go back to try Sound waves again."))
+                }
                 kit.Panel {
                     PermissionLinks()
                     kit.Divider(66)
@@ -252,8 +274,8 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     returning: Boolean,
     skipping: Boolean,
     fromT: Float,
-    effectMode: Int,
-    compareOverride: Int?,
+    selectedEffect: Int?,
+    awaitingAccess: Boolean,
     onStart: () -> Unit,
     onSkipPreview: () -> Unit,
     onFinish: () -> Unit,
@@ -295,8 +317,16 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         else -> interval(t, .86f, 1f, EaseOutCubic)
     }
     val ready = !welcome && !skipping && t >= .999f
-    val demoMode = compareOverride ?: if (t < .38f) 1 else 2
-    val shownMode = if (!skipping && compare > 0f) demoMode else effectMode
+    val effectMode = selectedEffect ?: 2
+    val shownMode = when {
+        welcome && !returning -> when {
+            !env.optBoolean("playbackEffects", true) -> 0
+            env.optBoolean("musicReactive") -> 2
+            else -> 1
+        }
+        !skipping && t < .38f && selectedEffect == null -> 1
+        else -> effectMode
+    }
     val mistEnv = remember(env, shownMode, env.optInt("mistStyle")) {
         env.merged(json("playbackEffects" to (shownMode != 0), "musicReactive" to (shownMode == 2)))
     }
@@ -365,10 +395,11 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                         ) { idx -> onSelectEffect(if (idx == 1) 2 else 1) }
                         Spacer(Modifier.height(10.dp))
                         kit.Label(
-                            if (shownMode == 2) tr("随音乐节奏实时起伏", "Reacts live to playback rhythm")
-                            else tr("自然舒展，缓慢流动", "A gentle, continuous flow"),
+                            if (shownMode == 2) tr("示例节奏", "Sample beat")
+                            else tr("缓慢流动", "Gentle flow"),
                             size = 13,
                             color = colors.muted,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -388,7 +419,13 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                         effectMode,
                     ) { onSelectEffect(it) }
                     if (effectMode == 2) {
-                        Hint(tr("继续时申请录音权限，仅分析频谱，不保存音频。", "Microphone permission is requested on Continue for spectrum analysis only."))
+                        Hint(if (env.optBoolean("audioAllowed")) {
+                            tr("预览使用示例节奏。播放时仅分析频谱，不保存音频。",
+                                "The preview uses a sample beat. Playback analysis uses only the spectrum. No audio is saved.")
+                        } else {
+                            tr("预览使用示例节奏。继续时申请录音权限，仅分析播放频谱，不保存音频。",
+                                "The preview uses a sample beat. Continue to request microphone access for spectrum analysis. No audio is saved.")
+                        })
                     }
                     if (effectMode != 0) {
                         Section(tr("动效样式", "Style"))
@@ -515,9 +552,9 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                 contentAlignment = Alignment.Center,
             ) {
                 kit.Action(
-                    tr("继续", "Continue"),
+                    if (awaitingAccess) tr("等待授权…", "Waiting for permission…") else tr("继续", "Continue"),
                     Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = 52.dp),
-                    enabled = ready,
+                    enabled = ready && !awaitingAccess,
                     primary = true,
                     click = onContinue,
                 )
@@ -579,7 +616,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         kit.Toggle(
             tr("系统蓝牙电量补充", "Supplement battery readings"),
             env.optBoolean("fast"),
-            tr("在握手完成前尝试读取系统蓝牙电量", "Use system Bluetooth battery hints before full sync"),
+            tr("同步前先显示系统上报的电量", "Show the system battery reading before sync"),
             icon = R.drawable.ic_dash_power,
         ) { command("fastPair", "value" to it) }
     }
@@ -603,7 +640,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     val audioAllowed = env.optBoolean("audioAllowed")
     kit.Link(
         tr("附近设备权限", "Nearby devices"),
-        if (allowed) tr("已允许", "Allowed") else tr("未授权 · 点击开启", "Not allowed · Tap to enable"),
+        if (allowed) tr("已允许", "Allowed") else tr("未授权", "Not allowed"),
         icon = R.drawable.ic_dash_devices,
     ) { command("authorize") }
     kit.Divider(66)
@@ -634,7 +671,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     val radio = env.optBoolean("enabled")
     kit.Link(
         tr("系统蓝牙设置", "Bluetooth settings"),
-        if (radio) tr("蓝牙已开启", "Bluetooth on") else tr("蓝牙未开启", "Bluetooth off"),
+        if (radio) tr("已开启", "On") else tr("未开启", "Off"),
         icon = R.drawable.ic_dash_bluetooth,
     ) { system("bluetooth") }
 }

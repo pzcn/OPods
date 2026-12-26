@@ -279,7 +279,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
 @Composable private fun Screen.WhitePageContent() {
     if (!s.online) {
         kit.Panel {
-            EmptyHealth(R.drawable.ic_control_lotus, tr("耳机未连接", "Earbuds disconnected"), tr("连接耳机后即可播放与管理专注白噪音。", "Connect your earbuds to play and manage white noise."))
+            EmptyHealth(R.drawable.ic_control_lotus, tr("耳机未连接", "Earbuds disconnected"), tr("连接后可播放和管理音源。", "Connect to play and manage sounds."))
         }
         return
     }
@@ -439,10 +439,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                                     style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round),
                                 )
                             }
-                            playing -> Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(width = 4.5.dp, height = 18.dp).background(Color.White, RoundedCornerShape(2.5.dp)))
-                                Box(Modifier.size(width = 4.5.dp, height = 18.dp).background(Color.White, RoundedCornerShape(2.5.dp)))
-                            }
+                            playing -> Box(Modifier.size(18.dp).background(Color.White, RoundedCornerShape(4.dp)))
                             else -> Box(Modifier.padding(start = 2.dp)) {
                                 Glyph(R.drawable.ic_card_play, Color.White, 28.dp)
                             }
@@ -453,17 +450,8 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                     val err = data.str("error")
                     if (err.isNotBlank()) {
                         kit.Label(err, Modifier.padding(top = 3.dp), 13, if (dark) Color(0xFFFFADA8) else Color(0xFFAA2929))
-                    } else {
-                        kit.Label(
-                            when {
-                                isDownloadingForPlay -> tr("正在下载 · 轻点取消", "Downloading · Tap to cancel")
-                                playing -> tr("正在播放 · 轻点停止", "Playing · Tap to stop")
-                                else -> tr("轻点开始专注聆听", "Tap to begin listening")
-                            },
-                            Modifier.padding(top = 3.dp),
-                            12,
-                            colors.muted,
-                        )
+                    } else if (isDownloadingForPlay) {
+                        kit.Label(tr("轻点取消下载", "Tap to cancel download"), Modifier.padding(top = 3.dp), 12, colors.muted)
                     }
                 }
                 Spacer(Modifier.height(2.dp))
@@ -551,7 +539,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            kit.Label(tr("白噪音音源", "Soundscapes"), size = 13, color = colors.muted, bold = true)
+            kit.Label(tr("音源", "Sounds"), size = 13, color = colors.muted, bold = true)
             if (data.optBoolean("syncing")) kit.Label(tr("更新中…", "Syncing…"), size = 12, color = colors.muted)
         }
         Row(
@@ -659,7 +647,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                                 isPlaying -> tr("正在播放", "Playing")
                                 custom -> listOf(tr("本地导入", "Local"), sizeText).filter { it.isNotEmpty() }.joinToString(" · ")
                                 cached -> listOf(tr("已下载", "Offline"), sizeText).filter { it.isNotEmpty() }.joinToString(" · ")
-                                else -> tr("云端 · 点击播放", "Cloud · Tap to play")
+                                else -> tr("云端", "Cloud")
                             }
                             kit.Label(
                                 sub,
@@ -681,13 +669,14 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
     if (supportsFocus) {
         Section(tr("耳机手势联动", "Earbud gesture"))
         kit.Panel {
+            val canConfigure = s.keys.any { it.startsWith("gesture.") }
             val gestureSummary = when {
-                binding != null -> tr("已绑定：$binding（耳机专注），锁屏也可触发", "Bound to $binding (Zen Mode Air), works with screen off")
-                s.hasFocusTrigger -> tr("已检测到耳机专注手势", "Focus gesture detected")
-                else -> tr("将手势设为「耳机专注」后即可一键启停", "Assign a gesture to Zen Mode Air to toggle playback")
+                binding != null && !canConfigure -> binding
+                binding != null || s.hasFocusTrigger -> tr("锁屏时也可使用", "Works with the screen off")
+                else -> tr("需将手势设为「耳机专注」", "Assign a gesture to Zen Mode Air first")
             }
             kit.Toggle(
-                tr("手势一键启停白噪音", "Toggle via earbud gesture"),
+                tr("用手势播放或停止", "Play or stop with a gesture"),
                 data.optBoolean("gestureEnabled"),
                 summary = gestureSummary,
                 icon = R.drawable.ic_card_gestures,
@@ -696,11 +685,11 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                 kit.Divider(66)
                 DefaultWhiteNoise(tracks, defaultId)
             }
-            if (s.keys.any { it.startsWith("gesture.") }) {
+            if (canConfigure) {
                 kit.Divider(66)
                 kit.Link(
                     tr("配置耳机手势", "Configure earbud gestures"),
-                    binding ?: tr("未绑定耳机专注", "Not bound"),
+                    binding,
                     icon = R.drawable.ic_dash_sliders,
                 ) { go(Page.Gestures) }
             }
@@ -998,9 +987,9 @@ private val scanErrors = setOf(
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            kit.Label(g.str("recordName").ifBlank { Page.Golden.title }, size = 19, bold = true)
+                            g.str("recordName").takeIf { it.isNotBlank() }?.let { kit.Label(it, size = 19, bold = true) }
                             kit.Label(
-                                tr("结合耳道扫描与听阈测试，定制专属补偿曲线", "Combines ear-canal scan & hearing test for custom tuning"),
+                                tr("根据耳道扫描和听阈测试生成补偿曲线", "Tune the sound using an ear canal scan and hearing test"),
                                 Modifier.padding(top = 3.dp),
                                 13,
                                 colors.muted,

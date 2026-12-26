@@ -124,6 +124,13 @@ internal val LocalKit = staticCompositionLocalOf<PodsKit> { error("Missing OPods
 internal val kit: PodsKit @Composable get() = LocalKit.current
 internal val colors: Palette @Composable get() = kit.palette()
 
+// Sheet content may be hosted in its own window. Take the larger of the gesture
+// strip and the system bars/IME, and let Compose subtract already consumed insets.
+@Composable internal fun Modifier.sheetSafeArea(): Modifier = windowInsetsPadding(
+    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+        .union(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom)),
+)
+
 // Dialog and popup windows may provide their own density and feedback.
 @Composable internal fun windowContent(content: @Composable () -> Unit): @Composable () -> Unit {
     val density = LocalDensity.current

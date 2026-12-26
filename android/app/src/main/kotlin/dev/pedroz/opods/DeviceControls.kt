@@ -106,6 +106,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         }
         return
     }
+    Section(tr("设备与健康", "Device & health"))
     ControlOverview()
     val keys = s.keys
     val noise = noiseKeys.any(keys::contains)
@@ -189,8 +190,8 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         }
     }
     if ("game" in core) Hint(tr(
-        "低延迟模式可单独开启以降低游戏和影音延迟，但会略微增加功耗并降低复杂环境抗干扰能力，日常听歌建议关闭。",
-        "Low latency can be toggled independently for gaming and video, with slightly higher power use and less interference margin.",
+        "低延迟可单独开启。耗电略增，干扰较强时连接可能不稳。",
+        "Low latency works independently. It uses more power and may be less stable in areas with interference.",
     ))
 }
 
@@ -455,7 +456,7 @@ internal fun controlIcon(key: String) = when (key) {
         k == "ring" && ringSide == "right" -> tr("右耳响铃中 · 点击停止", "Right ringing · Tap to stop")
         active -> stop
         countdown > 0 -> "$countdown"
-        k == "ring" -> null
+        k == "ring" || s.worn -> null
         else -> tr("请佩戴双耳", "Wear both earbuds")
     }
     kit.Link(title, info, active || ringSide.isNotEmpty() || s.canEdit(k), icon = icon) {
@@ -469,12 +470,12 @@ internal fun controlIcon(key: String) = when (key) {
     if (asking && k == "ring") {
         FinderDialog { asking = false }
     } else if (asking) {
-        val statusPill = if (s.worn) tr("双耳已佩戴 · 准备就绪", "Both earbuds worn · Ready")
-        else tr("未检测到双耳佩戴", "Wear both earbuds to continue")
+        val statusPill = if (s.worn) tr("已佩戴双耳", "Both earbuds in")
+        else tr("请佩戴双耳", "Wear both earbuds")
         val guide = when (k) {
-            "postureCalibrate" -> tr("请戴好两只耳机，坐直并平视前方。确认后 3 秒自动开始校准。", "Wear both earbuds and look ahead. Calibration starts in 3 seconds.")
-            "personal" -> tr("在安静环境中戴好双耳，校准时不要说话或调整耳机。", "Wear both earbuds in a quiet place. Avoid talking or adjusting them.")
-            else -> tr("请戴好左右耳机，轻轻旋转耳塞使其贴合耳道并保持安静。", "Wear both earbuds, twist gently for a snug seal and stay quiet.")
+            "postureCalibrate" -> tr("坐直并平视前方。确认后 3 秒开始校准。", "Sit upright and look straight ahead. Calibration starts 3 seconds after confirmation.")
+            "personal" -> tr("请保持安静，校准时不要说话或调整耳机。", "Stay in a quiet place. Avoid talking or adjusting the earbuds during calibration.")
+            else -> tr("轻旋耳塞使其贴合耳道，保持安静。", "Twist the earbuds gently for a snug seal and stay quiet.")
         }
         kit.Dialog(title, null, { asking = false }) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {

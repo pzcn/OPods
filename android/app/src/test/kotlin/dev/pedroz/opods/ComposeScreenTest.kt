@@ -77,9 +77,10 @@ class ComposeScreenTest {
             }
             ui.onNodeWithContentDescription("控制").performClick()
             frames(4)
-            val mid = ui.onAllNodesWithText("耳机控制").onFirst().fetchSemanticsNode().positionInRoot.x
+            val mid = ui.onNodeWithText("设备与健康").fetchSemanticsNode().positionInRoot.x
             frames(10)
-            val end = ui.onAllNodesWithText("耳机控制").onFirst().fetchSemanticsNode().positionInRoot.x
+            val end = ui.onNodeWithText("设备与健康").fetchSemanticsNode().positionInRoot.x
+            ui.onNodeWithText("耳机控制").assertDoesNotExist()
             org.junit.Assert.assertTrue("Control page must move into the viewport", mid > end + 10f)
             ui.onNodeWithContentDescription("设置").performClick()
             frames(16)
@@ -724,11 +725,14 @@ class ComposeScreenTest {
         }
         ui.onNodeWithContentDescription("设置").performClick()
         ui.onNodeWithText("主题与外观").performScrollTo().performClick()
-        ui.onNodeWithText("材质质量").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("遵循系统触感设置").assertDoesNotExist()
+        ui.onNodeWithText("液态玻璃").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("轻量").performScrollTo()
+        fun rowY(text: String) = ui.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+        org.junit.Assert.assertTrue(rowY("纯黑模式") < rowY("液态玻璃") && rowY("液态玻璃") < rowY("主题色"))
         capture("appearance")
         ui.onNodeWithText("轻量").performClick()
-        ui.onNodeWithText("无").performClick()
+        ui.onNodeWithText("关闭").performClick()
         ui.onNodeWithText("极致").performClick()
         ui.runOnIdle { assertEquals(listOf("standard", "off", "ultra"), modes) }
         ui.onNodeWithContentDescription("返回").performClick()
@@ -1258,7 +1262,7 @@ class ComposeScreenTest {
         }
         ui.onNodeWithContentDescription("控制").performClick()
         ui.onNodeWithText("白噪音").performScrollTo().performClick()
-        ui.onNodeWithText("白噪音音源").assertExists()
+        ui.onNodeWithText("音源").assertExists()
         ui.onNodeWithText("耳机手势联动").assertDoesNotExist()
         ui.onNodeWithText("默认白噪音").assertDoesNotExist()
         ui.onNodeWithText("默认").assertDoesNotExist()
@@ -1402,6 +1406,8 @@ class ComposeScreenTest {
         ui.onNodeWithContentDescription("控制").performClick()
         ui.mainClock.advanceTimeBy(450)
         ui.onNodeWithContentDescription("切换耳机").assertDoesNotExist()
+        ui.onNodeWithText("设备与健康").assertIsDisplayed()
+        ui.onNodeWithText("耳机控制").assertDoesNotExist()
         ui.onNodeWithText("大师调音").performScrollTo().assertExists()
         capture("md3e-control")
     }
@@ -1538,7 +1544,9 @@ class ComposeScreenTest {
         capture("master-tuning-bubble")
         // Select a preset in the dropdown bubble and open Equalizer -> Create custom EQ sheet
         ui.onNodeWithText("丹拿特调").performClick()
-        ui.mainClock.advanceTimeBy(200)
+        ui.mainClock.advanceTimeBy(450)
+        // Bring the equalizer above the floating dock, which overlays the scroll viewport.
+        ui.onNodeWithText("操控与佩戴").performScrollTo()
         ui.onNodeWithText("均衡器与音效").performScrollTo().performClick()
         ui.mainClock.advanceTimeBy(400)
         ui.onNodeWithText("新建自定义曲线").performScrollTo().performClick()

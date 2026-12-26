@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
 /** Both kits follow the same back gesture and stop accepting taps while the dock exits. */
 @Composable internal fun AnimatedDock(
     dockVisible: Boolean, dockPeekProgress: (() -> Float)?, floating: Boolean,
-    verticalPadding: Dp, select: (Int) -> Unit, content: @Composable ((Int) -> Unit) -> Unit,
+    verticalPadding: Dp, selected: Int, select: (Int) -> Unit, content: @Composable ((Int) -> Unit) -> Unit,
 ) {
     val dockAnim = remember { Animatable(if (dockVisible) 1f else 0f) }
     LaunchedEffect(dockVisible, dockPeekProgress) {
@@ -46,7 +46,6 @@ import kotlinx.coroutines.launch
     val dockOnScreen by remember { derivedStateOf { dockAnim.value > 0.005f } }
     val dockEntered by remember { derivedStateOf { dockAnim.value > 0.85f } }
     val interactive = dockVisible && dockPeekProgress == null && dockEntered
-    val selectTab: (Int) -> Unit = { if (interactive) select(it) }
     if (!dockVisible && dockPeekProgress == null && !dockOnScreen) return
     val dockMod = Modifier.fillMaxWidth()
         .then(if (floating) Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = verticalPadding) else Modifier)
@@ -59,7 +58,16 @@ import kotlinx.coroutines.launch
         }
         .then(if (interactive) Modifier else Modifier.clearAndSetSemantics {})
     Box(dockMod, contentAlignment = Alignment.Center) {
-        content(selectTab)
+        ControlFeedback { haptics ->
+            // Only a committed tap, drag or accessibility action selects a tab.
+            // Back previews and redirects update selected without calling this callback.
+            content { index ->
+                if (interactive && index != selected) {
+                    haptics.tick()
+                    select(index)
+                }
+            }
+        }
     }
 }
 

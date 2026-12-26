@@ -52,7 +52,6 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 @Composable internal fun Screen.ThemeSettings() {
     fun theme(k: String, v: Any) = command("theme", k to v)
     val uiStyles = listOf("miuix", "md3e")
-    val uiLabels = listOf("Miuix", "Material 3 Expressive")
     val uiShortLabels = listOf("Miuix", "MD3E")
     val currentUi = uiStyles.indexOf(env.str("uiStyle", "miuix")).coerceAtLeast(0)
 
@@ -69,8 +68,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 
     Section(tr("界面风格", "Interface style"))
     kit.Panel {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            AppearanceHeading(tr("设计语言", "UI style"), uiLabels[currentUi])
+        Box(Modifier.padding(16.dp)) {
             SegmentedTabs(uiShortLabels, currentUi) { theme("uiStyle", uiStyles[it]) }
         }
         kit.Divider()
@@ -89,7 +87,6 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
         kit.Divider(64)
         kit.Toggle(
             tr("震动反馈", "Haptic feedback"), env.optBoolean("haptics", true),
-            tr("遵循系统触感设置", "Respects system touch feedback settings"),
             icon = R.drawable.ic_card_gestures,
         ) { theme("haptics", it) }
     }
@@ -104,6 +101,18 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
         }
         kit.Toggle(tr("纯黑模式", "Pure black"), env.optBoolean("pureBlack"), icon = R.drawable.ic_dash_theme) {
             theme("pureBlack", it)
+        }
+        if (kit.supportsGlass) {
+            kit.Divider()
+            val glassModes = listOf("off", "standard", "ultra")
+            val selected = glassModes.indexOf(env.str("liquidGlass")).takeIf { it >= 0 } ?: glassModes.lastIndex
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                kit.Label(tr("液态玻璃", "Liquid glass"), size = 16, bold = true)
+                SegmentedTabs(
+                    listOf(tr("关闭", "Off"), tr("轻量", "Light"), tr("极致", "Ultra")),
+                    selected,
+                ) { theme("liquidGlass", glassModes[it]) }
+            }
         }
     }
 
@@ -140,24 +149,6 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
         }
     }
 
-    if (kit.supportsGlass) {
-        val glassModes = listOf("off", "standard", "ultra")
-        val glassLabels = listOf(tr("无", "None"), tr("轻量", "Light"), tr("极致", "Ultra"))
-        val glassHints = listOf(
-            tr("关闭玻璃效果", "Glass effects off"),
-            tr("Miuix 原生玻璃", "Miuix native glass"),
-            tr("iOS 液态玻璃", "iOS liquid glass"),
-        )
-        val glassIndex = glassModes.indexOf(env.str("liquidGlass", "ultra")).let { if (it < 0) 2 else it }
-        Section(tr("液态玻璃", "Liquid glass"))
-        kit.Panel {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                AppearanceHeading(tr("材质质量", "Glass quality"), glassHints[glassIndex])
-                SegmentedTabs(glassLabels, glassIndex) { theme("liquidGlass", glassModes[it]) }
-            }
-        }
-    }
-
     Section(tr("界面与排版", "Layout & scale"))
     kit.Panel {
         kit.Toggle(tr("悬浮底栏", "Floating navigation"), floating, icon = R.drawable.ic_card_phone) { theme("floatingBar", it) }
@@ -187,18 +178,6 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             "liquidGlass" to "ultra",
             "textScale" to 1.0,
         )
-    }
-}
-
-@Composable private fun AppearanceHeading(title: String, value: String) {
-    FlowRow(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        kit.Label(title, Modifier.padding(end = 12.dp), size = 15, bold = true)
-        kit.Label(value, size = 12, color = colors.muted)
     }
 }
 
@@ -261,7 +240,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
         }
         kit.Sheet(tr("自定义主题色", "Custom accent"), { editing = null }) {
             Column(
-                Modifier.fillMaxWidth().imePadding().padding(horizontal = 4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 HsvGradientSlider(

@@ -35,6 +35,11 @@ internal fun discoveryExport(s: PodsState): String {
     ).toString(2)
 }
 
+private fun probeDisclaimer() = tr(
+    "收到协议响应不代表耳机支持该功能，开启后可能无效。",
+    "A response does not confirm support. Enabling the feature may have no effect.",
+)
+
 @Composable internal fun Screen.DebugPage(page: Page) {
     if (page == Page.Debug) {
         kit.Panel {
@@ -101,7 +106,7 @@ internal fun discoveryExport(s: PodsState): String {
         kit.Panel {
             kit.Info(
                 tr("实验性协议探测", "Experimental protocol probe"),
-                tr("仅为协议解析，不保证功能存在，开启后不保证任何效果。", "Protocol probe only. No guarantee of firmware support or behavior."),
+                probeDisclaimer(),
             )
         }
         kit.Action(tr("了解并继续", "Continue"), Modifier.fillMaxWidth(), primary = true) {
@@ -247,7 +252,7 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
         kit.Check(
             tr("我已知晓风险并自愿承担后果", "I understand the risks and accept responsibility"),
             accepted,
-            tr("仅为协议解析，不保证功能存在，开启后不保证任何效果。", "Protocol parsing only; no guarantee of hardware support or effect."),
+            probeDisclaimer(),
             icon = R.drawable.ic_dash_info,
         ) { command("featureUnlockDisclaimer", "accepted" to it) }
     }

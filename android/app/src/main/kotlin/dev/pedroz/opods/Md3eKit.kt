@@ -210,7 +210,7 @@ internal object Md3eKit : PodsKit {
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    if (tabs.isNotEmpty()) AnimatedDock(dockVisible, dockPeekProgress, floating, 12.dp, select) { selectTab ->
+                    if (tabs.isNotEmpty()) AnimatedDock(dockVisible, dockPeekProgress, floating, 12.dp, selected, select) { selectTab ->
                         if (floating) {
                             Md3eFloatingDock(tabs, selected, selectTab)
                         } else {
@@ -1011,7 +1011,7 @@ internal object Md3eKit : PodsKit {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .sheetSafeArea()
                     .verticalScroll(rememberScrollState())
                     .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

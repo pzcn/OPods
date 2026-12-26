@@ -468,6 +468,7 @@ internal fun JSONObject.peerIcon(): Int {
     val off = s.value("dual") == 0
     val status = when {
         !s.online -> null
+        off && entries.isEmpty() -> null
         off && count == 0 -> tr("已关闭", "Off")
         off -> tr("已关闭 · 已连接 $count 台", "Off · $count connected")
         entries.isEmpty() -> if (s.value("dual") == 1) tr("已开启", "On") else null

@@ -178,7 +178,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Glyph(R.drawable.ic_dash_drag, colors.muted, 18.dp)
-                kit.Label(tr("长按拖动排序，点按加减号增删卡片", "Drag to reorder. Tap + or − to add or remove cards."), size = 13, color = colors.muted)
+                kit.Label(tr("长按拖动排序", "Touch and hold to reorder"), size = 13, color = colors.muted)
             }
         } else Hint(tr("连接耳机后可编辑卡片", "Connect your earbuds to edit cards."))
 

@@ -126,7 +126,6 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
                 val creating = s.pending.any { it.str("key") == "curve" && it.number("value") == -1 }
                 kit.Link(
                     tr("新建自定义曲线", "Create custom EQ") + if (creating) " …" else "",
-                    tr("直接拖动曲线节点调节各频段增益", "Drag curve nodes directly to tune each band"),
                     enabled = s.accepts("curve", -1),
                     icon = R.drawable.ic_detail_add,
                 ) { editing = -1 }

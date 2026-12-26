@@ -385,7 +385,6 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 val destTitle = when {
                     lobbyView -> "OPods"
                     destination == Page.Home -> "OPods"
-                    destination == Page.Control -> tr("耳机控制", "Earbud controls")
                     else -> destination.title
                 }
                 // The shell can still report the detail page's inset on the first return frame.

@@ -77,7 +77,7 @@ def resolve(release="", preview=False, base=BASE):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release", default="", help="Explicit numeric release, e.g. 0.14.0")
+    parser.add_argument("--release", default="", help="Explicit numeric release, e.g. 0.15.0")
     parser.add_argument("--debug-apk", action="store_true", help="Build a local development APK")
     args = parser.parse_args()
     if args.release and args.debug_apk:
