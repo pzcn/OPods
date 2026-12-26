@@ -410,6 +410,61 @@ class ComposeScreenTest {
         ui.onNodeWithText("Enco Clip2").assertExists()
     }
 
+    @Test fun miuixCompanionAccessFromEarbudInfo() = companionAccess(MiuixKit, "miuix")
+
+    @Test fun md3eCompanionAccessFromEarbudInfo() = companionAccess(Md3eKit, "md3e")
+
+    private fun companionAccess(renderer: PodsKit, style: String) {
+        val address = "AA:BB:CC:DD:EE:FF"
+        val calls = mutableListOf<Pair<String, String>>()
+        fun settings(associated: Boolean = false) = json(
+            ONBOARDING_COMPLETE to true, "companionSupported" to true, "enabled" to true, "allowed" to true,
+            "selectedDevice" to address.lowercase(), "autoConnect" to true,
+            "savedDevices" to listOf(
+                json("address" to "11:22:33:44:55:66", "companion" to true),
+                json("address" to address, "name" to "OPPO Enco X3", "companion" to associated),
+            ),
+        )
+        vm.environment(settings())
+        vm.accept(demoFrame().put("phase", "connected").put("address", address))
+        ui.setContent {
+            OPodsApp(vm, { method, args, done ->
+                if (method in setOf("authorize", "settings", "companionAssociate", "companionSync")) {
+                    calls += method to args.str("address", args.str("target"))
+                }
+                done(null)
+            }, renderer)
+        }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("Enco X3").performClick()
+        val entry = ui.onNodeWithText("后台伴随")
+        entry.performScrollTo().assertIsDisplayed()
+        capture("companion-$style")
+        ui.runOnIdle { vm.accept(demoFrame()) }
+        entry.assertDoesNotExist()
+        ui.runOnIdle {
+            vm.accept(json("id" to 0L, "phase" to "idle"))
+            vm.environment(settings().put("companionSupported", false))
+        }
+        entry.assertDoesNotExist()
+        ui.runOnIdle { vm.environment(settings().put("allowed", false).put("enabled", false)) }
+        entry.performScrollTo().performClick()
+        ui.runOnIdle { vm.environment(settings().put("enabled", false)) }
+        entry.performScrollTo().performClick()
+        ui.runOnIdle { vm.environment(settings()) }
+        entry.performScrollTo().performClick()
+        // A cancelled system dialog leaves access unchanged until a real association is reported.
+        entry.assertHasClickAction()
+        ui.runOnIdle { vm.environment(settings(associated = true)) }
+        entry.assertHasNoClickAction()
+        ui.runOnIdle { vm.environment(settings(associated = true).put("autoConnect", false)) }
+        entry.performScrollTo().performClick()
+        ui.onNodeWithText("自动连接").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals(listOf("authorize" to "", "settings" to "bluetooth", "companionAssociate" to address), calls)
+        }
+    }
+
     @Test fun manualUnlockIsSeparateFromReportCollection() {
         val commands = mutableListOf<String>()
         vm.environment(json(ONBOARDING_COMPLETE to true, FEATURE_UNLOCK_ACCEPTED to true))

@@ -115,6 +115,12 @@ internal fun remaining(s: PodsState): String? {
     }
     Section(tr("进阶配置", "Advanced"))
     kit.Panel {
+        val saved = s.saved
+        val address = saved?.str("address").orEmpty()
+        if (env.optBoolean("companionSupported") && saved != null && address.isNotBlank()) {
+            CompanionAccess(address, saved.optBoolean("companion"))
+            kit.Divider(66)
+        }
         val count = s.device.obj("discovery").arr("enabled").length()
         val status = when {
             !s.online -> tr("需连接耳机", "Connect earbuds")
@@ -124,6 +130,32 @@ internal fun remaining(s: PodsState): String? {
             else -> tr("默认", "Default")
         }
         kit.Link(Page.Unlock.title, status, enabled = s.ready, icon = R.drawable.ic_dash_sliders) { go(Page.Unlock) }
+    }
+}
+
+@Composable private fun Screen.CompanionAccess(address: String, associated: Boolean) {
+    val title = tr("后台伴随", "Companion access")
+    val icon = R.drawable.ic_dash_devices
+    val autoConnect = env.optBoolean("autoConnect", true)
+    when {
+        !env.optBoolean("allowed") -> kit.Link(
+            title, tr("请先允许 OPods 访问附近设备", "Allow access to nearby devices first"), icon = icon,
+        ) { command("authorize") }
+        associated && !autoConnect -> kit.Link(
+            title, tr("已授权 · 自动连接已关闭", "Access granted · Auto-connect is off"), icon = icon,
+        ) { go(Page.Connect) }
+        associated -> kit.Info(
+            title, tr("已授权，耳机连接时可唤醒 OPods", "Access granted. These earbuds can wake OPods when they connect"), icon = icon,
+        )
+        !env.optBoolean("enabled") -> kit.Link(
+            title, tr("请先打开蓝牙，再授权后台伴随", "Turn on Bluetooth to grant companion access"), icon = icon,
+        ) { system("bluetooth") }
+        else -> kit.Link(
+            title,
+            if (autoConnect) tr("耳机连接时，允许系统唤醒 OPods", "Let these earbuds wake OPods when they connect")
+            else tr("授权后需开启自动连接，才能在后台同步", "After granting access, turn on auto-connect to sync in the background"),
+            icon = icon,
+        ) { command("companionAssociate", "address" to address) }
     }
 }
 
