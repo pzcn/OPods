@@ -4,6 +4,8 @@ use crate::{
 };
 use std::{collections::VecDeque, sync::Arc};
 
+mod battery;
+pub use battery::BatteryRecord;
 mod controls;
 mod discovery;
 mod gestures;
@@ -138,6 +140,7 @@ pub struct Oplus {
     camera_update: Option<bool>,
     camera_ready: bool,
     last_shutter_ms: Option<u64>,
+    battery_reads: Option<std::slice::Iter<'static, battery::History>>,
     spatial_v2_rejected: bool,
     reload_pending: bool,
 }
@@ -197,6 +200,7 @@ impl Oplus {
             camera_update: None,
             camera_ready: false,
             last_shutter_ms: None,
+            battery_reads: None,
             spatial_v2_rejected: false,
             reload_pending: false,
         }
@@ -1184,6 +1188,19 @@ impl Oplus {
         if self.state.controls_ready {
             self.state.initial_reads_complete = true;
         }
+        // Only the battery detail page requests these. Keep bootstrap, live
+        // readings, time-sensitive tasks and control writes ahead of them.
+        if self.state.verified
+            && self.state.controls_ready
+            && self.stop.is_none()
+            && self.pending.is_none()
+            && self.pending_golden.is_none()
+        {
+            if let Some(history) = self.battery_reads.as_mut().and_then(Iterator::next) {
+                self.send_wire(history.query(), None, now, out);
+                return;
+            }
+        }
         // Lane 3b: background capability discovery scans.
         if let Some((q, scan)) = self.next_scan(now) {
             self.send_wire(q, Some(scan), now, out);
@@ -1194,13 +1211,18 @@ impl Oplus {
         // A handful of early realme firmwares number their replies independently.
         // Relax matching only for a known legacy label during bootstrap and a
         // verified legacy product thereafter. A different command never matches.
-        let relaxed = self.has("legacy")
-            || (matches!(w.q.cmd, 0x100 | 0x103) && catalog::is_legacy_name(&self.name));
+        let relaxed = w.q.cmd != battery::CMD
+            && (self.has("legacy")
+                || (matches!(w.q.cmd, 0x100 | 0x103) && catalog::is_legacy_name(&self.name)));
         if p.cmd != (w.q.cmd | 0x8000) || (p.seq != w.seq && !relaxed) {
             return;
         }
         let waiting = self.waiting.take().unwrap();
         let q = waiting.q;
+        if q.cmd == battery::CMD {
+            battery::apply(&mut self.state, &q, &p.data);
+            return;
+        }
         if q.cmd == 0x40f {
             self.camera_ready = q.data == [0]
                 && p.data.first() == Some(&0)
@@ -1618,6 +1640,12 @@ impl Driver for Oplus {
                 }
             }
             Event::Configure(probe) => self.configure(probe),
+            Event::EarbudBatteryHistory => {
+                if self.state.ready && self.state.verified && self.profile.is_some() {
+                    self.battery_reads
+                        .get_or_insert_with(|| battery::READS.iter());
+                }
+            }
             Event::CameraReady(ready) => {
                 if self.camera_enabled() || (!ready && self.camera_ready) {
                     self.camera_update = Some(ready);
@@ -1777,6 +1805,8 @@ impl Driver for Oplus {
                 self.normal_reads.clear();
                 self.low_reads.clear();
                 self.scans.clear();
+                self.battery_reads = None;
+                self.state.earbud_battery.clear();
                 self.pending = None;
                 self.waiting = None;
                 self.wait_for_push = None;

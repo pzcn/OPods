@@ -236,6 +236,9 @@ pub struct Device {
     /// Number of drop reports in this session, independent of command results.
     pub drop_seq: u64,
     pub parts: [Part; 3],
+    /// Validated records from this connection only, separate from local power samples.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub earbud_battery: BTreeMap<&'static str, Vec<oplus::BatteryRecord>>,
     pub controls: BTreeMap<String, Control>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub eq_modes: BTreeMap<i32, i32>,
@@ -321,6 +324,7 @@ pub enum Event<'a> {
     Poll,
     Refresh,
     RefreshWear,
+    EarbudBatteryHistory,
     /// Host-side foreground camera availability, scoped to this connection.
     CameraReady(bool),
     Configure(Probe),

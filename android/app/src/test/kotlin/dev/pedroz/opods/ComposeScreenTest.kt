@@ -1,7 +1,10 @@
 package dev.pedroz.opods
 
 import android.app.Application
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -1784,6 +1787,66 @@ class ComposeScreenTest {
     }
 
     @Test fun dashboardShowsRollingDayAndOpensAllThreeBatterySeries() = checkBatteryTrend(MiuixKit, "battery-day")
+
+    @Test fun earbudBatteryRecordsOnlyForActiveSession() = checkEarbudBattery(MiuixKit, Page.Power)
+
+    @Config(qualifiers = "w320dp-h680dp-xhdpi")
+    @Test fun earbudBatteryRecordsFromDashboard() = checkEarbudBattery(Md3eKit, Page.PowerDay)
+
+    private fun checkEarbudBattery(renderer: PodsKit, page: Page) {
+        val requests = mutableListOf<Long>()
+        val read: Dispatch = { method, args, done ->
+            if (method == "earbudBatteryHistory") requests += args.getLong("id")
+            done(true)
+        }
+        val partial = json("health" to listOf(json("side" to "left", "healthPercent" to 96, "cycles" to 30)))
+        fun state(phase: String = "connected", history: org.json.JSONObject? = null, busy: Boolean = false, id: Long = 22) =
+            PodsState(frame = json("id" to id, "address" to "AA", "phase" to phase, "device" to json(
+                "verified" to true, "ready" to true, "controlsReady" to true,
+                "activeTask" to if (busy) "fit" else null, "earbudBattery" to history)))
+        val current = mutableStateOf(state("preview", partial))
+        val readOnly = mutableStateOf(false)
+        ui.setContent {
+            renderer.Theme(liquidAppearance.copy(glass = GlassMode.Off)) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Screen(current.value, vm, read, {}, {}, {}, readOnly.value).HealthPage(page)
+                }
+            }
+        }
+        ui.onNodeWithText("耳机电池记录").assertDoesNotExist()
+        ui.runOnIdle { readOnly.value = true; current.value = state() }
+        ui.runOnIdle { readOnly.value = false; current.value = state(busy = true) }
+        ui.runOnIdle {
+            assertEquals(emptyList<Long>(), requests)
+            current.value = state(history = json("health" to emptyList<Any>(), "charge" to listOf(json())))
+        }
+        ui.onNodeWithText("耳机电池记录").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(listOf(22L), requests); current.value = state(history = partial) }
+        ui.onNodeWithText("电池健康").assertExists()
+        ui.onNodeWithText("96% · 循环 30 次").assertExists()
+        ui.onNodeWithText("异常掉电").assertDoesNotExist()
+        ui.onNodeWithText("充电记录").assertDoesNotExist()
+        ui.runOnIdle {
+            current.value = state(history = partial.merged(json(
+                "charge" to listOf(json("side" to "right", "startPercent" to 65, "endPercent" to 98)),
+                "fastDrop" to listOf(
+                    json("startPercent" to 85, "endPercent" to 55, "timestampSeconds" to 1_780_000_000),
+                    json("dropPercent" to 18, "durationSeconds" to 240), json("dropPercent" to 9)),
+            )))
+        }
+        ui.onNodeWithText("24 小时").performScrollTo().performClick()
+        ui.onNodeWithText("65% → 98%").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("85% → 55%").assertExists()
+        ui.onNodeWithText("4 分钟").assertExists()
+        ui.onNodeWithText("下降 9%").assertDoesNotExist()
+        ui.onNodeWithText("查看全部 3 条").performScrollTo().performClick()
+        ui.onNodeWithText("下降 9%").assertExists()
+        ui.runOnIdle { current.value = state("idle", partial) }
+        ui.onNodeWithText("耳机电池记录").assertDoesNotExist()
+        ui.onNodeWithText("下降 9%").assertDoesNotExist()
+        ui.runOnIdle { current.value = state(id = 23) }
+        ui.runOnIdle { assertEquals(listOf(22L, 23L), requests) }
+    }
 
     @Test fun offlineBatteryKeepsLastConnectionAfterAnOvernightGap() = checkOlderBatteryReading(10)
 

@@ -222,6 +222,7 @@ internal fun batteryHistory(window: BatteryWindow): BatteryHistory {
         Hint(tr("虚线表示重新连接，断开期间不计时。", "Dashed lines mark reconnects. Time offline is skipped."))
     }
     BatteryUsage(window)
+    EarbudBatteryHistory()
 }
 
 @Composable private fun Screen.BatterySummary() {

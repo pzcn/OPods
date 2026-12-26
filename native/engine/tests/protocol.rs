@@ -696,6 +696,122 @@ fn different_brands_decode_modes_by_slot() {
 }
 
 #[test]
+fn earbud_battery_reads_are_optional_session_local_and_independent() {
+    // Synthetic JSON examples. X3 and Clip2 are not in the diagnosis catalog.
+    for product in ["067410", "06E010", "06EC10", "067814"] {
+        let mut d = driver_with_capabilities(resolve(product, "").unwrap(), &[]);
+        assert!(d.current().earbud_battery.is_empty());
+        let logs = d.current().protocol_log.clone();
+        let health = only_frame(&d.update(Event::EarbudBatteryHistory, 100));
+        assert_eq!(health.cmd, 0x0f03);
+        assert_eq!(health.data, br#"{"cmd":"get_ear_health_history"}"#);
+        assert!(d.update(Event::EarbudBatteryHistory, 101).frames.is_empty());
+        let mut body = vec![0];
+        body.extend(
+            br#"{"cmd":"get_ear_health_history","status":0,"data":[
+            {"earside":"L","health_percent":94,"timestampSeconds":1700000000,"serial":"private"},
+            {"earside":"R","cycles":0,"timestampMs":1700100000000},
+            {"earside":"L","healthPercent":255}]}"#,
+        );
+        let reply = encode(0x8f03, health.seq, &body);
+        assert!(d
+            .update(Event::Received(&reply[..8]), 102)
+            .snapshot
+            .is_none());
+        let result = d.update(Event::Received(&reply[8..]), 103);
+        assert!(result.power.is_empty());
+        let state = serde_json::to_value(result.snapshot.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            state["earbudBattery"],
+            serde_json::json!({"health":[
+                {"side":"right","cycles":0,"timestampSeconds":1700100000},
+                {"side":"left","healthPercent":94,"timestampSeconds":1700000000}
+            ]})
+        );
+        let drop = only_frame(&result);
+        assert_eq!(drop.cmd, 0x0f03);
+        assert_eq!(drop.data, br#"{"cmd":"get_ear_bat_fast_drop_history"}"#);
+        // Missing one report never prevents a different history from arriving.
+        let charge = only_frame(&d.update(Event::Poll, 1600));
+        assert_eq!(charge.cmd, 0x0f03);
+        assert_eq!(charge.data, br#"{"cmd":"get_earbuds_charge_history"}"#);
+        let history = b"\0{\"left\":{\"records\":[{\"startPercent\":18,\"endPercent\":88,\"durationSeconds\":1200}]}}";
+        let stale = encode(0x8f03, drop.seq, history);
+        assert!(d.update(Event::Received(&stale), 1601).snapshot.is_none());
+        let charge_reply = encode(0x8f03, charge.seq, history);
+        let result = d.update(Event::Received(&charge_reply), 1602);
+        assert!(result.frames.is_empty() && result.power.is_empty());
+        let state = serde_json::to_value(d.current()).unwrap();
+        assert_eq!(
+            state["earbudBattery"]["charge"][0],
+            serde_json::json!({
+                "side":"left","startPercent":18,"endPercent":88,"durationSeconds":1200
+            })
+        );
+        assert_eq!(d.current().earbud_battery.len(), 2);
+        assert_eq!(d.current().protocol_log, logs);
+        assert!(d
+            .update(Event::EarbudBatteryHistory, 2000)
+            .frames
+            .is_empty());
+    }
+}
+
+#[test]
+fn earbud_battery_status_only_and_invalid_reports_stay_hidden() {
+    let mut d = driver_with_capabilities(resolve("067410", "").unwrap(), &[]);
+    let mut batch = d.update(Event::EarbudBatteryHistory, 100);
+    for (i, body) in [
+        &b"\x01{\"healthPercent\":80}"[..],
+        b"\0{\"cmd\":\"get_earbuds_charge_history\",\"dropPercent\":25}",
+        b"\0{\"status\":0,\"result\":\"success\",\"records\":[]}",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let request = only_frame(&batch);
+        let reply = encode(0x8f03, request.seq, body);
+        batch = d.update(Event::Received(&reply), 110 + i as u64);
+        assert!(batch.error.is_none());
+        assert!(d.current().earbud_battery.is_empty());
+    }
+    assert!(batch.frames.is_empty());
+    assert!(serde_json::to_value(d.current())
+        .unwrap()
+        .get("earbudBattery")
+        .is_none());
+}
+
+#[test]
+fn earbud_battery_missing_health_does_not_hide_a_valid_drop() {
+    let mut d = driver_with_capabilities(resolve("06E010", "").unwrap(), &[]);
+    let health = only_frame(&d.update(Event::EarbudBatteryHistory, 80));
+    let ack = encode(
+        0x8f03,
+        health.seq,
+        b"\0{\"data\":{\"soh\":90,\"health\":99,\"cycles\":65535}}",
+    );
+    let drop = only_frame(&d.update(Event::Received(&ack), 81));
+    let mut data = vec![0];
+    data.extend(
+        br#"{"earside":"L","list":[{"drop_percent":0},{"start_percent":99,"end_percent":40},
+        {"dropPercent":255},{"startPercent":10,"endPercent":20},{"status":1,"dropPercent":80},
+        {"dropPercent":15,"duration_seconds":300}]}"#,
+    );
+    let reply = encode(0x8f03, drop.seq, &data);
+    let charge = only_frame(&d.update(Event::Received(&reply), 82));
+    let bad = encode(0x8f03, charge.seq, b"\0{");
+    assert!(d.update(Event::Received(&bad), 83).error.is_none());
+    assert_eq!(
+        serde_json::to_value(d.current()).unwrap()["earbudBattery"],
+        serde_json::json!({
+            "fastDrop":[{"side":"left","startPercent":99,"endPercent":40},
+                        {"side":"left","dropPercent":15,"durationSeconds":300}]
+        })
+    );
+}
+
+#[test]
 fn camera_status_and_shutter_are_session_scoped_and_separate_from_phone_finder() {
     for product in ["067410", "06E010", "060C14"] {
         // 060C14 has no static camera entry. Require both capability and a live switch.
