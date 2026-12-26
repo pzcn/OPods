@@ -1566,14 +1566,14 @@ impl Oplus {
                 // The reference app forwards operation requests wholesale.
                 // Accept only short camera signals while armed, never finder
                 // actions 5/6, unrecognized payloads or a switch notification.
-                (0x502, [0 | 1]) if self.camera_ready => {
-                    if self
-                        .last_shutter_ms
-                        .is_none_or(|t| now.saturating_sub(t) >= 500)
-                    {
-                        self.last_shutter_ms = Some(now);
-                        out.camera_shutter = true;
-                    }
+                (0x502, [0 | 1])
+                    if self.camera_ready
+                        && self
+                            .last_shutter_ms
+                            .is_none_or(|t| now.saturating_sub(t) >= 500) =>
+                {
+                    self.last_shutter_ms = Some(now);
+                    out.camera_shutter = true;
                 }
                 _ => {}
             }
