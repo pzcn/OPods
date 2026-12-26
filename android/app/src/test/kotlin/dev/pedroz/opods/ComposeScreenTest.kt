@@ -136,7 +136,57 @@ class ComposeScreenTest {
         ui.onNodeWithText("主题与外观").performScrollTo().performClick()
         ui.onNodeWithText("震动反馈").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("应用图标").performScrollTo().performClick()
-        ui.onNodeWithText("重新加载图标").assertExists()
+        ui.onNodeWithText("科技").assertExists()
+        ui.onNodeWithText("节日").assertExists()
+    }
+
+    @Test fun appIconPickerUpdatesPreviewAndSelection() = checkIconPicker(MiuixKit, false)
+
+    @Config(qualifiers = "w320dp-h620dp-xhdpi")
+    @Test fun appIconPickerFitsLargeEnglishLabels() = checkIconPicker(Md3eKit, true)
+
+    private fun checkIconPicker(renderer: PodsKit, english: Boolean) {
+        if (english) NativeLanguage.resolve("en", "en")
+        try {
+            var env = json(ONBOARDING_COMPLETE to true, "appIcon" to "default",
+                "textScale" to if (english) 1.3 else 1.0, "theme" to if (english) "dark" else "light")
+            val selected = mutableListOf<String>()
+            vm.environment(env)
+            ui.setContent {
+                OPodsApp(vm, { method, args, done ->
+                    if (method == "setAppIcon") {
+                        selected += args.getString("icon")
+                        env = env.merged(json("appIcon" to selected.last()))
+                        vm.environment(env)
+                    }
+                    done(true)
+                }, renderer)
+            }
+            ui.onNodeWithContentDescription(Page.Settings.title).performClick()
+            ui.onNodeWithText(Page.Theme.title).performScrollTo().performClick()
+            ui.onNodeWithText(Page.Icons.title).performScrollTo().performClick()
+            ui.mainClock.advanceTimeBy(600)
+            ui.onNodeWithText(tr("默认", "Default")).assertIsSelected()
+            val prefix = if (english) "icons-en" else "icons-zh"
+            ui.onNodeWithText(tr("赛博朋克", "Cyberpunk")).performScrollTo().performClick()
+            ui.mainClock.advanceTimeBy(500)
+            ui.onNodeWithText(tr("赛博朋克", "Cyberpunk")).assertIsSelected()
+            capture("$prefix-tech")
+            ui.onNodeWithText(tr("盛夏", "Summer")).performScrollTo()
+            val holiday = ui.onNodeWithText(tr("新春", "Lunar New Year"))
+            holiday.performScrollTo().performClick()
+            ui.mainClock.advanceTimeBy(500)
+            holiday.assertIsDisplayed().assertIsSelected()
+            capture("$prefix-holidays")
+            ui.onNodeWithText(tr("当前图标 · 新春", "Current · Lunar New Year")).performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText(tr("默认", "Default")).assertIsNotSelected()
+            ui.onNodeWithContentDescription(tr("返回", "Back")).performClick()
+            ui.mainClock.advanceTimeBy(500)
+            ui.onNodeWithText(tr("新春", "Lunar New Year")).assertExists()
+            ui.runOnIdle { assertEquals(listOf("cyberpunk", "spring"), selected) }
+        } finally {
+            NativeLanguage.resolve("zh", "zh")
+        }
     }
 
     @Test fun clipDashboardShowsSupportedCards() {

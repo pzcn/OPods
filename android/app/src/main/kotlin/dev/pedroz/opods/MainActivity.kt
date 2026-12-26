@@ -21,7 +21,6 @@ import android.provider.Settings
 import android.view.WindowManager
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.concurrent.thread
 
 private val familiarDevice = Regex("enco|oppo|oneplus|一加|o-free", RegexOption.IGNORE_CASE)
 
@@ -277,17 +276,6 @@ class MainActivity : ComponentActivity() {
                         if (resumed) resumeConnection()
                     }
                     result.success(null)
-                    return
-                }
-                "appIcons" -> {
-                    val app = applicationContext
-                    thread(name = "opods-icon-previews") {
-                        try {
-                            result.success(LauncherIcons.previews(app))
-                        } catch (e: Exception) {
-                            result.error("icons", e.javaClass.simpleName)
-                        }
-                    }
                     return
                 }
                 "setAppIcon" -> {

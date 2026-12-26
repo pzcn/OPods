@@ -4,11 +4,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.Build
-import java.io.ByteArrayOutputStream
 
 /** The enabled launcher component is the source of truth, including after a process restart. */
 internal object LauncherIcons {
@@ -22,6 +20,30 @@ internal object LauncherIcons {
         Choice("porcelain", "瓷白", "Porcelain", "classic", R.mipmap.launcher_porcelain),
         Choice("onyx", "曜黑", "Onyx", "classic", R.mipmap.launcher_onyx),
         Choice("silver", "银灰", "Silver", "classic", R.mipmap.launcher_silver),
+        Choice("cyberpunk", "赛博朋克", "Cyberpunk", "tech", R.mipmap.launcher_cyberpunk),
+        Choice("glass", "液态玻璃", "Liquid glass", "tech", R.mipmap.launcher_glass),
+        Choice("mercury", "液态金属", "Liquid metal", "tech", R.mipmap.launcher_mercury),
+        Choice("machine", "机械工业", "Industrial", "tech", R.mipmap.launcher_machine),
+        Choice("pixel", "像素世界", "Pixel art", "tech", R.mipmap.launcher_pixel),
+        Choice("orbit", "深空轨道", "Orbit", "tech", R.mipmap.launcher_orbit),
+        Choice("vinyl", "黑胶唱片", "Vinyl", "music", R.mipmap.launcher_vinyl),
+        Choice("spectrum", "频谱", "Spectrum", "music", R.mipmap.launcher_spectrum),
+        Choice("cassette", "磁带年代", "Cassette", "music", R.mipmap.launcher_cassette),
+        Choice("hifi", "Hi-Fi", "Hi-Fi", "music", R.mipmap.launcher_hifi),
+        Choice("ink", "水墨", "Ink wash", "art", R.mipmap.launcher_ink),
+        Choice("porcelainblue", "青花瓷", "Blue china", "art", R.mipmap.launcher_porcelainblue),
+        Choice("gummy", "软糖", "Gummy", "art", R.mipmap.launcher_gummy),
+        Choice("plush", "毛绒", "Plush", "art", R.mipmap.launcher_plush),
+        Choice("paper", "纸雕", "Paper cut", "art", R.mipmap.launcher_paper),
+        Choice("graffiti", "涂鸦", "Graffiti", "art", R.mipmap.launcher_graffiti),
+        Choice("enamel", "珐琅徽章", "Enamel pin", "art", R.mipmap.launcher_enamel),
+        Choice("christmas", "圣诞节", "Christmas", "holiday", R.mipmap.launcher_christmas),
+        Choice("spring", "新春", "Lunar New Year", "holiday", R.mipmap.launcher_spring),
+        Choice("moon", "中秋", "Mid-Autumn", "holiday", R.mipmap.launcher_moon),
+        Choice("halloween", "万圣节", "Halloween", "holiday", R.mipmap.launcher_halloween),
+        Choice("valentine", "情人节", "Valentine", "holiday", R.mipmap.launcher_valentine),
+        Choice("frost", "冬日", "Winter", "holiday", R.mipmap.launcher_frost),
+        Choice("summer", "盛夏", "Summer", "holiday", R.mipmap.launcher_summer),
         Choice("forest", "森绿", "Forest", "color", R.mipmap.launcher_forest),
         Choice("blue", "湖蓝", "Blue", "color", R.mipmap.launcher_blue),
         Choice("violet", "紫罗兰", "Violet", "color", R.mipmap.launcher_violet),
@@ -102,26 +124,6 @@ internal object LauncherIcons {
         for (layer in listOf(icon.background, icon.foreground)) {
             layer.setBounds(-margin, -margin, side + margin, side + margin)
             layer.draw(canvas)
-        }
-    }
-
-    fun previews(context: Context): List<Map<String, Any>> {
-        val side = 192
-        val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        try {
-            return choices.map { choice ->
-                val icon = context.getDrawable(choice.resource) as AdaptiveIconDrawable
-                drawPreview(icon, canvas, side)
-                val output = ByteArrayOutputStream()
-                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
-                mapOf(
-                    "id" to choice.id, "zh" to choice.zh, "en" to choice.en,
-                    "group" to choice.group, "preview" to output.toByteArray(),
-                )
-            }
-        } finally {
-            bitmap.recycle()
         }
     }
 }

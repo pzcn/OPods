@@ -1,0 +1,4 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/art_bg_cassette" />
+    <foreground android:drawable="@drawable/art_fg_cassette" />
+</adaptive-icon>

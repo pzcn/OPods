@@ -26,6 +26,17 @@ class ProfileBackupTest {
 
     private fun snapshot() = JSONObject(ProfileBackup.export(app).toString())
 
+    @Test fun illustratedIconRestoresWithoutOverridingACustomIconOnMerge() {
+        val holiday = snapshot().put("appIcon", "christmas")
+        ProfileBackup.restore(app, holiday, replace = true)
+        assertEquals("christmas", snapshot().getString("appIcon"))
+        val music = snapshot().put("appIcon", "vinyl")
+        ProfileBackup.restore(app, music, replace = false)
+        assertEquals("christmas", snapshot().getString("appIcon"))
+        ProfileBackup.restore(app, music, replace = true)
+        assertEquals("vinyl", snapshot().getString("appIcon"))
+    }
+
     @Test fun onlyPortableFieldsTravelAndReplacingDoesNotClearOtherStores() {
         val empty = snapshot()
         val device = json("address" to a.lowercase(), "name" to "耳机", "product" to "06E010", "color" to 0,

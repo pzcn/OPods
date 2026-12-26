@@ -10,6 +10,33 @@ import org.w3c.dom.Element
 
 class LauncherIconsTest {
     private val choices = LauncherIcons.choices
+    private val main by lazy {
+        generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "android/app/src/main") }.first { it.isDirectory }
+    }
+
+    @Test fun catalogHasDistinctIconsInPickerOrder() {
+        val groups = choices.groupingBy { it.group }.eachCount()
+        assertEquals(listOf("classic", "tech", "music", "art", "holiday", "color", "gradient"), groups.keys.toList())
+        assertEquals(listOf(4, 6, 4, 7, 7, 8, 8), groups.values.toList())
+        assertEquals(choices.size, choices.distinctBy { it.resource }.size)
+        assertEquals(choices.size, choices.distinctBy { it.alias }.size)
+        assertEquals(choices.size, choices.distinctBy { it.zh }.size)
+        assertEquals(choices.size, choices.distinctBy { it.en }.size)
+    }
+
+    @Test fun eachIllustratedIconHasItsOwnAdaptiveLayers() {
+        val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        val illustrated = setOf("tech", "music", "art", "holiday")
+        for (item in choices.filter { it.group in illustrated }) {
+            val xml = parser.parse(File(main, "res/mipmap-anydpi/launcher_${item.id}.xml"))
+            assertEquals("adaptive-icon", xml.documentElement.tagName)
+            fun layer(tag: String) = (xml.getElementsByTagName(tag).item(0) as Element)
+                .getAttribute("android:drawable")
+            assertEquals("@drawable/art_bg_${item.id}", layer("background"))
+            assertEquals("@drawable/art_fg_${item.id}", layer("foreground"))
+        }
+    }
 
     @Test fun launchActionsOnlyOpenKnownPages() {
         val tiles = "android.service.quicksettings.action.QS_TILE_PREFERENCES"
@@ -59,8 +86,6 @@ class LauncherIconsTest {
     }
 
     @Test fun aliasesMatchTheCatalogWithOneDefaultAndAnAlwaysEnabledMainActivity() {
-        val main = generateSequence(File("").absoluteFile) { it.parentFile }
-            .map { File(it, "android/app/src/main") }.first { it.isDirectory }
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File(main, "AndroidManifest.xml"))
         val activity = doc.getElementsByTagName("activity").item(0) as Element

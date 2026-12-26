@@ -1,6 +1,7 @@
 package dev.pedroz.opods
 
-import android.graphics.BitmapFactory
+import android.graphics.Bitmap
+import android.graphics.drawable.AdaptiveIconDrawable
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -24,13 +26,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -38,7 +43,14 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private val presets get() = linkedMapOf(
@@ -72,7 +84,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             SegmentedTabs(uiShortLabels, currentUi) { theme("uiStyle", uiStyles[it]) }
         }
         kit.Divider()
-        val icon = LauncherIcons.choices.firstOrNull { it.id == env.str("appIcon") } ?: LauncherIcons.choices.first()
+        val icon = currentIcon()
         Row(
             Modifier.fillMaxWidth().clickable(role = Role.Button) { go(Page.Icons) }
                 .heightIn(min = 62.dp).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -80,8 +92,11 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BrandIcon(34.dp)
-            kit.Label(Page.Icons.title, Modifier.weight(1f), size = 16, bold = true)
-            kit.Label(tr(icon.zh, icon.en), size = 14, color = colors.muted)
+            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                kit.Label(Page.Icons.title, Modifier.padding(end = 8.dp), size = 16, bold = true)
+                kit.Label(tr(icon.zh, icon.en), size = 14, color = colors.muted)
+            }
             Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
         }
         kit.Divider(64)
@@ -376,9 +391,9 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     }
 }
 
-@Composable private fun <T> SettingsGrid(items: List<T>, cell: @Composable (T) -> Unit) {
+@Composable private fun <T> SettingsGrid(items: List<T>, minCellWidth: Dp = 64.dp, cell: @Composable (T) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp)) {
-        val columnWidth = 64.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columnWidth = minCellWidth * LocalDensity.current.fontScale.coerceAtLeast(1f)
         val columns = ((maxWidth + 4.dp) / (columnWidth + 4.dp)).toInt().coerceIn(1, 4)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items.chunked(columns).forEach { row ->
@@ -471,59 +486,92 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     }
 }
 
+private fun Screen.currentIcon(): LauncherIcons.Choice {
+    val id = env.str("appIcon", "default")
+    return LauncherIcons.choices.firstOrNull { it.id == id } ?: LauncherIcons.choices.first()
+}
+
 @Composable internal fun Screen.Icons() {
     val haptics = LocalHapticFeedback.current
-    var icons by remember { mutableStateOf(emptyList<Map<*, *>>()) }
-    var loading by remember { mutableStateOf(true) }
     var switching by remember { mutableStateOf(false) }
-    LaunchedEffect(loading) {
-        if (loading) request("appIcons") { result ->
-            icons = (result as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
-            loading = false
-        }
+    val selected = currentIcon()
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        BrandIcon(108.dp)
+        kit.Label(tr("当前图标 · ${selected.zh}", "Current · ${selected.en}"), size = 15, bold = true)
     }
-    if (icons.isEmpty()) {
-        if (loading) kit.Progress(modifier = Modifier.fillMaxWidth().padding(16.dp))
-        else kit.Action(tr("重新加载图标", "Reload icons"), Modifier.fillMaxWidth()) { loading = true }
-        return
-    }
-    val groups = mapOf("classic" to tr("经典", "Classic"), "color" to tr("纯色", "Solid"), "gradient" to tr("渐变", "Gradient"))
-    icons.groupBy { it["group"] as String }.forEach { (group, items) ->
-        Section(groups[group] ?: group)
-        kit.Panel {
-            SettingsGrid(items) { item ->
-                val id = item["id"] as String
-                val data = item["preview"] as ByteArray
-                val image = remember(data) { BitmapFactory.decodeByteArray(data, 0, data.size).asImageBitmap() }
-                val chosen = id == env.str("appIcon", "default")
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
-                    .selectable(chosen, enabled = !switching && !chosen, role = Role.RadioButton) {
-                        switching = true
-                        request("setAppIcon", json("icon" to id)) {
-                            switching = false
-                            if (it == true) haptics.tick() else haptics.result(false)
-                            command("status")
-                        }
-                    }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Box(Modifier.widthIn(max = 62.dp).fillMaxWidth().aspectRatio(1f)) {
-                        Image(image, null, Modifier.fillMaxSize().clip(RoundedCornerShape(25)))
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = chosen,
-                            modifier = Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp),
-                            enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = .7f),
-                            exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .7f),
-                        ) {
-                            Box(Modifier.size(22.dp).background(colors.primary, CircleShape).border(2.dp, colors.card, CircleShape),
-                                contentAlignment = Alignment.Center) {
-                                Glyph(R.drawable.ic_card_check, colors.onPrimary, 14.dp)
-                            }
-                        }
+
+    val groups = remember { LauncherIcons.choices.groupBy { it.group } }
+    groups.forEach { (group, items) ->
+        Section(when (group) {
+            "classic" -> tr("经典", "Classic")
+            "tech" -> tr("科技", "Technology")
+            "music" -> tr("音乐", "Music")
+            "art" -> tr("艺术", "Art")
+            "holiday" -> tr("节日", "Holidays")
+            "color" -> tr("纯色", "Solid")
+            "gradient" -> tr("渐变", "Gradient")
+            else -> group
+        })
+        // The page shares one scroll container. Render each group once, when first seen.
+        var seen by remember(group) { mutableStateOf(group == "classic") }
+        kit.Panel(Modifier.onVisibilityChanged(minFractionVisible = .01f) { if (it) seen = true }) {
+            SettingsGrid(items, minCellWidth = if (NativeLanguage.english) 78.dp else 64.dp) { item ->
+                IconOption(item, item.id == selected.id, seen, !switching) {
+                    switching = true
+                    request("setAppIcon", json("icon" to item.id)) {
+                        switching = false
+                        if (it == true) haptics.tick() else haptics.result(false)
+                        command("status")
                     }
-                    kit.Label(item[tr("zh", "en")].toString(), size = 13, bold = chosen, color = if (chosen) colors.primary else colors.text)
                 }
             }
         }
     }
     Hint(tr("桌面图标可能需要几秒钟才会更新。", "Your launcher may take a few seconds to update the icon."))
+}
+
+private val thumbnailSize = 62.dp
+
+@Composable private fun IconOption(
+    item: LauncherIcons.Choice, chosen: Boolean, seen: Boolean, enabled: Boolean, select: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+        .selectable(chosen, enabled = enabled && !chosen, role = Role.RadioButton, onClick = select)
+        .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Box(Modifier.widthIn(max = thumbnailSize).fillMaxWidth().aspectRatio(1f)) {
+            Box(Modifier.matchParentSize().clip(RoundedCornerShape(25)).background(colors.surface)) {
+                if (seen) key(item.resource) { IconThumbnail(item) }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = chosen,
+                modifier = Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp),
+                enter = fadeIn(tween(160)) + scaleIn(tween(180), initialScale = .7f),
+                exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .7f),
+            ) {
+                Box(Modifier.size(22.dp).background(colors.primary, CircleShape).border(2.dp, colors.card, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Glyph(R.drawable.ic_card_check, colors.onPrimary, 14.dp)
+                }
+            }
+        }
+        BasicText(tr(item.zh, item.en), style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp,
+            fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+            color = if (chosen) colors.primary else colors.text))
+    }
+}
+
+@Composable private fun IconThumbnail(item: LauncherIcons.Choice) {
+    val resources = LocalResources.current
+    val side = with(LocalDensity.current) { thumbnailSize.roundToPx() }
+    val image by produceState<ImageBitmap?>(null, item.resource, resources, side) {
+        value = withContext(Dispatchers.Default) {
+            val icon = resources.getDrawable(item.resource, null) as AdaptiveIconDrawable
+            val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+            LauncherIcons.drawPreview(icon, android.graphics.Canvas(bitmap), side)
+            bitmap.asImageBitmap()
+        }
+    }
+    image?.let { Image(it, null, Modifier.fillMaxSize()) }
 }
