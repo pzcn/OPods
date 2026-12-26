@@ -455,7 +455,6 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                         }
                     },
                 ) { framePadding, scrollModifier ->
-                    val margin = if (dashboard) 0.dp else 16.dp
                     val dockHeight = navBottom + 80.dp
                     val bottom = when {
                         overlay -> dockHeight + 24.dp
@@ -468,13 +467,12 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
                         else -> framePadding.calculateTopPadding() + 4.dp
                     }
-                    val refreshable = destination == Page.Home && s.deviceId.isNotBlank()
                     Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
                         if (destination == Page.Board) {
                             Box(Modifier.fillMaxSize().padding(top = topPad), contentAlignment = Alignment.TopCenter) {
-                                screen.Dashboard(destination)
+                                screen.DashboardEditor()
                             }
-                        } else kit.Refresh(refreshable, s.device.optBoolean("refreshing"),
+                        } else kit.Refresh(dashboard, s.device.optBoolean("refreshing"),
                             if (dashboard) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else topPad, {
                             val current = vm.state.value
                             if (!leaving && current.session == s.session && current.deviceId == s.deviceId) {
@@ -483,11 +481,11 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             }
                         }) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                Column(
+                                if (dashboard) screen.Dashboard(scroll, bottom) else Column(
                                     Modifier.widthIn(max = 600.dp).fillMaxSize()
                                         .then(scrollModifier)
                                         .verticalScroll(scroll)
-                                        .padding(start = margin, end = margin, top = topPad, bottom = bottom),
+                                        .padding(start = 16.dp, end = 16.dp, top = topPad, bottom = bottom),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     with(screen) {
@@ -727,7 +725,8 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
 @Composable private fun Screen.PageBody(page: Page, expired: Boolean, shortcut: String) {
     when (page) {
         Page.Welcome, Page.Guide, Page.Lobby, Page.Connect -> ConnectionPage(page)
-        Page.Home, Page.Board, Page.Device -> Dashboard(page)
+        Page.Home -> Lobby()
+        Page.Device -> EarbudInfo()
         Page.Quick -> if (expired) Hint(tr("耳机连接已变化", "Earbuds changed")) else Controls(page, shortcut)
         Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Game, Page.Peers -> Controls(page, shortcut)
         Page.Unlock, Page.Features, Page.Debug -> DebugPage(page)

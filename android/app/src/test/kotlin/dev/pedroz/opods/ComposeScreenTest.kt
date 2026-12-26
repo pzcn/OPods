@@ -207,6 +207,50 @@ class ComposeScreenTest {
         capture("x3-dashboard-rows")
     }
 
+    @Test fun dashboardCardsCoverTheStationaryModel() = checkDashboardOverlap(MiuixKit, floating = true)
+
+    @Test fun md3eDashboardCardsCoverTheStationaryModel() = checkDashboardOverlap(Md3eKit, floating = false)
+
+    private fun checkDashboardOverlap(renderer: PodsKit, floating: Boolean) {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "floatingBar" to floating,
+            "theme" to if (floating) "light" else "dark"))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, renderer) }
+        val prefix = if (floating) "dashboard-cover" else "dashboard-cover-md3e"
+        fun y(label: String) = ui.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
+        fun scrollBy(pixels: Float) {
+            ui.onNode(hasScrollAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) {
+                check(it(0f, pixels))
+            }
+            ui.waitForIdle()
+        }
+        val title = y("Enco X3")
+        val ring = y("L")
+        val first = y("降噪控制")
+        capture("$prefix-start")
+        scrollBy(260f)
+        assertEquals(title, y("Enco X3"), 1f)
+        assertEquals(ring, y("L"), 1f)
+        assertEquals(first - 260f, y("降噪控制"), 1f)
+        org.junit.Assert.assertTrue(y("降噪控制") < ring)
+        capture("$prefix-mid")
+        ui.onNodeWithText("电量变化").performClick()
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.mainClock.advanceTimeBy(480)
+        assertEquals(title, y("Enco X3"), 1f)
+        assertEquals(first - 260f, y("降噪控制"), 1f)
+        ui.onNodeWithText("通透").performClick()
+        ui.runOnIdle { assertEquals(listOf("anc" to 2), writes) }
+        scrollBy(420f)
+        ui.onNodeWithText("Enco X3").assertIsNotDisplayed()
+        capture("$prefix-top")
+        scrollBy(-2000f)
+        assertEquals(first, y("降噪控制"), 1f)
+        assertEquals(title, y("Enco X3"), 1f)
+        ui.onNodeWithContentDescription("编辑").performClick()
+        ui.onNodeWithText("编辑仪表盘").assertIsDisplayed()
+    }
+
     @Test fun editingDragsCardsWithoutOperatingTheEarbuds() {
         val layouts = mutableListOf<List<String>>()
         val resets = mutableListOf<Boolean>()

@@ -1,11 +1,23 @@
 package dev.pedroz.opods
 
 import android.app.Application
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -105,6 +117,58 @@ class DashboardLayoutTest {
 @Config(sdk = [35], application = Application::class, qualifiers = "w360dp-h900dp-xhdpi")
 class DashboardEditorWidthTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun onlyMeasuredCardsCountTowardTheOverlayAndGapsBlockTheModel() {
+        // 900 dp window, 100 dp reserved for the dock, 600 dp of cards meets the 75% threshold.
+        val scroll = ScrollState(300)
+        val cardHeight = mutableStateOf(600.dp)
+        var taps = 0
+        ui.setContent {
+            MiuixKit.Theme(Appearance(false, Color(0xff006d61), "", false, GlassMode.Off)) {
+                DashboardFeed(scroll, 100.dp, overview = {
+                    Box(Modifier.fillMaxWidth().height(320.dp).testTag("overview").clickable { taps++ })
+                }) {
+                    Box(Modifier.fillMaxWidth().height(cardHeight.value).testTag("stack"))
+                }
+            }
+        }
+        fun y(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
+        val density = ui.density.density
+        assertEquals(0f, y("overview"), 1f)
+        assertEquals(332 * density - 300, y("stack"), 1f)
+        ui.runOnIdle { assertEquals((320 * density).toInt(), scroll.maxValue) }
+        ui.onRoot().performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(8f * density, 250f * density))
+            click(androidx.compose.ui.geometry.Offset(8f * density, 100f * density))
+        }
+        ui.runOnIdle {
+            assertEquals(1, taps)
+            cardHeight.value = 590.dp
+        }
+        // The same layout with a shorter stack moves as one, without extra scrolling space.
+        assertEquals(-122 * density, y("overview"), 1f)
+        assertEquals((122 * density).toInt(), scroll.maxValue)
+        ui.runOnIdle { cardHeight.value = 200.dp }
+        assertEquals(0f, y("overview"), 1f)
+        assertEquals(0, scroll.maxValue)
+    }
+
+    @Config(qualifiers = "w844dp-h390dp-land-xhdpi")
+    @Test fun shortLandscapeWindowScrollsTheOverviewWithTheCards() {
+        val scroll = ScrollState(240)
+        ui.setContent {
+            MiuixKit.Theme(Appearance(false, Color(0xff006d61), "", false, GlassMode.Off)) {
+                DashboardFeed(scroll, 100.dp, overview = {
+                    Box(Modifier.fillMaxWidth().height(320.dp).testTag("overview"))
+                }) {
+                    Box(Modifier.fillMaxWidth().height(900.dp).testTag("stack"))
+                }
+            }
+        }
+        fun y(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
+        assertEquals(-240f, y("overview"), 1f)
+        assertEquals(332 * ui.density.density - 240, y("stack"), 1f)
+    }
 
     @Test fun resetOnlyClearsTheCurrentDevicesLayoutOverride() {
         val app = RuntimeEnvironment.getApplication()

@@ -4,10 +4,17 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal fun remaining(s: PodsState): String? {
@@ -18,54 +25,116 @@ internal fun remaining(s: PodsState): String? {
     return tr("预计可播放 $mins 分钟", "Estimated playback · $mins min")
 }
 
-@Composable internal fun Screen.Dashboard(page: Page) {
-    val liveCards = s.dashboardCards()
+private data class DashboardPlan(
+    val layout: List<String>, val available: List<String>, val defaults: List<String>,
+    val placeholders: List<String>, val syncing: Boolean,
+)
+
+private fun PodsState.dashboardPlan(): DashboardPlan {
+    val liveCards = dashboardCards()
     // Plan the default rows once from a complete inventory. A returning headset keeps
     // its previous slots while it syncs. New devices start with the four common cards.
-    val syncing = s.online && (!s.ready || !s.device.optBoolean("initialReadsComplete", true))
-    val inventory = if (syncing) s.dashboardCards(s.savedControls?.strings().orEmpty().toSet(),
+    val syncing = online && (!ready || !device.optBoolean("initialReadsComplete", true))
+    val inventory = if (syncing) dashboardCards(savedControls?.strings().orEmpty().toSet(),
         includeLive = false) else liveCards
     val available = if (syncing) dashboardIds.filter { it in inventory || it in liveCards } else liveCards
     val placeholders = inventory - liveCards.toSet()
     val layouts = env.obj("dashboards")
-    val stored = layouts.optJSONArray(s.deviceId.ifBlank { "default" })?.strings()
-    val cold = !s.ready && s.savedControls == null
+    val stored = layouts.optJSONArray(deviceId.ifBlank { "default" })?.strings()
     val default = defaultDashboard(inventory)
-    val layout = resolveDashboard(stored, default)
-    val shown = layout.filter { it in available || cold && !(s.product == "06E010" && it == "anc") }
-    when (page) {
-        Page.Board -> {
-            key(s.deviceId, s.session, s.ready, syncing) {
-                DashboardEditor(layout, available, default, DASHBOARD_COLUMNS)
-            }
-            return
-        }
-        Page.Device -> { EarbudInfo(); return }
-        else -> Unit
-    }
-    if (!s.preview && s.product.isNotBlank()) LaunchedEffect(s.product, s.color) {
-        command("artworkFetch", "product" to s.product, "color" to s.color)
-    }
-    if (s.deviceId.isBlank()) {
-        Lobby()
-        return
-    }
-    Column(Modifier.fillMaxWidth()) {
-        EarbudOverview()
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SessionBar(showStatus = false)
-            DashboardDay(enabled = !s.preview && shown.any { it == "listening" || it == "posture" || it == "batteryTrend" }) {
-                dashboardRows(shown, DASHBOARD_COLUMNS).forEach { ids ->
-                    key(ids) { DashboardRow(ids, placeholders) }
-                }
-            }
-            if (shown.isEmpty() && s.ready) kit.Panel { kit.Link(Page.Board.title) { go(Page.Board) } }
-        }
+    return DashboardPlan(resolveDashboard(stored, default), available, default, placeholders, syncing)
+}
+
+@Composable internal fun Screen.DashboardEditor() {
+    val plan = s.dashboardPlan()
+    key(s.deviceId, s.session, s.ready, plan.syncing) {
+        DashboardEditor(plan.layout, plan.available, plan.defaults, DASHBOARD_COLUMNS)
     }
 }
 
-@Composable private fun Screen.EarbudInfo() {
+@Composable internal fun Screen.Dashboard(scroll: ScrollState, bottom: Dp) {
+    val plan = s.dashboardPlan()
+    val cold = !s.ready && s.savedControls == null
+    val shown = plan.layout.filter { it in plan.available || cold && !(s.product == "06E010" && it == "anc") }
+    if (!s.preview && s.product.isNotBlank()) LaunchedEffect(s.product, s.color) {
+        command("artworkFetch", "product" to s.product, "color" to s.color)
+    }
+    DashboardFeed(scroll, bottom, overview = { EarbudOverview() }) {
+        SessionBar(showStatus = false)
+        DashboardDay(enabled = !s.preview && shown.any { it == "listening" || it == "posture" || it == "batteryTrend" }) {
+            dashboardRows(shown, DASHBOARD_COLUMNS).forEach { ids ->
+                key(ids) { DashboardRow(ids, plan.placeholders) }
+            }
+        }
+        if (shown.isEmpty() && s.ready) kit.Panel { kit.Link(Page.Board.title) { go(Page.Board) } }
+    }
+}
+
+@Composable internal fun DashboardFeed(
+    scroll: ScrollState, bottom: Dp, overview: @Composable () -> Unit, cards: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.widthIn(max = 600.dp).fillMaxSize()) {
+        // Use the actual viewport even on the first frame of a predictive back gesture.
+        // A newly restored ScrollState has no viewportSize until after measurement.
+        val viewport = constraints.maxHeight
+        val insets = WindowInsets.statusBars
+        val surface = colors.surface
+        val gap = 12.dp
+        Layout(
+            modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = bottom),
+            content = {
+                Box(Modifier.fillMaxWidth()) { overview() }
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(surface, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                        // Cover gaps between cards as well. The parent still owns vertical drags.
+                        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                        .padding(horizontal = 16.dp).padding(top = gap),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) { cards() }
+            },
+        ) { items, limits ->
+            val status = insets.getTop(this)
+            val available = viewport - status - bottom.roundToPx()
+            val childLimits = limits.copy(minHeight = 0)
+            val header = items[0].measure(childLimits)
+            val stack = items[1].measure(childLimits)
+            // Measure before adding any space below the last row. Short lists scroll normally.
+            val span = header.height - status
+            val pin = span in 1 until available && stack.height - gap.roundToPx() >= available * .75f
+            val height = header.height + if (pin) maxOf(stack.height, available) else stack.height
+            layout(limits.maxWidth, maxOf(height, limits.minHeight)) {
+                val y = scroll.value
+                if (pin && y < span) {
+                    // Cancel only the parent's translation. The model retains its size and pose.
+                    header.placeRelativeWithLayer(0, y) {
+                        val fade = ((y.toFloat() / span - .22f) / .78f).coerceIn(0f, 1f)
+                        alpha = 1f - fade * fade * (3f - 2f * fade)
+                    }
+                } else {
+                    // Move a fully covered hero out of view so its texture and mist stop updating.
+                    header.placeRelative(0, if (pin) -status else 0)
+                }
+                stack.placeRelative(0, header.height)
+            }
+        }
+        // Keep cards passing behind the system clock legible up to the status bar edge.
+        Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(insets).drawWithCache {
+            val end = size.height + 12.dp.toPx()
+            val shade = Brush.verticalGradient(
+                0f to surface, size.height / end to surface.copy(alpha = .92f),
+                1f to surface.copy(alpha = 0f), endY = end,
+            )
+            onDrawBehind {
+                if (size.height > 0f && scroll.value > 0) {
+                    drawRect(shade, size = Size(size.width, end), alpha = (scroll.value / size.height).coerceAtMost(1f))
+                }
+            }
+        })
+    }
+}
+
+@Composable internal fun Screen.EarbudInfo() {
     val art = s.artwork
     kit.Panel {
         kit.Info(tr("型号", "Model"), value = s.name.removePrefix("OPPO "), icon = R.drawable.ic_control_phones)
