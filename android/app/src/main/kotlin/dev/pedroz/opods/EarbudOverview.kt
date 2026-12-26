@@ -176,9 +176,9 @@ private fun secondaryAccent(primary: Color): Color {
         .onGloballyPositioned { heroBounds = Rect(it.positionInRoot(), it.size.toSize()) }
         .graphicsLayer {
             alpha = if (inspecting) 0f else opacity
-        }, paused = inspecting) { yaw ->
+        }, paused = inspecting) { yaw, paths, snapshot ->
         if (choose || (s.color == null && !s.preview)) go(Page.Device)
-        else inspector?.show(heroBounds, yaw)
+        else inspector?.show(heroBounds, yaw, paths, snapshot)
     }
 }
 

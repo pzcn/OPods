@@ -1679,6 +1679,31 @@ class ComposeScreenTest {
         assertEquals("Returned page should keep scrolled position", beforeY, afterY, 2f)
     }
 
+    @Test fun heroModelMemoryPreservesAngleAndSnapshotForInspector() {
+        HeroModelMemory.clear()
+        val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            val key = HeroModelMemory.key("AA:BB", "067410", 1)
+            HeroModelMemory.put(key, listOf("/tmp/a.mesh"), 0, 1.75, 1.0 / 18, bmp)
+            val entry = requireNotNull(HeroModelMemory.get(key))
+            assertEquals(1.75, entry.angle, 1e-6)
+            assertEquals(listOf("/tmp/a.mesh"), entry.paths)
+            assertEquals(bmp, entry.frame)
+
+            val inspect = ModelInspectState()
+            inspect.show(null, entry.angle, entry.paths, entry.frame)
+            assertEquals(1.75, inspect.initialYaw, 1e-6)
+            assertEquals(listOf("/tmp/a.mesh"), inspect.initialPaths)
+            assertEquals(bmp, inspect.initialSnapshot)
+            inspect.finishClose()
+            assertEquals(null, inspect.initialSnapshot)
+            assertEquals(null, inspect.initialPaths)
+        } finally {
+            HeroModelMemory.clear()
+            bmp.recycle()
+        }
+    }
+
     @Test fun soundWavesSkipsConfirmWhenAudioPermissionAlreadyGranted() {
         val calls = mutableListOf<String>()
         val env = json(ONBOARDING_COMPLETE to true, "audioAllowed" to true, "playbackEffects" to true, "musicReactive" to false)

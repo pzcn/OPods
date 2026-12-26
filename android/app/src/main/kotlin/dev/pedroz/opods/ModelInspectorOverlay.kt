@@ -1,5 +1,6 @@
 package dev.pedroz.opods
 
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
@@ -7,6 +8,7 @@ import androidx.compose.animation.core.EaseInOutCubic
 import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.shadow.Shadow
@@ -74,16 +77,22 @@ internal class ModelInspectState {
         private set
     var initialYaw by mutableDoubleStateOf(0.0)
         private set
+    var initialPaths by mutableStateOf<List<String>?>(null)
+        private set
+    var initialSnapshot by mutableStateOf<Bitmap?>(null)
+        private set
     private var onDismissed: (() -> Unit)? = null
     val progress = Animatable(0f)
     // Cancelling a back gesture must not cancel the animation that finishes dismissal.
     val backProgress = Animatable(0f)
     val expansion: Float get() = progress.value.coerceIn(0f, 1f) * (1f - backProgress.value.coerceIn(0f, 1f) * .45f)
 
-    fun show(bounds: Rect?, yaw: Double) {
+    fun show(bounds: Rect?, yaw: Double, paths: List<String> = emptyList(), snapshot: Bitmap? = null) {
         if (active) return
         origin = bounds
         initialYaw = yaw
+        initialPaths = paths.takeIf { it.isNotEmpty() }
+        initialSnapshot = snapshot?.takeUnless { it.isRecycled }
         active = true
         open = true
     }
@@ -97,6 +106,8 @@ internal class ModelInspectState {
     internal fun finishClose() {
         val cb = onDismissed
         onDismissed = null
+        initialSnapshot = null
+        initialPaths = null
         active = false
         cb?.invoke()
     }
@@ -135,7 +146,7 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
         }
     }
 
-    var paths by remember { mutableStateOf<List<String>?>(null) }
+    var paths by remember { mutableStateOf<List<String>?>(state.initialPaths) }
     var attempt by remember { mutableIntStateOf(0) }
     var index by remember { mutableIntStateOf(0) }
     var yaw by remember { mutableDoubleStateOf(state.initialYaw) }
@@ -146,6 +157,7 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
 
     var resetJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(attempt) {
+        if (attempt == 0 && paths != null) return@LaunchedEffect
         paths = null
         index = 0
         if (s.color != null && s.product.isNotBlank()) {
@@ -264,12 +276,25 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
             contentAlignment = Alignment.Center,
         ) {
             var ready by remember(path) { mutableStateOf(false) }
-            if (!ready) ProductPhoto(fullBleed = true)
+            val snap = state.initialSnapshot?.takeUnless { it.isRecycled }
+            if (!ready) {
+                if (snap != null) Image(snap.asImageBitmap(), s.name, Modifier.fillMaxSize())
+                else ProductPhoto(fullBleed = true)
+            }
             if (path != null) key(path) {
                 val fail = { if (paths?.getOrNull(index) == path) index++ }
                 if (path.endsWith(".mesh")) {
                     AndroidView(
-                        factory = { ctx -> ModelTexture(ctx, File(path), onFirstFrame = { ready = true }, onError = fail) },
+                        factory = { ctx ->
+                            ModelTexture(
+                                ctx,
+                                File(path),
+                                initialYaw = displayYaw,
+                                initialPitch = displayPitch,
+                                onFirstFrame = { ready = true },
+                                onError = fail,
+                            )
+                        },
                         modifier = Modifier.fillMaxSize(),
                         update = { it.pose(displayYaw, displayPitch) },
                     )

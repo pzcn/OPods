@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,7 +46,10 @@ internal object ProductBitmapCache {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
 
-    fun clear() = cache.evictAll()
+    fun clear() {
+        cache.evictAll()
+        HeroModelMemory.clear()
+    }
 
     fun peek(file: String) = if (file.isBlank()) null else cache.get(file)?.takeUnless { it.isRecycled }
 
@@ -100,18 +104,57 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     return 2 * PI * speed * dt.coerceIn(0.0, .1) * (3 - 2 * t) * t * t
 }
 
+internal object HeroModelMemory {
+    data class Entry(
+        val paths: List<String>,
+        val index: Int,
+        val angle: Double,
+        val speed: Double,
+        val frame: Bitmap?,
+    )
+
+    private val entries = object : LinkedHashMap<String, Entry>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 4
+    }
+
+    fun key(deviceId: String, product: String, color: Int?): String = "$deviceId|$product|$color"
+
+    fun get(key: String): Entry? = synchronized(entries) {
+        entries[key]?.let { e ->
+            val bmp = e.frame?.takeUnless { it.isRecycled }
+            if (bmp === e.frame) e else e.copy(frame = bmp)
+        }
+    }
+
+    fun put(key: String, paths: List<String>, index: Int, angle: Double, speed: Double, frame: Bitmap?) = synchronized(entries) {
+        entries[key] = Entry(paths, index, angle, speed, frame?.takeUnless { it.isRecycled })
+    }
+
+    fun clear() = synchronized(entries) { entries.clear() }
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
-@Composable internal fun Screen.HeroProduct(modifier: Modifier, paused: Boolean, onClick: (Double) -> Unit) = key(s.deviceId, s.product, s.color) {
-    var paths by remember { mutableStateOf(emptyList<String>()) }
-    var index by remember { mutableIntStateOf(0) }
+@Composable internal fun Screen.HeroProduct(
+    modifier: Modifier,
+    paused: Boolean,
+    onClick: (Double, List<String>, Bitmap?) -> Unit,
+) = key(s.deviceId, s.product, s.color) {
     val color = s.color
+    val thumbnail = LocalLobbyThumbnail.current
+    val memKey = HeroModelMemory.key(s.deviceId, s.product, color)
+    val cached = remember(memKey) { if (thumbnail != null) null else HeroModelMemory.get(memKey) }
+    var paths by remember(memKey) { mutableStateOf(cached?.paths.orEmpty()) }
+    var index by remember(memKey) { mutableIntStateOf(cached?.index ?: 0) }
     val stillFile = s.artwork.str("modelPath").ifBlank { s.artwork.str("path") }
     val auto = env.optBoolean("artworkAuto", true)
     LaunchedEffect(auto) {
         if (color != null && s.product.isNotBlank()) {
             request("modelFetch", json("product" to s.product, "color" to color)) { result ->
-                paths = (result as? List<*>)?.filterIsInstance<String>().orEmpty()
-                index = 0
+                val fetched = (result as? List<*>)?.filterIsInstance<String>().orEmpty()
+                if (fetched != paths) {
+                    paths = fetched
+                    index = 0
+                }
             }
         }
     }
@@ -121,16 +164,45 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     val sharedTransitioning = LocalSharedScope.current?.isTransitionActive == true
     var visible by remember { mutableStateOf(true) }
     var width by remember { mutableFloatStateOf(1f) }
-    var angle by remember(path) { mutableDoubleStateOf(0.0) }
-    var speed by remember(path) { mutableDoubleStateOf(1.0 / 18) }
+    var angle by remember(memKey) { mutableDoubleStateOf(cached?.angle ?: 0.0) }
+    var speed by remember(memKey) { mutableDoubleStateOf(cached?.speed ?: (1.0 / 18)) }
     var loaded by remember(path) { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var release by remember { mutableStateOf<Float?>(null) }
     val mesh = path?.endsWith(".mesh") == true
-    var frozenFrame by remember(path) { mutableStateOf<Bitmap?>(null) }
+    var frozenFrame by remember(memKey) { mutableStateOf(cached?.frame) }
+    var textureRef by remember(memKey) { mutableStateOf<ModelTexture?>(null) }
+    var turntableFrame by remember(memKey) { mutableStateOf<Bitmap?>(null) }
+    fun captureLiveFrame(): Bitmap? {
+        val live = if (mesh) {
+            val view = textureRef
+            if (loaded && view != null && view.isAvailable && view.width > 0 && view.height > 0) {
+                runCatching { view.bitmap }.getOrNull()
+            } else null
+        } else {
+            turntableFrame?.takeUnless { it.isRecycled }
+        }
+        val chosen = live ?: frozenFrame?.takeUnless { it.isRecycled }
+        if (chosen != null) frozenFrame = chosen
+        return chosen
+    }
     val drag = rememberDraggableState { dx -> angle += dx / width * 2 * PI }
-    val thumbnail = LocalLobbyThumbnail.current
     val freezeTexture = leaving || sharedTransitioning || thumbnail != null
+    val snap = remember(freezeTexture, loaded, frozenFrame) {
+        if (freezeTexture && mesh && loaded) {
+            captureLiveFrame()
+        } else {
+            frozenFrame?.takeUnless { it.isRecycled }
+        }
+    }
+    DisposableEffect(memKey) {
+        onDispose {
+            val frame = captureLiveFrame()
+            if (paths.isNotEmpty() || frame != null) {
+                HeroModelMemory.put(memKey, paths, index, angle, speed, frame)
+            }
+        }
+    }
     LaunchedEffect(owner, path, loaded, visible, s.online, dragging, paused, freezeTexture) {
         if (paused || freezeTexture || !loaded || !visible || dragging || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -164,14 +236,21 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     Box(modifier.onGloballyPositioned {
         width = it.size.width.coerceAtLeast(1).toFloat()
         visible = !it.boundsInWindow().isEmpty
-    }.clickable(enabled = !paused && !leaving) { onClick(angle) }
+    }.clickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        enabled = !paused && !leaving,
+    ) {
+        val live = captureLiveFrame()
+        HeroModelMemory.put(memKey, paths, index, angle, speed, live)
+        onClick(angle, paths, live)
+    }
         .draggable(drag, Orientation.Horizontal, enabled = loaded && !paused && !freezeTexture,
             onDragStarted = { dragging = true }, onDragStopped = { release = it; dragging = false }),
         contentAlignment = Alignment.Center) {
-        val snap = frozenFrame
         // WebP keeps its current frame while paused. Only a detached mesh needs a still.
         if (!loaded || (mesh && freezeTexture)) {
-            if (snap != null && !snap.isRecycled) {
+            if (thumbnail == null && snap != null && !snap.isRecycled) {
                 Image(snap.asImageBitmap(), s.name, Modifier.fillMaxSize())
             } else {
                 ProductImage(s.name, s.product, thumbnail ?: if (s.preview) "" else stillFile,
@@ -188,7 +267,14 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
                 if (!freezeTexture) {
                     AndroidView(
                         factory = { ctx ->
-                            ModelTexture(ctx, File(path), onFirstFrame = { loaded = true; frozenFrame = null }, onError = fail)
+                            ModelTexture(
+                                ctx,
+                                File(path),
+                                initialYaw = angle,
+                                initialPitch = FilamentModel.HOME_PITCH,
+                                onFirstFrame = { loaded = true; frozenFrame = null },
+                                onError = fail,
+                            ).also { textureRef = it }
                         },
                         modifier = Modifier.fillMaxSize(),
                         update = { it.pose(angle, FilamentModel.HOME_PITCH) },
@@ -196,12 +282,20 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
                             if (loaded && frozenFrame == null && view.isAvailable && view.width > 0 && view.height > 0) {
                                 frozenFrame = runCatching { view.bitmap }.getOrNull()
                             }
+                            if (textureRef === view) textureRef = null
                             loaded = false
                         },
                     )
                 }
             } else {
-                Turntable(path, { angle }, width.roundToInt(), ready = { rate -> speed = rate; loaded = true }, fail = fail)
+                Turntable(
+                    path,
+                    { angle },
+                    width.roundToInt(),
+                    ready = { rate -> speed = rate; loaded = true },
+                    onFrame = { turntableFrame = it },
+                    fail = fail,
+                )
             }
         }
     }
@@ -291,12 +385,13 @@ internal class TurntableFrames(private val data: ByteArray) {
 }
 
 @Composable internal fun Turntable(
-    path: String, yaw: () -> Double, displaySize: Int = 0, ready: (Double) -> Unit = {}, fail: () -> Unit,
+    path: String, yaw: () -> Double, displaySize: Int = 0, ready: (Double) -> Unit = {}, onFrame: (Bitmap) -> Unit = {}, fail: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext
     var frame by remember(path) { mutableStateOf<Bitmap?>(null) }
     val angle by rememberUpdatedState(yaw)
     val targetSize by rememberUpdatedState(displaySize)
+    val frameSink by rememberUpdatedState(onFrame)
     LaunchedEffect(path) {
         val file = File(path)
         val frames = withContext(Dispatchers.IO) {
@@ -311,6 +406,7 @@ internal class TurntableFrames(private val data: ByteArray) {
             val image = withContext(Dispatchers.Default) { runCatching { frames.decode(index, size) }.getOrNull() }
             if (image == null) { fail(); return@collect } else {
                 frame = image
+                frameSink(image)
                 if (first) ready(frames.spinRate)
                 if (first && index == 0) ArtworkStore.saveStill(app, ModelStill(file)) { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 first = false

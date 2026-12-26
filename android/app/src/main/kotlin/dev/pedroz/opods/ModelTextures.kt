@@ -12,7 +12,14 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Each texture owns one render queue. Release the texture only after Filament detaches. */
-internal class ModelTexture(context: Context, private val file: File, private val onFirstFrame: () -> Unit = {}, private val onError: () -> Unit) :
+internal class ModelTexture(
+    context: Context,
+    private val file: File,
+    initialYaw: Double = 0.0,
+    initialPitch: Double = FilamentModel.HOME_PITCH,
+    private val onFirstFrame: () -> Unit = {},
+    private val onError: () -> Unit,
+) :
     TextureView(context), TextureView.SurfaceTextureListener {
     private var renderer: Renderer? = null
     private var firstFrame = true
@@ -23,8 +30,8 @@ internal class ModelTexture(context: Context, private val file: File, private va
     }
 
     // Compose can deliver the initial pose before TextureView has a surface.
-    private var requestedYaw = 0.0
-    private var requestedPitch = FilamentModel.HOME_PITCH
+    private var requestedYaw = initialYaw
+    private var requestedPitch = initialPitch
     fun pose(yaw: Double, pitch: Double) {
         requestedYaw = yaw
         requestedPitch = pitch
