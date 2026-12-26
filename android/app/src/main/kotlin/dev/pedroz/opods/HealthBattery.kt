@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -22,25 +23,49 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.*
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
+internal const val HOUR_MILLIS = 3_600_000L
+internal const val DAY_MILLIS = 24 * HOUR_MILLIS
 private const val batteryGap = 15 * 60_000L
+
+// Slide the time axis even when disconnected. A tick only reuses the in-memory readings.
+@Composable internal fun rememberBatteryTime(rows: List<JSONObject>, visible: Boolean = true): Long {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember(rows) { mutableLongStateOf(System.currentTimeMillis()) }
+    if (visible && rows.isNotEmpty()) LaunchedEffect(lifecycle, rows) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(60_000L - now % 60_000L)
+            }
+        }
+    }
+    return now
+}
 
 internal data class BatteryPoint(val level: Int, val charging: Boolean, val linked: Boolean)
 
-internal class BatteryReading(val time: Long, val mode: String, private val points: Array<BatteryPoint?>) {
+internal class BatteryReading(val time: Long, val mode: String, private val points: Array<BatteryPoint?>, val position: Long) {
     operator fun get(side: Int) = points[side]
     val hasBud get() = points[0] != null || points[1] != null
 }
 
-internal class BatteryHistory(val start: Long, val end: Long, val readings: List<BatteryReading>, val samples: List<JSONObject>) {
-    private val timestamps = LongArray(readings.size) { readings[it].time }
+internal class BatteryHistory(
+    val start: Long, val end: Long, val readings: List<BatteryReading>,
+    val connected: Boolean = false, val breaks: List<Long> = emptyList(),
+) {
+    private val timestamps = LongArray(readings.size) { readings[it].position }
     val times = timestamps.asList()
-    fun fraction(time: Long) = (time - start).toFloat() / (end - start)
+    fun fraction(position: Long) = if (end == start) 1f else (position - start).toFloat() / (end - start)
 
     fun nearest(fraction: Float): Int {
         val time = start + ((end - start) * fraction.coerceIn(0f, 1f).toDouble()).roundToLong()
@@ -59,31 +84,63 @@ internal class BatteryHistory(val start: Long, val end: Long, val readings: List
     }
 }
 
-/** PowerLog orders rows by wall time. Only fresh reports can create points. */
-internal fun batteryHistory(rows: List<JSONObject>, session: Long?, hours: Int, now: Long): BatteryHistory {
-    val since = now - hours * 3_600_000L
-    val period = if (hours != 0) rows.filter { it.optLong("time") in since..now } else {
-        val id = session ?: rows.lastOrNull { row ->
-            row.optLong("time") <= now && row.str("mode") != "end" && (0..2).any { side ->
-                row.arr("fresh").optBoolean(side) && row.arr("levels").optInt(side, -1) in 0..100
-            }
-        }?.optLong("session")
-        rows.filter { it.optLong("time") <= now && it.optLong("session") == id }
+/** Retain the receipt time for the cursor. Only the horizontal coordinate skips offline time. */
+internal class BatteryWindow(
+    val rows: List<JSONObject>, val start: Long, val end: Long,
+    private val offsets: LongArray? = null, val breaks: List<Long> = emptyList(),
+) {
+    val connected get() = offsets != null
+    fun position(i: Int): Long = offsets?.get(i) ?: rows[i].optLong("time")
+}
+
+// Session identifiers are local to a boot. Reject clock jumps or reused IDs from imported data.
+private fun connectionInterval(a: JSONObject, b: JSONObject): Long? {
+    if (a.str("mode") == "end" || a.isNull("session") || b.isNull("session") ||
+        a.optLong("session") != b.optLong("session") || a.isNull("elapsed") || b.isNull("elapsed")) return null
+    val elapsed = b.optLong("elapsed") - a.optLong("elapsed")
+    val wall = b.optLong("time") - a.optLong("time")
+    return elapsed.takeIf { it in 0..PowerLog.WEEK_MS && wall >= 0 && abs(wall - it) <= 60_000L }
+}
+
+internal fun connectedBatteryWindow(rows: List<JSONObject>, now: Long): BatteryWindow {
+    val recent = rows.filter { it.optLong("time") in (now - PowerLog.WEEK_MS)..now }
+    val offsets = LongArray(recent.size)
+    val breaks = mutableListOf<Long>()
+    var total = 0L
+    for (i in 1 until recent.size) {
+        val elapsed = connectionInterval(recent[i - 1], recent[i])
+        // A silent but continuous link still takes time. It cannot establish battery or wear values.
+        if (elapsed != null) {
+            total += elapsed
+        } else if (breaks.lastOrNull() != total) {
+            breaks += total
+        }
+        offsets[i] = total
     }
-    val end = if (session == null && hours == 0 && period.isNotEmpty()) period.last().optLong("time") else now
-    val start = if (hours == 0) min(period.firstOrNull()?.optLong("time") ?: end, end - 300_000L) else since
+    val start = (total - 6 * HOUR_MILLIS).coerceAtLeast(0L)
+    return BatteryWindow(recent, start, total, offsets, breaks.filter { it > start && it < total })
+}
+
+internal fun batteryHistory(rows: List<JSONObject>, hours: Int, now: Long): BatteryHistory =
+    batteryHistory(BatteryWindow(rows, now - hours * HOUR_MILLIS, now))
+
+/** PowerLog orders rows by wall time. Only fresh reports can create points. */
+internal fun batteryHistory(window: BatteryWindow): BatteryHistory {
     val previous = arrayOfNulls<JSONObject>(3)
-    val readings = period.mapNotNull { row ->
+    val readings = window.rows.mapIndexedNotNull { index, row ->
+        val position = window.position(index)
+        if (position !in window.start..window.end) return@mapIndexedNotNull null
+        if (index > 0 && connectionInterval(window.rows[index - 1], row) == null) previous.fill(null)
+        val time = row.optLong("time")
         val levels = row.arr("levels")
         val fresh = row.arr("fresh")
         val charges = row.arr("charging")
         val mode = row.str("mode")
-        val time = row.optLong("time")
         val points = Array(3) { side ->
             val last = previous[side]
             val charging = charges.optBoolean(side)
             val level = levels.optInt(side, -1)
-            val linked = last != null && last.optLong("session") == row.optLong("session") &&
+            val linked = last != null &&
                 time - last.optLong("time") in 0..batteryGap &&
                 row.optLong("elapsed") - last.optLong("elapsed") in 0..batteryGap &&
                 last.arr("charging").optBoolean(side) == charging
@@ -93,32 +150,55 @@ internal fun batteryHistory(rows: List<JSONObject>, session: Long?, hours: Int, 
                 BatteryPoint(level, charging, linked)
             } else null
         }
-        if (points.any { it != null }) BatteryReading(time, mode, points) else null
+        if (points.any { it != null }) BatteryReading(time, mode, points, position) else null
     }
-    return BatteryHistory(start, end, readings, period)
+    return BatteryHistory(window.start, window.end, readings, window.connected, window.breaks)
 }
 
 @Composable internal fun Screen.BatteryDetails(rows: List<JSONObject>, fromTrend: Boolean = false) {
-    val current = s.session.takeIf { s.ready && !s.preview }
-    var range by rememberSaveable { mutableIntStateOf(if (fromTrend) 1 else 0) }
-    val chart = remember(rows, range, current) {
-        batteryHistory(rows, current, listOf(0, 24, 168)[range], System.currentTimeMillis())
+    var range by rememberSaveable { mutableIntStateOf(0) }
+    val now = rememberBatteryTime(rows, !readOnly)
+    val window = remember(rows, range, now) {
+        when (range) {
+            0 -> connectedBatteryWindow(rows, now)
+            1 -> BatteryWindow(rows, now - DAY_MILLIS, now)
+            else -> BatteryWindow(rows, now - PowerLog.WEEK_MS, now)
+        }
     }
+    val chart = remember(window) { batteryHistory(window) }
+    val labels = listOf(tr("连接 6 小时", "6h connected"), tr("24 小时", "24 hr"), tr("7 天", "7 days"))
     if (!fromTrend) {
         if (s.online) BatterySummary()
         Section(if (s.online) tr("电量变化", "Battery history") else s.name + tr(" · 本地电量记录", " · Saved battery history"))
     }
-    val first = if (current == null) tr("最近一次", "Latest") else tr("本次", "Current")
-    SegmentedTabs(listOf(first, tr("24 小时", "24 hr"), tr("7 天", "7 days")), range) { range = it }
+    SegmentedTabs(labels, range, compactLabels = listOf(tr("连接 6h", "6h linked"), labels[1], labels[2])) { range = it }
     kit.Panel {
         if (chart.readings.isEmpty()) {
-            EmptyHealth(R.drawable.ic_dash_power, tr("这段时间暂无电量记录", "No readings for this period"),
-                tr("连接耳机后会自动记录电量变化。", "Battery readings are saved while connected."))
+            val last = remember(rows, chart) {
+                rows.lastOrNull { row ->
+                    row.optLong("time") in (now - PowerLog.WEEK_MS)..now &&
+                        row.str("mode") != "end" && (0..2).any { side ->
+                            row.arr("fresh").optBoolean(side) && row.arr("levels").optInt(side, -1) in 0..100
+                        }
+                }?.optLong("time")
+            }
+            if (last != null) {
+                val wider = if (last >= now - DAY_MILLIS) 1 else 2
+                val time = batteryDate(last, "MM-dd HH:mm")
+                kit.Link(tr("查看过去 ${labels[wider]}", "View last ${labels[wider]}"),
+                    tr("上次记录 · $time", "Last reading · $time"), icon = R.drawable.ic_dash_history) { range = wider }
+            } else {
+                EmptyHealth(R.drawable.ic_dash_power, tr("这段时间暂无电量记录", "No readings for this period"),
+                    tr("连接耳机后会自动记录电量变化。", "Battery readings are saved while connected."))
+            }
         } else {
             key(range) { BatteryChart(chart, includeCase = fromTrend) }
         }
     }
-    BatteryUsage(chart.samples)
+    if (chart.breaks.isNotEmpty() && chart.readings.isNotEmpty()) {
+        Hint(tr("虚线表示重新连接，断开期间不计时。", "Dashed lines mark reconnects. Time offline is skipped."))
+    }
+    BatteryUsage(window)
 }
 
 @Composable private fun Screen.BatterySummary() {
@@ -170,26 +250,34 @@ internal fun batteryHistory(rows: List<JSONObject>, session: Long?, hours: Int, 
 }
 
 // Duration uses monotonic time. Consecutive reports from different sessions or over 15 minutes apart are unrelated.
-internal fun batteryUsage(samples: List<JSONObject>): LongArray {
+internal fun batteryUsage(window: BatteryWindow): LongArray {
+    val samples = window.rows
     val totals = LongArray(3)
     for (i in 1 until samples.size) {
         val a = samples[i - 1]
         val b = samples[i]
-        val elapsed = b.optLong("elapsed") - a.optLong("elapsed")
+        val to = window.position(i)
+        if (to <= window.start || to > window.end) continue
+        val from = window.position(i - 1)
+        if (b.optLong("time") - a.optLong("time") !in 0..batteryGap) continue
+        val elapsed = connectionInterval(a, b) ?: continue
         val kind = when (a.str("mode")) {
             "anc", "normal" -> 0
             "idle" -> 1
             "call" -> 2
             else -> -1
         }
-        if (kind >= 0 && elapsed in 1..batteryGap && a.optLong("session") == b.optLong("session") &&
-            (0..1).any { a.arr("active").optBoolean(it) }) totals[kind] += elapsed
+        if (kind >= 0 && elapsed in 1..batteryGap &&
+            (0..1).any { a.arr("active").optBoolean(it) }) {
+            // The preceding report can establish wear across the left edge, never a chart point.
+            totals[kind] += if (from < window.start) min(elapsed, to - window.start) else elapsed
+        }
     }
     return totals
 }
 
-@Composable private fun BatteryUsage(samples: List<JSONObject>) {
-    val usage = remember(samples) { batteryUsage(samples) }
+@Composable private fun BatteryUsage(window: BatteryWindow) {
+    val usage = remember(window) { batteryUsage(window) }
     if (usage.none { it > 0 }) return
     Section(tr("使用时长", "Usage"))
     kit.Panel {
@@ -219,7 +307,7 @@ internal fun DrawScope.drawBatteryTrace(chart: BatteryHistory, side: Int, color:
     var previous = Offset.Zero
     for (row in chart.readings) {
         val p = row[side] ?: continue
-        val point = Offset(chart.fraction(row.time) * size.width, size.height * (1 - p.level / 100f))
+        val point = Offset(chart.fraction(row.position) * size.width, size.height * (1 - p.level / 100f))
         if (p.linked) {
             val corner = Offset(point.x, previous.y)
             drawLine(color, previous, corner, width, StrokeCap.Round)
@@ -230,24 +318,26 @@ internal fun DrawScope.drawBatteryTrace(chart: BatteryHistory, side: Int, color:
     }
 }
 
+private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+    .format(DateTimeFormatter.ofPattern(pattern))
+
 @Composable internal fun BatteryChart(history: BatteryHistory, includeCase: Boolean = false) {
     val hasCase = remember(history) { history.readings.any { it[2] != null } }
     // A case-only report cannot supply either earbud's cursor value when its line is hidden.
     val buds = remember(history) {
         if (!hasCase || history.readings.all { it.hasBud }) history else {
             val rows = history.readings.filter { it.hasBud }
-            if (rows.isEmpty()) null else BatteryHistory(history.start, history.end, rows, history.samples)
+            if (rows.isEmpty()) null else BatteryHistory(history.start, history.end, rows, history.connected, history.breaks)
         }
     }
     var showCase by rememberSaveable { mutableStateOf(includeCase) }
     val onlyCase = buds == null
     val chart = if (showCase) history else buds ?: history
-    var focus by remember(chart) { mutableIntStateOf(chart.readings.lastIndex) }
+    // Keep a selected point across minute ticks while the visible readings stay the same.
+    var focus by remember(showCase, chart.times) { mutableIntStateOf(chart.readings.lastIndex) }
     val palette = batteryColors()
     val lastSide = if (onlyCase || (showCase && hasCase)) 2 else 1
-    val longRange = chart.end - chart.start >= 86_400_000L
-    fun date(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern(pattern))
+    val longRange = chart.connected || chart.end - chart.start >= DAY_MILLIS
     val reading = chart.readings[focus]
     val selected = reading.time
     val caption = when (reading.mode) {
@@ -259,7 +349,7 @@ internal fun DrawScope.drawBatteryTrace(chart: BatteryHistory, side: Int, color:
     }
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val time = date(selected, if (longRange || date(selected, "MM-dd") != date(System.currentTimeMillis(), "MM-dd")) "MM-dd HH:mm" else "HH:mm")
+            val time = batteryDate(selected, if (longRange) "MM-dd HH:mm" else "HH:mm")
             kit.Label(if (caption.isEmpty()) time else "$time · $caption", Modifier.weight(1f), 14, colors.muted)
             if (hasCase && !onlyCase) {
                 kit.Label(tr("充电盒", "Case"), Modifier.clip(CircleShape)
@@ -287,52 +377,79 @@ internal fun DrawScope.drawBatteryTrace(chart: BatteryHistory, side: Int, color:
                 horizontalAlignment = Alignment.End) {
                 for (level in listOf(100, 50, 0)) kit.Label("$level%", size = 12, color = colors.muted)
             }
-            val grid = colors.text.copy(.1f)
-            val cursor = colors.muted.copy(.34f)
-            val entrance = remember { Animatable(0f) }
-            LaunchedEffect(Unit) { entrance.animateTo(1f, tween(420)) }
-            fun select(x: Float, width: Int) { if (width > 0) focus = chart.nearest(x / width) }
-            Spacer(Modifier.weight(1f).padding(vertical = 8.dp).height(156.dp).pointerInput(chart) {
-                detectTapGestures { select(it.x, size.width) }
-            }.pointerInput(chart) {
-                detectHorizontalDragGestures(
-                    onDragEnd = { focus = chart.readings.lastIndex },
-                    onDragCancel = { focus = chart.readings.lastIndex },
-                ) { change, _ -> select(change.position.x, size.width) }
-            }.drawWithCache {
-                // A week of samples need only be recorded once per visible series.
-                // Keep the moving cursor and reveal animation outside the cached layers.
-                val traces = List(lastSide + 1) { side ->
-                    val layer = obtainGraphicsLayer()
-                    layer.record {
-                        drawBatteryTrace(chart, side, palette[side], 2.dp.toPx(), 2.dp.toPx())
-                    }
-                    layer
-                }
-                onDrawBehind {
-                    val pad = 5.dp.toPx()
-                    clipRect(-pad, -pad, (size.width + pad) * entrance.value, size.height + pad) {
-                        for (i in 0..4) {
-                            val y = size.height * i / 4
-                            drawLine(grid, Offset(0f, y), Offset(size.width, y))
+            Column(Modifier.weight(1f)) {
+                val grid = colors.text.copy(.1f)
+                val cursor = colors.muted.copy(.34f)
+                val entrance = remember { Animatable(0f) }
+                LaunchedEffect(Unit) { entrance.animateTo(1f, tween(420)) }
+                fun select(x: Float, width: Int) { if (width > 0) focus = chart.nearest(x / width) }
+                Spacer(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(156.dp).pointerInput(chart) {
+                    detectTapGestures { select(it.x, size.width) }
+                }.pointerInput(chart) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = { focus = chart.readings.lastIndex },
+                        onDragCancel = { focus = chart.readings.lastIndex },
+                    ) { change, _ -> select(change.position.x, size.width) }
+                }.drawWithCache {
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
+                    // A week of samples need only be recorded once per visible series.
+                    // Keep the moving cursor and reveal animation outside the cached layers.
+                    val traces = List(lastSide + 1) { side ->
+                        val layer = obtainGraphicsLayer()
+                        layer.record {
+                            drawBatteryTrace(chart, side, palette[side], 2.dp.toPx(), 2.dp.toPx())
                         }
-                        val current = chart.readings[focus]
-                        val x = chart.fraction(current.time) * size.width
-                        drawLine(cursor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
-                        traces.forEachIndexed { side, trace ->
-                            drawLayer(trace)
-                            val point = current[side] ?: return@forEachIndexed
-                            val y = size.height * (1 - point.level / 100f)
-                            drawCircle(palette[side], 4.dp.toPx(), Offset(x, y))
+                        layer
+                    }
+                    onDrawBehind {
+                        val pad = 5.dp.toPx()
+                        clipRect(-pad, -pad, (size.width + pad) * entrance.value, size.height + pad) {
+                            for (i in 0..4) {
+                                val y = size.height * i / 4
+                                drawLine(grid, Offset(0f, y), Offset(size.width, y))
+                            }
+                            for (boundary in chart.breaks) {
+                                val x = chart.fraction(boundary) * size.width
+                                drawLine(cursor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx(), pathEffect = dash)
+                            }
+                            val current = chart.readings[focus]
+                            val x = chart.fraction(current.position) * size.width
+                            drawLine(cursor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                            traces.forEachIndexed { side, trace ->
+                                drawLayer(trace)
+                                val point = current[side] ?: return@forEachIndexed
+                                val y = size.height * (1 - point.level / 100f)
+                                drawCircle(palette[side], 4.dp.toPx(), Offset(x, y))
+                            }
                         }
                     }
-                }
-            })
+                })
+                BatteryTimeAxis(chart)
+            }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            val format = if (chart.end - chart.start > 86_400_000L) "MM-dd" else "HH:mm"
-            kit.Label(date(chart.start, format), size = 12, color = colors.muted)
-            kit.Label(date(chart.end, format), size = 12, color = colors.muted)
+    }
+}
+
+@Composable private fun BatteryTimeAxis(chart: BatteryHistory) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (chart.connected) {
+            val duration = chart.end - chart.start
+            if (duration < 60_000L) {
+                kit.Label(tr("累计连接不足 1 分钟", "Connected for less than a minute"),
+                    Modifier.align(Alignment.CenterEnd), size = 12, color = colors.muted)
+            } else {
+                val middle = healthDuration((duration / 2000).toInt())
+                val end = healthDuration((duration / 1000).toInt())
+                kit.Label("0", Modifier.align(Alignment.CenterStart), size = 12, color = colors.muted)
+                if (duration >= 600_000L && segmentsFit(listOf("0", middle, end), maxWidth, 4.dp, size = 12)) {
+                    kit.Label(middle, Modifier.align(Alignment.Center), size = 12, color = colors.muted)
+                }
+                kit.Label(end, Modifier.align(Alignment.CenterEnd), size = 12, color = colors.muted)
+            }
+        } else {
+            val format = if (chart.end - chart.start > DAY_MILLIS) "MM-dd" else "HH:mm"
+            kit.Label(batteryDate(chart.start, format), Modifier.align(Alignment.CenterStart), size = 12, color = colors.muted)
+            kit.Label(batteryDate(chart.end, format), Modifier.align(Alignment.CenterEnd), size = 12, color = colors.muted)
         }
     }
 }

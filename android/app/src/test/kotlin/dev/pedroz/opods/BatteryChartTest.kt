@@ -37,7 +37,7 @@ class BatteryChartTest {
         )
         val chart = batteryHistory(listOf(
             row(listOf(true, true, false), "call"), row(listOf(false, false, true), "idle"),
-        ), 1L, 0, 1_750_000_000_000L)
+        ), 6, 1_750_000_000_000L)
         render(chart)
         ui.onNodeWithText("左耳 42%").assertIsDisplayed()
         ui.onNodeWithText("通话", substring = true).assertIsDisplayed()
@@ -56,7 +56,7 @@ class BatteryChartTest {
         )
         val history = batteryHistory(listOf(
             row(0, 88, "normal"), row(10, 64, "call"), row(10, 64, "end"), row(20, 42, "normal"),
-        ), 1L, 0, now)
+        ), 6, now)
         var passes = 0
         val readings = object : List<BatteryReading> by history.readings {
             override fun iterator(): Iterator<BatteryReading> {
@@ -64,7 +64,8 @@ class BatteryChartTest {
                 return history.readings.iterator()
             }
         }
-        val chart = BatteryHistory(history.start, history.end, readings, history.samples)
+        // Zoom to the 20 minute fixture so each segment spans half of the plot.
+        val chart = BatteryHistory(readings.first().time, history.end, readings)
         render(chart)
         ui.onNodeWithText("左耳 42%").assertIsDisplayed()
         // The first half is linked. The second half has only an isolated endpoint.

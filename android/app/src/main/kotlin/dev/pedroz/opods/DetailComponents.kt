@@ -147,11 +147,21 @@ internal fun Modifier.earbudHero(key: String, dashboard: Boolean = false): Modif
     }
 }
 
-@Composable internal fun SegmentedTabs(labels: List<String>, selected: Int, modifier: Modifier = Modifier, select: (Int) -> Unit) {
+@Composable internal fun SegmentedTabs(
+    labels: List<String>, selected: Int, modifier: Modifier = Modifier,
+    compactLabels: List<String>? = null, select: (Int) -> Unit,
+) {
     if (labels.isEmpty()) return
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        if (segmentsFit(labels, maxWidth, if (kit === Md3eKit) 24.dp else 16.dp)) {
-            kit.Segmented(labels, selected, select = select)
+        val padding = if (kit === Md3eKit) 24.dp else 16.dp
+        val fitted = when {
+            segmentsFit(labels, maxWidth, padding) -> labels
+            compactLabels != null && compactLabels.size == labels.size &&
+                segmentsFit(compactLabels, maxWidth, padding) -> compactLabels
+            else -> null
+        }
+        if (fitted != null) {
+            kit.Segmented(fitted, selected, select = select)
         } else {
             kit.Panel(Modifier.selectableGroup()) {
                 labels.forEachIndexed { index, title ->

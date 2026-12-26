@@ -547,6 +547,7 @@ class ComposeScreenTest {
         ui.onNodeWithText("60%").assertDoesNotExist()
         ui.onNodeWithText("充电盒").performClick()
         ui.onNodeWithText("电量与续航").assertExists()
+        ui.onNodeWithText("连接 6 小时").assertIsSelected()
     }
 
     @Test fun presetOnlyDeviceKeepsMasterTuningWithoutAnEqualizerPage() {
@@ -1750,7 +1751,7 @@ class ComposeScreenTest {
         capture(if (usageWidth == null) "history-cards$suffix" else "usage-dashboard$suffix")
         ui.onNodeWithText("电量变化").performClick()
         ui.mainClock.advanceTimeBy(480)
-        ui.onNodeWithText("24 小时").assertIsSelected()
+        ui.onNodeWithText(if (largeText) "连接 6h" else "连接 6 小时").assertIsSelected()
         ui.mainClock.autoAdvance = false
         try {
             ui.onNodeWithContentDescription("返回").performClick()
@@ -1763,6 +1764,43 @@ class ComposeScreenTest {
     }
 
     @Test fun dashboardShowsRollingDayAndOpensAllThreeBatterySeries() = checkBatteryTrend(MiuixKit, "battery-day")
+
+    @Test fun offlineBatteryKeepsLastConnectionAfterAnOvernightGap() = checkOlderBatteryReading(10)
+
+    @Test fun offlineBatteryKeepsLastConnectionAfterTwoDays() = checkOlderBatteryReading(48)
+
+    private fun checkOlderBatteryReading(hoursAgo: Int) {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA", "savedDevices" to
+            listOf(json("address" to "AA", "name" to "Enco X3", "product" to "067410", "lastCasePercent" to 73))))
+        val now = System.currentTimeMillis()
+        val rows = listOf(
+            json("time" to now - hoursAgo * HOUR_MILLIS, "levels" to listOf(69, 68, 73),
+                "session" to 1, "elapsed" to 0L, "fresh" to listOf(true, true, true)),
+            json("time" to now - hoursAgo * HOUR_MILLIS + 300_000L,
+                "session" to 1, "elapsed" to 300_000L, "mode" to "end"),
+            json("time" to now - HOUR_MILLIS, "session" to 2, "levels" to listOf(42), "fresh" to listOf(false)),
+        )
+        val history: Dispatch = { method, _, done ->
+            done(if (method == "powerHistory") HealthHistory(power = rows) else true)
+        }
+        vm.accept(json("id" to 7L, "address" to "AA", "phase" to "connected", "device" to json("ready" to true)))
+        ui.setContent { OPodsApp(vm, history, MiuixKit) }
+        ui.runOnIdle { vm.accept(json("phase" to "idle", "id" to 0L)) }
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNode(hasText("充电盒") and hasText("上次")).performClick()
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText("连接 6 小时").assertIsSelected()
+        ui.onNodeWithText("左耳 69%").assertIsDisplayed()
+        ui.onNodeWithText("5 分钟").assertIsDisplayed()
+        capture("battery-gap-$hoursAgo")
+        ui.onNodeWithText("24 小时").performClick()
+        if (hoursAgo > 24) {
+            ui.onNodeWithText("左耳 69%").assertDoesNotExist()
+            ui.onNodeWithText("查看过去 7 天").performClick()
+            ui.onNodeWithText("7 天").assertIsSelected()
+        }
+        ui.onNodeWithText("左耳 69%").assertIsDisplayed()
+    }
 
     @Config(qualifiers = "w340dp-h760dp-xhdpi")
     @Test fun narrowMd3eBatteryTrend() = checkBatteryTrend(Md3eKit, "battery-day-md3e")
@@ -1796,13 +1834,15 @@ class ComposeScreenTest {
         val now = System.currentTimeMillis()
         val dayAgo = now - DAY_MILLIS
         fun sample(minute: Int, left: Int?, right: Int?, case: Int?) = json(
-            "time" to dayAgo + minute * 60_000L, "elapsed" to minute * 60_000L, "session" to 9L,
+            "time" to dayAgo + minute * 60_000L, "elapsed" to minute * 60_000L,
+            "session" to when { minute < 500 -> 7L; minute < 1200 -> 8L; else -> 9L },
             "levels" to listOf(left, right, case), "fresh" to listOf(left != null, right != null, case != null))
         val rows = buildList {
             add(sample(-10, 98, 94, 100))
             for (i in 0..34) add(sample(75 + i * 10, 98 - i * 2, 93 - i * 2, if (i < 5) 92 else null))
             add(sample(461, null, null, 87))
-            for (i in 0..37) add(sample(950 + i * 10, 100 - i, 95 - i * 2, if (i < 2) 71 else null))
+            for (i in 0..18) add(sample(950 + i * 10, 100 - i, 95 - i * 2, if (i < 2) 71 else null))
+            for (i in 0..17) add(sample(1230 + i * 10, 88 - i, 88 - i * 2, if (i < 2) 66 else null))
             add(sample(1410, 70, 52, 64))
         }
         val requests = mutableListOf<Long>()
@@ -1838,6 +1878,14 @@ class ComposeScreenTest {
         capture(image)
         capture("$image-card", settle = false, node = ui.onNodeWithText("电量变化"))
         ui.onNodeWithText("电量变化").performClick()
+        ui.onNodeWithText(if (scale > 1.0) "连接 6h" else "连接 6 小时").assertIsSelected()
+        ui.onNodeWithText("充电盒 64%").assertExists()
+        ui.onNodeWithText("3 小时").assertExists()
+        ui.onNodeWithText("虚线表示重新连接", substring = true).assertExists()
+        checkSingleLine("100%")
+        checkSingleLine("6 小时")
+        capture("$image-six-hours")
+        ui.onNodeWithText("24 小时").performClick()
         ui.onNodeWithText("24 小时").assertIsSelected()
         ui.onNodeWithText("充电盒 64%").assertExists()
         ui.onNodeWithText("左耳 70%").assertExists()

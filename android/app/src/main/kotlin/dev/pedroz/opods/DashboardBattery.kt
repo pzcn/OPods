@@ -18,18 +18,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
 import org.json.JSONObject
-
-private const val HOUR_MILLIS = 3_600_000L
-internal const val DAY_MILLIS = 24 * HOUR_MILLIS
 
 // Each column represents one hour. Leave missing hours empty, including after the last case reading.
 internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>> {
-    val window = batteryHistory(samples, null, 24, now)
+    val window = batteryHistory(samples, 24, now)
     val series = List(3) { MutableList<Int?>(24) { null } }
     for (row in window.readings) {
         val slot = ((row.time - window.start) / HOUR_MILLIS).toInt().coerceAtMost(23)
@@ -43,17 +36,7 @@ internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>
 @Composable internal fun Screen.BatteryTrendCard(modifier: Modifier, editPreview: Boolean, combined: Boolean = false) {
     val history = if (editPreview) null else dashboardHistory("power")
     var visible by remember { mutableStateOf(false) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // Slide the time axis even when disconnected. A tick only reuses the in-memory readings.
-    var now by remember(history) { mutableLongStateOf(System.currentTimeMillis()) }
-    if (visible && history?.power?.isNotEmpty() == true) LaunchedEffect(lifecycle, history) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                now = System.currentTimeMillis()
-                delay(60_000L - now % 60_000L)
-            }
-        }
-    }
+    val now = rememberBatteryTime(history?.power.orEmpty(), visible)
     val series = remember(history, now) { history?.let { batteryHours(it.power, now) } }
     val open: (() -> Unit)? = if (editPreview) null else ({ go(Page.PowerDay) })
     val card = modifier.onGloballyPositioned { visible = it.boundsInWindow().height > 0f }
