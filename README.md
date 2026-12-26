@@ -2,7 +2,7 @@
 
 OPods 是面向 **OPPO 和一加（OnePlus）** 耳机的独立 Android 管理应用。首批真机验证对象为 OPPO Enco X3 和 Enco Clip2。realme 暂缓，不纳入本阶段适配与验收。
 
-**当前开发版本为 0.13.0，适用于 Android 8 及以上的 ARM64 手机。** 型号库收录了 92 个候选产品 ID，具体功能取决于耳机型号和固件。真机兼容性仍在验证中。
+**当前版本为 0.13.0，适用于 Android 8 及以上的 ARM64 手机。** 型号库收录了 92 个候选产品 ID，具体功能取决于耳机型号和固件。真机兼容性仍在验证中。
 
 主分支采用原生 Jetpack Compose，旧版代码保留在 [flutter 分支](https://github.com/pzcn/OPods/tree/flutter)。界面可选 Material 3 Expressive 或 [Miuix 0.9.5-rc06](https://github.com/compose-miuix-ui/miuix/releases/tag/v0.9.5-rc06)。首次打开时，点「开始使用」查看指南、选择外观并配置权限。没有耳机时，可在「我的耳机」选择 Enco X3 或 Enco Clip2 试用。演示使用本地数据。
 

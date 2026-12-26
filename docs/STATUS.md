@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [路线图和真机检查表](ROADMAP.md) · [候选型号](DEVICES.md) · [技术架构](ARCHITECTURE.md)
 
-当前开发版本为 0.13.0。真机回归仍在进行，首批验证对象是 OPPO Enco X3（067410）和 Enco Clip2（06E010）。各项验收进度见[路线图](ROADMAP.md)。
+当前版本为 0.13.0。真机回归仍在进行，首批验证对象是 OPPO Enco X3（067410）和 Enco Clip2（06E010）。各项验收进度见[路线图](ROADMAP.md)。
 
 当前适配与验收范围收缩为 OPPO 和一加，共 92 个候选产品 ID。realme 暂缓；其已有型号数据、协议实现和合成测试保留，下表涉及 realme 的内容仅记录既有开发进度。
 
