@@ -1,6 +1,9 @@
 package dev.pedroz.opods
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -54,16 +57,27 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
     val custom = curves.isNotEmpty() || s.device.arr("bands").length() > 0 || tones.isNotEmpty()
     var editing by remember { mutableStateOf<Int?>(null) }
     if (custom) {
+        // Built-in tuning modes report IDs only. Interpolate only between actual custom curves.
+        val activeId = s.effective("eq")
+        val selected = curves.firstOrNull { activeId != null && it.number("id") == activeId }
+        val preview = selected?.let {
+            val bands = it.arr("frequencies").ints()
+            val gains = it.arr("gains").ints()
+            val range = it.gainRange()
+            if (bands.size == gains.size && bands.size >= 2 && bands.all { hz -> hz > 0 } &&
+                range.first < range.last && gains.all { gain -> gain in range }
+            ) animatedEqGains(bands, gains, range) else null
+        }
         Section(tr("均衡器", "Equalizer"))
         kit.Panel {
             curves.forEachIndexed { i, curve ->
                 if (i > 0) DeviceDivider(72)
                 val id = curve.number("id")
-                val active = id != null && s.effective("eq") == id
+                val active = curve === selected
                 val busy = s.pending.any { it.str("key") in listOf("curve", "deleteCurve") && it.number("value") == id }
                 val name = curve.str("name").ifBlank { tr("自定义", "Custom") + " " + (i + 1) }
                 val curveGains = curve.arr("gains").ints()
-                val curveRange = (curve.number("low") ?: -6)..(curve.number("high") ?: 6)
+                val curveRange = curve.gainRange()
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -78,7 +92,7 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (curveGains.size >= 2) {
-                        MiniCurveBadge(curveGains, curveRange, active)
+                        key(id) { MiniCurveBadge(curveGains, curveRange, active, if (active) preview else null) }
                     } else {
                         DetailIcon(R.drawable.ic_detail_eq)
                     }
@@ -144,9 +158,34 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
     }
 }
 
-@Composable private fun MiniCurveBadge(gains: List<Int>, range: IntRange, active: Boolean) {
-    val accent = if (active) colors.primary else colors.muted
-    val bg = if (active) colors.primarySoft else colors.text.copy(.06f)
+private fun JSONObject?.gainRange() = (this?.number("low") ?: -6)..(this?.number("high") ?: 6)
+
+// One clock for all bands. Retarget from the displayed curve, never from a different frequency grid.
+@Composable internal fun animatedEqGains(
+    bands: List<Int>, gains: List<Int>, range: IntRange, direct: Boolean = false,
+): State<FloatArray> {
+    val target = remember(gains) { FloatArray(gains.size) { gains[it].toFloat() } }
+    val displayed = remember(bands, range, gains.size) { mutableStateOf(target) }
+    if (direct) {
+        SideEffect { displayed.value = target }
+    } else {
+        LaunchedEffect(displayed, target) {
+            val start = displayed.value
+            if (start.contentEquals(target)) return@LaunchedEffect
+            animate(0f, 1f, animationSpec = tween(250)) { t, _ ->
+                displayed.value = FloatArray(target.size) { start[it] + (target[it] - start[it]) * t }
+            }
+            displayed.value = target
+        }
+    }
+    return displayed
+}
+
+@Composable private fun MiniCurveBadge(
+    gains: List<Int>, range: IntRange, active: Boolean, preview: State<FloatArray>?,
+) {
+    val accent by animateColorAsState(if (active) colors.primary else colors.muted, tween(180), label = "EQ stroke")
+    val bg by animateColorAsState(if (active) colors.primarySoft else colors.text.copy(.06f), tween(180), label = "EQ tint")
     Canvas(
         Modifier
             .size(width = 44.dp, height = 36.dp)
@@ -155,10 +194,11 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
             .padding(horizontal = 6.dp, vertical = 7.dp),
     ) {
         val span = (range.last - range.first).coerceAtLeast(1).toFloat()
-        fun y(g: Int) = size.height * (range.last - g) / span
+        val levels = preview?.value
         val pts = gains.mapIndexed { idx, g ->
             val x = if (gains.size == 1) center.x else size.width * idx / gains.lastIndex
-            Offset(x, y(g))
+            val level = levels?.get(idx) ?: g.toFloat()
+            Offset(x, size.height * (range.last - level) / span)
         }
         val path = smoothCurvePath(pts)
         drawPath(path, accent, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -167,7 +207,7 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
 
 @Composable private fun Screen.CurveEditor(id: Int, curve: JSONObject?, curves: List<JSONObject>, dismiss: () -> Unit) {
     val bands = (curve?.arr("frequencies") ?: s.device.arr("bands")).ints()
-    val range = (curve?.number("low") ?: -6)..(curve?.number("high") ?: 6)
+    val range = curve.gainRange()
     var gains by remember(bands) { mutableStateOf(curve?.arr("gains")?.ints() ?: List(bands.size) { 0 }) }
     var activeBand by remember { mutableIntStateOf(-1) }
     var name by remember {
@@ -329,7 +369,7 @@ private fun smoothCurvePath(points: List<Offset>): Path {
     val tint = colors.primary
     val muted = colors.muted
     val dark = colors.surface.luminance() < .35f
-    val latestGains by rememberUpdatedState(gains)
+    val displayed by animatedEqGains(bands, gains, range, direct = activeBand >= 0)
     val latestOnActive by rememberUpdatedState(onActiveBandChange)
     val latestOnGain by rememberUpdatedState(onGainChange)
     val compactBands = bands.size > 6
@@ -411,9 +451,10 @@ private fun smoothCurvePath(points: List<Offset>): Path {
                 val padY = 16.dp.toPx()
                 val usableH = (size.height - padY * 2).coerceAtLeast(1f)
                 val span = (range.last - range.first).coerceAtLeast(1).toFloat()
-                fun yFor(gain: Int) = padY + usableH * (range.last - gain) / span
+                fun yFor(gain: Number) = padY + usableH * (range.last - gain.toFloat()) / span
                 val zeroY = yFor(0.coerceIn(range))
-                val count = latestGains.size.coerceAtLeast(1)
+                val levels = displayed
+                val count = levels.size.coerceAtLeast(1)
                 val colW = size.width / count
 
                 // Subtle horizontal reference grid
@@ -426,7 +467,7 @@ private fun smoothCurvePath(points: List<Offset>): Path {
                 drawLine(muted.copy(.30f), Offset(0f, zeroY), Offset(size.width, zeroY), 1.2.dp.toPx())
                 drawLine(muted.copy(.13f), Offset(0f, yFor(range.first)), Offset(size.width, yFor(range.first)), 1.dp.toPx())
 
-                val pts = latestGains.mapIndexed { idx, value ->
+                val pts = levels.mapIndexed { idx, value ->
                     Offset(colW * (idx + 0.5f), yFor(value))
                 }
 
@@ -441,7 +482,7 @@ private fun smoothCurvePath(points: List<Offset>): Path {
                         strokeWidth = trackW,
                         cap = StrokeCap.Round,
                     )
-                    if (latestGains[idx] != 0) {
+                    if (levels[idx] != 0f) {
                         drawLine(
                             color = tint.copy(if (focused) .72f else .42f),
                             start = Offset(pt.x, zeroY),

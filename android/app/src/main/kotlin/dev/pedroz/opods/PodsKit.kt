@@ -1,6 +1,7 @@
 package dev.pedroz.opods
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -79,7 +80,12 @@ internal interface PodsKit {
         body: @Composable (PaddingValues, Modifier) -> Unit,
     )
     @Composable fun Refresh(enabled: Boolean, refreshing: Boolean, topPadding: Dp, refresh: () -> Unit, content: @Composable () -> Unit)
-    @Composable fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit)
+    val panelRadius: Dp
+    @Composable fun Panel(
+        modifier: Modifier = Modifier,
+        shape: RoundedCornerShape? = null,
+        content: @Composable ColumnScope.() -> Unit,
+    )
     @Composable fun SectionTitle(title: String)
     @Composable fun Divider(inset: Int = 16)
     @Composable fun Label(

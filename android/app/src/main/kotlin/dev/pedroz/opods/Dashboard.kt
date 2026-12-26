@@ -1,11 +1,15 @@
 package dev.pedroz.opods
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 internal fun remaining(s: PodsState): String? {
@@ -118,7 +122,7 @@ internal fun remaining(s: PodsState): String? {
         val saved = s.saved
         val address = saved?.str("address").orEmpty()
         if (env.optBoolean("companionSupported") && saved != null && address.isNotBlank()) {
-            CompanionAccess(address, saved.optBoolean("companion"))
+            key(address) { CompanionAccess(address, saved.optBoolean("companion")) }
             kit.Divider(66)
         }
         val count = s.device.obj("discovery").arr("enabled").length()
@@ -134,28 +138,50 @@ internal fun remaining(s: PodsState): String? {
 }
 
 @Composable private fun Screen.CompanionAccess(address: String, associated: Boolean) {
-    val title = tr("后台伴随", "Companion access")
-    val icon = R.drawable.ic_dash_devices
+    val allowed = env.optBoolean("allowed")
+    val bluetooth = env.optBoolean("enabled")
     val autoConnect = env.optBoolean("autoConnect", true)
-    when {
-        !env.optBoolean("allowed") -> kit.Link(
-            title, tr("请先允许 OPods 访问附近设备", "Allow access to nearby devices first"), icon = icon,
-        ) { command("authorize") }
-        associated && !autoConnect -> kit.Link(
-            title, tr("已授权 · 自动连接已关闭", "Access granted · Auto-connect is off"), icon = icon,
-        ) { go(Page.Connect) }
-        associated -> kit.Info(
-            title, tr("已授权，耳机连接时可唤醒 OPods", "Access granted. These earbuds can wake OPods when they connect"), icon = icon,
-        )
-        !env.optBoolean("enabled") -> kit.Link(
-            title, tr("请先打开蓝牙，再授权后台伴随", "Turn on Bluetooth to grant companion access"), icon = icon,
-        ) { system("bluetooth") }
-        else -> kit.Link(
-            title,
-            if (autoConnect) tr("耳机连接时，允许系统唤醒 OPods", "Let these earbuds wake OPods when they connect")
-            else tr("授权后需开启自动连接，才能在后台同步", "After granting access, turn on auto-connect to sync in the background"),
-            icon = icon,
-        ) { command("companionAssociate", "address" to address) }
+    val granted = allowed && associated && autoConnect
+    val summary = when {
+        !allowed -> tr("请先允许 OPods 访问附近设备", "Allow access to nearby devices first")
+        associated && !autoConnect -> tr("已授权 · 自动连接已关闭", "Access granted · Auto-connect is off")
+        associated -> tr("已授权，耳机连接时可唤醒 OPods", "Access granted. These earbuds can wake OPods when they connect")
+        !bluetooth -> tr("请先打开蓝牙，再授权后台伴随", "Turn on Bluetooth to grant companion access")
+        autoConnect -> tr("耳机连接时，允许系统唤醒 OPods", "Let these earbuds wake OPods when they connect")
+        else -> tr("授权后需开启自动连接，才能在后台同步", "After granting access, turn on auto-connect to sync in the background")
+    }
+    // Only animate labels and the trailing glyph. The entire row always acts on current system state.
+    val action = if (granted) Modifier else Modifier.clickable(role = Role.Button) {
+        when {
+            !allowed -> command("authorize")
+            associated -> go(Page.Connect)
+            !bluetooth -> system("bluetooth")
+            else -> command("companionAssociate", "address" to address)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().then(action).heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DetailIcon(R.drawable.ic_dash_devices)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            kit.Label(tr("后台伴随", "Companion access"), size = if (kit === MiuixKit) 16 else 15)
+            AnimatedContent(
+                targetState = summary,
+                transitionSpec = { fadeIn(tween(150, 65)) togetherWith fadeOut(tween(85)) },
+                label = "Companion status",
+            ) { text -> kit.Label(text, size = 13, color = colors.muted) }
+        }
+        AnimatedContent(
+            targetState = granted, contentAlignment = Alignment.Center,
+            transitionSpec = {
+                (fadeIn(tween(150, 50)) + scaleIn(tween(190), initialScale = .72f)) togetherWith fadeOut(tween(90))
+            },
+            label = "Companion access",
+        ) { checked ->
+            if (checked) Glyph(R.drawable.ic_card_check, colors.primary, 18.dp)
+            else Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
+        }
     }
 }
 

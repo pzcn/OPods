@@ -410,6 +410,45 @@ class ComposeScreenTest {
         ui.onNodeWithText("Enco Clip2").assertExists()
     }
 
+    @Test fun editingEarbudsMovesRowsWithoutDuplicatingOrOpeningThem() {
+        val calls = mutableListOf<String>()
+        vm.environment(json(
+            ONBOARDING_COMPLETE to true, "enabled" to true, "allowed" to true, "companionSupported" to true,
+            "savedDevices" to listOf(
+                json("address" to "00:11:22:33:44:55", "name" to "Enco X3", "companion" to true),
+                json("address" to "AA:BB:CC:DD:EE:FF", "name" to "Enco Clip2"),
+            ),
+        ))
+        ui.setContent { OPodsApp(vm, { method, _, done -> calls += method; done(null) }, MiuixKit) }
+        val second = ui.onNodeWithText("Enco Clip2")
+        fun y() = second.fetchSemanticsNode().positionInRoot.y
+        val start = y()
+        capture("earbuds-list")
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithText("编辑").performClick()
+            ui.mainClock.advanceTimeBy(96)
+            val mid = y()
+            capture("earbuds-expanding", settle = false)
+            second.assertHasNoClickAction()
+            ui.onNodeWithContentDescription("移除 Enco Clip2").assertDoesNotExist()
+            ui.mainClock.advanceTimeBy(340)
+            org.junit.Assert.assertTrue(start < mid && mid < y())
+            capture("earbuds-editing", settle = false)
+            ui.onNodeWithContentDescription("移除 Enco Clip2").assertIsDisplayed()
+            ui.onNodeWithText("完成").performClick()
+            ui.mainClock.advanceTimeBy(80)
+            second.assertHasNoClickAction()
+            ui.onNodeWithContentDescription("移除 Enco Clip2").assertDoesNotExist()
+            ui.mainClock.advanceTimeBy(300)
+            assertEquals(start, y(), 1f)
+            second.assertHasClickAction()
+            org.junit.Assert.assertFalse(calls.any { it == "selectDevice" || it == "removeDevice" })
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun miuixCompanionAccessFromEarbudInfo() = companionAccess(MiuixKit, "miuix")
 
     @Test fun md3eCompanionAccessFromEarbudInfo() = companionAccess(Md3eKit, "md3e")
@@ -457,6 +496,7 @@ class ComposeScreenTest {
         entry.assertHasClickAction()
         ui.runOnIdle { vm.environment(settings(associated = true)) }
         entry.assertHasNoClickAction()
+        capture("companion-granted-$style")
         ui.runOnIdle { vm.environment(settings(associated = true).put("autoConnect", false)) }
         entry.performScrollTo().performClick()
         ui.onNodeWithText("自动连接").assertIsDisplayed()

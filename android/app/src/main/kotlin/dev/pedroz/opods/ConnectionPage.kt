@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -738,32 +739,16 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
                 editing = !editing
             }
         }
-        if (editing) {
-            saved.forEach { item ->
-                val address = item.str("address")
-                key(address) {
-                    kit.Panel {
-                        SavedEarbud(item, connected, editing = true)
-                        kit.Divider()
-                        EarbudActions(item, allowed) { removing = address }
-                    }
-                }
-            }
-        } else {
-            kit.Panel {
-                saved.forEachIndexed { index, item ->
-                    key(item.str("address")) {
-                        if (index > 0) kit.Divider(100)
-                        SavedEarbud(item, connected, editing = false)
-                    }
-                }
-            }
-        }
+        SavedEarbuds(saved, connected, editing) { removing = it }
     }
-    if (!editing) {
+    AnimatedVisibility(
+        visible = !editing,
+        enter = fadeIn(tween(150, delayMillis = 90)) + scaleIn(tween(230), initialScale = .92f),
+        exit = fadeOut(tween(90)) + scaleOut(tween(120), targetScale = .92f),
+    ) {
         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
             Row(
-                Modifier.clip(CircleShape).background(colors.primary).clickable(role = Role.Button) {
+                Modifier.clip(CircleShape).background(colors.primary).clickable(enabled = !editing, role = Role.Button) {
                     pairing = !pairing
                     if (pairing) command(if (allowed) "status" else "authorize")
                 }.heightIn(min = 48.dp).padding(horizontal = 22.dp, vertical = 11.dp),
@@ -812,7 +797,47 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
     }
 }
 
-@Composable private fun Screen.SavedEarbud(item: JSONObject, connected: List<String>, editing: Boolean) {
+// Keep a single shared image per address, even when editing is reversed halfway through.
+@Composable private fun Screen.SavedEarbuds(
+    saved: List<JSONObject>, connected: List<String>, editing: Boolean, remove: (String) -> Unit,
+) {
+    val transition = updateTransition(editing, label = "Earbud list")
+    val progress by transition.animateFloat(
+        transitionSpec = { tween(if (targetState) 270 else 220, easing = EaseOutCubic) },
+        label = "Separate earbud cards",
+    ) { if (it) 1f else 0f }
+    val radius = kit.panelRadius
+    val settled = !transition.isRunning && transition.currentState == editing
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp * progress)) {
+        saved.forEachIndexed { index, item ->
+            val address = item.str("address")
+            key(address) {
+                val top = if (index == 0) radius else radius * progress
+                val bottom = if (index == saved.lastIndex) radius else radius * progress
+                kit.Panel(shape = RoundedCornerShape(top, top, bottom, bottom)) {
+                    if (index > 0 && progress < 1f) Box(Modifier.alpha(1f - progress)) { kit.Divider(100) }
+                    SavedEarbud(item, connected, editing, progress, canOpen = !editing && settled)
+                    AnimatedVisibility(
+                        visible = editing,
+                        enter = expandVertically(tween(270, easing = EaseOutCubic), expandFrom = Alignment.Top) +
+                            fadeIn(tween(160, delayMillis = 85)),
+                        exit = fadeOut(tween(100)) + shrinkVertically(tween(220, easing = EaseOutCubic), shrinkTowards = Alignment.Top),
+                    ) {
+                        val interactive = editing && settled
+                        Column(if (interactive) Modifier else Modifier.clearAndSetSemantics {}) {
+                            kit.Divider()
+                            EarbudActions(item, env.optBoolean("allowed"), interactive) { remove(address) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun Screen.SavedEarbud(
+    item: JSONObject, connected: List<String>, editing: Boolean, progress: Float, canOpen: Boolean,
+) {
     val addr = item.str("address")
     val live = s.online && !s.preview && s.address.equals(addr, true)
     val linked = connected.any { it.equals(addr, true) }
@@ -822,7 +847,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
         else -> tr("未连接", "Disconnected")
     }
     val path = s.lobbyThumbnail(item)
-    val open = if (editing) Modifier else Modifier.clickable(role = Role.Button) {
+    val open = if (!canOpen) Modifier else Modifier.clickable(role = Role.Button) {
         if (!live) command("selectDevice", "address" to addr)
         root(Page.Home)
     }
@@ -830,30 +855,38 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
         Modifier.fillMaxWidth().then(open).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(if (editing) 60.dp else 72.dp).earbudHero(addr.lowercase()), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(lerp(72.dp, 60.dp, progress)).earbudHero(addr.lowercase()), contentAlignment = Alignment.Center) {
             key(path) { ProductImage(null, item.str("product"), path, bundled = false, scaleIcon = true) }
         }
-        Column(Modifier.weight(1f).padding(start = 14.dp, end = if (editing) 0.dp else 8.dp)) {
+        Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp * (1f - progress))) {
             kit.Label(item.str("name").removePrefix("OPPO "), size = 17, bold = true)
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val tint = if (live || linked) colors.primary else colors.muted
                 Box(Modifier.size(7.dp).background(tint, CircleShape))
                 kit.Label(summary, Modifier.padding(start = 6.dp), 13, tint)
             }
-            if (editing) kit.Label(addr, Modifier.padding(top = 2.dp), 12, colors.muted)
+            AnimatedVisibility(
+                visible = editing,
+                enter = expandVertically(tween(200), expandFrom = Alignment.Top, clip = false) + fadeIn(tween(155, 45)),
+                exit = shrinkVertically(tween(160), shrinkTowards = Alignment.Top, clip = false) + fadeOut(tween(85)),
+            ) { kit.Label(addr, Modifier.padding(top = 2.dp), 12, colors.muted) }
         }
-        if (!editing) Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
+        if (progress < 1f) Box(Modifier.width(16.dp * (1f - progress)).alpha(1f - progress)) {
+            Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
+        }
     }
 }
 
-@Composable private fun Screen.EarbudActions(item: JSONObject, allowed: Boolean, remove: () -> Unit) {
+@Composable private fun Screen.EarbudActions(item: JSONObject, allowed: Boolean, interactive: Boolean, remove: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val iconOnly = env.optBoolean("companionSupported") && maxWidth < 270.dp * LocalDensity.current.fontScale
-        EarbudActionRow(item, allowed, iconOnly, remove)
+        EarbudActionRow(item, allowed, iconOnly, interactive, remove)
     }
 }
 
-@Composable private fun Screen.EarbudActionRow(item: JSONObject, allowed: Boolean, iconOnly: Boolean, remove: () -> Unit) {
+@Composable private fun Screen.EarbudActionRow(
+    item: JSONObject, allowed: Boolean, iconOnly: Boolean, interactive: Boolean, remove: () -> Unit,
+) {
     val name = item.str("name")
     val addr = item.str("address")
     Row(
@@ -869,7 +902,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
                 else -> tr("后台授权", "Allow background")
             }
             val grant = if (authorized) Modifier else Modifier.clip(RoundedCornerShape(14.dp))
-                .clickable(role = Role.Button, onClickLabel = "$label · $name") {
+                .clickable(enabled = interactive, role = Role.Button, onClickLabel = "$label · $name") {
                     if (allowed) command("companionAssociate", "address" to addr) else command("authorize")
                 }
             Row(
@@ -884,7 +917,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
         val label = tr("移除", "Remove")
         Row(
             Modifier.clip(RoundedCornerShape(14.dp))
-                .clickable(role = Role.Button, onClick = remove)
+                .clickable(enabled = interactive, role = Role.Button, onClick = remove)
                 .semantics { contentDescription = "$label $name" }
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

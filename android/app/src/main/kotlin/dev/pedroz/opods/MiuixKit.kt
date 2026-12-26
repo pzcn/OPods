@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -383,13 +384,15 @@ internal object MiuixKit : PodsKit {
         }
     }
 
-    @Composable override fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    override val panelRadius = 20.dp
+
+    @Composable override fun Panel(modifier: Modifier, shape: RoundedCornerShape?, content: @Composable ColumnScope.() -> Unit) {
         val borderMod = if (LocalPureBlack.current) {
-            Modifier.border(.6.dp, colors.text.copy(.10f), RoundedCornerShape(20.dp))
+            Modifier.border(.6.dp, colors.text.copy(.10f), shape ?: RoundedCornerShape(panelRadius))
         } else Modifier
         Card(
-            modifier = modifier.fillMaxWidth().then(borderMod),
-            cornerRadius = 20.dp,
+            modifier = modifier.fillMaxWidth().then(borderMod).then(if (shape == null) Modifier else Modifier.clip(shape)),
+            cornerRadius = if (shape == null) panelRadius else 0.dp,
             content = content,
         )
     }

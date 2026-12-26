@@ -1,5 +1,8 @@
 package dev.pedroz.opods
 
+import android.animation.ValueAnimator
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -9,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import java.time.Instant
@@ -156,6 +161,7 @@ internal fun mobilityCount(record: JSONObject): String {
 @Composable private fun Screen.Mobility(guided: Boolean) = key(s.session, guided) {
     var results by remember { mutableStateOf(emptyMap<String, Double>()) }
     var selected by remember { mutableStateOf<MobilityDirection?>(null) }
+    var completed by remember { mutableStateOf<MobilityDirection?>(null) }
     var peak by remember { mutableStateOf<Double?>(null) }
     var priorOutcome by remember { mutableLongStateOf(0) }
     var started by remember { mutableStateOf(false) }
@@ -164,6 +170,12 @@ internal fun mobilityCount(record: JSONObject): String {
     val posture = s.device.obj("posture")
     val direction = selected
     val angle = direction?.angle(posture)
+    var received by remember(direction) { mutableStateOf(false) }
+    if (angle != null && !received) SideEffect { received = true }
+    fun record(item: MobilityDirection, value: Double) {
+        results = results + (item.key to value)
+        completed = item
+    }
     val reportedPeak = direction?.peak(posture) ?: angle
     LaunchedEffect(direction, reportedPeak) {
         if (reportedPeak != null) peak = max(peak ?: 0.0, reportedPeak)
@@ -176,7 +188,7 @@ internal fun mobilityCount(record: JSONObject): String {
                 outcome.str("status") in setOf("failed", "cancelled")
             if (running) started = true
             else if (started || failed) {
-                peak?.let { results = results + (direction.key to it) }
+                peak?.let { record(direction, it) }
                 selected = null
             }
         }
@@ -188,21 +200,27 @@ internal fun mobilityCount(record: JSONObject): String {
         }
     }
 
-    val previewStep = remember(results) {
-        (MobilityDirection.entries.firstOrNull { it.key !in results } ?: MobilityDirection.Forward).step
+    val preview = remember(results) {
+        MobilityDirection.entries.firstOrNull { it.key !in results } ?: MobilityDirection.Forward
     }
     kit.Panel {
         Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (direction != null) {
+                val demo = angle == null && !received && !posture.has("liveRange")
+                val status = when {
+                    demo -> tr("动作示范", "Demo")
+                    angle != null -> tr("实时", "Live")
+                    else -> tr("等待数据", "Waiting for data")
+                }
                 kit.Label(
-                    direction.label,
+                    "${direction.label} · $status",
                     Modifier.background(colors.primarySoft, CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
                     size = 13,
                     color = colors.primary,
                     bold = true,
                 )
                 Spacer(Modifier.height(12.dp))
-                TaskIllustration(task = "postureDetect", step = direction.step, active = true, height = 148.dp)
+                MobilityIllustration(direction, demo, angle, 148.dp)
                 Spacer(Modifier.height(12.dp))
                 HealthGauge(
                     value = mobilityDegrees(angle),
@@ -220,11 +238,11 @@ internal fun mobilityCount(record: JSONObject): String {
                     val finalPeak = direction.peak(last) ?: direction.angle(last)
                     val result = finalPeak?.let { max(peak ?: 0.0, it) } ?: peak
                     write("postureDetect", 0)
-                    result?.let { results = results + (direction.key to it) }
+                    result?.let { record(direction, it) }
                     selected = null
                 }
             } else {
-                TaskIllustration(task = "postureDetect", step = previewStep, active = false, height = 144.dp)
+                MobilityIllustration(preview, demo = true, angle = null, height = 144.dp)
                 Spacer(Modifier.height(12.dp))
                 kit.Label(
                     if (guided) tr("颈椎六向完整评估", "Six-direction assessment") else tr("颈椎活动度检测", "Neck mobility check"),
@@ -249,13 +267,23 @@ internal fun mobilityCount(record: JSONObject): String {
                 val value = results[item.key]
                 val active = direction == item
                 val canStart = !saving && direction == null && s.accepts("postureDetect", item.step) && s.worn
+                val arrival = if (completed == item && ValueAnimator.areAnimatorsEnabled()) {
+                    val progress = remember { Animatable(0f) }
+                    LaunchedEffect(progress) { progress.animateTo(1f, tween(400)) }
+                    progress
+                } else null
+                val tint = colors.primary
                 Column(
                     Modifier.weight(1f).fillMaxHeight()
                         .clip(RoundedCornerShape(18.dp))
                         .background(if (active || value != null) colors.primarySoft else colors.card)
+                        .drawBehind {
+                            if (arrival != null) drawRect(tint.copy(alpha = (1f - arrival.value) * .18f))
+                        }
                         .clickable(enabled = canStart) {
                             if (selected != null || saving) return@clickable
                             peak = null
+                            completed = null
                             started = false
                             priorOutcome = outcome?.optLong("id") ?: 0L
                             selected = item
@@ -267,6 +295,11 @@ internal fun mobilityCount(record: JSONObject): String {
                     Spacer(Modifier.height(6.dp))
                     kit.Label(
                         if (active) tr("检测中…", "Measuring…") else mobilityDegrees(value),
+                        Modifier.graphicsLayer {
+                            val remaining = 1f - (arrival?.value ?: 1f)
+                            translationY = -8.dp.toPx() * remaining
+                            alpha = 1f - .65f * remaining
+                        },
                         size = 20,
                         color = if (active || value != null) colors.primary else colors.muted,
                         bold = true,

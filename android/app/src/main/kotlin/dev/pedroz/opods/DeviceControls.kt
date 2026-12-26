@@ -316,10 +316,10 @@ internal fun controlIcon(key: String) = when (key) {
     }
     kit.Dialog(controlName("ring"), null, ::cancelFinder) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            TaskIllustration(
-                task = "ring",
-                active = hardwareActive || ringSide.isNotEmpty(),
-                ringSide = if (hardwareActive) "" else ringSide,
+            FinderIllustration(
+                signal = s.finderSignal,
+                leftWorn = s.leftWorn,
+                rightWorn = s.rightWorn,
                 height = if (wearBanner != null || LocalDensity.current.fontScale > 1.15f) 96.dp else 136.dp,
             )
             Spacer(Modifier.height(12.dp))
@@ -507,6 +507,12 @@ internal fun controlIcon(key: String) = when (key) {
                     }
                 }
             }
+        }
+    }
+    if (k == "ring" && !asking && s.finderSignal == FinderSignal.Both) {
+        // Both-ear playback dismisses the dialog. Keep its stop row in place above the signal.
+        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+            FinderIllustration(FinderSignal.Both, leftWorn = false, rightWorn = false, height = 100.dp)
         }
     }
     if (k != "ring" && (active || countdown > 0)) {

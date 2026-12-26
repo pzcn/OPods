@@ -1,9 +1,11 @@
 package dev.pedroz.opods
 
 import android.animation.ValueAnimator
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -13,7 +15,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -164,23 +168,14 @@ private fun DrawScope.drawCurvedArrow(rect: Rect, startRad: Float, sweepRad: Flo
     )
 }
 
-/**
- * Port of OPods's signature 320 x 194 animated task illustrations:
- * finder (`ring`), ear-tip fit (`fit`), personalized ANC (`personal`),
- * posture calibration (`postureCalibrate`), and 6-direction neck mobility (`postureDetect`).
- */
-@Composable internal fun TaskIllustration(
-    task: String,
-    step: Int? = null,
-    active: Boolean = false,
-    ringSide: String = "",
-    height: Dp = 156.dp,
+@Composable private fun TaskCanvas(
+    height: Dp,
     modifier: Modifier = Modifier,
+    draw: DrawScope.(accent: Color, ink: Color) -> Unit,
 ) {
     val accent = colors.primary
     val dark = colors.surface.luminance() < 0.35f
     val ink = if (dark) Color(0xFFC7DCDA) else Color(0xFF36535A)
-    val animation = animatedPhase(durationMs = 3200, label = "TaskIllustration_$task")
     Canvas(
         modifier
             .fillMaxWidth()
@@ -188,57 +183,101 @@ private fun DrawScope.drawCurvedArrow(rect: Rect, startRad: Float, sweepRad: Flo
             .clip(RoundedCornerShape(20.dp))
             .background(accent.copy(alpha = if (dark) 0.08f else 0.055f)),
     ) {
-        val phase = animation?.value ?: 0.25f
-        val cycle = phase * (PI * 2.0).toFloat()
-        val travel = 0.5f - 0.5f * cos(cycle)
         val s = min(size.width / 320f, size.height / 194f)
         withTransform({
             translate(size.width / 2f, size.height / 2f)
             scale(s, s, Offset.Zero)
-        }) {
-            when (task) {
-                "ring" -> drawFinder(phase, cycle, active, ringSide, accent, ink)
-                "fit" -> drawFit(phase, travel, active, accent, ink)
-                "personal" -> drawAnc(cycle, active, accent, ink)
-                "postureCalibrate" -> drawLevel(travel, active, accent, ink)
-                "postureDetect" -> drawMobility(step ?: 1, travel, accent, ink)
-            }
+        }) { draw(accent, ink) }
+    }
+}
+
+@Composable internal fun TaskIllustration(
+    task: String,
+    active: Boolean = false,
+    height: Dp = 156.dp,
+    modifier: Modifier = Modifier,
+) {
+    val animation = animatedPhase(durationMs = 3200, label = "TaskIllustration_$task")
+    TaskCanvas(height, modifier) { accent, ink ->
+        val phase = animation?.value ?: 0.25f
+        val cycle = phase * (PI * 2.0).toFloat()
+        val travel = 0.5f - 0.5f * cos(cycle)
+        when (task) {
+            "fit" -> drawFit(phase, travel, active, accent, ink)
+            "personal" -> drawAnc(cycle, active, accent, ink)
+            "postureCalibrate" -> drawLevel(travel, active, accent, ink)
         }
+    }
+}
+
+internal enum class FinderSignal { Idle, Left, Right, Both }
+
+// canStop also accepts pending starts. Only confirmed playback gets sound waves.
+internal val PodsState.finderSignal: FinderSignal
+    get() = when {
+        value("ring") == 1 && effective("ring") == 1 && !anyWorn -> FinderSignal.Both
+        ringSide == "left" && !leftWorn -> FinderSignal.Left
+        ringSide == "right" && !rightWorn -> FinderSignal.Right
+        else -> FinderSignal.Idle
+    }
+
+@Composable internal fun FinderIllustration(signal: FinderSignal, leftWorn: Boolean, rightWorn: Boolean, height: Dp) {
+    val pulse = if (signal != FinderSignal.Idle) animatedPhase(3200, "Finder") else null
+    val lift = if ((leftWorn || rightWorn) && ValueAnimator.areAnimatorsEnabled()) {
+        val progress = remember(leftWorn, rightWorn) { Animatable(0f) }
+        LaunchedEffect(progress) { progress.animateTo(1f, tween(850, easing = LinearEasing)) }
+        progress
+    } else null
+    TaskCanvas(height) { accent, ink ->
+        val phase = pulse?.value ?: .25f
+        val travel = lift?.value?.let { sin(it * PI.toFloat()).coerceAtLeast(0f) } ?: 0f
+        drawFinder(phase, signal, leftWorn, rightWorn, travel, accent, ink)
     }
 }
 
 private fun DrawScope.drawFinder(
     phase: Float,
-    cycle: Float,
-    active: Boolean,
-    ringSide: String,
+    signal: FinderSignal,
+    leftWorn: Boolean,
+    rightWorn: Boolean,
+    travel: Float,
     accent: Color,
     ink: Color,
 ) {
+    val cycle = phase * (PI * 2.0).toFloat()
     for (side in floatArrayOf(-1f, 1f)) {
-        val sideActive = active && (ringSide.isEmpty() || (ringSide == "left" && side < 0f) || (ringSide == "right" && side > 0f))
-        val dimmed = active && ringSide.isNotEmpty() && !sideActive
+        val worn = if (side < 0f) leftWorn else rightWorn
+        val sideActive = signal == FinderSignal.Both || signal == (if (side < 0f) FinderSignal.Left else FinderSignal.Right)
+        val dimmed = worn || (signal != FinderSignal.Idle && !sideActive)
         val budColor = if (dimmed) ink.copy(alpha = 0.34f) else accent
         withTransform({ scale(scaleX = side, scaleY = 1f, pivot = Offset.Zero) }) {
+            val lift = if (worn && signal == FinderSignal.Idle) travel else 0f
             drawBud(
-                at = Offset(44f, -12f),
+                at = Offset(44f + 16f * lift, -12f - 6f * lift),
                 side = 1f,
                 color = budColor,
                 scaleFactor = 2.55f,
                 tiltRad = -0.24f + if (sideActive) 0.05f * sin(cycle * 8f) else 0f,
                 outlineOnly = dimmed,
             )
-            val glow = 0.5f + 0.5f * sin(cycle * 2f)
+            val glow = if (sideActive) 0.5f + 0.5f * sin(cycle * 2f) else 0f
             val ovalW = 59f + glow * 13f
             drawOval(
                 color = budColor.copy(alpha = if (dimmed) 0.05f else 0.10f + glow * 0.09f),
                 topLeft = Offset(50f - ovalW / 2f, 55f - 4.5f),
                 size = Size(ovalW, 9f),
             )
-            if (!dimmed) {
+            if (worn && signal == FinderSignal.Idle) {
+                val end = Offset(120f + 8f * lift, -12f)
+                drawLine(ink, Offset(95f, -12f), end, 3.5f, StrokeCap.Round)
+                for (dy in floatArrayOf(-9f, 9f)) {
+                    drawLine(ink, end, end + Offset(-9f, dy), 3.5f, StrokeCap.Round)
+                }
+            }
+            if (sideActive) {
                 repeat(3) { i ->
-                    val t = (phase * (if (sideActive) 4f else 2f) + i / 3f) % 1f
-                    val alpha = sin(t * PI.toFloat()) * (if (sideActive) 0.96f else 0.36f)
+                    val t = (phase * 4f + i / 3f) % 1f
+                    val alpha = sin(t * PI.toFloat()) * 0.96f
                     val r = 42f + 48f * t
                     drawArc(
                         color = accent.copy(alpha = alpha),
@@ -340,12 +379,38 @@ private fun DrawScope.drawLevel(travel: Float, active: Boolean, accent: Color, i
     }
 }
 
-private fun DrawScope.drawMobility(step: Int, travel: Float, accent: Color, ink: Color) {
+@Composable internal fun MobilityIllustration(direction: MobilityDirection, demo: Boolean, angle: Double?, height: Dp) {
+    val animate = ValueAnimator.areAnimatorsEnabled()
+    val preview = if (demo && animate) {
+        val progress = remember(direction) { Animatable(0f) }
+        LaunchedEffect(progress) { progress.animateTo(1f, tween(2300, easing = LinearEasing)) }
+        progress
+    } else null
+    // Match the gauge's 90° visual scale. Keep the original reading for text, peaks and storage.
+    val rotation = (angle ?: 0.0).coerceIn(0.0, 90.0).toFloat()
+    val live = if (!demo && angle != null && animate) {
+        animateFloatAsState(rotation, tween(95, easing = LinearEasing), label = "Mobility angle")
+    } else null
+    TaskCanvas(height) { accent, ink ->
+        val example = when (direction) {
+            MobilityDirection.Forward, MobilityDirection.Backward -> 33f
+            MobilityDirection.TiltLeft, MobilityDirection.TiltRight -> 26f
+            MobilityDirection.TurnLeft, MobilityDirection.TurnRight -> 55f
+        }
+        val degrees = if (demo) {
+            val phase = preview?.value ?: .5f
+            example * (.5f - .5f * cos(phase * 2f * PI.toFloat()))
+        } else live?.value ?: rotation
+        drawMobility(direction.step, degrees, (degrees / example).coerceAtMost(1f), accent, ink)
+    }
+}
+
+private fun DrawScope.drawMobility(step: Int, degrees: Float, travel: Float, accent: Color, ink: Color) {
     val sign = if (step == 1 || step == 3 || step == 5) -1f else 1f
     if (step == 1 || step == 2) {
         withTransform({
             translate(-15f, 0f)
-            rotate(degrees = (sign * travel * 0.58f * 180f / PI).toFloat(), pivot = Offset.Zero)
+            rotate(degrees = sign * degrees, pivot = Offset.Zero)
         }) {
             val profile = Path().apply {
                 moveTo(-18f, 29f)
@@ -370,7 +435,7 @@ private fun DrawScope.drawMobility(step: Int, travel: Float, accent: Color, ink:
     } else {
         withTransform({ scale(scaleX = sign, scaleY = 1f, pivot = Offset.Zero) }) {
             if (step == 3 || step == 4) {
-                withTransform({ rotate(degrees = (0.45f * travel * 180f / PI).toFloat(), pivot = Offset.Zero) }) {
+                withTransform({ rotate(degrees = degrees, pivot = Offset.Zero) }) {
                     drawHead(ink, accent)
                 }
                 drawCurvedArrow(
@@ -380,7 +445,7 @@ private fun DrawScope.drawMobility(step: Int, travel: Float, accent: Color, ink:
                     accent = accent,
                 )
             } else {
-                drawHead(ink, accent, yaw = travel * 0.96f, axis = true)
+                drawHead(ink, accent, yaw = degrees * PI.toFloat() / 180f, axis = true)
                 drawCurvedArrow(
                     Rect(left = -102f, top = 15f - 63f, right = 102f, bottom = 15f + 63f),
                     startRad = 1.98f,

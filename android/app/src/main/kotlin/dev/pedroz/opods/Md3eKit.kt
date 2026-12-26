@@ -448,10 +448,12 @@ internal object Md3eKit : PodsKit {
         }
     }
 
-    @Composable override fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    override val panelRadius = 24.dp
+
+    @Composable override fun Panel(modifier: Modifier, shape: RoundedCornerShape?, content: @Composable ColumnScope.() -> Unit) {
         Surface(
             modifier = modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
+            shape = shape ?: RoundedCornerShape(panelRadius),
             color = MaterialTheme.colorScheme.surfaceContainer,
             tonalElevation = 1.dp,
         ) {

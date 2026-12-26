@@ -966,11 +966,11 @@ private val scanErrors = setOf(
             kit.Action(tr("退出检测", "Quit test"), Modifier.fillMaxWidth()) { stop() }
         }
         "save" -> {
-            val gains = JSONArray(levels.map { snapGain(toneLevels[it]) }.chunked(6).map { JSONArray(it) })
+            val gains = remember(levels) { JSONArray(levels.map { snapGain(toneLevels[it]) }.chunked(6).map { JSONArray(it) }) }
             kit.Panel {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     kit.Label(tr("听感档案已生成", "Profile ready"), size = 18, bold = true)
-                    Radar(gains)
+                    Radar(gains, reveal = true)
                     kit.Input(tr("档案名称", "Profile name"), name) { name = it }
                     kit.Action(
                         tr("保存并应用", "Save and apply"),
@@ -1106,9 +1106,15 @@ private val scanErrors = setOf(
 
 private val radarBands = listOf("250Hz", "500Hz", "1kHz", "2kHz", "4kHz", "8kHz")
 
-@Composable private fun Radar(gains: JSONArray, compact: Boolean = false) {
+@Composable internal fun Radar(gains: JSONArray, compact: Boolean = false, reveal: Boolean = false) {
     val palette = listOf(colors.primary, Color(0xFFE0962D))
     val grid = colors.text.copy(.10f)
+    // Only the freshly completed test reveals its result. Editing the name keeps this clock.
+    val progress = if (reveal) {
+        val phase = remember { Animatable(0f) }
+        LaunchedEffect(phase) { phase.animateTo(1f, tween(500, easing = LinearEasing)) }
+        phase
+    } else null
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().height(if (compact) 150.dp else 188.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
@@ -1126,9 +1132,13 @@ private val radarBands = listOf("250Hz", "500Hz", "1kHz", "2kHz", "4kHz", "8kHz"
                 }
                 repeat(6) { drawLine(grid, center, point(it, 1f), 1.dp.toPx()) }
                 for (side in 0..1) {
+                    val phase = progress?.value ?: 1f
+                    val scale = FastOutSlowInEasing.transform(((phase - side * .12f) / .88f).coerceIn(0f, 1f))
+                    if (scale == 0f) continue
                     val path = Path()
                     for (i in 0..5) {
-                        val p = point(i, ((gains.optJSONArray(side)?.optInt(i) ?: 0) + 65).coerceIn(5, 85) / 85f)
+                        val gain = ((gains.optJSONArray(side)?.optInt(i) ?: 0) + 65).coerceIn(5, 85)
+                        val p = point(i, scale * gain / 85f)
                         if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
                     }
                     path.close()

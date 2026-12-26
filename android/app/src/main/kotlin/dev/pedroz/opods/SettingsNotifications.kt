@@ -2,6 +2,11 @@ package dev.pedroz.opods
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.animateBounds
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -31,6 +36,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -44,7 +50,9 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 private enum class LiveGlyphKind { Buds, Box, Right, Alert, Charging, Ring }
@@ -76,7 +84,25 @@ private data class LiveEventGroup(
     }
 }
 
-@Composable private fun Screen.NotificationActions(update: (String, Any) -> Unit) {
+@OptIn(ExperimentalSharedTransitionApi::class)
+private val actionReflow = BoundsTransform { _, _ -> tween(210) }
+
+// Keep each logical action in place across reorderings, including when the preview wraps.
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable private fun Modifier.actionPlacement(scope: LookaheadScope, entered: Boolean, held: Boolean = false): Modifier {
+    val reveal = remember { Animatable(if (entered) 0f else 1f) }
+    LaunchedEffect(reveal) {
+        if (reveal.value < 1f) reveal.animateTo(1f, tween(160))
+    }
+    // Never interpolate the pointer's own displacement.
+    if (held) return this
+    return animateBounds(scope, boundsTransform = actionReflow).graphicsLayer { alpha = reveal.value }
+}
+
+@Composable private fun Screen.NotificationActions(update: (String, Any) -> Unit) = LookaheadScope {
+    val placement = this
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
     val catalog = listOf("anc", "game", "spatial", "wind")
     val savedOrder = env.arr("notifActions").strings().filter { it in catalog }.distinct()
     var localOrder by remember(savedOrder) { mutableStateOf(savedOrder) }
@@ -89,7 +115,8 @@ private data class LiveEventGroup(
     val ringing = QuickActions.ringing(available)
     val visibleKeys = if (s.ready) localOrder.filter(available::containsKey).take(3) else localOrder.take(3)
     val previewLabels: List<Pair<String, String>> = when {
-        ringing || s.ready -> QuickActions.resolve(available, localOrder).map { it.key to it.label }
+        ringing -> available.values.map { it.key to it.label }
+        s.ready -> visibleKeys.map { id -> id to available.getValue(id).label }
         else -> localOrder.take(3).map { key ->
             key to when (key) {
                 "anc" -> tr("通透", "Ambient")
@@ -130,16 +157,20 @@ private data class LiveEventGroup(
             if (previewLabels.isNotEmpty()) {
                 val pillTint = if (ringing) (if (dark) Color(0xFFFFC77A) else Color(0xFFA85B00)) else colors.primary
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    previewLabels.forEach { (_, label) ->
-                        kit.Label(
-                            label,
-                            Modifier.clip(CircleShape)
-                                .background(pillTint.copy(alpha = if (dark) .18f else .11f))
-                                .padding(horizontal = 13.dp, vertical = 7.dp),
-                            size = 13,
-                            color = pillTint,
-                            bold = true,
-                        )
+                    previewLabels.forEach { (id, label) ->
+                        key(id) {
+                            // Stop actions must replace the preview immediately, even mid-drag.
+                            val slot = if (ringing) Modifier else Modifier.actionPlacement(placement, entered)
+                            kit.Label(
+                                label,
+                                slot.clip(CircleShape)
+                                    .background(pillTint.copy(alpha = if (dark) .18f else .11f))
+                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                size = 13,
+                                color = pillTint,
+                                bold = true,
+                            )
+                        }
                     }
                 }
             } else {
@@ -164,6 +195,7 @@ private data class LiveEventGroup(
         var draggedKey by remember(savedOrder) { mutableStateOf<String?>(null) }
         var dragOffsetY by remember(savedOrder) { mutableFloatStateOf(0f) }
         val heights = remember { mutableMapOf<String, Float>() }
+        val scope = rememberCoroutineScope()
         fun move(key: String, delta: Int): Boolean {
             val from = localOrder.indexOf(key)
             val to = from + delta
@@ -173,12 +205,24 @@ private data class LiveEventGroup(
             return true
         }
 
-        kit.Panel {
+        kit.Panel(Modifier.animateContentSize(tween(210))) {
             Column(Modifier.fillMaxWidth()) {
                 localOrder.forEachIndexed { index, key ->
                     // Move the gesture handler with its row across recompositions.
                     key(key) {
                         val isDragging = draggedKey == key
+                        val settling = remember { Animatable(0f) }
+                        fun finishDrag(commit: Boolean) {
+                            val residual = dragOffsetY
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                settling.snapTo(residual)
+                                settling.animateTo(0f, spring(.86f, 640f))
+                            }
+                            draggedKey = null
+                            dragOffsetY = 0f
+                            if (!commit) localOrder = savedOrder
+                            else if (localOrder != savedOrder) update("notifActions", localOrder)
+                        }
                         val scale by animateFloatAsState(if (isDragging) 1.02f else 1f, spring(0.75f, 520f), label = "ActionDragScale")
                         val supported = !s.ready || key in available
                         val detail = when {
@@ -192,9 +236,10 @@ private data class LiveEventGroup(
                             Modifier
                                 .fillMaxWidth()
                                 .zIndex(if (isDragging) 2f else 0f)
+                                .actionPlacement(placement, entered, held = isDragging)
                                 .onSizeChanged { heights[key] = it.height.toFloat() }
                                 .graphicsLayer {
-                                    translationY = if (isDragging) dragOffsetY else 0f
+                                    translationY = if (isDragging) dragOffsetY else settling.value
                                     scaleX = scale
                                     scaleY = scale
                                 }
@@ -223,7 +268,7 @@ private data class LiveEventGroup(
                                             detectVerticalDragGestures(
                                                 onDragStart = {
                                                     draggedKey = key
-                                                    dragOffsetY = 0f
+                                                    dragOffsetY = settling.value
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 },
                                                 onVerticalDrag = { change, dragAmount ->
@@ -238,16 +283,8 @@ private data class LiveEventGroup(
                                                         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                                     }
                                                 },
-                                                onDragEnd = {
-                                                    draggedKey = null
-                                                    dragOffsetY = 0f
-                                                    if (localOrder != savedOrder) update("notifActions", localOrder)
-                                                },
-                                                onDragCancel = {
-                                                    draggedKey = null
-                                                    dragOffsetY = 0f
-                                                    localOrder = savedOrder
-                                                },
+                                                onDragEnd = { finishDrag(commit = true) },
+                                                onDragCancel = { finishDrag(commit = false) },
                                             )
                                         },
                                     contentAlignment = Alignment.Center,
@@ -274,13 +311,17 @@ private data class LiveEventGroup(
 
     if (unselected.isNotEmpty()) {
         Section(tr("未选择", "Not selected"))
-        kit.Panel {
+        kit.Panel(Modifier.animateContentSize(tween(210))) {
             unselected.forEachIndexed { idx, key ->
-                if (idx > 0) kit.Divider(66)
-                val supported = !s.ready || key in available
-                kit.Check(controlName(key), false,
-                    summary = if (!supported && !ringing) tr("暂不可用", "Unavailable") else null,
-                    icon = controlIcon(key)) { toggleAction(key) }
+                key(key) {
+                    if (idx > 0) kit.Divider(66)
+                    val supported = !s.ready || key in available
+                    Box(Modifier.fillMaxWidth().actionPlacement(placement, entered)) {
+                        kit.Check(controlName(key), false,
+                            summary = if (!supported && !ringing) tr("暂不可用", "Unavailable") else null,
+                            icon = controlIcon(key)) { toggleAction(key) }
+                    }
+                }
             }
         }
     }
