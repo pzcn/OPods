@@ -59,10 +59,11 @@ internal enum class Page(val zh: String, val en: String) {
 internal class Screen(
     val s: PodsState, val vm: PodsViewModel, private val dispatch: Dispatch,
     val go: (Page) -> Unit, val root: (Page) -> Unit, val back: () -> Unit,
-    private val readOnly: Boolean = false,
+    val readOnly: Boolean = false,
+    val dashboardData: DashboardHistories = DashboardHistories(),
 ) {
     // A predictive back preview gets composed and disposed even on cancellation.
-    fun backPreview() = Screen(s, vm, dispatch, {}, {}, {}, readOnly = true)
+    fun backPreview() = Screen(s, vm, dispatch, {}, {}, {}, readOnly = true, dashboardData = dashboardData)
 
     val env get() = s.env
     fun request(method: String, args: JSONObject = JSONObject(), done: (Any?) -> Unit = {}) {
@@ -200,10 +201,13 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
         if (stack.size > 1) stack = stack.dropLast(1)
         else if (page != Page.Home) root(Page.Home)
     }
+    // The dashboard itself is disposed while a detail page is on top. Keep only this
+    // device's history here, outside both the animated destination and its back preview.
+    val dashboardData = remember(s.deviceId, s.saved != null, s.preview) { DashboardHistories() }
     val screen = Screen(s, vm, dispatch, { p ->
         if (p == Page.Lobby) auto = false
         if (p.name != stack.last()) stack = stack + p.name
-    }, ::root, ::back)
+    }, ::root, ::back, dashboardData = dashboardData)
     LaunchedEffect(vm) {
         vm.shortcuts.collect { target ->
             val current = vm.state.value

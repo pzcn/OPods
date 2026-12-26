@@ -133,10 +133,11 @@ object DeviceStore {
         return out
     }
 
-    fun saveDashboard(c: Context, deviceId: String, cards: JSONArray) {
+    // Null follows device capabilities on future connections. An empty array hides all cards.
+    fun saveDashboard(c: Context, deviceId: String, cards: JSONArray?) {
         val key = deviceId.ifBlank { "default" }
         val all = dashboards(c)
-        all.put(key, cards)
+        if (cards == null) all.remove(key) else all.put(key, cards)
         c.prefs().edit().putString(KEY_DASHBOARDS, all.toString()).apply()
     }
 }

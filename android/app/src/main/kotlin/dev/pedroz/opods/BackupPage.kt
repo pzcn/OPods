@@ -200,6 +200,7 @@ private fun backupError(error: Exception): String = when ((error as? BackupFailu
             restoring = true
             flush()
             work({ BackupArchive.restore(app, snapshot, replace) }, tr("已恢复备份", "Backup restored")) {
+                dashboardData.clear()
                 command("backupApplied")
             }
         }

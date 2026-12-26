@@ -56,7 +56,10 @@ internal fun mobilityCount(record: JSONObject) =
     LaunchedEffect(source, s.saved != null) {
         if (s.saved != null && !s.preview) request(prefix + "History", json("address" to s.selected)) { result ->
             val latest = vm.state.value
-            if (latest.deviceId == s.deviceId && latest.frame.optLong(prefix + "Revision") == source && result is HealthHistory) history = result
+            if (latest.deviceId == s.deviceId && latest.frame.optLong(prefix + "Revision") == source && result is HealthHistory) {
+                history = result
+                dashboardData.fromDetail(prefix, source, result)
+            }
         }
     }
     if (power) {
@@ -88,7 +91,9 @@ internal fun mobilityCount(record: JSONObject) =
             ) { clear = true }
         }
         if (clear) Confirm(tr("清除记录？", "Clear history?"), s.name, { clear = false }, destructiveLabel = tr("清除", "Clear")) {
-            command("listeningClear", "address" to s.selected)
+            request("listeningClear", json("address" to s.selected)) { cleared ->
+                if (cleared == true) dashboardData.listeningCleared(vm.state.value.frame.optLong("listeningRevision"))
+            }
         }
     } else {
         val empty = when {

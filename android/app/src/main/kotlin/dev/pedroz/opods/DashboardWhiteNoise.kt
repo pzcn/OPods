@@ -25,9 +25,11 @@ import kotlinx.coroutines.delay
 internal enum class WhiteNoiseAction { Play, Download, Stop }
 
 internal data class DashboardNoise(
-    val id: String, val name: String, val scene: String, val action: WhiteNoiseAction?,
+    val id: String, val name: String, val action: WhiteNoiseAction?,
     val playing: Boolean, val downloading: Boolean, val endsAt: Long, val error: String,
-)
+) {
+    val cancellingDownload get() = action == WhiteNoiseAction.Stop && downloading && !playing
+}
 
 internal fun PodsState.dashboardNoise(): DashboardNoise? {
     if (!online || preview) return null
@@ -46,8 +48,8 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
         download.isNotBlank() || track.optBoolean("custom") || track.opt("downloaded") != false -> null
         else -> WhiteNoiseAction.Download
     }
-    return DashboardNoise(id, track?.str("name").orEmpty(), track?.str("scene").orEmpty(), action,
-        playing, download.isNotBlank(), data.optLong("timerEndsAt"), data.str("error"))
+    return DashboardNoise(id, track?.str("name").orEmpty(), action, playing,
+        download.isNotBlank() && download == id, data.optLong("timerEndsAt"), data.str("error"))
 }
 
 @Composable internal fun Screen.DashboardWhiteNoise(modifier: Modifier, editPreview: Boolean) {
@@ -55,64 +57,60 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
     if (noise == null && s.online && !s.preview && !editPreview) {
         LaunchedEffect(s.deviceId, s.session) { command("whiteNoiseState") }
     }
+    val subtitle = when {
+        !s.online -> tr("耳机未连接", "Earbuds disconnected")
+        s.preview -> tr("连接耳机后可播放", "Connect to play")
+        noise == null && !editPreview -> tr("正在读取…", "Loading…")
+        noise != null && noise.name.isNotBlank() -> noise.name
+        noise?.action == WhiteNoiseAction.Stop -> tr("当前音源", "Current sound")
+        else -> tr("选择音源", "Choose a sound")
+    }
+    var visible by remember { mutableStateOf(true) }
+    Box(modifier.onGloballyPositioned { visible = it.boundsInWindow().height > 0f }, propagateMinConstraints = true) {
+        CompactCard(cardIcon("white"), Page.White.title, subtitle, noise?.playing == true, compact = true,
+            onClick = if (s.online && !editPreview) ({ go(Page.White) }) else null,
+            footer = { if (noise != null && !editPreview) NoiseStatus(noise, visible) },
+        ) {
+            if (noise?.playing == true && visible && !editPreview &&
+                env.optBoolean("playbackEffects", true) && ValueAnimator.areAnimatorsEnabled()) {
+                PlayingBars(colors.primary, Modifier.padding(end = 10.dp))
+            }
+            NoiseButton(noise, editPreview)
+        }
+    }
+}
+
+@Composable private fun Screen.NoiseButton(noise: DashboardNoise?, editPreview: Boolean) {
     val action = noise?.action
     val stopping = action == WhiteNoiseAction.Stop
     val enabled = !editPreview && action != null
-    val label = when (action) {
-        WhiteNoiseAction.Stop -> tr("停止白噪音", "Stop white noise")
-        WhiteNoiseAction.Download -> tr("下载并播放白噪音", "Download and play white noise")
+    val label = when {
+        noise?.cancellingDownload == true -> tr("取消下载白噪音", "Cancel white noise download")
+        stopping -> tr("停止白噪音", "Stop white noise")
+        action == WhiteNoiseAction.Download -> tr("下载并播放白噪音", "Download and play white noise")
         else -> tr("播放白噪音", "Play white noise")
     }
-    val subtitle = when {
-        !s.online -> tr("耳机未连接", "Earbuds disconnected")
-        s.preview -> tr("模拟预览", "Demo")
-        noise == null && !editPreview -> tr("正在读取…", "Loading…")
-        noise != null && noise.name.isNotBlank() -> noise.name
-        stopping -> tr("正在播放", "Playing")
-        else -> tr("选择音源", "Choose a sound")
-    }
     val haptics = LocalHapticFeedback.current
-    var visible by remember { mutableStateOf(true) }
-    val open = if (s.online && !editPreview) Modifier.clickable(role = Role.Button) { go(Page.White) } else Modifier
-    kit.Panel(modifier) {
-        Row(Modifier.fillMaxWidth().onGloballyPositioned { visible = it.boundsInWindow().height > 0f }
-            .then(open)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(40.dp).background(colors.primarySoft, RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center) {
-                if (noise?.playing == true && visible && !editPreview &&
-                    env.optBoolean("playbackEffects", true) && ValueAnimator.areAnimatorsEnabled()) {
-                    PlayingBars(colors.primary)
-                } else SceneGlyph(noise?.scene.orEmpty(), colors.primary, 22.dp)
+    val tap = if (editPreview) Modifier else Modifier.semantics { contentDescription = label }
+        .clickable(enabled = enabled, role = Role.Button) {
+            if (noise == null || !enabled) return@clickable
+            val latest = vm.state.value
+            if (latest.session != s.session || latest.deviceId != s.deviceId || latest.dashboardNoise() != noise) return@clickable
+            when (action) {
+                WhiteNoiseAction.Stop -> command("whiteNoiseStop")
+                WhiteNoiseAction.Play -> command("whiteNoisePlay", "trackId" to noise.id, "selectDefault" to false)
+                WhiteNoiseAction.Download -> command("whiteNoiseDownload", "trackId" to noise.id,
+                    "autoPlay" to true, "selectDefault" to false)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    kit.Label(Page.White.title, Modifier.weight(1f, fill = false), 16, bold = true)
-                    Glyph(R.drawable.ic_card_go, colors.muted, 14.dp)
-                }
-                kit.Label(subtitle, size = 13, color = colors.muted, maxLines = 1)
-                if (noise != null && !editPreview) NoiseStatus(noise, visible)
-            }
-            Box(Modifier.size(48.dp).clip(CircleShape).background(if (enabled) colors.primary else colors.cardHigh)
-                .semantics { contentDescription = label }
-                .clickable(enabled = enabled, role = Role.Button) {
-                    if (noise == null || !enabled) return@clickable
-                    val latest = vm.state.value
-                    if (latest.session != s.session || latest.deviceId != s.deviceId || latest.dashboardNoise() != noise) return@clickable
-                    when (action) {
-                        WhiteNoiseAction.Stop -> command("whiteNoiseStop")
-                        WhiteNoiseAction.Play -> command("whiteNoisePlay", "trackId" to noise.id, "selectDefault" to false)
-                        WhiteNoiseAction.Download -> command("whiteNoiseDownload", "trackId" to noise.id,
-                            "autoPlay" to true, "selectDefault" to false)
-                        null -> return@clickable
-                    }
-                    haptics.toggle(!stopping)
-                }, contentAlignment = Alignment.Center) {
-                val tint = if (enabled) colors.onPrimary else colors.muted
-                if (stopping) Box(Modifier.size(16.dp).background(tint, RoundedCornerShape(4.dp)))
-                else Box(Modifier.padding(start = 2.dp)) { Glyph(R.drawable.ic_card_play, tint, 22.dp) }
-            }
+            haptics.toggle(!stopping)
+        }
+    // The 48 dp touch area extends into the card padding without growing the icon row.
+    Box(Modifier.size(32.dp).requiredSize(48.dp).clip(CircleShape).then(tap), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(32.dp).background(if (enabled) colors.primary else colors.cardHigh, CircleShape),
+            contentAlignment = Alignment.Center) {
+            val tint = if (enabled) colors.onPrimary else colors.muted
+            if (stopping) Box(Modifier.size(12.dp).background(tint, RoundedCornerShape(3.dp)))
+            else Box(Modifier.padding(start = 1.dp)) { Glyph(R.drawable.ic_card_play, tint, 18.dp) }
         }
     }
 }
@@ -141,5 +139,5 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
         noise.error.isNotBlank() -> noise.error
         else -> return
     }
-    kit.Label(text, size = 12, color = colors.primary)
+    kit.Label(text, Modifier.padding(top = 4.dp), size = 12, color = colors.primary, maxLines = 2)
 }

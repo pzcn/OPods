@@ -142,8 +142,13 @@ class ComposeScreenTest {
         vm.accept(demoFrame(clip = true))
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
         ui.onNodeWithText("降噪控制").assertDoesNotExist()
-        ui.onNodeWithText("佩戴检测").assertExists()
+        for (name in listOf("佩戴检测", "掉落检测", "贴合度检测", "耳机手势")) {
+            ui.onNodeWithText(name).assertDoesNotExist()
+        }
+        for (name in listOf("今日听音", "电量变化", "白噪音")) ui.onNodeWithText(name).assertExists()
         capture("clip-dark")
+        // Bring the bottom rows clear of the floating navigation bar.
+        ui.onRoot().performTouchInput { swipeUp() }
         ui.onNodeWithText("游戏低延迟").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(listOf("game" to 1), writes) }
         ui.onNodeWithText("多设备连接").performScrollTo().performClick()
@@ -156,20 +161,71 @@ class ComposeScreenTest {
         ui.onNodeWithText("模拟体验").assertDoesNotExist()
     }
 
+    @Test fun dashboardMinimalDeviceShowsTwoRowsAndOpensEarbudInfo() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
+            "savedDevices" to listOf(json("address" to "AA")),
+            "dashboards" to json("AA" to listOf("fit", "wear", "lost", "gestures"))))
+        vm.accept(json("id" to 7L, "address" to "AA", "phase" to "connected",
+            "whiteNoise" to sampleWhiteNoise(deviceKey = "AA"),
+            "device" to json("model" to "OPPO Enco W11", "verified" to true, "ready" to true,
+                "controlsReady" to true, "initialReadsComplete" to true,
+                "parts" to listOf(json("percent" to 81), json("percent" to 82)))))
+        ui.setContent {
+            OPodsApp(vm, { method, _, done -> done(if (method.endsWith("History")) HealthHistory() else true) }, MiuixKit)
+        }
+        fun position(title: String) = ui.onNodeWithText(title).fetchSemanticsNode().positionInRoot
+        val listening = position("今日听音")
+        val battery = position("电量变化")
+        val info = position("耳机信息")
+        val white = position("白噪音")
+        assertEquals(listening.y, battery.y, 1f)
+        assertEquals(info.y, white.y, 1f)
+        assertEquals(listening.x, info.x, 1f)
+        assertEquals(battery.x, white.x, 1f)
+        org.junit.Assert.assertTrue(listening.x < battery.x && listening.y < info.y)
+        capture("minimal-dashboard")
+        ui.onNodeWithText("耳机信息").performClick()
+        ui.onNodeWithText("产品 ID").assertIsDisplayed()
+    }
+
+    @Test fun x3DashboardKeepsNeckHealthFirstAmongPairedExtras() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onRoot().performTouchInput { swipeUp() }
+        ui.onNodeWithText("查找耳机").performScrollTo()
+        val rows = listOf("今日听音" to "电量变化", "LHDC V5" to "白噪音", "颈椎健康" to "空间音频",
+            "游戏低延迟" to "Hi-Res 模式", "音效" to "查找耳机")
+        var previous = Float.NEGATIVE_INFINITY
+        for ((left, right) in rows) {
+            val a = ui.onNodeWithText(left).fetchSemanticsNode().positionInRoot
+            val b = ui.onNodeWithText(right).fetchSemanticsNode().positionInRoot
+            assertEquals(left, a.y, b.y, 1f)
+            org.junit.Assert.assertTrue(left, a.x < b.x && a.y > previous)
+            previous = a.y
+        }
+        capture("x3-dashboard-rows")
+    }
+
     @Test fun editingDragsCardsWithoutOperatingTheEarbuds() {
         val layouts = mutableListOf<List<String>>()
-        vm.environment(json(ONBOARDING_COMPLETE to true, "dashboards" to json("preview:x3" to listOf("game", "wear"))))
+        val resets = mutableListOf<Boolean>()
+        vm.environment(json(ONBOARDING_COMPLETE to true, "dashboards" to json("preview:x3" to listOf("game", "wear", "sound"))))
         vm.accept(demoFrame())
         ui.setContent {
             OPodsApp(vm, { method, args, done ->
-                if (method == "dashboard") layouts += args.getJSONArray("cards").strings()
+                if (method == "dashboard") {
+                    layouts += args.getJSONArray("cards").strings()
+                    resets += args.getBoolean("reset")
+                }
                 done(true)
             }, MiuixKit)
         }
         ui.onNodeWithContentDescription("编辑").performClick()
         val game = ui.onNodeWithContentDescription("长按拖动排序 · 游戏低延迟")
-        val wear = ui.onNodeWithContentDescription("长按拖动排序 · 佩戴检测")
-        val distance = wear.fetchSemanticsNode().positionInRoot.x - game.fetchSemanticsNode().positionInRoot.x
+        ui.onNodeWithContentDescription("长按拖动排序 · 佩戴检测").assertDoesNotExist()
+        val sound = ui.onNodeWithContentDescription("长按拖动排序 · 音效")
+        val distance = sound.fetchSemanticsNode().positionInRoot.x - game.fetchSemanticsNode().positionInRoot.x
         game.performTouchInput {
             down(center)
             advanceEventTime(650)
@@ -177,8 +233,13 @@ class ComposeScreenTest {
             up()
         }
         ui.runOnIdle {
-            assertEquals(listOf("wear", "game"), layouts.lastOrNull())
+            assertEquals(listOf("sound", "game"), layouts.lastOrNull())
             assertEquals(emptyList<Pair<String, Int>>(), writes)
+        }
+        ui.onNodeWithContentDescription("恢复默认").performClick()
+        ui.runOnIdle {
+            assertEquals(listOf(false, true), resets)
+            assertEquals(defaultDashboard(vm.state.value.dashboardCards()), layouts.last())
         }
     }
 
@@ -193,19 +254,19 @@ class ComposeScreenTest {
     }
 
     @Test fun optionalReadsKeepCachedCardSlotsWithoutEnablingMissingControls() {
-        fun show(ready: Boolean, complete: Boolean, gestures: Boolean = false) {
+        fun show(ready: Boolean, complete: Boolean, spatial: Boolean = false) {
             val controls = json(
                 "game" to json("value" to 1, "options" to listOf(0, 1)),
-                "wear" to json("value" to 1, "options" to listOf(0, 1)),
+                "wind" to json("value" to 1, "options" to listOf(0, 1)),
             )
-            if (gestures) controls.put("gesture.1.1.2", json("value" to 4))
+            if (spatial) controls.put("spatial", json("value" to 1, "options" to listOf(0, 1)))
             vm.accept(json("id" to 1L, "address" to "AA", "phase" to "connected", "device" to json(
                 "model" to "OPPO Enco X3", "product" to "067410", "verified" to true, "ready" to true,
                 "controlsReady" to ready, "initialReadsComplete" to complete, "controls" to controls)))
         }
         vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
-            "savedDevices" to listOf(json("address" to "AA", "controlKeys" to listOf("gesture.1.1.2", "game", "wear"))),
-            "dashboards" to json("AA" to listOf("gestures", "game", "wear"))))
+            "savedDevices" to listOf(json("address" to "AA", "controlKeys" to listOf("spatial", "game", "wind"))),
+            "dashboards" to json("AA" to listOf("spatial", "game", "wind"))))
         show(false, false)
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
         fun gameX() = ui.onNodeWithText(controlName("game"), useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
@@ -213,7 +274,7 @@ class ComposeScreenTest {
         ui.runOnIdle { show(true, false) }
         assertEquals(original, gameX(), 1f)
         ui.onNodeWithText("同步中…").assertHasNoClickAction()
-        ui.runOnIdle { show(true, true, gestures = true) }
+        ui.runOnIdle { show(true, true, spatial = true) }
         assertEquals(original, gameX(), 1f)
         ui.onNodeWithText("同步中…").assertDoesNotExist()
         ui.runOnIdle { show(true, true) }
@@ -290,6 +351,7 @@ class ComposeScreenTest {
             }, MiuixKit)
         }
         ui.onNodeWithText("降噪控制").assertDoesNotExist()
+        ui.onNodeWithText("贴合度检测").assertDoesNotExist()
         ui.onNodeWithText("佩戴中，请先摘下").assertDoesNotExist()
         // While both earbuds are worn, ringing must stay blocked and warn user.
         ui.onNodeWithText("查找耳机").performClick()
@@ -545,10 +607,13 @@ class ComposeScreenTest {
         ui.onNodeWithContentDescription("编辑").performClick()
         ui.onNodeWithText("完成").assertIsDisplayed()
         capture("editor")
-        ui.onNodeWithContentDescription("移除 佩戴检测").performScrollTo().performClick()
         ui.onNodeWithContentDescription("移除 佩戴检测").assertDoesNotExist()
-        ui.onNodeWithContentDescription("添加 佩戴检测").performScrollTo().performClick()
-        ui.onNodeWithContentDescription("移除 佩戴检测").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("添加 佩戴检测").assertDoesNotExist()
+        ui.onNodeWithContentDescription("移除 今日听音").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("移除 今日听音").assertDoesNotExist()
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(vm.state.value.dashboardCards().size)
+        ui.onNodeWithContentDescription("添加 今日听音").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("移除 今日听音").performScrollTo().assertIsDisplayed()
         ui.runOnIdle { assertEquals(emptyList<Pair<String, Int>>(), writes) }
     }
 
@@ -827,6 +892,30 @@ class ComposeScreenTest {
         }
         pull()
         ui.runOnIdle { assertEquals(listOf("refresh", "AA"), calls) }
+    }
+
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    @Test fun offlineBatteryRingsKeepTheirFullStrokeAtAllFourEdges() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "theme" to "light", "selectedDevice" to "AA",
+            "savedDevices" to listOf(json("address" to "AA", "name" to "Enco X3", "product" to "067410",
+                "lastCasePercent" to 60, "controlKeys" to listOf("anc", "dual")))))
+        vm.accept(json("id" to 7L, "address" to "AA", "phase" to "connected",
+            "device" to json("parts" to listOf(json("percent" to 80), json("percent" to 81)))))
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.runOnIdle { vm.accept(json("phase" to "idle", "id" to 0L)) }
+        ui.mainClock.advanceTimeBy(550)
+        ui.onAllNodesWithText("未连接").onFirst().assertExists()
+        capture("rings-offline")
+        val image = ui.onRoot().captureToImage().asAndroidBitmap()
+        for (side in listOf("左耳", "右耳")) {
+            val center = ui.onNodeWithContentDescription(side, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center
+            for ((dx, dy) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+                fun red(radius: Int) = android.graphics.Color.red(image.getPixel(
+                    center.x.toInt() + dx * radius, center.y.toInt() + dy * radius))
+                // At 3x density the former 46 dp layer cut off the stroke beyond 69 px.
+                org.junit.Assert.assertTrue("$side clipped at ($dx, $dy)", red(72) + 6 < red(81))
+            }
+        }
     }
 
     @Test fun offlineControlPageDisablesUnavailableControlsWithoutDashes() {
@@ -1257,7 +1346,9 @@ class ComposeScreenTest {
         ui.onNodeWithText("预计可播放", substring = true).assertDoesNotExist()
         ui.onNodeWithText("选择降噪强度").assertHasClickAction()
         capture("$image-top")
-        ui.onNodeWithContentDescription("播放白噪音").performScrollTo().performClick()
+        // Scroll the entire tile above the floating dock before tapping the top-right control.
+        ui.onNodeWithText("白噪音").performScrollTo()
+        ui.onNodeWithContentDescription("播放白噪音").performClick()
         ui.runOnIdle {
             val play = calls.single { it.first == "whiteNoisePlay" }.second
             assertEquals("AA", play.getString("deviceKey"))
@@ -1279,6 +1370,85 @@ class ComposeScreenTest {
         }
         ui.onNodeWithContentDescription("播放白噪音").assertIsNotEnabled()
         ui.onNodeWithText("今日听音").assertHasClickAction()
+    }
+
+    @Test fun predictiveBackKeepsHistoryCardsThroughCancelAndCommit() = checkHistoryCards(MiuixKit)
+
+    @Config(qualifiers = "w340dp-h760dp-xhdpi")
+    @Test fun md3eHistoryCardsKeepTheirValuesDuringBack() = checkHistoryCards(Md3eKit)
+
+    private fun checkHistoryCards(renderer: PodsKit) {
+        val now = System.currentTimeMillis()
+        val reads = mutableListOf<String>()
+        val data = mapOf(
+            "listeningHistory" to HealthHistory(buckets = listOf(
+                json("utc" to now / 1000L, "safe" to 3600, "loud" to 900))),
+            "postureHistory" to HealthHistory(buckets = listOf(
+                json("utc" to now / 1000L, "normal" to 3600, "mild" to 400))),
+            "powerHistory" to HealthHistory(power = (18 downTo 0).map { hour ->
+                json("time" to now - hour * 3_600_000L - 1000L,
+                    "levels" to listOf(72 + hour, 68 + hour, 61 + hour),
+                    "fresh" to listOf(true, true, hour % 6 == 0))
+            }),
+        )
+        val read: Dispatch = { method, args, done ->
+            if (args.has("sinceMillis")) reads += method
+            // Deliberately withhold subsequent dashboard reads. No return frame should rely on them.
+            if (!args.has("sinceMillis") || reads.count { it == method } == 1) done(data[method] ?: true)
+        }
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
+            "theme" to if (renderer === Md3eKit) "dark" else "light",
+            "savedDevices" to listOf(json("address" to "AA")),
+            "dashboards" to json("AA" to listOf("listening", "batteryTrend", "posture", "white"))))
+        vm.accept(json("id" to 9L, "address" to "AA", "phase" to "connected", "device" to json(
+            "verified" to true, "ready" to true, "controlsReady" to true,
+            "controls" to json("postureMonitor" to json("value" to 1))),
+            "whiteNoise" to sampleWhiteNoise(deviceKey = "AA")))
+        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        ui.setContent {
+            dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            OPodsApp(vm, read, renderer)
+        }
+        fun checkCards() {
+            ui.onNodeWithText("较高音量 20%", useUnmergedTree = true).assertExists()
+            ui.onNodeWithText("今日低头 10%", useUnmergedTree = true).assertExists()
+            ui.onNodeWithContentDescription("充电盒 最近一次电量 61%", useUnmergedTree = true).assertExists()
+            assertEquals(3, reads.size)
+        }
+        checkCards()
+        ui.onNodeWithText("今日听音").performClick()
+        ui.mainClock.advanceTimeBy(480)
+        ui.onNodeWithText("今日低头 10%", useUnmergedTree = true).assertDoesNotExist()
+        val event = androidx.activity.BackEventCompat(0f, 360f, .82f, androidx.activity.BackEventCompat.EDGE_LEFT)
+        fun peek() {
+            ui.runOnIdle {
+                dispatcher.dispatchOnBackStarted(event)
+                dispatcher.dispatchOnBackProgressed(event)
+            }
+            ui.mainClock.advanceTimeBy(64)
+            checkCards()
+        }
+        peek()
+        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        ui.mainClock.advanceTimeBy(500)
+        peek()
+        ui.runOnIdle { dispatcher.onBackPressed() }
+        ui.mainClock.advanceTimeBy(440)
+        checkCards()
+        val suffix = if (renderer === Md3eKit) "-md3e" else ""
+        capture("history-cards$suffix")
+        ui.onNodeWithText("电量变化").performClick()
+        ui.mainClock.advanceTimeBy(480)
+        ui.onNodeWithText("24 小时").assertIsSelected()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithContentDescription("返回").performClick()
+            ui.mainClock.advanceTimeBy(96)
+            checkCards()
+            capture("history-pop$suffix", settle = false)
+        } finally { ui.mainClock.autoAdvance = true }
+        ui.mainClock.advanceTimeBy(480)
+        checkCards()
     }
 
     @Test fun dashboardShowsRollingDayAndOpensAllThreeBatterySeries() = checkBatteryTrend(MiuixKit, "battery-day")
@@ -1306,7 +1476,12 @@ class ComposeScreenTest {
         ui.onNodeWithText("电量变化").assertWidthIsEqualTo(173.dp)
     }
 
-    private fun checkBatteryTrend(renderer: PodsKit, image: String) {
+    @Config(qualifiers = "w320dp-h760dp-xhdpi")
+    @Test fun largeTextDashboardKeepsTheLastCardHalfWidth() =
+        checkBatteryTrend(MiuixKit, "battery-day-large", scale = 1.5, width = 138)
+
+    private fun checkBatteryTrend(renderer: PodsKit, image: String, scale: Double = 1.0,
+                                  width: Int = if (renderer === Md3eKit) 148 else 173) {
         val now = System.currentTimeMillis()
         val dayAgo = now - DAY_MILLIS
         fun sample(minute: Int, left: Int?, right: Int?, case: Int?) = json(
@@ -1332,7 +1507,7 @@ class ComposeScreenTest {
         vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
             "theme" to if (renderer === Md3eKit) "dark" else "light",
             "savedDevices" to listOf(json("address" to "AA")),
-            "dashboards" to json("AA" to listOf("listening", "batteryTrend", "white"))))
+            "textScale" to scale, "dashboards" to json("AA" to listOf("listening", "batteryTrend", "white"))))
         vm.accept(json("id" to 9L, "address" to "AA", "phase" to "connected", "device" to json(
             "model" to "OPPO Enco X3", "product" to "067410", "verified" to true, "ready" to true,
             "parts" to listOf(json("percent" to 70, "wear" to 7), json("percent" to 52, "wear" to 7),
@@ -1340,12 +1515,13 @@ class ComposeScreenTest {
             "controlsReady" to true, "controls" to json("postureMonitor" to json("value" to 1))),
             "whiteNoise" to sampleWhiteNoise(deviceKey = "AA")))
         ui.setContent { OPodsApp(vm, read, renderer) }
-        ui.onNodeWithText("左耳").assertExists()
-        ui.onNodeWithText("右耳").assertExists()
+        ui.onNodeWithText(if (scale > 1.0) "左" else "左耳").assertExists()
+        ui.onNodeWithText(if (scale > 1.0) "右" else "右耳").assertExists()
         val listeningX = ui.onNodeWithText("今日听音").fetchSemanticsNode().boundsInRoot.right
         val trendX = ui.onNodeWithText("电量变化").fetchSemanticsNode().boundsInRoot.left
         org.junit.Assert.assertTrue("Both cards share the row", trendX >= listeningX)
-        ui.onNodeWithText("过去 24 小时").assertExists()
+        ui.onNodeWithText(if (scale > 1.0) "24 小时" else "过去 24 小时").assertExists()
+        ui.onNodeWithText("白噪音").assertWidthIsEqualTo(width.dp)
         ui.onNodeWithContentDescription("充电盒 最近一次电量 64%").assertExists()
         ui.runOnIdle { org.junit.Assert.assertTrue(requests.single() in dayAgo..(System.currentTimeMillis() - DAY_MILLIS)) }
         capture(image)

@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -287,14 +288,18 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
         charge.animateTo((percent ?: 0) * 3.6f, tween(400, easing = EaseOutCubic))
     }
     Column(modifier.clickable { go(Page.Power) }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(46.dp).graphicsLayer {
+        Box(Modifier.size(50.dp).graphicsLayer {
             translationY = size.height * lift
             alpha = opacity
         }, contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
                 val stroke = Stroke(3.5.dp.toPx(), cap = StrokeCap.Round)
-                drawCircle(c.muted.copy(.16f), style = stroke)
-                if (charge.value > 0f) drawArc(tint, -90f, charge.value, false, style = stroke)
+                // The translucent offline and docked layers clip anything outside their bounds.
+                // A stroke straddles its path, so keep its outer edge inside the layer.
+                inset(stroke.width / 2f) {
+                    drawCircle(c.muted.copy(.16f), style = stroke)
+                    if (charge.value > 0f) drawArc(tint, -90f, charge.value, false, style = stroke)
+                }
             }
             val fill = if (state.worn) c.primary.copy(.14f) else c.card.copy(if (dark) .78f else .90f)
             Box(Modifier.size(34.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
@@ -305,7 +310,7 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
             if (charging) Box(Modifier.align(Alignment.TopEnd).size(16.dp).background(chargingColor, CircleShape),
                 contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_dash_bolt, Color.White, 10.dp) }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         if (s.online) kit.Label(percent?.let { "$it%" } ?: "—", Modifier.fitWidth(), 13, bold = true,
             color = when { percent == null -> c.muted; charging || percent <= 15 -> tint; else -> c.text })
         kit.Label(status, Modifier.fitWidth(), 11, bold = state.worn || charging,

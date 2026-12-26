@@ -39,25 +39,20 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterIsInstance
 import org.json.JSONObject
 
-/** Catalog order also defines the layout on a device with no saved customization. */
-internal fun PodsState.dashboardCards(keys: Set<String> = this.keys): List<String> = buildList {
-    if (product != "06E010" && "anc" in keys) add("anc")
-    if ("wear" in keys) add("wear")
-    if ("game" in keys || "gaming" in keys) add("game")
-    if ("dual" in keys || "peers" in keys || device.arr("peers").length() > 0) add("dual")
-    if ("codec" in keys || device.str("firmware").isNotBlank()) add("codec")
-    if ("eq" in keys || "bands" in keys || "curves" in keys ||
-        device.arr("bands").length() > 0 || device.arr("curves").length() > 0) add("sound")
-    for (key in listOf("hires", "wind", "lost", "spatial")) if (key in keys) add(key)
-    if ("ring" in keys) add("finder")
-    if ("fit" in keys) add("fit")
-    if (device.optJSONObject("posture") != null || "posture" in keys || "postureMonitor" in keys) add("posture")
-    if (keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }) add("gestures")
-    // These use the phone's history and player, independent of the earbud's control keys.
-    if (deviceId.isNotBlank()) {
-        add("listening")
-        add("batteryTrend")
-        add("white")
+internal fun PodsState.dashboardCards(
+    keys: Set<String> = this.keys, includeLive: Boolean = true,
+): List<String> = dashboardIds.filter { id ->
+    when (id) {
+        // Local history, saved earbud information and playback do not depend on a control reply.
+        "listening", "batteryTrend", "codec", "white" -> deviceId.isNotBlank()
+        "anc" -> product != "06E010" && "anc" in keys
+        "game" -> "game" in keys || "gaming" in keys
+        "dual" -> "dual" in keys || "peers" in keys || includeLive && device.arr("peers").length() > 0
+        "sound" -> "eq" in keys || "bands" in keys || "curves" in keys ||
+            includeLive && (device.arr("bands").length() > 0 || device.arr("curves").length() > 0)
+        "finder" -> "ring" in keys
+        "posture" -> "posture" in keys || "postureMonitor" in keys || includeLive && device.optJSONObject("posture") != null
+        else -> id in keys
     }
 }
 
@@ -69,7 +64,6 @@ internal fun cardTitle(key: String): String = when (key) {
     "codec" -> tr("编码与固件", "Codec & firmware")
     "sound" -> tr("音效", "Sound")
     "finder" -> controlName("ring")
-    "fit" -> tr("贴合度检测", "Fit test")
     else -> controlName(key)
 }
 
@@ -89,7 +83,6 @@ internal fun cardIcon(id: String): Int = when (id) {
     "finder" -> R.drawable.ic_live_ring
     "fit" -> R.drawable.ic_card_fit
     "posture" -> R.drawable.ic_card_posture
-    "gestures" -> R.drawable.ic_card_gestures
     else -> R.drawable.ic_tile_noise
 }
 
@@ -98,38 +91,30 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     if (key in busy && !canStop(key)) return tr("处理中…", "Updating…")
     if (!controlReady(key) && !canStop(key)) return tr("同步中…", "Syncing…")
     return when (id) {
-        "codec" -> device.str("firmware").takeIf(String::isNotBlank)
-            ?.let { tr("固件 $it", "Firmware $it") }
         "finder" -> when {
             ringSide == "left" -> tr("左耳响铃中", "Left ringing")
             ringSide == "right" -> tr("右耳响铃中", "Right ringing")
             active -> tr("正在响铃", "Ringing")
             else -> null
         }
-        "fit" -> when {
-            active -> tr("正在检测…", "Testing…")
-            value("fitLeft") == null -> tr("未检测", "Not tested")
-            else -> {
-                fun fit(k: String) = when (value(k)) {
-                    1 -> tr("良好", "Good")
-                    0 -> tr("一般", "Fair")
-                    6 -> tr("需要调整", "Adjust fit")
-                    else -> tr("暂无结果", "No result")
-                }
-                tr("左", "L ") + fit("fitLeft") + tr(" · 右", " · R ") + fit("fitRight")
-            }
-        }
-        "gestures" -> {
-            val count = keys.count { it.startsWith("gesture.") }
-            val left = value("cycle")
-            val right = value("cycleRight")
-            if (left != null && right != null && left != right) tr("左右耳独立设置", "Separate settings per ear")
-            else (left ?: right)?.let { optionName("cycle", it) }?.takeIf { it.isNotBlank() }
-                ?: tr("$count 项手势", "$count gestures")
-        }
         "sound" -> effective("eq")?.let { optionName("eq", it) } ?: tr("选择音效", "Choose preset")
         "spatial" -> effective(key)?.let { optionName(key, it) } ?: "—"
         else -> if (options(key).isEmpty()) tr("只读", "Read only") else null
+    }
+}
+
+@Composable private fun Screen.EarbudInfoCard(modifier: Modifier, compact: Boolean, editPreview: Boolean) {
+    val encoding = codec(s.value("codec")).takeUnless { it == "—" }
+    val firmware = s.device.str("firmware").takeIf(String::isNotBlank)
+    val title = encoding ?: if (firmware != null) cardTitle("codec") else Page.Device.title
+    val icon = if (encoding == null && firmware == null) R.drawable.ic_control_phones else cardIcon("codec")
+    val status = firmware?.let { tr("固件 $it", "Firmware $it") } ?: s.name.takeIf { encoding == null }
+    Box(modifier, propagateMinConstraints = true) {
+        CompactCard(icon, title, status, encoding != null, compact,
+            onClick = if (editPreview) null else ({ go(Page.Device) }), prominent = encoding != null) {
+            if (encoding != null) kit.Label(tr("音频编码", "Codec"), size = 12, color = colors.muted)
+            else Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)
+        }
     }
 }
 
@@ -203,6 +188,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         when (id) {
             "listening" -> ListeningCard(modifier, compact, editPreview)
             "batteryTrend" -> BatteryTrendCard(modifier, editPreview)
+            "codec" -> EarbudInfoCard(modifier, compact, editPreview)
             "white" -> DashboardWhiteNoise(modifier, editPreview)
             else -> EarbudTile(id, modifier, compact, editPreview)
         }
@@ -218,32 +204,29 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         "sound" -> "eq"
         else -> id
     }
-    val task = id == "finder" || id == "fit"
-    val enabled = s.controlReady(control) || id == "posture" && s.saved != null || task && s.canStop(control) ||
-        id == "finder" && s.ringSide.isNotEmpty()
+    val enabled = s.controlReady(control) || id == "posture" && s.saved != null ||
+        id == "finder" && (s.canStop(control) || s.ringSide.isNotEmpty())
     val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(200), label = "Device readiness")
     val card = modifier.graphicsLayer { alpha = opacity }
     when (id) {
         "dual" -> MultipointCard(card)
         "posture" -> PostureCard(card, compact, enabled, editPreview)
-        else -> QuickCard(card, id, control, compact, task, enabled, editPreview)
+        else -> QuickCard(card, id, control, compact, enabled, editPreview)
     }
 }
 
 @Composable private fun Screen.QuickCard(
-    modifier: Modifier, id: String, control: String, compact: Boolean, task: Boolean, enabled: Boolean, editPreview: Boolean,
+    modifier: Modifier, id: String, control: String, compact: Boolean, enabled: Boolean, editPreview: Boolean,
 ) {
-    val toggle = id in listOf("wear", "game", "hires", "wind", "lost")
+    val toggle = id in listOf("game", "hires", "wind")
     val picker = id == "sound" || id == "spatial"
+    val finder = id == "finder"
     val active = when {
-        id == "finder" -> s.canStop(control) || s.ringSide.isNotEmpty()
-        task -> s.canStop(control)
-        id == "codec" -> codec(s.value("codec")) != "—"
+        finder -> s.canStop(control) || s.ringSide.isNotEmpty()
         id == "sound" -> s.effective("eq") != null
         else -> (s.effective(control) ?: 0) > 0
     }
     val title = when (id) {
-        "codec" -> if (active) codec(s.value("codec")) else tr("音频编码", "Audio codec")
         "game" -> controlName(control)
         else -> cardTitle(id)
     }
@@ -261,20 +244,20 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     val feedback = LocalHapticFeedback.current
     fun requestValue(target: Int) {
         if (target == s.effective(control) || !s.accepts(control, target)) return
-        if (target > 0 && (task || affected.isNotEmpty())) confirm = target else {
+        if (target > 0 && (finder || affected.isNotEmpty())) confirm = target else {
             if (toggle) feedback.toggle(target > 0)
             write(control, target)
         }
     }
     // Grid recycling during editing must never stop a live task or send a device command.
-    if (task && !editPreview) LifecycleResumeEffect(control, s.session) {
-        onPauseOrDispose {
-            confirm = null
-            closeTask(control)
-            if (id == "finder") command("stopRingSide")
+    if (finder && !editPreview) {
+        LifecycleResumeEffect(control, s.session) {
+            onPauseOrDispose {
+                confirm = null
+                closeTask(control)
+                command("stopRingSide")
+            }
         }
-    }
-    if (id == "finder" && !editPreview) {
         LaunchedEffect(s.canStop("ring"), s.anyWorn) {
             if (s.canStop("ring") && s.anyWorn) write("ring", 0)
         }
@@ -282,13 +265,10 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
             if (s.ringSide.isNotEmpty() && !s.canRingSide(s.ringSide)) command("stopRingSide")
         }
     }
-    if (confirm != null && id == "finder") {
+    if (confirm != null && finder) {
         FinderDialog { confirm = null }
     } else confirm?.let { target ->
-        val warning = when (id) {
-            "fit" -> tr("请戴好左右耳机并保持安静。", "Wear both earbuds and stay quiet.")
-            else -> tr("将同时关闭 ", "This also turns off ") + affected.joinToString("、", transform = ::controlName)
-        }
+        val warning = tr("将同时关闭 ", "This also turns off ") + affected.joinToString("、", transform = ::controlName)
         kit.Dialog(title, warning, { confirm = null }) {
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { confirm = null }
@@ -307,24 +287,21 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         !enabled || editPreview -> null
         picker && choices.isEmpty() -> { { go(Page.EQ) } }
         picker && s.canEdit(control) -> { { showChoices = true } }
-        id == "codec" -> { { go(Page.Device) } }
-        id == "gestures" -> { { go(Page.Gestures) } }
-        id == "finder" && s.ringSide.isNotEmpty() -> { { command("stopRingSide") } }
-        task && active -> { { write(control, 0) } }
-        task && s.accepts(control, 1) -> { { requestValue(1) } }
+        finder && s.ringSide.isNotEmpty() -> { { command("stopRingSide") } }
+        finder && active -> { { write(control, 0) } }
+        finder && s.accepts(control, 1) -> { { requestValue(1) } }
         canToggle -> { { requestValue(next) } }
         else -> null
     }
     Box(modifier, propagateMinConstraints = true) {
-        CompactCard(cardIcon(id), title, status, active, compact, open, prominent = id == "codec" && active) {
+        CompactCard(cardIcon(id), title, status, active, compact, open) {
             when {
                 toggle -> Box(Modifier.semantics(mergeDescendants = true) { contentDescription = title }) {
                     ControlFeedback {
                         kit.Thumb(active, canToggle) { checked -> if (canToggle && checked != active) requestValue(next) }
                     }
                 }
-                id == "codec" && active -> kit.Label(tr("音频编码", "Codec"), size = 12, color = colors.muted)
-                task -> Glyph(if (active) R.drawable.ic_card_stop else R.drawable.ic_card_play,
+                finder -> Glyph(if (active) R.drawable.ic_card_stop else R.drawable.ic_card_play,
                     if (active) colors.primary else colors.muted, 20.dp)
                 picker -> Glyph(R.drawable.ic_card_choices, colors.muted, 18.dp)
                 else -> Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)

@@ -20,9 +20,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import kotlin.coroutines.resume
 import kotlin.math.roundToInt
-import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 
 private fun midnight(): Long {
@@ -55,21 +53,68 @@ private val LocalDashboardDay = compositionLocalOf { midnight() }
     CompositionLocalProvider(LocalDashboardDay provides start, content = content)
 }
 
+/** At most three dashboard windows. No full-week histories or JSON in saved instance state. */
+internal class DashboardHistories {
+    private data class Query(val day: Long, val revision: Long)
+    private data class Snapshot(val query: Query, val history: HealthHistory)
+    private val snapshots = mutableStateMapOf<String, Snapshot>()
+    private val pending = mutableMapOf<String, Query>()
+
+    fun read(prefix: String, day: Long): HealthHistory? =
+        snapshots[prefix]?.takeIf { prefix == "power" || it.query.day == day }?.history
+
+    fun refresh(screen: Screen, prefix: String, day: Long, revision: Long) {
+        val query = Query(day, revision)
+        if (snapshots[prefix]?.query == query || pending[prefix] == query) return
+        pending[prefix] = query
+        val since = if (prefix == "power") System.currentTimeMillis() - DAY_MILLIS else day
+        screen.request(prefix + "History", json("address" to screen.s.selected, "sinceMillis" to since)) { rows ->
+            // An initial read may finish after opening details. A newer read or a clear wins.
+            if (pending[prefix] !== query) return@request
+            pending.remove(prefix)
+            val current = screen.vm.state.value
+            if (rows is HealthHistory && current.deviceId == screen.s.deviceId &&
+                current.frame.optLong(prefix + "Revision") == revision) {
+                snapshots[prefix] = Snapshot(query, rows)
+            }
+        }
+    }
+
+    fun fromDetail(prefix: String, revision: Long, history: HealthHistory) {
+        if (prefix !in snapshots && prefix !in pending) return
+        val day = midnight()
+        val query = Query(day, revision)
+        pending.remove(prefix)
+        if (snapshots[prefix]?.query == query) return
+        val window = if (prefix == "power") {
+            val since = System.currentTimeMillis() - DAY_MILLIS
+            HealthHistory(power = history.power.takeLastWhile { it.optLong("time") >= since })
+        } else {
+            HealthHistory(buckets = history.buckets.takeLastWhile { it.optLong("utc") >= day / 1000L },
+                mobility = history.mobility.take(1))
+        }
+        snapshots[prefix] = Snapshot(query, window)
+    }
+
+    fun clear() {
+        pending.clear()
+        snapshots.clear()
+    }
+
+    fun listeningCleared(revision: Long) {
+        pending.remove("listening")
+        snapshots["listening"] = Snapshot(Query(midnight(), revision), HealthHistory())
+    }
+}
+
 @Composable internal fun Screen.dashboardHistory(prefix: String): HealthHistory? {
     if (s.saved == null || s.preview) return null
     val start = dashboardDayStartMillis()
     val revision = s.frame.optLong(prefix + "Revision")
-    var history by remember(prefix, s.deviceId, start) { mutableStateOf<HealthHistory?>(null) }
-    LaunchedEffect(prefix, s.deviceId, start, revision) {
-        // Discard pending reads if the selected device, day, or revision changes.
-        history = suspendCancellableCoroutine { continuation ->
-            val since = if (prefix == "power") System.currentTimeMillis() - DAY_MILLIS else start
-            request(prefix + "History", json("address" to s.selected, "sinceMillis" to since)) {
-                continuation.resume(it as? HealthHistory)
-            }
-        }
+    if (!readOnly) LaunchedEffect(dashboardData, prefix, start, revision) {
+        dashboardData.refresh(this@dashboardHistory, prefix, start, revision)
     }
-    return history
+    return dashboardData.read(prefix, start)
 }
 
 internal data class DailyListening(val low: Int, val moderate: Int, val high: Int) {

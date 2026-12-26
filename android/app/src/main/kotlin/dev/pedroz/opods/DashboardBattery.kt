@@ -54,52 +54,57 @@ internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>
         }
     }
     val series = remember(history, now) { history?.let { batteryHours(it.power, now) } }
-    val palette = batteryColors()
     val open: (() -> Unit)? = if (editPreview) null else ({ go(Page.PowerDay) })
-    Column(modifier.fillMaxWidth().heightIn(min = 108.dp)
-        .onGloballyPositioned { visible = it.boundsInWindow().height > 0f }
+    val card = modifier.onGloballyPositioned { visible = it.boundsInWindow().height > 0f }
+    if (series == null || series.none { row -> row.any { it != null } }) {
+        val message = when {
+            editPreview -> tr("过去 24 小时", "Last 24 hours")
+            history == null && !s.preview && s.saved != null -> "—"
+            else -> tr("过去 24 小时暂无记录", "No readings in the last 24 hours")
+        }
+        Box(card, propagateMinConstraints = true) {
+            CompactCard(cardIcon("batteryTrend"), Page.PowerDay.title, message, false, compact = true, onClick = open) {
+                Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)
+            }
+        }
+        return
+    }
+    val palette = batteryColors()
+    Column(card.fillMaxWidth().heightIn(min = 108.dp)
         .tilePress(open, shape = RoundedCornerShape(20.dp), fill = colors.card).padding(12.dp),
         verticalArrangement = Arrangement.SpaceBetween) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             kit.Label(Page.PowerDay.title, Modifier.weight(1f), size = 15, bold = true)
             Glyph(R.drawable.ic_card_go, colors.muted, 15.dp)
         }
-        if (series != null && series.any { row -> row.any { it != null } }) {
-            val names = listOf(tr("左耳", "Left"), tr("右耳", "Right"), tr("充电盒", "Case"))
-            val shortNames = listOf(tr("左", "L"), tr("右", "R"), tr("盒", "C"))
-            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                names.forEachIndexed { index, name ->
-                    BatteryHourRow(name, shortNames[index], series[index], palette[index])
-                }
+        val narrow = LocalWindowInfo.current.containerSize.width < with(LocalDensity.current) { 340.sp.toPx() }
+        val names = listOf(tr("左耳", "Left"), tr("右耳", "Right"), tr("充电盒", "Case"))
+        val shortNames = listOf(tr("左", "L"), tr("右", "R"), tr("盒", "C"))
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            names.forEachIndexed { index, name ->
+                BatteryHourRow(name, shortNames[index].takeIf { narrow }, series[index], palette[index])
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                kit.Label(tr("过去 24 小时", "Last 24h"), size = 11, color = colors.muted)
-                kit.Label(tr("最近", "Last"), size = 11, color = colors.muted)
-            }
-        } else {
-            val message = when {
-                editPreview -> tr("过去 24 小时", "Last 24 hours")
-                history == null && !s.preview && s.saved != null -> "—"
-                else -> tr("过去 24 小时暂无记录", "No readings in the last 24 hours")
-            }
-            kit.Label(message, Modifier.padding(top = 6.dp), size = 12, color = colors.muted)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            kit.Label(if (narrow) tr("24 小时", "24h") else tr("过去 24 小时", "Last 24h"),
+                size = 11, color = colors.muted)
+            kit.Label(tr("最近", "Last"), size = 11, color = colors.muted)
         }
     }
 }
 
-@Composable private fun BatteryHourRow(name: String, shortName: String, levels: List<Int?>, color: Color) {
+@Composable private fun BatteryHourRow(name: String, shortName: String?, levels: List<Int?>, color: Color) {
     val latest = levels.lastOrNull { it != null }
     val text = latest?.let { "$it%" } ?: "—"
     val track = colors.muted.copy(.28f)
     val density = LocalDensity.current
-    val narrow = LocalWindowInfo.current.containerSize.width < with(density) { 340.sp.toPx() }
-    val labelWidth = with(density) { if (narrow) 14.sp.toDp() else 34.sp.toDp() }
+    val labelWidth = with(density) { if (shortName != null) 14.sp.toDp() else 34.sp.toDp() }
     val percentWidth = with(density) { 34.sp.toDp() }
     val summary = if (latest == null) tr("$name 暂无记录", "$name, no readings")
         else tr("$name 最近一次电量 $text", "$name, last reading $text")
     Row(Modifier.fillMaxWidth().semantics { contentDescription = summary },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        kit.Label(if (narrow) shortName else name, Modifier.width(labelWidth), size = 11, color = colors.muted)
+        kit.Label(shortName ?: name, Modifier.width(labelWidth), size = 11, color = colors.muted)
         Canvas(Modifier.weight(1f).height(18.dp)) {
             val step = size.width / levels.size
             val stroke = minOf(step * .68f, 3.dp.toPx())

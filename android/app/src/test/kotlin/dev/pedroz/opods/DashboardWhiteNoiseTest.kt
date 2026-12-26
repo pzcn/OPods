@@ -35,13 +35,30 @@ class DashboardWhiteNoiseTest {
         assertNull(state(data.put("downloadingId", "rain")).dashboardNoise()?.action)
     }
 
+    @Test fun aManualDownloadCannotBeCancelledByThePlayer() {
+        data.put("selectedTrackId", "sea").put("downloadingId", "sea")
+        val manual = state().dashboardNoise()!!
+        assertTrue(manual.downloading)
+        assertFalse(manual.cancellingDownload)
+        assertNull(manual.action)
+        data.put("selectedTrackId", "rain")
+        val cached = state().dashboardNoise()!!
+        assertEquals("Rain", cached.name)
+        assertFalse(cached.downloading)
+        assertEquals(WhiteNoiseAction.Play, cached.action)
+    }
+
     @Test fun activeAndPendingTracksOverrideTheDefaultAndCanAlwaysBeStopped() {
         data.put("pendingPlayId", "sea").put("downloadingId", "sea")
         val pending = state().dashboardNoise()!!
         assertEquals("Sea", pending.name)
+        assertTrue(pending.cancellingDownload)
         assertEquals(WhiteNoiseAction.Stop, pending.action)
-        data.put("pendingPlayId", JSONObject.NULL).put("downloadingId", JSONObject.NULL)
-            .put("playing", true).put("activeTrackId", "sea").put("timerEndsAt", 12345L)
+        data.put("downloadingId", JSONObject.NULL)
+        val preparing = state().dashboardNoise()!!
+        assertFalse(preparing.cancellingDownload)
+        assertEquals(WhiteNoiseAction.Stop, preparing.action)
+        data.put("pendingPlayId", JSONObject.NULL).put("playing", true).put("activeTrackId", "sea").put("timerEndsAt", 12345L)
         val playing = state().dashboardNoise()!!
         assertEquals("Sea", playing.name)
         assertEquals(12345L, playing.endsAt)

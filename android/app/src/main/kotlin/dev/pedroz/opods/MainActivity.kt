@@ -657,7 +657,7 @@ class MainActivity : ComponentActivity() {
                         val id = cards.optString(i)
                         if (id.isNotEmpty()) clean.put(id)
                     }
-                    DeviceStore.saveDashboard(this, deviceId, clean)
+                    DeviceStore.saveDashboard(this, deviceId, if (j.optBoolean("reset")) null else clean)
                 }
                 "playbackEffect" -> {
                     val editor = prefs().edit()

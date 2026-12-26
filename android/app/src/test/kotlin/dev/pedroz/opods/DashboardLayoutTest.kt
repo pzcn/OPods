@@ -1,17 +1,35 @@
 package dev.pedroz.opods
 
+import android.app.Application
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 class DashboardLayoutTest {
-    @Test fun defaultGridUsesBothWideCardsAndCompletePairs() {
-        val keys = listOf("codec", "game", "wear", "dual", "hires", "spatial", "anc", "sound")
-        val order = defaultDashboard(keys)
-        assertEquals(listOf("anc", "dual", "spatial", "hires", "game", "codec"), order)
-        assertEquals(listOf(listOf("anc"), listOf("dual"), listOf("spatial", "hires"), listOf("game", "codec")),
-            dashboardRows(order, 2))
-        assertEquals(listOf("dual", "hires", "game", "codec", "wear"), defaultDashboard(keys - "anc" - "spatial"))
-        assertEquals(listOf("game", "codec"), defaultDashboard(listOf("game", "codec", "wear")))
+    private val common = listOf("listening", "batteryTrend", "codec", "white")
+    private val retired = listOf("wear", "lost", "fit", "gestures")
+
+    @Test fun defaultGridUsesSupportedWideCardsAndOnlyCompleteExtraRows() {
+        val priority = listOf("posture", "spatial", "game", "hires", "sound", "wind", "finder")
+        for (wide in listOf(emptyList(), listOf("anc"), listOf("dual"), listOf("anc", "dual"))) {
+            for (mask in 0 until (1 shl priority.size)) {
+                val supported = priority.filterIndexed { i, _ -> mask and (1 shl i) != 0 }
+                val paired = supported.take(supported.size - supported.size % 2)
+                val order = defaultDashboard((wide + common + supported + retired).reversed())
+                assertEquals(wide + common + paired, order)
+                assertEquals(wide.map { listOf(it) } + (common + paired).chunked(2), dashboardRows(order, 2))
+            }
+        }
     }
 
     @Test fun spinRampsAndDoesNotJumpAfterAStalledFrame() {
@@ -22,34 +40,104 @@ class DashboardLayoutTest {
     }
 
     @Test fun wideControlKeepsItsPlaceInTheGrid() {
-        val cards = listOf("wear", "anc", "dual", "game", "codec")
-        assertEquals(listOf(listOf("wear"), listOf("anc"), listOf("dual"), listOf("game", "codec")),
+        val cards = listOf("wind", "anc", "dual", "game", "codec")
+        assertEquals(listOf(listOf("wind"), listOf("anc"), listOf("dual"), listOf("game", "codec")),
             dashboardRows(cards, 2))
         assertEquals(cards.map { listOf(it) }, dashboardRows(cards, 1))
         assertEquals(emptyList<List<String>>(), dashboardRows(emptyList(), 2))
     }
 
-    @Test fun optionalCardsRespectSavedOrderAndLeaveTheDefaultGridUnchanged() {
-        val existing = listOf("anc", "dual", "spatial", "hires", "game", "codec")
-        val extra = listOf("listening", "batteryTrend", "white")
-        assertEquals(existing, defaultDashboard(extra + existing.reversed()))
-        assertEquals(listOf("dual"), defaultDashboard(extra + "dual"))
-        assertEquals(false, dashboardRowIsWide(listOf("batteryTrend"), 2))
-        assertEquals(true, dashboardRowIsWide(listOf("batteryTrend"), 1))
-        assertEquals(true, dashboardRowIsWide(listOf("white"), 2))
+    @Test fun retiredCardsLeaveCustomOrderAndIntentionalEmptyLayoutsAlone() {
         val order = listOf("listening", "batteryTrend", "white", "dual", "anc")
-        assertEquals(order, dashboardLayout(order))
+        assertEquals(order, resolveDashboard(retired + order, common))
+        assertEquals(common, resolveDashboard(retired, common))
+        assertEquals(common, resolveDashboard(null, common))
+        assertEquals(emptyList<String>(), resolveDashboard(emptyList(), common))
         assertEquals(listOf(listOf("listening", "batteryTrend"), listOf("white"), listOf("dual"), listOf("anc")),
             dashboardRows(order, 2))
-        val offline = PodsState(json("selectedDevice" to "AA", "savedDevices" to listOf(json("address" to "AA"))))
-        assertEquals(extra, offline.dashboardCards())
+        val offline = PodsState(json("selectedDevice" to "AA", "savedDevices" to listOf(json("address" to "AA",
+            "controlKeys" to retired + listOf("gesture.1.1.2", "cycle", "cycleRight")))))
+        assertEquals(common, offline.dashboardCards())
         assertEquals(emptyList<String>(), PodsState().dashboardCards())
     }
 
+    @Test fun onlyNoiseAndMultipointBreakPairsEvenAfterDragging() {
+        assertEquals(listOf("anc", "dual"), wideDashboardCards)
+        val initial = listOf("white", "listening", "anc", "game", "dual", "batteryTrend")
+        assertEquals(listOf(listOf("white", "listening"), listOf("anc"), listOf("game"),
+            listOf("dual"), listOf("batteryTrend")), dashboardRows(initial, 2))
+        val moved = reorderDashboard(initial, initial, 0, 3)
+        assertEquals(listOf(listOf("listening"), listOf("anc"), listOf("game", "white"),
+            listOf("dual"), listOf("batteryTrend")), dashboardRows(moved, 2))
+        assertEquals(moved.map { listOf(it) }, dashboardRows(moved, 1))
+    }
+
+    @Test fun batteryOnlyDeviceAlwaysHasTwoDefaultRowsEvenWithoutFirmware() {
+        fun available(firmware: String) = PodsState(frame = json(
+            "id" to 12L, "address" to "AA", "phase" to "connected",
+            "device" to json("verified" to true, "ready" to true, "controlsReady" to true,
+                "initialReadsComplete" to true, "firmware" to firmware, "parts" to listOf(json("percent" to 75))),
+        )).dashboardCards()
+        for (firmware in listOf("", "1.2.3")) {
+            assertEquals(common, available(firmware))
+            assertEquals(common, defaultDashboard(available(firmware)))
+        }
+    }
+
+    @Test fun cachedInventoryDoesNotMixInPartialLiveReports() {
+        val state = PodsState(frame = json("id" to 12L, "address" to "AA", "phase" to "connected",
+            "device" to json("verified" to true, "ready" to true, "controlsReady" to true,
+                "initialReadsComplete" to false, "peers" to listOf(json()), "posture" to json(),
+                "curves" to listOf(json()))))
+        assertEquals(listOf("dual") + common + listOf("posture", "sound"), state.dashboardCards())
+        assertEquals(common + "game", state.dashboardCards(setOf("game"), includeLive = false))
+    }
+
     @Test fun partialDeviceReportDoesNotDiscardHiddenCards() {
-        val layout = dashboardLayout(listOf("device", "wear", "posture", "peers", "battery", "dual", "game"))
-        assertEquals(listOf("wear", "posture", "dual", "game"), layout)
-        assertEquals(listOf("game", "posture", "wear", "dual"),
-            reorderDashboard(layout, listOf("wear", "game", "dual"), 2, 0))
+        val layout = dashboardLayout(listOf("device", "wear", "wind", "posture", "peers", "battery", "dual", "game"))
+        assertEquals(listOf("wind", "posture", "dual", "game"), layout)
+        assertEquals(listOf("game", "posture", "wind", "dual"),
+            reorderDashboard(layout, listOf("wind", "game", "dual"), 2, 0))
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "w360dp-h900dp-xhdpi")
+class DashboardEditorWidthTest {
+    @get:Rule val ui = createComposeRule()
+
+    @Test fun resetOnlyClearsTheCurrentDevicesLayoutOverride() {
+        val app = RuntimeEnvironment.getApplication()
+        DeviceStore.saveDashboard(app, "AA", org.json.JSONArray().put("game"))
+        DeviceStore.saveDashboard(app, "BB", org.json.JSONArray())
+        DeviceStore.saveDashboard(app, "AA", null)
+        val stored = DeviceStore.dashboards(app)
+        assertEquals(false, stored.has("AA"))
+        assertEquals(emptyList<String>(), stored.getJSONArray("BB").strings())
+    }
+
+    @Test fun unpairedCardsKeepOneCellOnEitherSideOfTheDivider() {
+        NativeLanguage.resolve("zh", "zh")
+        val vm = PodsViewModel {}
+        vm.accept(json("phase" to "preview", "id" to 12L, "device" to json(
+            "ready" to true, "verified" to true, "controlsReady" to true,
+            "controls" to json("anc" to json("value" to 1, "options" to listOf(1, 5, 2))))))
+        val shown = listOf("white", "anc", "batteryTrend")
+        ui.setContent {
+            val screen = Screen(vm.state.value, vm, { _, _, _ -> }, {}, {}, {})
+            MiuixKit.Theme(Appearance(false, Color(0xff006d61), "", false, GlassMode.Off)) {
+                screen.DashboardEditor(shown, shown + "listening", shown, 2)
+            }
+        }
+        fun visible(id: String) = ui.onNodeWithContentDescription("长按拖动排序 · " + cardTitle(id))
+        fun hidden(id: String) = ui.onNodeWithContentDescription("长按拖动显示 · " + cardTitle(id))
+        visible("white").assertWidthIsEqualTo(158.dp)
+        visible("anc").assertWidthIsEqualTo(328.dp)
+        visible("batteryTrend").assertWidthIsEqualTo(158.dp)
+        hidden("listening").assertWidthIsEqualTo(158.dp)
+        ui.onNodeWithContentDescription("移除 " + cardTitle("white")).performClick()
+        hidden("white").assertWidthIsEqualTo(158.dp)
+        ui.onNodeWithContentDescription("添加 " + cardTitle("white")).performClick()
+        visible("white").assertWidthIsEqualTo(158.dp)
     }
 }

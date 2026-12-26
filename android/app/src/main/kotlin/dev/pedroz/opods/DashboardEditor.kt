@@ -69,7 +69,6 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
 
     var held by remember { mutableStateOf<String?>(null) }
     var heldSize by remember { mutableStateOf(IntSize.Zero) }
-    var heldCompact by remember { mutableStateOf(true) }
     var pointer by remember { mutableStateOf(Offset.Zero) }
     var grab by remember { mutableStateOf(Offset.Zero) }
     var dragOrder by remember { mutableStateOf<List<String>?>(null) }
@@ -77,16 +76,13 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
     val activeOrder = dragOrder ?: order
     val activeVisible = activeOrder.filter(available::contains)
     val activeHidden = available.filter { it !in activeOrder }
-    fun fullRows(cards: List<String>) = dashboardRows(cards, columns)
-        .filter { dashboardRowIsWide(it, columns) }.flatten().toSet()
-    val activeVisibleWide by rememberUpdatedState(fullRows(activeVisible))
-    val activeHiddenWide by rememberUpdatedState(fullRows(activeHidden))
 
-    fun commit(next: List<String>) {
+    fun commit(next: List<String>, reset: Boolean = false) {
         val current = vm.state.value
-        if (!current.ready || current.deviceId != s.deviceId || current.session != s.session || next == order) return
+        if (!current.ready || current.deviceId != s.deviceId || current.session != s.session) return
+        if (!reset && next == order) return
         order = next
-        command("dashboard", "deviceId" to s.deviceId, "cards" to next)
+        command("dashboard", "deviceId" to s.deviceId, "cards" to next, "reset" to reset)
     }
 
     // Grid offsets exclude content padding. When the divider is scrolled out of
@@ -172,7 +168,9 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
     Column(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             kit.Label(Page.Board.title, Modifier.weight(1f), 22, bold = true)
-            if (s.ready) HeaderIcon(R.drawable.ic_dash_refresh, tr("恢复默认", "Reset to defaults")) { commit(defaults) }
+            if (s.ready) HeaderIcon(R.drawable.ic_dash_refresh, tr("恢复默认", "Reset to defaults")) {
+                commit(defaults, reset = true)
+            }
             Spacer(Modifier.width(8.dp))
             kit.Action(tr("完成", "Done"), primary = true) { back() }
         }
@@ -217,7 +215,6 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                         grab = down.position - currentItem.offset.toOffset() - Offset(0f, grid.layoutInfo.beforeContentPadding.toFloat())
                         pointer = down.position
                         heldSize = currentItem.size
-                        heldCompact = id !in activeVisibleWide && id !in activeHiddenWide
                         dragOrder = latestOrder
                         held = id
                         feedback.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -293,9 +290,9 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                     items(
                         activeVisible,
                         key = { it },
-                        span = { GridItemSpan(if (it in activeVisibleWide) maxLineSpan else 1) },
+                        span = { GridItemSpan(if (it in wideDashboardCards) maxLineSpan else 1) },
                     ) { id ->
-                        EditorCard(id, id !in activeVisibleWide, visible = true, held = held == id,
+                        EditorCard(id, visible = true, held = held == id,
                             modifier = Modifier.animateItem(placementSpec = tween(220))) { commit(order - id) }
                     }
                 }
@@ -355,9 +352,9 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                 items(
                     activeHidden,
                     key = { it },
-                    span = { GridItemSpan(if (it in activeHiddenWide) maxLineSpan else 1) },
+                    span = { GridItemSpan(if (it in wideDashboardCards) maxLineSpan else 1) },
                 ) { id ->
-                    EditorCard(id, id !in activeHiddenWide, visible = false, held = held == id,
+                    EditorCard(id, visible = false, held = held == id,
                         modifier = Modifier.animateItem(placementSpec = tween(220))) { commit(order + id) }
                 }
             }
@@ -380,7 +377,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                         .shadow(16.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(if (dark) .45f else .22f))
                         .clearAndSetSemantics {},
                 ) {
-                    EditorPreview(id, heldCompact)
+                    EditorPreview(id)
                 }
             }
         }
@@ -390,13 +387,13 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
 // Keep the full hit area inside the grid item and the badge clear of the preview's controls.
 private val badgeInset = 24.dp
 
-@Composable private fun Screen.EditorPreview(id: String, compact: Boolean) {
+@Composable private fun Screen.EditorPreview(id: String) {
     if (id == "anc") NoiseCard()
-    else DashboardTile(id, Modifier.fillMaxWidth(), compact, editPreview = true)
+    else DashboardTile(id, Modifier.fillMaxWidth(), compact = id !in wideDashboardCards, editPreview = true)
 }
 
 @Composable private fun Screen.EditorCard(
-    id: String, compact: Boolean, visible: Boolean, held: Boolean, modifier: Modifier, change: () -> Unit,
+    id: String, visible: Boolean, held: Boolean, modifier: Modifier, change: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
     val title = cardTitle(id)
@@ -407,7 +404,7 @@ private val badgeInset = 24.dp
     }
     Box(modifier.fillMaxWidth()) {
         Box(Modifier.padding(top = badgeInset).alpha(if (held) .18f else if (visible) 1f else .76f)) {
-            Box(Modifier.clearAndSetSemantics {}) { EditorPreview(id, compact) }
+            Box(Modifier.clearAndSetSemantics {}) { EditorPreview(id) }
             Box(Modifier.matchParentSize()
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .clearAndSetSemantics { contentDescription = label })

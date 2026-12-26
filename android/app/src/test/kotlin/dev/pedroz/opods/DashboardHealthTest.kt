@@ -94,6 +94,40 @@ class DashboardHistoryQueryTest {
 class DashboardHealthCardTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun pendingReadsCannotReplaceNewerDetailsOrClearedRecords() {
+        val vm = PodsViewModel {}
+        vm.environment(json("selectedDevice" to "AA", "savedDevices" to listOf(json("address" to "AA"))))
+        val replies = mutableListOf<(Any?) -> Unit>()
+        val screen = Screen(vm.state.value, vm, { _, _, done -> replies += done }, {}, {}, {})
+        val snapshots = screen.dashboardData
+        val day = java.time.LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val today = json("utc" to day / 1000L, "safe" to 240)
+        val first = HealthHistory(buckets = listOf(today))
+        snapshots.refresh(screen, "listening", day, 0)
+        snapshots.refresh(screen, "listening", day, 0)
+        assertEquals(1, replies.size)
+        replies.single()(first)
+        assertEquals(first, screen.backPreview().dashboardData.read("listening", day))
+        assertEquals(null, snapshots.read("listening", day + DAY_MILLIS))
+
+        vm.accept(json("id" to 0L, "listeningRevision" to 1))
+        snapshots.refresh(screen, "listening", day, 1)
+        assertEquals(first, snapshots.read("listening", day))
+        val newer = json("utc" to day / 1000L, "safe" to 360)
+        snapshots.fromDetail("listening", 1, HealthHistory(buckets = listOf(
+            json("utc" to day / 1000L - 1, "safe" to 999), newer)))
+        replies.last()(first)
+        assertEquals(listOf(newer), snapshots.read("listening", day)?.buckets)
+        snapshots.listeningCleared(2)
+        assertEquals(HealthHistory(), snapshots.read("listening", day))
+
+        snapshots.refresh(screen, "power", day, 0)
+        snapshots.clear()
+        replies.last()(HealthHistory(power = listOf(json("time" to day))))
+        assertEquals(null, snapshots.read("power", day))
+        assertEquals(null, snapshots.read("listening", day))
+    }
+
     @Test fun editingSkipsHistoryAndAnOfflineDeviceSwitchDiscardsThePreviousRead() {
         NativeLanguage.resolve("zh", "zh")
         val vm = PodsViewModel {}
