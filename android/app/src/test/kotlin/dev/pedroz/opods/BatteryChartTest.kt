@@ -48,6 +48,30 @@ class BatteryChartTest {
         ui.onNodeWithText("左耳 42%").assertIsDisplayed()
     }
 
+    @Test fun tappingAnOfflineHourClearsTheReadoutAndTheEarlierDotRemainsSelectable() {
+        val now = 1_750_000_000_000L
+        fun row(hoursAgo: Int, level: Int) = json(
+            "time" to now - hoursAgo * HOUR_MILLIS, "session" to hoursAgo, "elapsed" to 0,
+            "mode" to "normal", "levels" to listOf(level), "fresh" to listOf(true),
+        )
+        render(batteryHistory(listOf(row(18, 88), row(6, 42)), 24, now))
+        ui.onNodeWithText("左耳 42%").assertIsDisplayed()
+        val image = ui.onRoot().captureToImage().asAndroidBitmap()
+        val blue = 0xFF2964CC.toInt()
+        // Locate the first dot below the legend, independent of font metrics.
+        val y = (image.height - 1 downTo 0).first { y ->
+            (image.width / 4 until image.width / 2).any { image.getPixel(it, y) == blue }
+        }
+        val x = (image.width / 4 until image.width / 2).first { image.getPixel(it, y) == blue }
+        assertTrue((image.width / 2 until image.width * 2 / 3).none { image.getPixel(it, y) == blue })
+        ui.onRoot().performTouchInput { click(Offset(center.x, y.toFloat())) }
+        ui.onNodeWithText("左耳 —").assertIsDisplayed()
+        ui.onNodeWithText("暂无记录").assertIsDisplayed()
+        ui.onNodeWithText("播放", substring = true).assertDoesNotExist()
+        ui.onRoot().performTouchInput { click(Offset(x.toFloat(), y.toFloat())) }
+        ui.onNodeWithText("左耳 88%").assertIsDisplayed()
+    }
+
     @Test fun selectingADotKeepsTheTraceAndNeverBridgesAnEndRecord() {
         val now = 1_750_000_000_000L
         fun row(minute: Int, level: Int, mode: String) = json(

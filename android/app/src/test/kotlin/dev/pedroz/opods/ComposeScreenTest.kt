@@ -1907,10 +1907,12 @@ class ComposeScreenTest {
         capture("$image-six-hours")
         ui.onNodeWithText("24 小时").performClick()
         ui.onNodeWithText("24 小时").assertIsSelected()
+        ui.onNodeWithText("虚线表示重新连接", substring = true).assertDoesNotExist()
         ui.onNodeWithText("充电盒 64%").assertExists()
         ui.onNodeWithText("左耳 70%").assertExists()
         ui.onNodeWithText("右耳 52%").assertExists()
         ui.onNodeWithText("续航预测", substring = true).assertDoesNotExist()
+        capture("$image-24h")
         ui.runOnIdle { assertEquals(0L, requests.last()) }
     }
 

@@ -40,6 +40,44 @@ class BatteryHistoryTest {
         assertEquals(listOf(now - 7 * day, now - day, now), batteryHistory(rows, 168, now).times)
     }
 
+    @Test fun rollingDayKeepsOfflineHoursAndOnlySelectsVisibleTraces() {
+        val rows = listOf(
+            sample(18 * HOUR_MILLIS), sample(18 * HOUR_MILLIS - minute, mode = "end"),
+            sample(6 * HOUR_MILLIS, session = 2), sample(6 * HOUR_MILLIS - minute, session = 2, mode = "end"),
+        )
+        val chart = batteryHistory(rows, 24, now)
+        assertEquals(listOf(.25f, .75f), chart.times.map(chart::fraction))
+        assertTrue(chart.breaks.isEmpty())
+        assertFalse(chart.readings.last()[0]!!.linked)
+        val radius = 2f / 320
+        assertEquals(0, chart.nearest(.251f, radius))
+        assertEquals(1, chart.nearest(.75f, radius))
+        for (x in listOf(0f, .5f, 1f)) assertEquals(-1, chart.nearest(x, radius))
+        val slots = batteryHours(rows, now).first()
+        assertEquals(listOf(6, 18), slots.indices.filter { slots[it] != null })
+    }
+
+    @Test fun dayCursorRespectsShortDisconnectsAndLinksSpanningCaseOnlyReadings() {
+        val case = sample(24 * minute).put("fresh", org.json.JSONArray(listOf(false, false, true)))
+        val rows = listOf(sample(30 * minute), case, sample(18 * minute),
+            sample(17 * minute, mode = "end"), sample(8 * minute, session = 2))
+        val chart = batteryHistory(rows, 24, now)
+        fun select(ago: Int) = chart.nearest(chart.fraction(now - ago * minute), 0f)
+        assertEquals(0, select(28))
+        assertEquals(2, select(20))
+        assertEquals(-1, select(13))
+        assertEquals(3, select(8))
+    }
+
+    @Test fun hiddenCaseLineCannotFillAGapBetweenEarbudReports() {
+        val left = sample(10 * minute).put("fresh", org.json.JSONArray(listOf(true, false, true)))
+        val right = sample(0).put("fresh", org.json.JSONArray(listOf(false, true, true)))
+        val chart = batteryHistory(listOf(left, right), 24, now)
+        val middle = chart.fraction(now - 5 * minute)
+        assertEquals(-1, chart.nearest(middle, hitRadius = 0f, lastSide = 1))
+        assertTrue(chart.nearest(middle, hitRadius = 0f, lastSide = 2) >= 0)
+    }
+
     @Test fun staleLevelsNeverProduceDotsOrHideTheLastValidPoint() {
         val rows = listOf(sample(4 * minute), sample(3 * minute, fresh = false), sample(minute))
         val chart = batteryHistory(rows, 6, now)

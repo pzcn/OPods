@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -36,6 +37,7 @@ import org.json.JSONObject
 internal const val HOUR_MILLIS = 3_600_000L
 internal const val DAY_MILLIS = 24 * HOUR_MILLIS
 private const val batteryGap = 15 * 60_000L
+private val batteryDotRadius = 2.dp
 
 // Slide the time axis even when disconnected. A tick only reuses the in-memory readings.
 @Composable internal fun rememberBatteryTime(rows: List<JSONObject>, visible: Boolean = true): Long {
@@ -65,9 +67,27 @@ internal class BatteryHistory(
 ) {
     private val timestamps = LongArray(readings.size) { readings[it].position }
     val times = timestamps.asList()
+    val rollingDay = !connected && end - start == DAY_MILLIS
     fun fraction(position: Long) = if (end == start) 1f else (position - start).toFloat() / (end - start)
 
-    fun nearest(fraction: Float): Int {
+    // A line can span intervening reports from another ear or the case. Index each
+    // interval by its right endpoint so scrubbing only needs one binary search.
+    private val firstTracedSide by lazy {
+        // Prefer either bud over the case, which can be toggled off.
+        val traced = IntArray(readings.size) { Int.MAX_VALUE }
+        for (side in 2 downTo 0) {
+            var previous = -1
+            readings.forEachIndexed { i, row ->
+                val point = row[side] ?: return@forEachIndexed
+                if (point.linked) traced.fill(side, previous + 1, i + 1)
+                previous = i
+            }
+        }
+        traced
+    }
+
+    fun nearest(fraction: Float, hitRadius: Float = Float.POSITIVE_INFINITY, lastSide: Int = 2): Int {
+        if (timestamps.isEmpty()) return -1
         val time = start + ((end - start) * fraction.coerceIn(0f, 1f).toDouble()).roundToLong()
         val index = timestamps.binarySearch(time)
         val next = -index - 1
@@ -77,6 +97,9 @@ internal class BatteryHistory(
             next == timestamps.size -> timestamps.lastIndex
             time - timestamps[next - 1] < timestamps[next] - time -> next - 1
             else -> next
+        }
+        if (rollingDay && index < 0 && abs(this.fraction(timestamps[selected]) - fraction) > hitRadius) {
+            if (next !in 1..timestamps.lastIndex || firstTracedSide[next] > lastSide) return -1
         }
         // PowerLog orders ties by rowid. Prefer the most recent measurement on the same pixel.
         while (selected < timestamps.lastIndex && timestamps[selected + 1] == timestamps[selected]) selected++
@@ -338,9 +361,8 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
     val palette = batteryColors()
     val lastSide = if (onlyCase || (showCase && hasCase)) 2 else 1
     val longRange = chart.connected || chart.end - chart.start >= DAY_MILLIS
-    val reading = chart.readings[focus]
-    val selected = reading.time
-    val caption = when (reading.mode) {
+    val reading = chart.readings.getOrNull(focus)
+    val caption = when (reading?.mode) {
         "normal" -> tr("播放", "Playback")
         "anc" -> tr("降噪 / 通透", "ANC / Transparency")
         "idle" -> tr("佩戴待机", "Idle while worn")
@@ -349,7 +371,8 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
     }
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val time = batteryDate(selected, if (longRange) "MM-dd HH:mm" else "HH:mm")
+            val time = reading?.let { batteryDate(it.time, if (longRange) "MM-dd HH:mm" else "HH:mm") }
+                ?: tr("暂无记录", "No readings")
             kit.Label(if (caption.isEmpty()) time else "$time · $caption", Modifier.weight(1f), 14, colors.muted)
             if (hasCase && !onlyCase) {
                 kit.Label(tr("充电盒", "Case"), Modifier.clip(CircleShape)
@@ -362,7 +385,7 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(tr("左耳", "Left"), tr("右耳", "Right"), tr("充电盒", "Case")).forEachIndexed { i, label ->
                 if (i <= lastSide && (!onlyCase || i == 2)) {
-                    val point = reading[i]
+                    val point = reading?.get(i)
                     val level = point?.let { "${it.level}%" } ?: "—"
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         LegendDot(palette[i])
@@ -382,14 +405,16 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
                 val cursor = colors.muted.copy(.34f)
                 val entrance = remember { Animatable(0f) }
                 LaunchedEffect(Unit) { entrance.animateTo(1f, tween(420)) }
-                fun select(x: Float, width: Int) { if (width > 0) focus = chart.nearest(x / width) }
+                fun PointerInputScope.select(x: Float) {
+                    if (size.width > 0) focus = chart.nearest(x / size.width, batteryDotRadius.toPx() / size.width, lastSide)
+                }
                 Spacer(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(156.dp).pointerInput(chart) {
-                    detectTapGestures { select(it.x, size.width) }
+                    detectTapGestures { select(it.x) }
                 }.pointerInput(chart) {
                     detectHorizontalDragGestures(
                         onDragEnd = { focus = chart.readings.lastIndex },
                         onDragCancel = { focus = chart.readings.lastIndex },
-                    ) { change, _ -> select(change.position.x, size.width) }
+                    ) { change, _ -> select(change.position.x) }
                 }.drawWithCache {
                     val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
                     // A week of samples need only be recorded once per visible series.
@@ -397,7 +422,7 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
                     val traces = List(lastSide + 1) { side ->
                         val layer = obtainGraphicsLayer()
                         layer.record {
-                            drawBatteryTrace(chart, side, palette[side], 2.dp.toPx(), 2.dp.toPx())
+                            drawBatteryTrace(chart, side, palette[side], 2.dp.toPx(), batteryDotRadius.toPx())
                         }
                         layer
                     }
@@ -412,11 +437,12 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
                                 val x = chart.fraction(boundary) * size.width
                                 drawLine(cursor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx(), pathEffect = dash)
                             }
-                            val current = chart.readings[focus]
-                            val x = chart.fraction(current.position) * size.width
-                            drawLine(cursor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                            val current = chart.readings.getOrNull(focus)
+                            val x = current?.let { chart.fraction(it.position) * size.width }
+                            if (x != null) drawLine(cursor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
                             traces.forEachIndexed { side, trace ->
                                 drawLayer(trace)
+                                if (x == null) return@forEachIndexed
                                 val point = current[side] ?: return@forEachIndexed
                                 val y = size.height * (1 - point.level / 100f)
                                 drawCircle(palette[side], 4.dp.toPx(), Offset(x, y))
@@ -446,6 +472,14 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
                 }
                 kit.Label(end, Modifier.align(Alignment.CenterEnd), size = 12, color = colors.muted)
             }
+        } else if (chart.rollingDay) {
+            val start = batteryDate(chart.start, "MM-dd HH:mm")
+            val end = batteryDate(chart.end, "MM-dd HH:mm")
+            val fits = segmentsFit(listOf(start, end), maxWidth, 4.dp, size = 12)
+            kit.Label(if (fits) start else batteryDate(chart.start, "HH:mm"),
+                Modifier.align(Alignment.CenterStart), size = 12, color = colors.muted)
+            kit.Label(if (fits) end else tr("现在", "Now"),
+                Modifier.align(Alignment.CenterEnd), size = 12, color = colors.muted)
         } else {
             val format = if (chart.end - chart.start > DAY_MILLIS) "MM-dd" else "HH:mm"
             kit.Label(batteryDate(chart.start, format), Modifier.align(Alignment.CenterStart), size = 12, color = colors.muted)

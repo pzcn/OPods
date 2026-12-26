@@ -101,7 +101,6 @@ internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>
 ) {
     val latest = levels.lastOrNull { it != null }
     val text = latest?.let { "$it%" } ?: "—"
-    val track = colors.muted.copy(.28f)
     val density = LocalDensity.current
     // Android scales larger sp values less. Size both columns from their actual text sizes.
     val labelSize = if (combined) 12 else 11
@@ -120,17 +119,13 @@ internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>
         Canvas(Modifier.weight(1f).height(if (combined) 15.dp else 18.dp)) {
             val step = size.width / levels.size
             val width = step * .69f
-            val dot = minOf(width / 2, 1.15.dp.toPx())
             val radius = CornerRadius(minOf(width / 2, 1.6.dp.toPx()))
             levels.forEachIndexed { i, level ->
+                if (level == null) return@forEachIndexed
                 val x = (i + .5f) * step
-                if (level == null) {
-                    drawCircle(track, dot, Offset(x, size.height - dot))
-                } else {
-                    val height = (size.height * level / 100f).coerceAtLeast(2.dp.toPx())
-                    drawRoundRect(color, Offset(x - width / 2, size.height - height), Size(width, height),
-                        radius, alpha = if (combined) .68f + .32f * level / 100f else 1f)
-                }
+                val height = (size.height * level / 100f).coerceAtLeast(2.dp.toPx())
+                drawRoundRect(color, Offset(x - width / 2, size.height - height), Size(width, height),
+                    radius, alpha = if (combined) .68f + .32f * level / 100f else 1f)
             }
         }
         Box(Modifier.width(percentWidth), contentAlignment = Alignment.CenterEnd) {
