@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <title>OPods</title>
+  <!-- Default launcher mark from android/app/src/main/res/values/launcher.xml -->
+  <rect x="14" y="14" width="80" height="80" rx="20" fill="#007AFF"/>
+  <path d="M74,57 A21,21 0,1 1,53 33" fill="none" stroke="#EEF6FF" stroke-width="9" stroke-linecap="round"/>
+  <path d="M69,32a7,7 0,1 0,0 14a7,7 0,1 0,0 -14" fill="#9ED4FF"/>
+</svg>

@@ -1,114 +1,67 @@
-# OPods
-
-OPods 是面向 **OPPO 和一加（OnePlus）** 耳机的独立 Android 管理应用。首批真机验证对象为 OPPO Enco X3 和 Enco Clip2。realme 暂缓，不纳入本阶段适配与验收。
-
-**当前版本为 0.16.0，适用于 Android 8 及以上的 ARM64 手机。** 型号库收录了 92 个候选产品 ID，具体功能取决于耳机型号和固件。真机兼容性仍在验证中。
-
-主分支采用原生 Jetpack Compose，旧版代码保留在 [flutter 分支](https://github.com/pzcn/OPods/tree/flutter)。界面可选 Material 3 Expressive 或 [Miuix 0.9.5-rc06](https://github.com/compose-miuix-ui/miuix/releases/tag/v0.9.5-rc06)。首次打开时，点「开始使用」查看指南、选择外观并配置权限。没有耳机时，可在「我的耳机」选择 Enco X3 或 Enco Clip2 试用。演示使用本地数据。
-
-先在系统蓝牙设置中配对并连接耳机，再回到 OPods 点「添加耳机」。下次启动时，如果后台已有可用连接，应用会直接进入这副耳机的仪表盘。否则「我的耳机」会显示已添加的耳机，自动连接当前正在使用的那一副。多副耳机同时在线时，优先选择当前媒体输出设备，无法确定时可在列表中选择。
-
-在仪表盘或控制页点右上角的设备图标回到列表。点选耳机会直接打开它的仪表盘，即使耳机离线也能进入。OPods 会同时尝试连接，连接成功后即可控制耳机。
-
-耳机离线或正在同步设置时，「控制」页会保留上次同步的功能列表。需要耳机响应的项目置灰，仍可查看耳机信息、本地电量和颈椎健康记录。首次同步完成前，部分读数显示为「—」。
-
-「设置 → 播放动效」提供关闭、自由流动和随声波动三种模式。只有选择随声波动才需要录音权限。首页在本机通过当前耳机播放时显示动效。Android 13 及以上优先使用 AGSL，旧系统使用简化绘制。
-
-在「控制」页点耳机名称下方的「电量与续航」，可查看本次连接、过去 24 小时或 7 天的电量曲线。连续播放并记录多次电量下降后，这一行会显示预估播放时长。左右耳分别学习，双耳时长按先耗尽的一侧计算。记录和学习结果保存在本机，移除耳机时一并清除。
-
-Android 16 及以上（且系统提供原生实时通知支持）可在「设置 → 实时通知」开启实时通知，不支持的设备不会显示该菜单。默认不常驻，连接成功、电量每下降 10% 或切换降噪等操作得到耳机确认后，会短暂提示。可按需调整提醒项目和时长，或选择在佩戴期间、连接期间常驻。状态栏胶囊由手机系统决定是否展示，关闭实时通知后仍保留普通耳机通知。
-
-通知和实时通知共用「快捷操作」，默认提供降噪控制和低延迟模式。在「设置 → 快捷操作」中可添加空间音频、抗风噪并调整顺序。按顺序显示当前耳机可用的前三项。查找设备时只显示「停止响铃」。
-
-打开一次 OPods 后，长按桌面图标可进入「我的耳机」「降噪控制」或「查找耳机」。查找前请摘下耳机，手动确认后才会响铃。双耳查找由耳机响铃，应用在 8 秒后尝试停止。单耳查找使用手机的左声道或右声道播放提示音，最长 20 秒，需能确认声音输出到所选耳机。两种方式都可从通知中停止。
-
-在系统快捷设置中可分别添加「降噪控制」「低延迟」「空间音频」「抗风噪」四个磁贴，点按切换，长按进入对应控制页。磁贴只控制 OPods 当前连接的耳机，断开连接或耳机不支持该功能时会置灰。无法直达功能页时会打开「我的耳机」。
-
-在「设置 → 通知」查看通知示例，点按「实时通知」中的状态栏预览可展开并切换演示场景。预览操作不会发送给耳机。
-
-## 控制与设置
-
-首页点电量环查看续航，点耳机名称查看型号、固件和编码。点右上角的铅笔进入编辑，长按卡片拖动排序，点减号隐藏卡片。点加号或把隐藏的卡片拖到分隔线上方即可显示。布局按耳机单独保存，编辑页右上角可以恢复默认。
-
-支持降噪和多设备连接的耳机默认将这两张卡排在最前。支持多档降噪时，可直接选择强度并开启降噪。多设备连接卡标出正在播放的设备，点设备图标切换连接，点「详情」管理设备。
-
-所有耳机默认显示两排小卡片，第一排是「今日听音」和「电量变化」，第二排是「编码与固件」和「白噪音」。其余卡片按颈椎健康、空间音频、游戏低延迟、Hi-Res 模式、音效、抗风噪、查找耳机的顺序，选取耳机支持的功能，每两张显示一排，最多三排。落单的卡片可以在编辑页手动添加。
-
-电量卡分三行显示过去 24 小时内左耳、右耳和充电盒的电量。每小时取最后一次有效读数，灰点表示该小时没有记录。点卡片查看详细记录。
-
-「控制」按耳机支持的功能分组，可刷新耳机设置、调整降噪强度和切换大师调音预设。每次只能启用一个预设。自定义曲线和其他音效在「均衡器与音效」中设置。
-
-在「设置 → 主题与外观」可以切换界面风格、配色和震动反馈。Miuix 的液态玻璃档位位于「外观模式」下。切换底栏页面会轻震一次，可在应用内关闭震动反馈。
-
-在「设置 → 主题与外观 → 应用图标」可以从经典、纯色和渐变三组共 20 款图标中选择。选「默认」可恢复原图标。部分桌面需要几秒钟才会刷新。
-
-在「我的耳机」列表中，可为每副耳机授权后台连接或将其移除。打开「设置 → 连接与后台」可调整后台自动感知、补充电量读数并检查权限。
-
-「控制 → 多设备连接」列出这副耳机已配对的手机、平板和电脑。可用的连接开关、优先连接和移除操作取决于耳机支持的功能。
-
-耳机确认支持姿态监测后，可在「控制 → 颈椎健康」校准姿态和设置提醒。戴好左右耳机，确认后有 3 秒时间抬头平视。
-
-「活动度检测」可选单项或完整检测。支持水平校准的耳机会在检测前提示校准。跟随示范完成动作后，页面显示耳机返回的结果。前屈读数为 90° 时可重新校准或手动保留，该值不参与参考分档。未测方向留空，结果仅供个人记录。
-
-切换「今日」或「近 7 天」后，点按或横向滑动柱状图可查看分时或分日统计。低头占比只计算有明确姿态的时段。应用将同步的姿态记录和保存的活动度记录存放在本机，移除耳机时一并删除。
-
-## 隐藏功能
-
-在「耳机详情 → 功能解锁」可以按设备手动启用实验选项，具体支持情况取决于固件。
-
-连接耳机，在「设置 → 关于」连续点 7 次「版本号」，进入「调试设置 → 隐藏功能」。首次阅读说明并确认后，OPods 会根据机型和固件声明，逐项查询常规控制以外的功能。检测只读取状态，离开页面后仍会继续。读到有效数据的项目可单独添加到「控制」。扩展手势动作需要实际使用验证。
-
-检测页面可重试无响应项、查看协议记录或导出 JSON 报告。导出会排除蓝牙地址、配对列表和自定义均衡器内容。分享前请自行检查设备信息与原始报文。
-
-选择和报告按耳机保存。固件变化后需重新检测，无法获取固件版本时仅保留到本次断开连接。旧版全局探测开关不会自动应用到任何耳机。
-
-## 语言与配置迁移
-
-在「设置 → 语言」选择跟随系统、简体中文或 English。跟随系统时，中文环境使用简体中文，其他语言环境使用英文。通知、实时通知、桌面组件和快捷磁贴的内容也会切换。
-
-「设置 → 备份与恢复」可以创建独立的 `.opods` 文件，包含应用偏好、耳机档案、卡片布局、图标、听音和姿态历史、活动度、电量与续航记录、黄金听感档案及白噪音偏好。本地文件未加密，请妥善保管。0.14.0 起只支持新格式，不导入旧版设置 JSON。
-
-云端备份需要填写已有的 HTTPS WebDAV 目录地址、用户名和登录密码，另设至少 8 位的备份密码。点「测试并保存」后可手动备份到该目录下的 `OPods/`。文件在手机上加密，换机时需填写原备份密码。请单独保存密码，移除账号或卸载应用会清除本机保存的凭据。
-
-从文件或云端恢复时，默认「合并」只补充缺失内容，同一副耳机相同时段的健康统计保留本机记录。「覆盖」经再次确认后，用备份替换上述数据。移除本机耳机不会删除已有备份。
-
-OPods 的正式包名为 `dev.pedroz.opods`，预览版为 `dev.pedroz.opods.preview`。Android 将它们视为独立应用。备份不包含系统蓝牙配对密钥、系统授权、WebDAV 凭据、调试报告和媒体文件。恢复后可在「我的耳机」检查系统配对，按需重新配对并授权后台伴随。
-
-## 设备概览
-
 <p align="center">
-  <img width="42%" src="docs/images/compose-x3.png" alt="Miuix 浅色模式下的 Enco X3 演示仪表盘">
-  <img width="42%" src="docs/images/compose-clip2.png" alt="Miuix 深色模式下的 Enco Clip2 演示仪表盘">
+  <img src="docs/images/opods.svg" width="104" alt="">
+</p>
+<h1 align="center">OPods</h1>
+<p align="center">An open-source Android app for OPPO and OnePlus earbuds.</p>
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-截图由 Robolectric 运行原生 Compose 页面生成，读数来自 Rust 模拟耳机。演示机型自带静态图片。模型可用时，首页会自动旋转，左右拖动可改变角度，点按进入模型详情。未获取到模型时保留静态展示。可在「调试设置」检查图源或重新下载。[素材来源与签名说明](docs/STATUS.md)
+<p align="center">
+  <a href="https://github.com/pzcn/OPods/actions/workflows/android.yml"><img src="https://github.com/pzcn/OPods/actions/workflows/android.yml/badge.svg?branch=main" alt="Android Build"></a>
+  <a href="https://github.com/pzcn/OPods/actions/workflows/tests.yml"><img src="https://github.com/pzcn/OPods/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-2563eb" alt="GPL-3.0-only"></a>
+</p>
 
-## 项目文档
+OPods lets you switch noise control modes, tune the sound and manage multipoint connections from your phone. It talks directly to your earbuds over Bluetooth. No vendor account, root access or Shizuku required.
 
-| 文档 | 内容 |
-| --- | --- |
-| [安装与构建说明](docs/STATUS.md) | 安装、权限、分版本进度、测试证据和已知限制 |
-| [候选型号与能力表](docs/DEVICES.md) | 按产品 ID 查阅各型号可能提供的控制项及证据等级 |
-| [技术架构](docs/ARCHITECTURE.md) | Rust 协议核心、Kotlin 服务、Compose 组件接口、设备能力模型和驱动扩展方式 |
-| [版本计划与验收清单](docs/ROADMAP.md) | 从 0.0.1 到 1.0 的交付内容、验证方法、候选机型和发布条件 |
+<p align="center">
+  <img src="docs/images/compose-x3-en.png" width="31%" alt="Enco X3 dashboard with noise control and multipoint">
+  <img src="docs/images/compose-controls-en.png" width="31%" alt="Controls available on the Enco X3">
+  <img src="docs/images/compose-clip2-en.png" width="31%" alt="Enco Clip2 dashboard in dark mode">
+</p>
+<p align="center"><sub>OPods running with simulated Enco X3 and Clip2 data and custom dashboard layouts.</sub></p>
 
-## 设计原则
+## Get started
 
-- 协议由 OPods 使用 Rust 独立实现。公开协议研究可以作为资料来源，项目不依赖 QuickBuds 的代码或运行库。
-- Android 服务管理蓝牙链路，界面关闭后仍可在系统允许的会话内更新状态。1.0 只使用公开 API，无需 Shizuku 或 Root。
-- 原生 Compose 页面通过 `PodsKit` 使用主题、导航、设置项和对话框。设备会话和业务状态独立于组件库。
+**Android 8.0 or later · ARM64**. Available in English and Simplified Chinese.
 
-OPods 是独立项目，与相关设备厂商、欢律及 QuickBuds 无隶属关系。
+1. Sign in to GitHub and open [Android Build](https://github.com/pzcn/OPods/actions/workflows/android.yml?query=branch%3Amain). Choose a successful run on `main`, download the ARM64 archive under **Artifacts**, then extract and install the APK.
+2. Pair and connect your earbuds in Android's Bluetooth settings.
+3. Open **My earbuds** in OPods, tap **Add earbuds** and select the paired device. Allow **Nearby devices** if prompted.
 
-## 致谢
+Stable builds use a version number alone, as in `OPods-0.16.0-arm64.apk`. Development builds add a commit ID. Packages starting with `OPods-preview-` install as a separate app.
 
-- [HeyMelody for Windows](https://github.com/swift-lee/heymelody-windows)
-- [Miuix](https://github.com/compose-miuix-ui/miuix)
+The [device catalog](docs/DEVICES.md) lists 92 candidate product IDs. Controls depend on the model, firmware and responses from your earbuds. Hardware testing focuses on the Enco X3 and Enco Clip2.
 
-## 开源许可
+## Features
 
-© PedroZ。OPods 采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-only`），可按该许可证修改和再分发，不提供担保。分发 APK 时，请同时提供与该版本对应的完整源代码和构建脚本，或在下载处提供获取对应源码的链接。
+- **Dashboard** · Check both earbuds and the case, review 24-hour battery history and arrange cards separately for each pair.
+- **Sound and controls** · Adjust noise cancellation, transparency, EQ, spatial audio and gestures where supported.
+- **Android integration** · Use Quick Settings tiles, widgets and notification actions. Live Updates are available on compatible Android 16+ devices.
+- **Listening and posture** · Review listening history, play white noise with a timer and track posture on supported models.
+- **Appearance** · Choose Material 3 Expressive or Miuix, with light and dark themes, custom colors and app icons.
 
-第三方组件保留各自的版权和许可。[Filament](licenses/filament.txt)、[Rust 依赖](licenses/rust.txt)和 [Android 依赖](licenses/android.txt)的声明随 APK 存放于 `assets/licenses/`，在「设置 → 关于 → 开源许可」中可查看。
+## Data and backups
 
-厂商商标、产品图片和模型的权利归各自权利人所有。
+OPods keeps device settings and history on your phone. It can download device catalogs, artwork and sounds. A local `.opods` backup is **unencrypted**. Optional WebDAV backups are encrypted on the phone and uploaded only when you request a backup. Neither format includes Android Bluetooth pairing keys.
+
+## Development
+
+The Android app uses Kotlin and Jetpack Compose. A Rust library handles the earbud protocol through JNI. See the [build guide](docs/BUILD.md) for the toolchain, tests and APK signing.
+
+```sh
+rustup target add aarch64-linux-android
+cargo test --workspace --locked
+bash android/gradlew -p android :app:assembleDebug
+```
+
+Further reading in Chinese · [User guide](docs/GUIDE.zh-CN.md) · [Architecture](docs/ARCHITECTURE.md) · [Protocol](native/README.md) · [Project status](docs/STATUS.md) · [Roadmap](docs/ROADMAP.md) · [Backlog](docs/TODO.md)
+
+When [reporting a problem](https://github.com/pzcn/OPods/issues), include your earbud model, firmware, phone, Android version and steps to reproduce. Remove Bluetooth addresses and other identifying details from logs.
+
+## License and credits
+
+© PedroZ · [GPL-3.0-only](LICENSE). [Android](licenses/android.txt), [Rust](licenses/rust.txt) and [Filament](licenses/filament.txt) dependencies retain their respective licenses.
+
+Thanks to [HeyMelody for Windows](https://github.com/swift-lee/heymelody-windows) and [Miuix](https://github.com/compose-miuix-ui/miuix). OPods is an independent project unaffiliated with OPPO or OnePlus. Trademarks and product imagery belong to their respective owners.
