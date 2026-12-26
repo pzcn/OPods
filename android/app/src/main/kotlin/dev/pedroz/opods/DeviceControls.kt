@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -246,7 +247,7 @@ internal fun controlIcon(key: String) = when (key) {
     }
     requested?.let { v ->
         val active = conflicts[k].orEmpty().filter { (s.effective(it) ?: 0) > 0 }
-        Confirm(title, tr("将同时关闭", "This also turns off") + " " + active.joinToString("、", transform = ::controlName),
+        Confirm(title, tr("将同时关闭", "This also turns off") + " " + active.joinToString(tr("、", ", "), transform = ::controlName),
             { requested = null }) {
             if (s.accepts(k, v) && active.all { s.accepts(it, 0) }) {
                 active.forEach { write(it, 0) }
@@ -295,7 +296,7 @@ internal fun controlIcon(key: String) = when (key) {
 @Composable internal fun Screen.FinderDialog(dismiss: () -> Unit) {
     val hardwareActive = s.canStop("ring")
     val ringSide = s.ringSide
-    val danger = Color(0xFFD94D4D)
+    val danger = colors.error
     val canRoute = s.preview || android.os.Build.VERSION.SDK_INT >= 28
     LaunchedEffect(s.session) {
         if (canRoute && !s.preview && !hardwareActive && ringSide.isEmpty()) command("refreshWear")
@@ -319,7 +320,7 @@ internal fun controlIcon(key: String) = when (key) {
                 task = "ring",
                 active = hardwareActive || ringSide.isNotEmpty(),
                 ringSide = if (hardwareActive) "" else ringSide,
-                height = 136.dp,
+                height = if (wearBanner != null || LocalDensity.current.fontScale > 1.15f) 96.dp else 136.dp,
             )
             Spacer(Modifier.height(12.dp))
             if (wearBanner != null) {
@@ -334,7 +335,7 @@ internal fun controlIcon(key: String) = when (key) {
                 )
                 Spacer(Modifier.height(12.dp))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(
                     Triple("left", tr("左耳", "Left"), R.drawable.ic_live_left to s.leftWorn),
                     Triple("right", tr("右耳", "Right"), R.drawable.ic_live_right to s.rightWorn),
@@ -356,7 +357,7 @@ internal fun controlIcon(key: String) = when (key) {
                         label = "FinderSideBorder",
                     )
                     Column(
-                        Modifier.weight(1f)
+                        Modifier.weight(1f).fillMaxHeight()
                             .alpha(if (enabled) 1f else .55f)
                             .clip(RoundedCornerShape(18.dp))
                             .background(bg)
@@ -375,7 +376,7 @@ internal fun controlIcon(key: String) = when (key) {
                                     }
                                 }
                             }
-                            .padding(vertical = 16.dp, horizontal = 12.dp),
+                            .padding(vertical = 12.dp, horizontal = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
@@ -392,19 +393,18 @@ internal fun controlIcon(key: String) = when (key) {
                         Spacer(Modifier.height(3.dp))
                         kit.Label(
                             when {
-                                ringing -> tr("响铃中 · 停止", "Ringing · Stop")
-                                worn -> tr("佩戴中不可查找", "Worn · unavailable")
+                                ringing -> tr("停止响铃", "Stop ringing")
+                                worn -> tr("佩戴中", "Worn")
                                 !enabled -> tr("暂不可用", "Unavailable")
                                 else -> tr("点击响铃", "Tap to ring")
                             },
                             size = 12,
                             color = when {
-                                worn -> danger
                                 ringing -> colors.primary
+                                worn -> danger
                                 else -> colors.muted
                             },
                             bold = ringing || worn,
-                            maxLines = 1,
                         )
                     }
                 }
@@ -488,7 +488,7 @@ internal fun controlIcon(key: String) = when (key) {
                     statusPill,
                     Modifier.background(
                         if (s.worn) colors.primarySoft else colors.text.copy(.07f),
-                        CircleShape,
+                        RoundedCornerShape(14.dp),
                     ).padding(horizontal = 12.dp, vertical = 5.dp),
                     size = 12,
                     color = if (s.worn) colors.primary else colors.muted,
@@ -537,6 +537,14 @@ internal fun controlIcon(key: String) = when (key) {
     }
     if (k == "fit" && s.value("fitLeft") != null) {
         fun fit(key: String) = when (s.value(key)) { 1 -> tr("良好", "Good"); 0 -> tr("一般", "Fair"); 6 -> tr("请调整", "Adjust"); else -> "—" }
-        Hint(tr("左耳", "Left") + " " + fit("fitLeft") + "     " + tr("右耳", "Right") + " " + fit("fitRight"))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            listOf("fitLeft" to tr("左耳", "Left"), "fitRight" to tr("右耳", "Right")).forEach { (key, side) ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    kit.Label(side, size = 13, color = colors.muted)
+                    kit.Label(fit(key), size = 15, bold = true)
+                }
+            }
+        }
     }
 }

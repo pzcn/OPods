@@ -14,10 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -37,8 +34,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
@@ -107,24 +107,19 @@ private data class LiveEventGroup(
         update("notifActions", next)
     }
 
-    // Top live action preview card matching Flutter's NotificationActionsPage.
     kit.Panel {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Glyph(R.drawable.ic_dash_bell, colors.primary, 20.dp)
-                kit.Label(
-                    when {
+                DetailIcon(R.drawable.ic_dash_bell)
+                Column(Modifier.weight(1f)) {
+                    val heading = when {
                         "silence" in available && available.size > 1 -> tr("双端响铃中", "Phone and earbuds ringing")
                         "silence" in available -> tr("手机正在响铃", "Phone ringing")
                         ringing -> tr("耳机正在响铃", "Earbuds ringing")
                         else -> tr("操作预览", "Action preview")
-                    },
-                    Modifier.weight(1f),
-                    size = 15,
-                    bold = true,
-                )
-                if (!ringing) {
-                    kit.Label(
+                    }
+                    kit.Label(heading, size = 15, bold = true)
+                    if (!ringing) kit.Label(
                         if (s.online) s.name.removePrefix("OPPO ") else tr("示例数据", "Sample data"),
                         size = 12,
                         color = colors.muted,
@@ -169,6 +164,14 @@ private data class LiveEventGroup(
         var draggedKey by remember(savedOrder) { mutableStateOf<String?>(null) }
         var dragOffsetY by remember(savedOrder) { mutableFloatStateOf(0f) }
         val heights = remember { mutableMapOf<String, Float>() }
+        fun move(key: String, delta: Int): Boolean {
+            val from = localOrder.indexOf(key)
+            val to = from + delta
+            if (draggedKey != null || from < 0 || to !in localOrder.indices) return false
+            localOrder = localOrder.toMutableList().apply { add(to, removeAt(from)) }
+            update("notifActions", localOrder)
+            return true
+        }
 
         kit.Panel {
             Column(Modifier.fillMaxWidth()) {
@@ -184,7 +187,7 @@ private data class LiveEventGroup(
                             key !in visibleKeys -> tr("备用", "Standby")
                             else -> null
                         }
-                        if (index > 0) kit.Divider(if (localOrder.size > 1) 88 else 66)
+                        if (index > 0) kit.Divider(104)
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -200,14 +203,21 @@ private data class LiveEventGroup(
                                     else Modifier
                                 )
                                 .toggleable(true, enabled = draggedKey == null, role = Role.Checkbox) { toggleAction(key) }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .semantics {
+                                    customActions = buildList {
+                                        if (index > 0) add(CustomAccessibilityAction(tr("上移", "Move up")) { move(key, -1) })
+                                        if (index < localOrder.lastIndex) add(CustomAccessibilityAction(tr("下移", "Move down")) { move(key, 1) })
+                                    }
+                                }
+                                .padding(start = if (localOrder.size > 1) 4.dp else 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
+                                .heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
                         ) {
                             if (localOrder.size > 1) {
                                 Box(
                                     Modifier
-                                        .size(28.dp)
+                                        .size(48.dp)
                                         .semantics { contentDescription = tr("拖动排序 · ${controlName(key)}", "Drag to reorder ${controlName(key)}") }
                                         .pointerInput(key, savedOrder) {
                                             detectVerticalDragGestures(
@@ -242,14 +252,7 @@ private data class LiveEventGroup(
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    val bar = colors.muted.copy(alpha = if (isDragging) 0.9f else 0.55f)
-                                    Canvas(Modifier.size(width = 14.dp, height = 12.dp)) {
-                                        val h = 1.6.dp.toPx()
-                                        val r = CornerRadius(h, h)
-                                        drawRoundRect(bar, Offset(0f, 1.dp.toPx()), Size(size.width, h), r)
-                                        drawRoundRect(bar, Offset(0f, (size.height - h) / 2f), Size(size.width, h), r)
-                                        drawRoundRect(bar, Offset(0f, size.height - h - 1.dp.toPx()), Size(size.width, h), r)
-                                    }
+                                    Glyph(R.drawable.ic_dash_drag, if (isDragging) colors.primary else colors.muted, 22.dp)
                                 }
                             }
                             DetailIcon(controlIcon(key))
@@ -291,10 +294,7 @@ private data class LiveEventGroup(
     kit.Panel {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(
-                    Modifier.size(36.dp).background(colors.primarySoft, RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center,
-                ) { Glyph(R.drawable.ic_dash_bell, colors.primary, 20.dp) }
+                DetailIcon(R.drawable.ic_dash_bell)
                 Column(Modifier.weight(1f)) {
                     kit.Label(tr("通知预览", "Notification preview"), size = 15, bold = true)
                     kit.Label(
@@ -429,9 +429,11 @@ private data class LiveEventGroup(
             if (idx > 0) kit.Divider(66)
             val isOpen = expandedGroup == group.id
             val summary = liveGroupSummary(group, liveOpt)
+            val angle by animateFloatAsState(if (isOpen) 270f else 90f, tween(180), label = "Alert group arrow")
             Row(
                 Modifier.fillMaxWidth()
                     .clickable(role = Role.Button) { expandedGroup = if (isOpen) null else group.id }
+                    .semantics { stateDescription = if (isOpen) tr("已展开", "Expanded") else tr("已收起", "Collapsed") }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -441,7 +443,9 @@ private data class LiveEventGroup(
                     kit.Label(group.title, size = 15, bold = true)
                     kit.Label(summary, size = 12, color = colors.muted)
                 }
-                kit.Label(if (isOpen) "⌃" else "⌄", size = 16, color = colors.muted, bold = true)
+                Box(Modifier.graphicsLayer { rotationZ = angle }) {
+                    Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)
+                }
             }
             AnimatedVisibility(isOpen) {
                 Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
@@ -507,7 +511,7 @@ private data class LiveEventGroup(
             brand.contains(key) || (key == "oppo" && brand.contains("oneplus")) || (key == "xiaomi" && brand.contains("redmi"))
         }
         kit.Sheet(tr("各品牌系统兼容说明", "Device compatibility"), { showCompat = false }) {
-            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 kit.Label(
                     tr("OPods 使用 Android 16 原生「实时通知」接口，能否显示为状态栏胶囊由手机系统决定。",
                         "OPods uses Android 16's native Live Updates API. Status-bar chip display is controlled by the OS."),
@@ -698,7 +702,7 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 kit.Label("09:41", size = 13, color = Color.White, bold = true)
                 Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f).height(26.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.weight(1f).heightIn(min = 26.dp), contentAlignment = Alignment.CenterStart) {
                     AnimatedContent(
                         targetState = chipText to chipGlyph,
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
@@ -752,37 +756,28 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
         }
 
         // Demo caption + Expand + Next/Replay controls.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             kit.Label(
                 if (feedback == null) tr("演示 · ${current.label}", "Demo · ${current.label}")
                 else tr("演示 · 操作反馈", "Demo · Controls"),
-                Modifier.weight(1f),
+                Modifier.padding(end = 8.dp),
                 size = 13,
                 color = colors.muted,
-                maxLines = 1,
             )
-            kit.Label(
-                if (expanded) tr("收起", "Hide") else tr("展开", "Expand"),
-                Modifier.clip(CircleShape).background(colors.text.copy(.06f))
-                    .clickable(role = Role.Button) { expanded = !expanded; feedback = null }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                size = 12,
-                color = colors.text,
-                bold = true,
-            )
-            if (scenes.size > 1) {
-                kit.Label(
-                    if (last) tr("重播", "Replay") else tr("下一个", "Next"),
-                    Modifier.clip(CircleShape).background(colors.primarySoft)
-                        .clickable(role = Role.Button) {
-                            feedback = null
-                            index = if (last) 0 else safeIndex + 1
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    size = 12,
-                    color = colors.primary,
-                    bold = true,
-                )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                kit.Action(if (expanded) tr("收起", "Hide") else tr("展开", "Expand")) {
+                    expanded = !expanded
+                    feedback = null
+                }
+                if (scenes.size > 1) kit.Action(if (last) tr("重播", "Replay") else tr("下一个", "Next")) {
+                    feedback = null
+                    index = if (last) 0 else safeIndex + 1
+                }
             }
         }
 
@@ -943,7 +938,7 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                kit.Label(title, size = 15, bold = true, maxLines = 1)
+                kit.Label(title, size = 15, bold = true, maxLines = 2)
                 if (finder != null) {
                     kit.Label(model, size = 13, color = colors.muted)
                 } else if (batteryLines.isEmpty()) {
@@ -969,9 +964,10 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
             }
         }
         if (actionButtons.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            FlowRow(
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 actionButtons.forEach { (key, label) ->
                     kit.Label(

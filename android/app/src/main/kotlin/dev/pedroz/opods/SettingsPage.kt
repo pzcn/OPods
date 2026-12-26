@@ -146,9 +146,13 @@ import kotlinx.coroutines.withContext
             Hint(tr("只保存外观、语言、连接和通知等偏好，不包含配对记录或健康数据。","Only app preferences are included. Pairings and health data stay on this phone."))
             if (inspect) kit.Dialog(tr("覆盖当前设置？", "Replace settings?"), tr("将保留设备和历史记录。", "Devices and history will be kept."),
                 { inspect = false; command("backupCancel") }) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    kit.Action(tr("取消","Cancel")) { inspect = false; command("backupCancel") }
-                    kit.Action(tr("恢复","Restore"), primary = true) {
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    kit.Action(tr("取消","Cancel"), Modifier.weight(1f)) { inspect = false; command("backupCancel") }
+                    kit.Action(tr("恢复","Restore"), Modifier.weight(1f), primary = true) {
                         inspect = false
                         request("backupRestore") { if (it == true) message(tr("已恢复设置", "Settings restored")) }
                     }
@@ -159,24 +163,38 @@ import kotlinx.coroutines.withContext
         Page.Notices, Page.LiveSettings, Page.Actions -> Notifications(page)
         Page.Licenses -> {
             val context = LocalContext.current
-            val names = remember { context.assets.list("licenses").orEmpty().sorted() }
-            var name by remember { mutableStateOf("") }
-            kit.Panel {
-                names.forEach { file ->
-                    val label = when (file) {
+            val names = remember(context) {
+                context.assets.list("licenses").orEmpty().sorted().associateWith { file ->
+                    when (file) {
                         "LICENSE" -> "OPods · GPL-3.0"
                         "android.txt" -> "Android · Compose · Miuix"
                         "filament.txt" -> "Filament"
                         "rust.txt" -> "Rust"
                         else -> file
                     }
+                }
+            }
+            var name by remember { mutableStateOf<String?>(null) }
+            kit.Panel {
+                names.forEach { (file, label) ->
                     kit.Link(label, icon = R.drawable.ic_dash_guide) { name = file }
                 }
             }
-            if (name.isNotEmpty()) {
-                val body by produceState("", name) { value = withContext(Dispatchers.IO) { context.assets.open("licenses/$name").bufferedReader().use { it.readText() } } }
-                SelectionContainer {
-                    Column { body.chunked(3000).forEach { kit.Label(it, size = 12) } }
+            name?.let { file ->
+                kit.Sheet(names.getValue(file), { name = null }) {
+                    val blocks by produceState(emptyList<String>(), file) {
+                        value = withContext(Dispatchers.IO) {
+                            context.assets.open("licenses/$file").bufferedReader().useLines { lines ->
+                                lines.chunked(48) { it.joinToString("\n") }.toList()
+                            }
+                        }
+                    }
+                    if (blocks.isEmpty()) kit.Progress(modifier = Modifier.fillMaxWidth())
+                    else SelectionContainer {
+                        Column(Modifier.fillMaxWidth()) {
+                            blocks.forEach { kit.Label(it, size = 13) }
+                        }
+                    }
                 }
             }
         }

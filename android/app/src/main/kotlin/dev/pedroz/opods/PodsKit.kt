@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -18,6 +19,7 @@ internal data class Palette(
     val text: Color,
     val muted: Color,
     val divider: Color,
+    val error: Color,
 )
 
 /** Compact menus for short names, inline for comparable modes, lists for detailed options. */
@@ -106,6 +108,7 @@ internal interface PodsKit {
     @Composable fun Input(title: String, value: String, change: (String) -> Unit)
     @Composable fun Range(title: String, index: Int, values: List<String>, enabled: Boolean, commit: (Int) -> Unit)
     @Composable fun Dialog(title: String, message: String?, dismiss: () -> Unit, content: @Composable () -> Unit)
+    @Composable fun Confirmation(title: String, message: String, dismiss: () -> Unit, destructiveLabel: String?, confirm: () -> Unit)
     @Composable fun Sheet(title: String, dismiss: () -> Unit, content: @Composable () -> Unit)
 }
 
@@ -113,17 +116,24 @@ internal val LocalKit = staticCompositionLocalOf<PodsKit> { error("Missing OPods
 internal val kit: PodsKit @Composable get() = LocalKit.current
 internal val colors: Palette @Composable get() = kit.palette()
 
+// Dialog and popup windows restore the system density. Capture the app's text scale before entering them.
+@Composable internal fun windowContent(content: @Composable () -> Unit): @Composable () -> Unit {
+    val density = LocalDensity.current
+    return { CompositionLocalProvider(LocalDensity provides density, content = content) }
+}
+
 @Composable internal fun Section(title: String) = kit.SectionTitle(title)
 
 @Composable internal fun Hint(text: String) {
     kit.Label(text, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), 13, colors.muted)
 }
 
-@Composable internal fun Confirm(title: String, message: String, dismiss: () -> Unit, confirm: () -> Unit) {
-    kit.Dialog(title, message, dismiss) {
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            kit.Action(tr("取消", "Cancel"), Modifier.weight(1f), click = dismiss)
-            kit.Action(tr("确认", "Confirm"), Modifier.weight(1f), primary = true) { dismiss(); confirm() }
-        }
+@Composable internal fun Confirm(
+    title: String, message: String, dismiss: () -> Unit,
+    destructiveLabel: String? = null, confirm: () -> Unit,
+) {
+    kit.Confirmation(title, message, dismiss, destructiveLabel) {
+        dismiss()
+        confirm()
     }
 }

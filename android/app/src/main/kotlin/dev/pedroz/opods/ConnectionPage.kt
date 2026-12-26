@@ -5,6 +5,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -19,8 +21,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -219,14 +224,15 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(
-            Modifier.widthIn(max = 560.dp).fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+            Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             DetailAction(R.drawable.ic_sub_back, tr("返回", "Back"), onBack)
-            kit.Label(title, Modifier.weight(1f).padding(start = 8.dp), 20, colors.text, bold = true, maxLines = 1)
+            kit.Label(title, Modifier.weight(1f).padding(start = 8.dp), 20, colors.text, bold = true)
             kit.Label(
                 tr("跳过", "Skip"),
-                Modifier.clip(CircleShape).clickable(onClick = onSkip).padding(horizontal = 14.dp, vertical = 8.dp),
+                Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onSkip)
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
                 14,
                 colors.muted,
                 bold = true,
@@ -394,16 +400,17 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     Section(tr("主题模式", "Appearance"))
                     val modes = listOf("system" to tr("跟随系统", "System"), "light" to tr("浅色", "Light"), "dark" to tr("深色", "Dark"))
                     val currentTheme = env.str("theme", "system")
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth().selectableGroup().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         modes.forEach { (id, label) ->
                             val selected = currentTheme == id
-                            Column(
-                                Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                            Box(
+                                Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(RoundedCornerShape(18.dp))
                                     .background(if (selected) colors.primarySoft else colors.card)
                                     .border(1.5.dp, if (selected) colors.primary else Color.Transparent, RoundedCornerShape(18.dp))
-                                    .clickable { command("theme", "value" to id) }
-                                    .padding(vertical = 14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                                    .selectable(selected, role = Role.RadioButton) { command("theme", "value" to id) }
+                                    .padding(vertical = 12.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 kit.Label(label, size = 14, color = if (selected) colors.primary else colors.text, bold = selected)
                             }
@@ -517,8 +524,8 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                 )
                 kit.Label(
                     tr("跳过", "Skip"),
-                    Modifier.clip(CircleShape).clickable { if (ready) onFinish() else onSkipPreview() }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    Modifier.clip(CircleShape).clickable(role = Role.Button) { if (ready) onFinish() else onSkipPreview() }
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
                     14,
                     colors.muted,
                     bold = true,
@@ -685,10 +692,10 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
     val connected = env.arr("connectedAddresses").strings()
     val allowed = env.optBoolean("allowed")
     val radio = env.optBoolean("enabled")
-    var removing by remember { mutableStateOf<JSONObject?>(null) }
+    var removing by remember(saved.map { it.str("address") }.toSet()) { mutableStateOf<String?>(null) }
     var pairing by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable(saved.isEmpty()) { mutableStateOf(false) }
-    BackHandler(enabled = editing) { editing = false }
+    BackHandler(enabled = editing && removing == null) { editing = false }
     val headerBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
         rememberLayerBackdrop(backgroundColor = colors.surface)
     } else null
@@ -724,60 +731,30 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
             )
         }
     } else {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             kit.Label(tr("我的耳机", "My earbuds"), Modifier.weight(1f), 19, colors.text, bold = true)
-            kit.Label(
-                if (editing) tr("完成", "Done") else tr("编辑", "Edit"),
-                Modifier.clip(CircleShape).clickable { editing = !editing }.padding(horizontal = 12.dp, vertical = 6.dp),
-                14,
-                colors.primary,
-                true,
-            )
+            kit.Action(if (editing) tr("完成", "Done") else tr("编辑", "Edit"), primary = editing) {
+                pairing = false
+                editing = !editing
+            }
         }
-        kit.Panel(Modifier.animateContentSize()) {
-            saved.forEachIndexed { index, item ->
-                val addr = item.str("address")
-                val live = s.online && !s.preview && s.address.equals(addr, true)
-                val linked = connected.any { it.equals(addr, true) }
-                val summary = when {
-                    live -> tr("正在使用", "Active")
-                    linked -> tr("蓝牙已连接", "Bluetooth connected")
-                    else -> tr("未连接", "Disconnected")
-                }
-                val product = item.str("product")
-                val path = s.lobbyThumbnail(item)
-                if (index > 0) kit.Divider(100)
-                Row(
-                    Modifier.fillMaxWidth().clickable(enabled = !editing) {
-                        if (!live) command("selectDevice", "address" to addr)
-                        root(Page.Home)
-                    }.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(72.dp).earbudHero(addr.lowercase()), contentAlignment = Alignment.Center) {
-                        key(addr, path) { ProductImage(null, product, path, bundled = false, scaleIcon = true) }
+        if (editing) {
+            saved.forEach { item ->
+                val address = item.str("address")
+                key(address) {
+                    kit.Panel {
+                        SavedEarbud(item, connected, editing = true)
+                        kit.Divider()
+                        EarbudActions(item, allowed) { removing = address }
                     }
-                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                        kit.Label(item.str("name").removePrefix("OPPO "), size = 17, bold = true)
-                        Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val tint = if (live || linked) colors.primary else colors.muted
-                            Box(Modifier.size(7.dp).background(tint, CircleShape))
-                            kit.Label(summary, Modifier.padding(start = 6.dp), 13, tint)
-                        }
-                        if (editing) kit.Label(addr, Modifier.padding(top = 2.dp), 12, colors.muted)
-                    }
-                    if (!editing) Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
                 }
-                AnimatedVisibility(editing) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    ) {
-                        if (env.optBoolean("companionSupported")) kit.Action(
-                            if (item.optBoolean("companion")) tr("已授权后台", "Authorized") else tr("后台授权", "Allow background"),
-                            enabled = allowed && !item.optBoolean("companion"),
-                        ) { command("companionAssociate", "address" to addr) }
-                        kit.Action(tr("移除", "Remove")) { removing = item }
+            }
+        } else {
+            kit.Panel {
+                saved.forEachIndexed { index, item ->
+                    key(item.str("address")) {
+                        if (index > 0) kit.Divider(100)
+                        SavedEarbud(item, connected, editing = false)
                     }
                 }
             }
@@ -789,7 +766,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
                 Modifier.clip(CircleShape).background(colors.primary).clickable(role = Role.Button) {
                     pairing = !pairing
                     if (pairing) command(if (allowed) "status" else "authorize")
-                }.padding(horizontal = 22.dp, vertical = 11.dp),
+                }.heightIn(min = 48.dp).padding(horizontal = 22.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Glyph(if (pairing) R.drawable.ic_dash_close else R.drawable.ic_detail_add, colors.onPrimary, 18.dp)
@@ -804,7 +781,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
         }
     }
     AnimatedVisibility(
-        visible = pairing || !radio || !allowed,
+        visible = !editing && (pairing || !radio || !allowed),
         enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = EaseOutCubic), expandFrom = Alignment.Top),
         exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = EaseInCubic), shrinkTowards = Alignment.Top),
     ) {
@@ -824,11 +801,97 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
             BluetoothLink()
         }
     }
-    removing?.let { item ->
+    saved.firstOrNull { it.str("address") == removing }?.let { item ->
         Confirm(
             tr("移除耳机？", "Remove earbuds?"),
-            item.str("name") + "\n" + tr("同时删除这副耳机的本地记录和档案。", "Local history and profiles for these earbuds will be deleted."),
+            item.str("name") + "\n" + item.str("address") + "\n\n" +
+                tr("这副耳机的本地记录和档案也会被删除。", "This also deletes local history and profiles for these earbuds."),
             { removing = null },
+            destructiveLabel = tr("移除", "Remove"),
         ) { command("removeDevice", "address" to item.str("address")) }
+    }
+}
+
+@Composable private fun Screen.SavedEarbud(item: JSONObject, connected: List<String>, editing: Boolean) {
+    val addr = item.str("address")
+    val live = s.online && !s.preview && s.address.equals(addr, true)
+    val linked = connected.any { it.equals(addr, true) }
+    val summary = when {
+        live -> tr("正在使用", "Active")
+        linked -> tr("蓝牙已连接", "Bluetooth connected")
+        else -> tr("未连接", "Disconnected")
+    }
+    val path = s.lobbyThumbnail(item)
+    val open = if (editing) Modifier else Modifier.clickable(role = Role.Button) {
+        if (!live) command("selectDevice", "address" to addr)
+        root(Page.Home)
+    }
+    Row(
+        Modifier.fillMaxWidth().then(open).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(if (editing) 60.dp else 72.dp).earbudHero(addr.lowercase()), contentAlignment = Alignment.Center) {
+            key(path) { ProductImage(null, item.str("product"), path, bundled = false, scaleIcon = true) }
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp, end = if (editing) 0.dp else 8.dp)) {
+            kit.Label(item.str("name").removePrefix("OPPO "), size = 17, bold = true)
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                val tint = if (live || linked) colors.primary else colors.muted
+                Box(Modifier.size(7.dp).background(tint, CircleShape))
+                kit.Label(summary, Modifier.padding(start = 6.dp), 13, tint)
+            }
+            if (editing) kit.Label(addr, Modifier.padding(top = 2.dp), 12, colors.muted)
+        }
+        if (!editing) Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
+    }
+}
+
+@Composable private fun Screen.EarbudActions(item: JSONObject, allowed: Boolean, remove: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val iconOnly = env.optBoolean("companionSupported") && maxWidth < 270.dp * LocalDensity.current.fontScale
+        EarbudActionRow(item, allowed, iconOnly, remove)
+    }
+}
+
+@Composable private fun Screen.EarbudActionRow(item: JSONObject, allowed: Boolean, iconOnly: Boolean, remove: () -> Unit) {
+    val name = item.str("name")
+    val addr = item.str("address")
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+    ) {
+        if (env.optBoolean("companionSupported")) {
+            val authorized = item.optBoolean("companion")
+            val label = when {
+                authorized -> tr("已授权后台", "Background allowed")
+                !allowed -> tr("允许附近设备", "Allow nearby devices")
+                else -> tr("后台授权", "Allow background")
+            }
+            val grant = if (authorized) Modifier else Modifier.clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button, onClickLabel = "$label · $name") {
+                    if (allowed) command("companionAssociate", "address" to addr) else command("authorize")
+                }
+            Row(
+                Modifier.weight(1f).then(grant).heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Glyph(if (authorized) R.drawable.ic_card_check else R.drawable.ic_dash_bluetooth, colors.primary, 18.dp)
+                kit.Label(label, size = 14, color = if (authorized) colors.muted else colors.primary, bold = !authorized)
+            }
+        }
+        val label = tr("移除", "Remove")
+        Row(
+            Modifier.clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button, onClick = remove)
+                .semantics { contentDescription = "$label $name" }
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            Glyph(R.drawable.ic_detail_delete, colors.error, if (iconOnly) 21.dp else 18.dp)
+            if (!iconOnly) kit.Label(label, size = 14, color = colors.error, bold = true)
+        }
     }
 }

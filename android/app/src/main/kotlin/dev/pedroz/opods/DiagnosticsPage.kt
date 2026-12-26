@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
@@ -76,7 +77,8 @@ internal fun discoveryExport(s: PodsState): String {
             }
             kit.CommandRow(tr("清理缓存", "Clear cache"), destructive = true) { clear = true }
         }
-        if (clear) Confirm(tr("清理缓存？", "Clear cache?"), tr("清除已下载的图片和模型。", "Downloaded images and models will be removed."), { clear = false }) {
+        if (clear) Confirm(tr("清理缓存？", "Clear cache?"), tr("清除已下载的图片和模型。", "Downloaded images and models will be removed."),
+            { clear = false }, destructiveLabel = tr("清除", "Clear")) {
             command("artworkClear")
         }
         return
@@ -147,7 +149,13 @@ internal fun discoveryExport(s: PodsState): String {
         kit.CommandRow(tr("查询当前姿态", "Query posture"), enabled = canScan) { command("postureProbe", "history" to false) }
         kit.CommandRow(tr("清空观测记录", "Clear log"), destructive = true, enabled = canScan) { command("clearLog") }
     }
-    SelectionContainer { kit.Label(s.device.arr("protocolLog").toString(2), size = 12) }
+    val log = s.device.arr("protocolLog")
+    if (log.length() == 0) Hint(tr("暂无观测记录", "No recorded events"))
+    else kit.Panel {
+        SelectionContainer {
+            kit.Label(log.toString(2), Modifier.fillMaxWidth().padding(16.dp), size = 12)
+        }
+    }
 }
 
 private data class ManualOption(val group: Int, val keys: List<String>, val bits: Set<Int>, val upgradeBit: Int? = null)
@@ -228,7 +236,7 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
         Modifier.clip(CircleShape).background(bg).padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
-        kit.Label(text = text, size = 11, color = fg, bold = true, maxLines = 1)
+        kit.Label(text = text, size = 12, color = fg, bold = true)
     }
 }
 
@@ -257,41 +265,41 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
 
     // One-tap scan bar with status summary badges
     kit.Panel {
-        Column(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    kit.Label(
-                        if (running) tr("正在扫描响应…", "Scanning…")
-                        else if (records.isEmpty()) tr("只读状态扫描", "Read-only scan")
-                        else tr("共 ${records.size} 项", "${records.size} results"),
-                        size = 15,
-                        bold = true,
-                    )
-                    if (records.isNotEmpty() && !running) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            for (result in ScanResult.entries) {
-                                val count = counts[result.code] ?: continue
-                                StatusBadge("${result.label} $count", result.tone)
-                            }
-                        }
-                    } else {
-                        kit.Label(tr("仅标注状态，不修改任何开关", "Tags status only; never toggles switches"), size = 12, color = colors.muted)
-                    }
-                }
+                kit.Label(
+                    if (running) tr("正在扫描响应…", "Scanning…")
+                    else if (records.isEmpty()) tr("只读状态扫描", "Read-only scan")
+                    else tr("共 ${records.size} 项", "${records.size} results"),
+                    Modifier.padding(end = 10.dp),
+                    size = 15,
+                    bold = true,
+                )
                 kit.Action(
                     if (records.isEmpty()) tr("一键扫描", "Scan") else tr("重新扫描", "Rescan"),
                     enabled = editable,
                     primary = records.isEmpty(),
                 ) { command("discover") }
             }
-            if (running) {
-                kit.Progress(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+            if (records.isNotEmpty() && !running) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (result in ScanResult.entries) {
+                        val count = counts[result.code] ?: continue
+                        StatusBadge("${result.label} $count", result.tone)
+                    }
+                }
+            } else {
+                kit.Label(tr("仅标注状态，不修改任何开关", "Tags status only; never toggles switches"), size = 13, color = colors.muted)
             }
+            if (running) kit.Progress(modifier = Modifier.fillMaxWidth())
         }
     }
 
@@ -325,32 +333,27 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
                     capabilities.isNotEmpty() && item.bits.none(capabilities::contains) -> tr("未声明", "Undeclared") to BadgeTone.Neutral
                     else -> null
                 }
-                if (nativeKey != null || keys.isEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(rowPadding),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                val locked = nativeKey != null || keys.isEmpty()
+                val control = if (locked) Modifier else Modifier.toggleable(checked, enabled = editable, role = Role.Checkbox) {
+                    command("featureSelection", "keys" to keys, "enabled" to it)
+                }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).then(control).padding(rowPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FlowRow(
+                        Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        kit.Label(name, Modifier.weight(1f), size = 15, bold = false)
+                        kit.Label(name, Modifier.padding(end = 8.dp), size = 15, color = if (locked || editable) colors.text else colors.muted)
                         if (badge != null) StatusBadge(badge.first, badge.second)
-                        Glyph(R.drawable.ic_detail_lock, colors.muted, 15.dp)
                     }
-                } else {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .clickable(enabled = editable, role = Role.Checkbox) {
-                                command("featureSelection", "keys" to keys, "enabled" to !checked)
-                            }
-                            .padding(rowPadding),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        kit.Label(name, Modifier.weight(1f), size = 15, color = if (editable) colors.text else colors.muted)
-                        if (badge != null) StatusBadge(badge.first, badge.second)
-                        kit.CheckMark(checked = checked, enabled = editable)
-                    }
+                    if (locked) Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Glyph(R.drawable.ic_detail_lock, colors.muted, 16.dp)
+                    } else kit.CheckMark(checked = checked, enabled = editable)
                 }
             }
         }
@@ -359,7 +362,8 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
     kit.Action(tr("重置手动选项", "Reset manual options"), Modifier.fillMaxWidth(), enabled = editable && enabled.isNotEmpty()) {
         reset = true
     }
-    if (reset) Confirm(tr("重置手动选项？", "Reset manual options?"), s.name, { reset = false }) {
+    if (reset) Confirm(tr("重置手动选项？", "Reset manual options?"), s.name, { reset = false },
+        destructiveLabel = tr("重置", "Reset")) {
         command("featureSelection", "key" to "*", "enabled" to false)
     }
 }

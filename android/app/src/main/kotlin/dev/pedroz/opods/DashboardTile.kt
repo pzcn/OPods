@@ -170,7 +170,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
 }
 
 @Composable internal fun Screen.DashboardTile(
-    id: String, modifier: Modifier, compact: Boolean, placeholder: Boolean = false,
+    id: String, modifier: Modifier, compact: Boolean, placeholder: Boolean = false, editPreview: Boolean = false,
 ) {
     if (placeholder) {
         Box(modifier.graphicsLayer { alpha = .48f }, propagateMinConstraints = true) {
@@ -193,12 +193,12 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(200), label = "Device readiness")
         val card = modifier.graphicsLayer { alpha = opacity }
         if (id == "dual") MultipointCard(card)
-        else QuickCard(card, id, control, compact, task, enabled)
+        else QuickCard(card, id, control, compact, task, enabled, editPreview)
     }
 }
 
 @Composable private fun Screen.QuickCard(
-    modifier: Modifier, id: String, control: String, compact: Boolean, task: Boolean, enabled: Boolean,
+    modifier: Modifier, id: String, control: String, compact: Boolean, task: Boolean, enabled: Boolean, editPreview: Boolean,
 ) {
     val toggle = id in listOf("wear", "game", "hires", "wind", "lost")
     val picker = id == "sound" || id == "spatial"
@@ -229,14 +229,15 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         if (target == s.effective(control) || !s.accepts(control, target)) return
         if (target > 0 && (task || affected.isNotEmpty())) confirm = target else write(control, target)
     }
-    if (task) LifecycleResumeEffect(control, s.session) {
+    // Grid recycling during editing must never stop a live task or send a device command.
+    if (task && !editPreview) LifecycleResumeEffect(control, s.session) {
         onPauseOrDispose {
             confirm = null
             closeTask(control)
             if (id == "finder") command("stopRingSide")
         }
     }
-    if (id == "finder") {
+    if (id == "finder" && !editPreview) {
         LaunchedEffect(s.canStop("ring"), s.anyWorn) {
             if (s.canStop("ring") && s.anyWorn) write("ring", 0)
         }
@@ -265,7 +266,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         }
     }
     val open: (() -> Unit)? = when {
-        !enabled -> null
+        !enabled || editPreview -> null
         picker && choices.isEmpty() -> { { go(Page.EQ) } }
         picker && s.canEdit(control) -> { { showChoices = true } }
         id == "codec" -> { { go(Page.Device) } }
@@ -348,7 +349,7 @@ private object CardMenuPosition : PopupPositionProvider {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 choose(value)
                             }
-                        }.padding(horizontal = 13.dp, vertical = 12.dp),
+                        }.heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         kit.Label(s.optionName(control, value), Modifier.weight(1f), 15, tint, selected, maxLines = 2)
@@ -404,7 +405,7 @@ private object CardMenuPosition : PopupPositionProvider {
             scale.animateTo(1f, spring(dampingRatio = .55f, stiffness = 380f))
         }
     }
-    val lines = if (NativeLanguage.english && compact) 2 else 1
+    val lines = if (compact || NativeLanguage.english) 2 else 1
     Column(Modifier.fillMaxWidth().heightIn(min = 108.dp)
         .tilePress(onClick, shape = shape, fill = colors.card).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -558,7 +559,7 @@ internal fun JSONObject.peerIcon(): Int {
     val c = colors
     val fill by animateColorAsState(if (connected) c.primary else lerp(c.card, c.muted, .16f),
         tween(240), label = "Peer connection")
-    val foreground = if (c.primary.luminance() > .4f) Color.Black else Color.White
+    val foreground = c.onPrimary
     val shape = RoundedCornerShape(18.dp)
     Column(modifier.tilePress(tap, action, shape).padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -582,6 +583,6 @@ internal fun JSONObject.peerIcon(): Int {
             }
         }
         kit.Label(name, Modifier.padding(top = 7.dp), 13, if (connected) c.text else c.muted, connected, maxLines = 1)
-        kit.Label(label, Modifier.padding(top = 2.dp), 11, if (connected) c.primary else c.muted, connected, maxLines = 1)
+        kit.Label(label, Modifier.padding(top = 2.dp), 11, if (connected) c.primary else c.muted, connected, maxLines = 2)
     }
 }

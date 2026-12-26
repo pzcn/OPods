@@ -155,8 +155,9 @@ internal fun batteryHistory(rows: List<JSONObject>, session: Long?, hours: Int, 
                     val detail = if (charging[i]) tr("充电中", "Charging") else minutes[i]?.let {
                         healthDuration(it * 60) + if (rate == null) "" else tr(" · 每小时约 $rate%", " · ~$rate% per hour")
                     } ?: "—"
-                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        kit.Label("$ear $level", size = 14)
+                    FlowRow(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                        itemVerticalAlignment = Alignment.CenterVertically) {
+                        kit.Label("$ear $level", Modifier.padding(end = 8.dp), size = 14)
                         kit.Label(detail, size = 13, color = colors.muted)
                     }
                 }
@@ -191,8 +192,9 @@ internal fun batteryUsage(samples: List<JSONObject>): LongArray {
     kit.Panel {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             listOf(tr("播放", "Playback"), tr("佩戴待机", "Idle while worn"), tr("通话", "Calls")).forEachIndexed { i, mode ->
-                if (usage[i] > 0) Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                    kit.Label(mode, Modifier.weight(1f))
+                if (usage[i] > 0) FlowRow(Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+                    kit.Label(mode, Modifier.padding(end = 8.dp))
                     kit.Label(if (usage[i] < 60_000) tr("不足 1 分钟", "Less than a minute")
                         else healthDuration((usage[i] / 60_000).toInt() * 60), bold = true)
                 }
@@ -244,15 +246,17 @@ internal fun batteryUsage(samples: List<JSONObject>): LongArray {
                     14, if (showCase) colors.primary else colors.text, bold = true)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.fillMaxWidth().padding(vertical = 13.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(tr("左耳", "Left"), tr("右耳", "Right"), tr("充电盒", "Case")).forEachIndexed { i, label ->
                 if (i <= lastSide && (!onlyCase || i == 2)) {
                     val point = reading[i]
                     val level = point?.let { "${it.level}%" } ?: "—"
-                    LegendDot(palette[i])
-                    kit.Label("$label $level", size = 13, bold = true)
-                    if (point?.charging == true) Glyph(R.drawable.ic_dash_bolt, palette[i], 14.dp)
-                    if (i < lastSide) Spacer(Modifier.width(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LegendDot(palette[i])
+                        kit.Label("$label $level", size = 13, bold = true)
+                        if (point?.charging == true) Glyph(R.drawable.ic_dash_bolt, palette[i], 14.dp)
+                    }
                 }
             }
         }

@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
@@ -153,7 +154,7 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
         extra?.invoke()
     }
     if (choose && enabled) kit.Dialog(title, null, { choose = false }) {
-        Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+        Column(Modifier.selectableGroup()) {
             options.forEach { option ->
                 kit.Radio(noiseName(option), selected = mode == option) {
                     choose = false
@@ -169,6 +170,41 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
     commit: (Int) -> Unit,
 ) {
     val selected = value?.let(modes::indexOf) ?: -1
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val liquid = LocalGlassMode.current == GlassMode.Ultra && glassAvailable
+        val size = if (liquid) 14 else 15
+        val fits = segmentsFit(labels, maxWidth, 8.dp, size)
+        if (fits || !liquid && segmentsFit(labels, maxWidth, 8.dp, 13)) {
+            NoiseTrack(title, modes, labels, selected, enabled, tonal, if (fits) size else 13, commit)
+        } else {
+            FlowRow(
+                Modifier.fillMaxWidth().selectableGroup().semantics { contentDescription = title },
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                maxItemsInEachRow = if (labels.size == 4) 2 else labels.size,
+            ) {
+                labels.forEachIndexed { i, label ->
+                    val active = i == selected
+                    val fill = if (!active) colors.surface else if (tonal) colors.primarySoft else colors.primary
+                    val ink = if (!active) colors.text else if (tonal) colors.primary else colors.onPrimary
+                    Box(
+                        Modifier.weight(1f).clip(CircleShape).background(fill)
+                            .selectable(active, enabled, Role.RadioButton) { if (!active) commit(modes[i]) }
+                            .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        kit.Label(label, size = 14, color = ink, bold = active)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun NoiseTrack(
+    title: String, modes: List<Int>, labels: List<String>, selected: Int, enabled: Boolean, tonal: Boolean,
+    labelSize: Int, commit: (Int) -> Unit,
+) {
     if (LocalGlassMode.current == GlassMode.Ultra && glassAvailable) {
         IosLiquidSegmentedControl(
             labels = labels,
@@ -193,7 +229,7 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
     val thumb = remember { Path() }
     Box(Modifier.fillMaxWidth().background(track, CircleShape).padding(4.dp)
         .selectableGroup().semantics { contentDescription = title }
-        .pointerInput(enabled, modes, value) {
+        .pointerInput(enabled, modes, selected) {
             if (!enabled) return@pointerInput
             awaitEachGesture {
                 val start = awaitFirstDown(requireUnconsumed = false)
@@ -236,7 +272,7 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
                 Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 36.dp)
                     .selectable(selected == i, interactionSource = interaction, indication = null,
                         enabled = enabled, role = Role.RadioButton) { if (selected != i) send(modes[i]) },
-                    contentAlignment = Alignment.Center) { kit.Label(label, Modifier.alpha(alpha), 15, c.text.copy(.8f), maxLines = 1) }
+                    contentAlignment = Alignment.Center) { kit.Label(label, Modifier.alpha(alpha), labelSize, c.text.copy(.8f), maxLines = 1) }
             }
         }
         // Keep text contrast correct even while the thumb is between two labels.
@@ -255,7 +291,7 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
         }) {
             labels.forEach { label ->
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    kit.Label(label, size = 15, color = ink, bold = true, maxLines = 1)
+                    kit.Label(label, size = labelSize, color = ink, bold = true, maxLines = 1)
                 }
             }
         }

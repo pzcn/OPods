@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -189,6 +190,7 @@ internal object Md3eKit : PodsKit {
             text = s.onSurface,
             muted = s.onSurfaceVariant,
             divider = s.outlineVariant,
+            error = s.error,
         )
     }
 
@@ -503,6 +505,8 @@ internal object Md3eKit : PodsKit {
         titleColor: Color = MaterialTheme.colorScheme.onSurface,
         role: Role? = null,
         onClick: (() -> Unit)? = null,
+        value: String? = null,
+        valueColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
         trailing: @Composable RowScope.() -> Unit = {},
     ) {
         val textAlpha = if (enabled) 1f else 0.38f
@@ -518,24 +522,34 @@ internal object Md3eKit : PodsKit {
             if (icon != null) {
                 DetailIcon(icon, Modifier.alpha(if (enabled) 1f else 0.38f))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    color = titleColor.copy(alpha = textAlpha),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+            val labels: @Composable () -> Unit = {
+                Text(title, color = titleColor.copy(alpha = textAlpha), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                if (!summary.isNullOrBlank()) Text(
+                    summary, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = textAlpha),
+                    fontSize = 13.sp, lineHeight = 18.sp,
                 )
-                if (!summary.isNullOrBlank()) {
-                    Text(
-                        text = summary,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = textAlpha),
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            }
+            if (value.isNullOrBlank()) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { labels() }
+            } else BoxWithConstraints(Modifier.weight(1f)) {
+                // Measure the actual slot left by the icon and trailing affordance.
+                val measure = rememberTextMeasurer()
+                val titleWidth = measure.measure(title, TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1).size.width
+                val valueWidth = measure.measure(value, TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium), maxLines = 1).size.width
+                val current: @Composable () -> Unit = {
+                    Text(value, color = valueColor.copy(alpha = textAlpha), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+                if (titleWidth + valueWidth + with(LocalDensity.current) { 12.dp.toPx() } <= constraints.maxWidth) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { labels() }
+                        current()
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        labels()
+                        current()
+                    }
                 }
             }
             trailing()
@@ -543,16 +557,7 @@ internal object Md3eKit : PodsKit {
     }
 
     @Composable override fun Info(title: String, summary: String?, value: String?, icon: Int?, locked: Boolean, enabled: Boolean) {
-        Md3eRow(title = title, summary = summary, icon = icon, enabled = enabled) {
-            if (value != null) {
-                Text(
-                    text = value,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.5f),
-                    fontSize = 14.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        Md3eRow(title = title, summary = summary, icon = icon, enabled = enabled, value = value) {
             if (locked) {
                 Glyph(R.drawable.ic_detail_lock, MaterialTheme.colorScheme.onSurfaceVariant, 16.dp)
             }
@@ -588,7 +593,7 @@ internal object Md3eKit : PodsKit {
             summary = summary,
             icon = icon,
             enabled = enabled,
-            titleColor = if (destructive) Color(0xFFD94D4D) else MaterialTheme.colorScheme.primary,
+            titleColor = if (destructive) colors.error else MaterialTheme.colorScheme.primary,
             role = Role.Button,
             onClick = if (enabled) click else null,
         )
@@ -704,10 +709,7 @@ internal object Md3eKit : PodsKit {
         if (items.isEmpty()) return Info(title, value = "—", icon = icon, enabled = enabled)
         if (style == ChoiceStyle.Inline && index in items.indices) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val measurer = rememberTextMeasurer()
-                val textStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                val width = with(LocalDensity.current) { ((maxWidth - 32.dp) / items.size - 16.dp).toPx() }
-                if (items.any { measurer.measure(it, textStyle, maxLines = 1).size.width > width }) {
+                if (!segmentsFit(items, maxWidth - 32.dp, 24.dp, 13)) {
                     Choice(title, items, index, enabled, icon, ChoiceStyle.Menu, descriptions, select)
                 } else {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -737,17 +739,9 @@ internal object Md3eKit : PodsKit {
                 icon = icon,
                 enabled = enabled,
                 onClick = if (enabled) ({ open = true }) else null,
+                value = currentLabel,
+                valueColor = MaterialTheme.colorScheme.primary,
             ) {
-                if (currentLabel != null) {
-                    Text(
-                        text = currentLabel,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.45f),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
                 Glyph(
                     if (useDialog) R.drawable.ic_card_go else R.drawable.ic_card_choices,
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
@@ -755,12 +749,7 @@ internal object Md3eKit : PodsKit {
                 )
             }
             if (!useDialog) {
-                DropdownMenu(
-                    expanded = open,
-                    onDismissRequest = { open = false },
-                    shape = RoundedCornerShape(20.dp),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
+                val menu = windowContent {
                     items.forEachIndexed { idx, item ->
                         val chosen = idx == index
                         DropdownMenuItem(
@@ -781,14 +770,20 @@ internal object Md3eKit : PodsKit {
                         )
                     }
                 }
+                DropdownMenu(
+                    expanded = open,
+                    onDismissRequest = { open = false },
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) { menu() }
             }
         }
         if (useDialog && open) {
             AlertDialog(
                 onDismissRequest = { open = false },
                 shape = RoundedCornerShape(28.dp),
-                title = { Text(title, fontWeight = FontWeight.SemiBold) },
-                text = {
+                title = windowContent { Text(title, fontWeight = FontWeight.SemiBold) },
+                text = windowContent {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         items.forEachIndexed { idx, item ->
                             val chosen = idx == index
@@ -816,7 +811,7 @@ internal object Md3eKit : PodsKit {
                         }
                     }
                 },
-                confirmButton = {
+                confirmButton = windowContent {
                     TextButton(onClick = { open = false }) { Text(tr("取消", "Cancel")) }
                 },
             )
@@ -881,7 +876,7 @@ internal object Md3eKit : PodsKit {
                 shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
             ) {
-                Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             }
         } else {
             FilledTonalButton(
@@ -891,7 +886,7 @@ internal object Md3eKit : PodsKit {
                 shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
             ) {
-                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
             }
         }
     }
@@ -960,14 +955,30 @@ internal object Md3eKit : PodsKit {
         }
     }
 
+    @Composable override fun Confirmation(
+        title: String, message: String, dismiss: () -> Unit, destructiveLabel: String?, confirm: () -> Unit,
+    ) {
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = windowContent { Text(title) },
+            text = windowContent { Text(message, Modifier.verticalScroll(rememberScrollState())) },
+            dismissButton = windowContent { TextButton(onClick = dismiss) { Text(tr("取消", "Cancel")) } },
+            confirmButton = windowContent {
+                TextButton(onClick = confirm) {
+                    Text(destructiveLabel ?: tr("确认", "Confirm"), color = if (destructiveLabel == null) colors.primary else colors.error)
+                }
+            },
+        )
+    }
+
     @Composable override fun Dialog(title: String, message: String?, dismiss: () -> Unit, content: @Composable () -> Unit) {
         AlertDialog(
             onDismissRequest = dismiss,
             shape = RoundedCornerShape(28.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text(title, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(Modifier.fillMaxWidth()) {
+            title = windowContent { Text(title, fontWeight = FontWeight.SemiBold) },
+            text = windowContent {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     if (!message.isNullOrBlank()) {
                         Text(
                             text = message,
@@ -987,16 +998,12 @@ internal object Md3eKit : PodsKit {
         val sheetState = rememberBottomSheetState(
             SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded),
         )
-        ModalBottomSheet(
-            onDismissRequest = dismiss,
-            sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
+        val body = windowContent {
             Column(
                 Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -1011,5 +1018,11 @@ internal object Md3eKit : PodsKit {
                 content()
             }
         }
+        ModalBottomSheet(
+            onDismissRequest = dismiss,
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) { body() }
     }
 }

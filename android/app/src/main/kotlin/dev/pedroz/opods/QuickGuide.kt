@@ -106,7 +106,7 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
-                Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 10.dp),
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (handleBack != null) {
@@ -175,7 +175,7 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
             Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp)) {
                 kit.Action(
                     if (last) tr("完成", "Done") else tr("下一步", "Next"),
-                    Modifier.fillMaxWidth().height(54.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 54.dp),
                     primary = true,
                 ) {
                     if (last) onDone() else goTo(current + 1)
@@ -190,7 +190,7 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val pageHeight = maxHeight
         val artHeight = (pageHeight * 0.48f).coerceIn(128.dp, 306.dp)
-        val artScale = minOf(artHeight / 232.dp, (maxWidth - 56.dp) / 304.dp).coerceIn(0.45f, 1.25f)
+        val artScale = minOf(artHeight / 232.dp, (maxWidth - 56.dp) / 304.dp).coerceIn(0f, 1.25f)
         Column(
             Modifier
                 .fillMaxSize()
@@ -206,7 +206,8 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
             ) {
                 Box(
                     Modifier
-                        .size(304.dp, 232.dp)
+                        // Lay out the illustration at its design size before scaling the entire scene.
+                        .requiredSize(304.dp, 232.dp)
                         .graphicsLayer {
                             scaleX = artScale
                             scaleY = artScale

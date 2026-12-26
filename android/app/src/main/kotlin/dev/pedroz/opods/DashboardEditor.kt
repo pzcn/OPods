@@ -31,6 +31,7 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -164,7 +165,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
 
     val latestOrder by rememberUpdatedState(order)
     val latestCommit by rememberUpdatedState<(List<String>) -> Unit> { commit(it) }
-    val dockClearance = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 116.dp
+    val bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 20.dp
 
     Column(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -173,7 +174,13 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
             Spacer(Modifier.width(8.dp))
             kit.Action(tr("完成", "Done"), primary = true) { back() }
         }
-        if (!s.ready) Hint(tr("连接耳机后可编辑卡片", "Connect your earbuds to edit cards."))
+        if (s.ready) {
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Glyph(R.drawable.ic_dash_drag, colors.muted, 18.dp)
+                kit.Label(tr("长按拖动排序，点按加减号增删卡片", "Drag to reorder. Tap + or − to add or remove cards."), size = 13, color = colors.muted)
+            }
+        } else Hint(tr("连接耳机后可编辑卡片", "Connect your earbuds to edit cards."))
 
         Box(
             Modifier
@@ -249,8 +256,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                 state = grid,
                 userScrollEnabled = held == null,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(top = 10.dp, bottom = dockClearance),
+                contentPadding = PaddingValues(bottom = bottomPadding),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 if (activeVisible.isEmpty()) {
@@ -264,7 +270,8 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(88.dp)
+                                .padding(top = 18.dp)
+                                .heightIn(min = 88.dp)
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(if (activeDrop) colors.primarySoft.copy(alpha = 0.5f) else colors.card.copy(alpha = 0.5f))
                                 .border(1.2.dp, borderTint, RoundedCornerShape(20.dp)),
@@ -273,6 +280,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                             kit.Label(
                                 if (activeDrop) tr("松手显示在仪表盘", "Drop to show on dashboard")
                                 else tr("将下方卡片拖到此处显示", "Drag cards here to show on dashboard"),
+                                modifier = Modifier.padding(16.dp),
                                 size = 14,
                                 color = if (activeDrop) colors.primary else colors.muted,
                                 bold = activeDrop,
@@ -285,45 +293,8 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                         key = { it },
                         span = { GridItemSpan(if (it in activeVisibleWide) maxLineSpan else 1) },
                     ) { id ->
-                        val isHeld = held == id
-                        val title = cardTitle(id)
-                        Box(
-                            Modifier
-                                .animateItem(placementSpec = tween(220))
-                                .fillMaxWidth()
-                                .alpha(if (isHeld) 0.18f else 1f),
-                        ) {
-                            Box(Modifier.clearAndSetSemantics {}) {
-                                if (id == "anc") NoiseCard() else DashboardTile(id, Modifier.fillMaxWidth(), id !in activeVisibleWide)
-                            }
-                            val label = tr("长按拖动排序 · $title", "Hold and drag to reorder $title")
-                            Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                                    .clearAndSetSemantics { contentDescription = label },
-                            )
-                            if (s.ready && !isHeld) {
-                                val remove = tr("移除 $title", "Remove $title")
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 9.dp, y = (-10).dp)
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .clickable { commit(order - id) }
-                                        .semantics { contentDescription = remove },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Box(
-                                        Modifier.size(25.dp).background(colors.text, CircleShape),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Box(Modifier.size(12.dp, 2.dp).background(colors.card, CircleShape))
-                                    }
-                                }
-                            }
-                        }
+                        EditorCard(id, id !in activeVisibleWide, visible = true, held = held == id,
+                            modifier = Modifier.animateItem(placementSpec = tween(220))) { commit(order - id) }
                     }
                 }
 
@@ -349,7 +320,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 10.dp),
+                            .padding(top = 20.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -384,46 +355,8 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                     key = { it },
                     span = { GridItemSpan(if (it in activeHiddenWide) maxLineSpan else 1) },
                 ) { id ->
-                    val isHeld = held == id
-                    val title = cardTitle(id)
-                    Box(
-                        Modifier
-                            .animateItem(placementSpec = tween(220))
-                            .fillMaxWidth()
-                            .alpha(if (isHeld) 0.18f else 0.68f),
-                    ) {
-                        Box(Modifier.clearAndSetSemantics {}) {
-                            if (id == "anc") NoiseCard() else DashboardTile(id, Modifier.fillMaxWidth(), id !in activeHiddenWide)
-                        }
-                        val label = tr("长按拖动显示 · $title", "Hold and drag to show $title")
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                                .clearAndSetSemantics { contentDescription = label },
-                        )
-                        if (s.ready && !isHeld) {
-                            val add = tr("添加 $title", "Add $title")
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = 9.dp, y = (-10).dp)
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .clickable { commit(order + id) }
-                                    .semantics { contentDescription = add },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    Modifier.size(25.dp).background(colors.primary, CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Box(Modifier.size(12.dp, 2.dp).background(colors.onPrimary, CircleShape))
-                                    Box(Modifier.size(2.dp, 12.dp).background(colors.onPrimary, CircleShape))
-                                }
-                            }
-                        }
-                    }
+                    EditorCard(id, id !in activeHiddenWide, visible = false, held = held == id,
+                        modifier = Modifier.animateItem(placementSpec = tween(220))) { commit(order + id) }
                 }
             }
 
@@ -441,10 +374,52 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                             scaleX = scale
                             scaleY = scale
                         }
+                        .padding(top = badgeInset)
                         .shadow(16.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(if (dark) .45f else .22f))
                         .clearAndSetSemantics {},
                 ) {
-                    if (id == "anc") NoiseCard() else DashboardTile(id, Modifier.fillMaxWidth(), heldCompact)
+                    EditorPreview(id, heldCompact)
+                }
+            }
+        }
+    }
+}
+
+// Keep the full hit area inside the grid item and the badge clear of the preview's controls.
+private val badgeInset = 24.dp
+
+@Composable private fun Screen.EditorPreview(id: String, compact: Boolean) {
+    if (id == "anc") NoiseCard()
+    else DashboardTile(id, Modifier.fillMaxWidth(), compact, editPreview = true)
+}
+
+@Composable private fun Screen.EditorCard(
+    id: String, compact: Boolean, visible: Boolean, held: Boolean, modifier: Modifier, change: () -> Unit,
+) {
+    val title = cardTitle(id)
+    val label = when {
+        !s.ready -> title
+        visible -> tr("长按拖动排序 · $title", "Hold and drag to reorder $title")
+        else -> tr("长按拖动显示 · $title", "Hold and drag to show $title")
+    }
+    Box(modifier.fillMaxWidth()) {
+        Box(Modifier.padding(top = badgeInset).alpha(if (held) .18f else if (visible) 1f else .76f)) {
+            Box(Modifier.clearAndSetSemantics {}) { EditorPreview(id, compact) }
+            Box(Modifier.matchParentSize()
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .clearAndSetSemantics { contentDescription = label })
+        }
+        if (s.ready && !held) {
+            val action = if (visible) tr("移除 $title", "Remove $title") else tr("添加 $title", "Add $title")
+            val ink = if (visible) colors.card else colors.onPrimary
+            Box(Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape)
+                .clickable(role = Role.Button, onClick = change)
+                .semantics { contentDescription = action }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(30.dp).background(colors.surface, CircleShape).padding(2.dp)
+                    .background(if (visible) colors.text else colors.primary, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(12.dp, 2.dp).background(ink, CircleShape))
+                    if (!visible) Box(Modifier.size(2.dp, 12.dp).background(ink, CircleShape))
                 }
             }
         }

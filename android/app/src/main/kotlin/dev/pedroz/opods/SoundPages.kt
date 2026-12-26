@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -347,17 +349,20 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
 
     // Unified immersive ambient player card
     kit.Panel {
-        Box(Modifier.fillMaxWidth().height(218.dp)) {
-            AmbientSceneBackdrop(stageScene, playing || isDownloadingForPlay, stagePalette.bg, stagePalette.mid, stagePalette.bright, dark)
+        Box(Modifier.fillMaxWidth()) {
+            Box(Modifier.matchParentSize()) {
+                AmbientSceneBackdrop(stageScene, playing || isDownloadingForPlay, stagePalette.bg, stagePalette.mid, stagePalette.bright, dark)
+            }
             Column(
-                Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp),
+                Modifier.fillMaxWidth().heightIn(min = 218.dp).padding(horizontal = 18.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
+                FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     val pillBg = colors.card.copy(alpha = if (dark) .66f else .84f)
                     Row(
@@ -399,7 +404,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val orbFill by animateColorAsState(
                         if (featured != null) stagePalette.mid else colors.muted.copy(.35f),
                         tween(260),
@@ -447,7 +452,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                     kit.Label(stageName, size = 20, color = colors.text, bold = true, maxLines = 1)
                     val err = data.str("error")
                     if (err.isNotBlank()) {
-                        kit.Label(err, Modifier.padding(top = 3.dp), 12, Color(0xFFD94D4D), maxLines = 1)
+                        kit.Label(err, Modifier.padding(top = 3.dp), 13, if (dark) Color(0xFFFFADA8) else Color(0xFFAA2929))
                     } else {
                         kit.Label(
                             when {
@@ -458,7 +463,6 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                             Modifier.padding(top = 3.dp),
                             12,
                             colors.muted,
-                            maxLines = 1,
                         )
                     }
                 }
@@ -491,17 +495,19 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
         }
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                kit.Label(tr("定时关闭", "Sleep timer"), Modifier.weight(1f), 15, colors.text, bold = true)
-                kit.Label(
-                    if (timer == 0) tr("持续播放", "Loop") else tr("$timer 分钟", "$timer min"),
-                    size = 13,
-                    color = if (timer > 0) stagePalette.mid else colors.muted,
-                    bold = timer > 0,
-                )
+                Column(Modifier.weight(1f)) {
+                    kit.Label(tr("定时关闭", "Sleep timer"), size = 15, color = colors.text, bold = true)
+                    kit.Label(
+                        if (timer == 0) tr("持续播放", "Loop") else tr("$timer 分钟", "$timer min"),
+                        size = 13,
+                        color = if (timer > 0) colors.primary else colors.muted,
+                        bold = timer > 0,
+                    )
+                }
                 kit.Label(tr("自定义", "Custom"),
                     Modifier.padding(start = 6.dp).clip(CircleShape)
                         .clickable(role = Role.Button) { customMinutes = timer.takeIf { it in 1..180 } ?: 30 }
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 14.dp),
                     size = 14, color = colors.primary, bold = true)
             }
             Spacer(Modifier.height(6.dp))
@@ -544,9 +550,9 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
         Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, end = 4.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        kit.Label(tr("白噪音音源", "Soundscapes"), Modifier.weight(1f), 13, colors.muted, bold = true)
-        if (data.optBoolean("syncing")) {
-            kit.Label(tr("更新中…", "Syncing…"), Modifier.padding(end = 8.dp), 12, colors.muted)
+        Column(Modifier.weight(1f)) {
+            kit.Label(tr("白噪音音源", "Soundscapes"), size = 13, color = colors.muted, bold = true)
+            if (data.optBoolean("syncing")) kit.Label(tr("更新中…", "Syncing…"), size = 12, color = colors.muted)
         }
         Row(
             Modifier.clip(CircleShape)
@@ -570,7 +576,10 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
             )
         }
     } else {
-        tracks.chunked(2).forEach { row ->
+        val density = LocalDensity.current
+        val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+        val columns = if (width < 320.dp || density.fontScale > 1.3f) 1 else 2
+        tracks.chunked(columns).forEach { row ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { track ->
                     val id = track.str("id")
@@ -604,7 +613,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                             .background(cardTint)
                             .border(if (isPlaying || isPendingPlay) 1.5.dp else 1.dp, borderTint, RoundedCornerShape(20.dp))
                             .clickable(enabled = !isDownloading || isPendingPlay) { toggleTrack(track) }
-                            .padding(14.dp),
+                            .padding(start = 14.dp, top = 6.dp, end = 6.dp, bottom = 14.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -619,19 +628,9 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                                 else SceneGlyph(scene, palette.mid, 20.dp)
                             }
                             Spacer(Modifier.weight(1f))
-                            if (supportsFocus && isDefault) {
-                                kit.Label(
-                                    tr("默认", "Default"),
-                                    Modifier.background(colors.primarySoft, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
-                                    size = 11,
-                                    color = colors.primary,
-                                    bold = true,
-                                )
-                                Spacer(Modifier.width(4.dp))
-                            }
                             val dotTint = colors.muted
                             Box(
-                                Modifier.size(28.dp).clip(CircleShape)
+                                Modifier.size(48.dp).clip(CircleShape)
                                     .clickable(role = Role.Button) { menuTrack = track }
                                     .semantics { contentDescription = tr("更多操作", "More") + " " + track.str("name") },
                                 contentAlignment = Alignment.Center,
@@ -645,8 +644,16 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                                 }
                             }
                         }
-                        Column(Modifier.padding(top = 12.dp)) {
-                            kit.Label(track.str("name"), size = 15, color = colors.text, bold = true, maxLines = 1)
+                        Column(Modifier.padding(top = 6.dp, end = 8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically) {
+                                kit.Label(track.str("name"), size = 15, color = colors.text, bold = true, maxLines = 2)
+                                if (supportsFocus && isDefault) {
+                                    kit.Label(tr("默认", "Default"),
+                                        Modifier.background(colors.primarySoft, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
+                                        size = 11, color = colors.primary, bold = true)
+                                }
+                            }
                             val sub = when {
                                 isDownloading -> tr("下载中…", "Downloading…")
                                 isPlaying -> tr("正在播放", "Playing")
@@ -660,12 +667,12 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                                 12,
                                 if (isPlaying || isDownloading) palette.mid else colors.muted,
                                 bold = isPlaying,
-                                maxLines = 1,
+                                maxLines = 2,
                             )
                         }
                     }
                 }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
+                if (row.size < columns) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -728,9 +735,9 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
                     }
                 }
                 if (cached) {
-                    kit.Action(
+                    kit.CommandRow(
                         if (custom) tr("删除本地音频", "Delete local audio") else tr("清除音频缓存", "Delete cached audio"),
-                        Modifier.fillMaxWidth(),
+                        destructive = true, icon = R.drawable.ic_detail_delete,
                     ) {
                         menuTrack = null
                         delete = track
@@ -748,6 +755,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
             if (custom) tr("将从 OPods 移除「${track.str("name")}」。", "Remove \"${track.str("name")}\" from OPods.")
             else tr("将清除「${track.str("name")}」的本地缓存，需要时可重新下载。", "Delete local cache for \"${track.str("name")}\". You can re-download it anytime."),
             { delete = null },
+            destructiveLabel = if (custom) tr("删除", "Delete") else tr("清除", "Clear"),
         ) {
             command("whiteNoiseDelete", "trackId" to track.str("id"))
         }
@@ -933,7 +941,8 @@ private val scanErrors = setOf(
                         levels = levels.toMutableList().apply { set(step, v) }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         kit.Action(
                             if (playing) tr("静音", "Mute") else tr("试听", "Listen"),
                             Modifier.weight(1f),
@@ -1055,7 +1064,8 @@ private val scanErrors = setOf(
                         Spacer(Modifier.height(8.dp))
                         Radar(p.arr("gains"), compact = true)
                         Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             kit.Action(
                                 tr("应用", "Apply"),
                                 Modifier.weight(1f),
@@ -1063,14 +1073,16 @@ private val scanErrors = setOf(
                                 primary = !isCurrent,
                             ) { applyProfile(id, p.str("name"), p.arr("gains"), p.str("earScan")) }
                             kit.Action(tr("重命名", "Rename"), Modifier.weight(1f)) { name = p.str("name"); editing = p }
-                            kit.Action(tr("删除", "Delete")) { remove = p }
+                            kit.Action(tr("删除", "Delete"), Modifier.weight(1f)) { remove = p }
                         }
                     }
                 }
             }
-            if (clearing) Confirm(tr("清除当前档案？", "Clear active profile?"), s.name, { clearing = false }) { command("goldenClear") }
+            if (clearing) Confirm(tr("清除当前档案？", "Clear active profile?"), s.name, { clearing = false },
+                destructiveLabel = tr("清除", "Clear")) { command("goldenClear") }
             remove?.let { p ->
-                Confirm(tr("删除本地档案？", "Delete local profile?"), p.str("name"), { remove = null }) {
+                Confirm(tr("删除本地档案？", "Delete local profile?"), p.str("name"), { remove = null },
+                    destructiveLabel = tr("删除", "Delete")) {
                     profile("goldenProfileDelete", json("profileId" to p.optLong("id")))
                 }
             }

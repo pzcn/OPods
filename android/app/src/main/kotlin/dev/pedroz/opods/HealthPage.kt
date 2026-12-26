@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneId
@@ -78,7 +79,7 @@ internal fun mobilityCount(record: JSONObject): String {
                 icon = R.drawable.ic_dash_history,
             ) { clear = true }
         }
-        if (clear) Confirm(tr("清除记录？", "Clear history?"), s.name, { clear = false }) {
+        if (clear) Confirm(tr("清除记录？", "Clear history?"), s.name, { clear = false }, destructiveLabel = tr("清除", "Clear")) {
             command("listeningClear", "address" to s.selected)
         }
     } else {
@@ -243,13 +244,13 @@ internal fun mobilityCount(record: JSONObject): String {
 
     Section(tr("检测方向", "Directions"))
     MobilityDirection.entries.chunked(2).forEach { pair ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             pair.forEach { item ->
                 val value = results[item.key]
                 val active = direction == item
                 val canStart = !saving && direction == null && s.accepts("postureDetect", item.step) && s.worn
                 Column(
-                    Modifier.weight(1f)
+                    Modifier.weight(1f).fillMaxHeight()
                         .clip(RoundedCornerShape(18.dp))
                         .background(if (active || value != null) colors.primarySoft else colors.card)
                         .clickable(enabled = canStart) {
@@ -312,15 +313,16 @@ internal fun mobilityCount(record: JSONObject): String {
                     kit.Label(mobilityDate(record), Modifier.weight(1f), 15, bold = true)
                     kit.Label(mobilityCount(record), size = 12, color = colors.primary, bold = true)
                 }
-                MobilityDirection.entries.chunked(3).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val columns = if (NativeLanguage.english || LocalDensity.current.fontScale > 1.15f) 2 else 3
+                MobilityDirection.entries.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { item ->
                             val v = record.optDouble(item.key).takeIf { it.isFinite() }
                             Column(
-                                Modifier.weight(1f).background(colors.surface, RoundedCornerShape(12.dp)).padding(10.dp),
+                                Modifier.weight(1f).fillMaxHeight().background(colors.surface, RoundedCornerShape(12.dp)).padding(10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                kit.Label(item.label, size = 11, color = colors.muted, maxLines = 1)
+                                kit.Label(item.label, size = 11, color = colors.muted)
                                 kit.Label(mobilityDegrees(v), Modifier.padding(top = 2.dp), 15, colors.text, bold = true)
                             }
                         }

@@ -221,17 +221,17 @@ private fun secondaryAccent(primary: Color): Color {
                     fontWeight = FontWeight.ExtraBold, letterSpacing = (-.6).sp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
-            Row(tap.fitWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(tap, verticalAlignment = Alignment.CenterVertically) {
                 if (playing) Glyph(R.drawable.ic_card_sound, led, 14.dp)
                 else Box(Modifier.size(7.5.dp).background(led, CircleShape))
                 Spacer(Modifier.width(5.dp))
-                kit.Label(status, size = 12, bold = true,
+                val autoOff = !s.preview && !s.online && !working && !env.optBoolean("autoConnect", true)
+                kit.Label(if (autoOff) status + tr(" · 自动连接已关闭", " · Auto-connect off") else status,
+                    Modifier.weight(1f, fill = false), size = 12, bold = true,
                     color = when { playing -> led; s.online -> c.text.copy(.82f); else -> c.muted })
                 if (s.preview) {
                     Spacer(Modifier.width(4.dp))
                     Glyph(R.drawable.ic_dash_close, c.muted, 12.dp)
-                } else if (!s.online && !working && !env.optBoolean("autoConnect", true)) {
-                    kit.Label(tr(" · 自动连接已关闭", " · Auto-connect off"), size = 11, color = c.muted)
                 }
             }
         }
@@ -357,7 +357,8 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    kit.Label(s.name.removePrefix("OPPO "), Modifier.weight(1f, fill = false).clickable { go(Page.Device) }, 17, bold = true, maxLines = 1)
+                    kit.Label(s.name.removePrefix("OPPO "), Modifier.weight(1f, fill = false).clickable { go(Page.Device) },
+                        17, bold = true, maxLines = 2)
                     if (s.preview) {
                         val exit = tr("退出演示", "Exit demo")
                         Box(Modifier.padding(start = 6.dp).size(22.dp).clip(CircleShape)
@@ -373,8 +374,9 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
                     !s.online -> kit.Label(if (working) tr("正在连接…", "Connecting…") else tr("未连接", "Disconnected"),
                         size = 12, color = colors.muted)
                     s.syncingControls || refreshing -> kit.Label(tr("正在同步…", "Syncing…"), size = 12, color = colors.muted)
-                    else -> Row(Modifier.fitWidth().clickable { go(Page.Power) },
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    else -> FlowRow(Modifier.clickable { go(Page.Power) },
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         MiniBattery(0, tr("左", "L"))
                         MiniBattery(2, tr("盒", "Case"))
                         MiniBattery(1, tr("右", "R"))

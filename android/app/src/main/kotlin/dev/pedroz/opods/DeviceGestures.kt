@@ -28,7 +28,8 @@ import kotlinx.coroutines.delay
     val cycles = s.keys.filter { it.startsWith("cycle") && s.effective(it) != null }.sorted()
     val separate = "cycleRight" in cycles || s.controls.obj("cycle").optBoolean("perEar")
     if (cycles.isNotEmpty()) kit.Panel {
-        cycles.forEach { k ->
+        cycles.forEachIndexed { index, k ->
+            if (index > 0) DeviceDivider()
             val title = when {
                 k == "cycleRight" -> tr("右耳长按切换模式", "Hold right to switch modes")
                 separate -> tr("左耳长按切换模式", "Hold left to switch modes")
@@ -71,7 +72,8 @@ import kotlinx.coroutines.delay
             }
         }
     }
-    if (s.online && s.supportsFocusGesture) {
+    val showFocus = s.online && s.supportsFocusGesture
+    if (showFocus) {
         val scope = s.deviceId.uppercase()
         LaunchedEffect(s.session, scope) { command("whiteNoiseState") }
         val white = s.frame.obj("whiteNoise")
@@ -92,7 +94,7 @@ import kotlinx.coroutines.delay
             ) { go(Page.White) }
         }
     }
-    if (cycles.isEmpty() && groups.isEmpty()) Hint(tr("暂无可用的手势设置", "No gesture settings available"))
+    if (cycles.isEmpty() && groups.isEmpty() && !showFocus) Hint(tr("暂无可用的手势设置", "No gesture settings available"))
 }
 
 @Composable private fun Screen.CycleOptions(k: String, title: String) {

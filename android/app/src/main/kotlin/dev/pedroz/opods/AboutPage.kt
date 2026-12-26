@@ -101,7 +101,7 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
             val viewportHeight = maxHeight
             val viewportPx = with(density) { viewportHeight.roundToPx() }
             val topPx = with(density) { topPad.roundToPx() }
-            val roomy = viewportHeight >= 560.dp
+            val roomy = viewportHeight >= 560.dp && density.fontScale <= 1.3f
             val heroTop = if (roomy) 56.dp else 18.dp
             val heroBottom = if (roomy) 88.dp else 16.dp
             val canPin = roomy && (heroHeight == 0 || heroHeight + topPx <= viewportPx)
@@ -275,17 +275,17 @@ private fun AboutHeader(
             ) {
                 BasicText(
                     text = version,
-                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.muted),
+                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.muted, textAlign = TextAlign.Center),
                     modifier = Modifier.clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = interactive, onClick = onVersion)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
                 )
                 BasicText(
                     text = "GPL-3.0 ↗",
                     style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.primary),
                     modifier = Modifier.clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = interactive, onClick = onLicense)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
                 )
             }
             BasicText(

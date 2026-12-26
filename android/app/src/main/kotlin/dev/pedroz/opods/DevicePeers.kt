@@ -3,17 +3,15 @@ package dev.pedroz.opods
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,11 +43,9 @@ private fun PodsState.canForget(index: Int, peer: JSONObject) =
             Box(Modifier.weight(1f)) { Section(tr("已配对设备", "Paired devices")) }
             if (canRemove) {
                 val enabled = editing || s.ready && s.task == null
-                Box(Modifier.padding(end = 4.dp).sizeIn(minWidth = 52.dp, minHeight = 40.dp)
-                    .clip(RoundedCornerShape(14.dp)).clickable(enabled, role = Role.Button) { editing = !editing },
-                    contentAlignment = Alignment.Center) {
-                    kit.Label(if (editing) tr("完成", "Done") else tr("编辑", "Edit"),
-                        size = 14, color = if (enabled) colors.primary else colors.muted, bold = true)
+                kit.Action(if (editing) tr("完成", "Done") else tr("编辑", "Edit"),
+                    enabled = enabled, primary = editing) {
+                    editing = !editing
                 }
             }
         }
@@ -92,52 +88,56 @@ private fun PodsState.canForget(index: Int, peer: JSONObject) =
         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
         write(k, value)
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        DeviceIcon(peer.peerIcon(), tint)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            kit.Label(name, size = 16, bold = true, maxLines = 2)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (priority) {
-                    val label = controlName("priority")
-                    Box(Modifier.semantics { contentDescription = label }) {
-                        Glyph(R.drawable.ic_card_priority, colors.muted, 14.dp)
-                    }
-                }
-                if (playing) Glyph(R.drawable.ic_detail_eq, tint, 14.dp)
-                kit.Label(status, size = 13, color = tint)
-            }
-        }
+    val showConnection = !local && (target in s.options(change) || pending)
+    val actions: @Composable () -> Unit = {
         AnimatedContent(targetState = editing, label = "Peer actions") { manage ->
             if (manage && s.canForget(index, peer)) {
                 val enabled = !pending && s.canEdit(forget)
                 val label = tr("移除 $name", "Forget $name")
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(22.dp))
+                Box(Modifier.size(48.dp).clip(CircleShape)
                     .semantics { contentDescription = label }
                     .clickable(enabled, role = Role.Button) { confirm = true }, contentAlignment = Alignment.Center) {
                     if (pending) kit.Label("…")
-                    else Glyph(R.drawable.ic_detail_delete, if (enabled) Color(0xFFD94D4D) else colors.muted)
+                    else Glyph(R.drawable.ic_detail_delete, if (enabled) colors.error else colors.muted)
                 }
-            } else if (!manage && !local && (target in s.options(change) || pending)) {
+            } else if (!manage && showConnection) {
                 val enabled = !pending && s.accepts(change, target)
-                val color = if (connected) colors.muted else colors.primary
                 val title = when {
                     pending -> tr("处理中…", "Updating…")
                     connected -> tr("断开", "Disconnect")
                     else -> tr("连接", "Connect")
                 }
-                Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
-                    .clickable(enabled, role = Role.Button) { applyChange(change, target) }, contentAlignment = Alignment.Center) {
-                    Box(Modifier.sizeIn(minWidth = if (NativeLanguage.english) 108.dp else 64.dp, minHeight = 34.dp)
-                        .alpha(if (enabled || pending) 1f else .5f).background(color.copy(.12f), RoundedCornerShape(24.dp))
-                        .padding(horizontal = 10.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
-                        kit.Label(title, size = 14, color = color, bold = true)
-                    }
-                }
+                kit.Action(title, enabled = enabled) { applyChange(change, target) }
             }
         }
     }
-    if (confirm && s.canForget(index, peer)) Confirm(tr("移除配对？", "Forget device?"), name, { confirm = false }) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        // Leave enough room for the peer name even when the translated action grows.
+        val labelBudget = if (NativeLanguage.english) 190.dp else 150.dp
+        val below = showConnection && !editing && maxWidth < 94.dp + labelBudget * LocalDensity.current.fontScale
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            DeviceIcon(peer.peerIcon(), tint)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                kit.Label(name, size = 16, bold = true, maxLines = 2)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (priority) {
+                        val label = controlName("priority")
+                        Box(Modifier.semantics { contentDescription = label }) {
+                            Glyph(R.drawable.ic_card_priority, colors.muted, 14.dp)
+                        }
+                    }
+                    if (playing) Glyph(R.drawable.ic_detail_eq, tint, 14.dp)
+                    kit.Label(status, size = 13, color = tint)
+                }
+                if (below) Box(Modifier.align(Alignment.End).padding(top = 6.dp)) { actions() }
+            }
+            if (!below && (showConnection || s.canForget(index, peer))) actions()
+        }
+    }
+    if (confirm && s.canForget(index, peer)) Confirm(
+        tr("移除配对？", "Forget device?"), name, { confirm = false }, destructiveLabel = tr("移除", "Forget"),
+    ) {
         applyChange(forget, 1)
     }
 }

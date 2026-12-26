@@ -11,6 +11,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,17 +30,15 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.motionEventSpy
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -154,6 +154,7 @@ internal object MiuixKit : PodsKit {
             text = s.onSurface,
             muted = s.onSurfaceVariantSummary,
             divider = s.dividerLine,
+            error = if (s.surface.luminance() < .4f) Color(0xFFFF8585) else Color(0xFFC22D37),
         )
     }
 
@@ -476,7 +477,7 @@ internal object MiuixKit : PodsKit {
         destructive: Boolean, click: () -> Unit) {
         BasicComponent(
             title = title,
-            titleColor = BasicComponentDefaults.titleColor(if (destructive) Color(0xFFD94D4D) else colors.primary),
+            titleColor = BasicComponentDefaults.titleColor(if (destructive) colors.error else colors.primary),
             summary = summary,
             startAction = leadingIcon(icon, enabled),
             insideMargin = rowInsets,
@@ -556,17 +557,14 @@ internal object MiuixKit : PodsKit {
         if (style == ChoiceStyle.Inline && index in items.indices) {
             // Some translated labels or accessibility font sizes do not fit equal-width segments.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val measurer = rememberTextMeasurer()
-                val textStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                val width = with(LocalDensity.current) { ((maxWidth - 32.dp) / items.size - 16.dp).toPx() }
-                if (items.any { measurer.measure(it, textStyle, maxLines = 1).size.width > width }) {
+                if (!segmentsFit(items, maxWidth - 32.dp, 16.dp)) {
                     Choice(title, items, index, enabled, icon, ChoiceStyle.Menu, descriptions, select)
                 } else {
                     BasicComponent(
                         title = title, insideMargin = rowInsets, startAction = leadingIcon(icon, enabled), enabled = enabled,
                         bottomAction = {
                             val modifier = Modifier.padding(top = 10.dp)
-                            SegmentedTabs(items, index, if (enabled) modifier else modifier.clearAndSetSemantics { disabled() }) {
+                            Segmented(items, index, if (enabled) modifier else modifier.clearAndSetSemantics { disabled() }) {
                                 if (enabled && it != index && it in items.indices) select(it)
                             }
                         },
@@ -654,7 +652,9 @@ internal object MiuixKit : PodsKit {
             onClick = click,
             modifier = modifier,
             enabled = enabled,
-            minWidth = 42.dp,
+            minWidth = 48.dp,
+            minHeight = 48.dp,
+            textStyle = MiuixTheme.textStyles.button.copy(textAlign = TextAlign.Center),
             insideMargin = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
             colors = if (primary) ButtonDefaults.textButtonColorsPrimary() else ButtonDefaults.textButtonColors(),
         )
@@ -705,8 +705,50 @@ internal object MiuixKit : PodsKit {
         )
     }
 
+    @Composable override fun Confirmation(
+        title: String, message: String, dismiss: () -> Unit, destructiveLabel: String?, confirm: () -> Unit,
+    ) {
+        Dialog(title, message, dismiss) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Action(tr("取消", "Cancel"), Modifier.weight(1f), click = dismiss)
+                if (destructiveLabel == null) {
+                    Action(tr("确认", "Confirm"), Modifier.weight(1f), primary = true, click = confirm)
+                } else {
+                    TextButton(
+                        text = destructiveLabel,
+                        onClick = confirm,
+                        modifier = Modifier.weight(1f),
+                        minHeight = 48.dp,
+                        colors = ButtonDefaults.textButtonColors(color = colors.error.copy(.12f), textColor = colors.error),
+                        textStyle = MiuixTheme.textStyles.button.copy(textAlign = TextAlign.Center),
+                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable private fun WindowTitle(title: String) {
+        if (title.isNotBlank()) Text(
+            title, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            fontSize = MiuixTheme.textStyles.title4.fontSize, fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center, color = MiuixTheme.colorScheme.onSurface,
+        )
+    }
+
     @Composable override fun Dialog(title: String, message: String?, dismiss: () -> Unit, content: @Composable () -> Unit) {
         val backdrop = LocalGlassBackdrop.current
+        val body = windowContent {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                if (backdrop == null) WindowTitle(title)
+                if (!message.isNullOrBlank()) Text(
+                    message, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    textAlign = TextAlign.Center, color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                    fontSize = MiuixTheme.textStyles.body1.fontSize,
+                )
+                content()
+            }
+        }
         val glassMode = LocalGlassMode.current
         if (backdrop != null && glassMode == GlassMode.Ultra) {
             val stroke = rememberGravityRotatedStroke(iosSpecular, extraDegrees = -45f)
@@ -714,22 +756,20 @@ internal object MiuixKit : PodsKit {
                 show = true,
                 backdrop = backdrop,
                 title = title,
-                summary = message,
                 stroke = stroke.value,
                 onDismissRequest = dismiss,
-                content = content,
+                content = body,
             )
         } else if (backdrop != null) {
             GlassDialog(
                 show = true,
                 backdrop = backdrop,
                 title = title,
-                summary = message,
                 onDismissRequest = dismiss,
-                content = content,
+                content = body,
             )
         } else {
-            WindowDialog(show = true, title = title, summary = message, onDismissRequest = dismiss, content = content)
+            WindowDialog(show = true, onDismissRequest = dismiss, content = body)
         }
     }
 
@@ -745,7 +785,7 @@ internal object MiuixKit : PodsKit {
                 title = title,
                 stroke = stroke.value,
             ) { innerPadding ->
-                Column(Modifier.fillMaxWidth().padding(innerPadding).padding(bottom = 12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(innerPadding).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
                     content()
                 }
             }
@@ -756,20 +796,18 @@ internal object MiuixKit : PodsKit {
                 backdrop = backdrop,
                 title = title,
             ) { innerPadding ->
-                Column(Modifier.fillMaxWidth().padding(innerPadding).padding(bottom = 12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(innerPadding).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
                     content()
                 }
             }
         } else {
-            WindowBottomSheet(
-                show = true,
-                title = title,
-                onDismissRequest = dismiss,
-            ) {
-                Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+            val body = windowContent {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                    WindowTitle(title)
                     content()
                 }
             }
+            WindowBottomSheet(show = true, onDismissRequest = dismiss) { body() }
         }
     }
 }

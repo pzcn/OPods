@@ -5,7 +5,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +20,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -56,6 +57,7 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
         Section(tr("均衡器", "Equalizer"))
         kit.Panel {
             curves.forEachIndexed { i, curve ->
+                if (i > 0) DeviceDivider(72)
                 val id = curve.number("id")
                 val active = id != null && s.effective("eq") == id
                 val busy = s.pending.any { it.str("key") in listOf("curve", "deleteCurve") && it.number("value") == id }
@@ -80,32 +82,14 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
                     } else {
                         DetailIcon(R.drawable.ic_detail_eq)
                     }
-                    Column(Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            kit.Label(name, Modifier.weight(1f, fill = false), size = 16, bold = true, maxLines = 1)
-                            if (active) {
-                                kit.Label(
-                                    tr("使用中", "Active"),
-                                    Modifier.background(colors.primarySoft, CircleShape)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                                    size = 11,
-                                    color = colors.primary,
-                                    bold = true,
-                                )
-                            }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        kit.Label(name, size = 16, bold = true, maxLines = 2)
+                        val summary = buildList {
+                            if (active) add(tr("使用中", "Active"))
+                            if (curveGains.isNotEmpty()) add(tr("${curveGains.size} 段自定义", "${curveGains.size}-band custom"))
                         }
-                        if (curveGains.isNotEmpty()) {
-                            kit.Label(
-                                tr("${curveGains.size} 段自定义 · 点击编辑", "${curveGains.size}-band custom · Tap to edit"),
-                                Modifier.padding(top = 2.dp),
-                                size = 12,
-                                color = colors.muted,
-                                maxLines = 1,
-                            )
-                        }
+                        if (summary.isNotEmpty()) kit.Label(summary.joinToString(" · "),
+                            size = 13, color = if (active) colors.primary else colors.muted)
                     }
                     when {
                         busy -> kit.Label("…", size = 14, color = colors.muted)
@@ -116,6 +100,7 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
                     }
                 }
             }
+            if (curves.isNotEmpty() && s.device.arr("bands").length() > 0) DeviceDivider(72)
             if (curves.size >= 3) {
                 kit.Label(
                     failureLabel("full"),
@@ -205,6 +190,7 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
             tr("删除预设？", "Delete preset?"),
             tr("将从耳机中移除「${curve?.str("name") ?: name}」。", "Remove \"${curve?.str("name") ?: name}\" from earbuds."),
             { remove = false },
+            destructiveLabel = tr("删除", "Delete"),
         ) {
             if (s.accepts("deleteCurve", id)) {
                 write("deleteCurve", id)
@@ -225,7 +211,7 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
                         bytes > 32 -> tr("名称过长（最多 32 字节）", "Name is too long (max 32 bytes)")
                         else -> tr("名称包含不支持的字符", "Name contains unsupported characters")
                     }
-                    kit.Label(err, Modifier.padding(horizontal = 4.dp), size = 12, color = Color(0xFFD94D4D))
+                    kit.Label(err, Modifier.padding(horizontal = 4.dp), size = 12, color = colors.error)
                 }
             }
 
@@ -246,21 +232,11 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
                         color = if (activeBand in bands.indices) colors.primary else colors.muted,
                         bold = true,
                     )
-                    kit.Label(
-                        tr("重置", "Reset"),
-                        Modifier
-                            .clip(CircleShape)
-                            .background(if (isFlat) colors.text.copy(.04f) else colors.primarySoft)
-                            .clickable(enabled = !isFlat, role = Role.Button) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                activeBand = -1
-                                gains = List(bands.size) { 0 }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                        size = 12,
-                        color = if (isFlat) colors.muted.copy(.55f) else colors.primary,
-                        bold = true,
-                    )
+                    kit.Action(tr("重置", "Reset"), enabled = !isFlat) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        activeBand = -1
+                        gains = List(bands.size) { 0 }
+                    }
                 }
 
                 InteractiveCurveEditor(
@@ -280,16 +256,17 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
                 Hint(tr("暂无可编辑的均衡器频段", "No editable EQ bands"))
             }
 
+            if (id >= 0) {
+                kit.CommandRow(
+                    tr("删除预设", "Delete preset"),
+                    enabled = s.accepts("deleteCurve", id),
+                    destructive = true,
+                ) { remove = true }
+            }
             Row(
                 Modifier.fillMaxWidth().padding(top = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (id >= 0) {
-                    kit.Action(
-                        tr("删除", "Delete"),
-                        enabled = s.accepts("deleteCurve", id),
-                    ) { remove = true }
-                }
                 kit.Action(tr("取消", "Cancel"), Modifier.weight(1f), click = dismiss)
                 kit.Action(
                     tr("保存", "Save"),
@@ -319,7 +296,29 @@ private fun smoothCurvePath(points: List<Offset>): Path {
     return path
 }
 
-@Composable private fun InteractiveCurveEditor(
+// Keep labels centered on their handles. Stagger them only when the measured
+// text would collide, instead of truncating a frequency or the sign of a gain.
+@Composable private fun BandLabelRow(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier) { children, constraints ->
+        val labels = children.map { it.measure(constraints.copy(minWidth = 0)) }
+        val width = constraints.maxWidth
+        val height = labels.maxOfOrNull { it.height } ?: 0
+        val x = labels.mapIndexed { i, label ->
+            (width * (i + .5f) / labels.size - label.width / 2f).roundToInt().coerceIn(0, width - label.width)
+        }
+        val ends = mutableListOf<Int>()
+        val rows = labels.mapIndexed { i, label ->
+            val next = ends.indexOfFirst { it + 2.dp.roundToPx() <= x[i] }
+            val end = x[i] + label.width
+            if (next < 0) { ends.add(end); ends.lastIndex } else { ends[next] = end; next }
+        }
+        layout(width, height * ends.size) {
+            labels.forEachIndexed { i, label -> label.place(x[i], height * rows[i]) }
+        }
+    }
+}
+
+@Composable internal fun InteractiveCurveEditor(
     bands: List<Int>,
     gains: List<Int>,
     range: IntRange,
@@ -334,6 +333,9 @@ private fun smoothCurvePath(points: List<Offset>): Path {
     val latestOnActive by rememberUpdatedState(onActiveBandChange)
     val latestOnGain by rememberUpdatedState(onGainChange)
     val compactBands = bands.size > 6
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val gainWidth = (if (range.first <= -10 || range.last >= 10) 24.dp else 17.dp) * scale
+    val axisWidth = gainWidth + 7.dp
 
     Column(
         Modifier
@@ -343,17 +345,15 @@ private fun smoothCurvePath(points: List<Offset>): Path {
             .padding(start = 10.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
     ) {
         // Per-band live dB readouts centered directly over each band column
-        Row(
-            Modifier.fillMaxWidth().padding(start = 24.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        BandLabelRow(Modifier.fillMaxWidth().padding(start = axisWidth, bottom = 6.dp)) {
             gains.forEachIndexed { idx, db ->
                 val focused = idx == activeBand
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                // Reserve room for the sign so dragging across zero cannot move the canvas.
+                Box(Modifier.widthIn(min = gainWidth), contentAlignment = Alignment.Center) {
                     kit.Label(
                         formatCompactDb(db),
-                        size = if (compactBands) 10 else 12,
-                        color = if (focused || db != 0) tint else muted.copy(.72f),
+                        size = if (compactBands) 11 else 12,
+                        color = if (focused || db != 0) tint else muted,
                         bold = focused || db != 0,
                         maxLines = 1,
                     )
@@ -364,7 +364,7 @@ private fun smoothCurvePath(points: List<Offset>): Path {
         // Main interactive graphic EQ canvas: tap or drag vertically & across columns
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(
-                Modifier.width(24.dp).height(196.dp).padding(end = 4.dp, top = 12.dp, bottom = 12.dp),
+                Modifier.width(axisWidth).height(196.dp).padding(end = 4.dp, top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.End,
             ) {
@@ -500,21 +500,11 @@ private fun smoothCurvePath(points: List<Offset>): Path {
         }
 
         // Frequency labels centered directly under each band column
-        Row(
-            Modifier.fillMaxWidth().padding(start = 24.dp, top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        BandLabelRow(Modifier.fillMaxWidth().padding(start = axisWidth, top = 6.dp)) {
             bands.forEachIndexed { idx, hz ->
                 val focused = idx == activeBand
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    kit.Label(
-                        formatBandShort(hz),
-                        size = if (compactBands) 10 else 11,
-                        color = if (focused) tint else muted.copy(.82f),
-                        bold = focused,
-                        maxLines = 1,
-                    )
-                }
+                kit.Label(formatBandShort(hz), size = 11, color = if (focused) tint else muted,
+                    bold = focused, maxLines = 1)
             }
         }
     }

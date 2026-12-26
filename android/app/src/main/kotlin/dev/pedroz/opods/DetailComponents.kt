@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -22,6 +23,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -93,7 +100,7 @@ internal fun Modifier.earbudHero(key: String, dashboard: Boolean = false): Modif
 
 @Composable internal fun DetailAction(@DrawableRes icon: Int, label: String, click: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(CircleShape)
+        Modifier.size(48.dp).clip(CircleShape)
             .clickable(role = Role.Button, onClick = click)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
@@ -141,5 +148,23 @@ internal fun Modifier.earbudHero(key: String, dashboard: Boolean = false): Modif
 }
 
 @Composable internal fun SegmentedTabs(labels: List<String>, selected: Int, modifier: Modifier = Modifier, select: (Int) -> Unit) {
-    kit.Segmented(labels, selected, modifier, select)
+    if (labels.isEmpty()) return
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        if (segmentsFit(labels, maxWidth, if (kit === Md3eKit) 24.dp else 16.dp)) {
+            kit.Segmented(labels, selected, select = select)
+        } else {
+            kit.Panel(Modifier.selectableGroup()) {
+                labels.forEachIndexed { index, title ->
+                    kit.Radio(title, selected == index) { if (index != selected) select(index) }
+                }
+            }
+        }
+    }
+}
+
+@Composable internal fun segmentsFit(labels: List<String>, width: Dp, padding: Dp, size: Int = 14): Boolean {
+    val text = rememberTextMeasurer()
+    val available = with(LocalDensity.current) { (width / labels.size - padding).toPx() }
+    val style = TextStyle(fontSize = size.sp, fontWeight = FontWeight.Medium)
+    return labels.all { text.measure(it, style, maxLines = 1).size.width <= available }
 }

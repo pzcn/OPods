@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -109,8 +110,9 @@ private fun IntArray.tracked() = this[0] + this[1] + this[2]
                     week -> now.minusDays(6L - active).toString()
                     else -> "%02d:00–%02d:00".format(active, active + 1)
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    kit.Label(title, Modifier.weight(1f), 16, bold = true)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    kit.Label(title, Modifier.padding(end = 8.dp), 16, bold = true)
                     if (active >= 0) {
                         kit.Label(tr("查看全部", "Show all"), Modifier.clickable { active = -1 }.padding(4.dp), 14, colors.primary)
                     } else {
@@ -148,8 +150,11 @@ private fun IntArray.tracked() = this[0] + this[1] + this[2]
     val labels = if (hearing) listOf(tr("较低音量", "Lower"), tr("中等音量", "Moderate"), tr("较高音量", "Higher"))
         else listOf(tr("正常姿态", "Normal"), tr("轻度低头", "Mild"), tr("重度低头", "Severe"))
     val track = colors.text.copy(.09f)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.fillMaxWidth(.36f).widthIn(max = 130.dp).aspectRatio(1f), contentAlignment = Alignment.Center) {
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    // Keep the percentage inside the ring. Let the legend move below it before values crowd the labels.
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(16.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(112.dp * scale).aspectRatio(1f), contentAlignment = Alignment.Center) {
             Canvas(Modifier.matchParentSize()) {
                 val width = size.minDimension * .097f
                 val inset = Offset(width / 2, width / 2)
@@ -170,12 +175,14 @@ private fun IntArray.tracked() = this[0] + this[1] + this[2]
                 kit.Label(if (hearing) tr("高音量占比", "High volume") else tr("低头占比", "Head down"), size = 11, color = colors.muted)
             }
         }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f).widthIn(min = 166.dp * scale), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             labels.forEachIndexed { i, title ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    LegendDot(palette[i])
-                    kit.Label(title, Modifier.weight(1f), 12, colors.muted)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LegendDot(palette[i])
+                        kit.Label(title, size = 12, color = colors.muted)
+                    }
                     kit.Label(healthDuration(total[i]), size = 13, bold = true)
                 }
             }
@@ -220,10 +227,15 @@ private fun IntArray.tracked() = this[0] + this[1] + this[2]
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                val labels = if (week) List(7) { now.minusDays(6L - it).format(DateTimeFormatter.ofPattern("M/d")) }
-                    else listOf("00", "06", "12", "18", "24")
-                labels.forEach { kit.Label(it, size = if (week) 10 else 11, color = colors.muted) }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val sparse = week && maxWidth < 224.dp * LocalDensity.current.fontScale
+                val labels = if (week) {
+                    val days = if (sparse) listOf(6L, 3L, 0L) else (6L downTo 0L).toList()
+                    days.map { now.minusDays(it).format(DateTimeFormatter.ofPattern("M/d")) }
+                } else listOf("00", "06", "12", "18", "24")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    labels.forEach { kit.Label(it, size = if (week) 10 else 11, color = colors.muted) }
+                }
             }
         }
         val unit = if (week) tr("时", "h") else tr("分", "m")
@@ -240,8 +252,9 @@ private fun IntArray.tracked() = this[0] + this[1] + this[2]
     val level = remember { Animatable(0f) }
     LaunchedEffect(fraction) { level.animateTo(fraction.coerceIn(0f, 1f), tween(260)) }
     val track = colors.muted.copy(.16f)
-    Box(Modifier.fillMaxWidth().height(156.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(156.dp)) {
+    val diameter = 156.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
+    Box(Modifier.fillMaxWidth().wrapContentWidth().width(diameter).aspectRatio(1f), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
             val stroke = Stroke(10.dp.toPx(), cap = StrokeCap.Round)
             val origin = Offset(5.dp.toPx(), 5.dp.toPx())
             val bounds = Size(size.width - stroke.width, size.height - stroke.width)

@@ -224,7 +224,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
         if (s.ready && !s.preview) screen.command("status")
     }
     val tabs = listOf(Page.Home, Page.Control, Page.Settings)
-    val main = stack.size == 1 && page in tabs || page == Page.Board
+    val main = stack.size == 1 && page in tabs
     val floatingBar = s.env.optBoolean("floatingBar", true)
     val canBack = stack.size > 1 || main && page != Page.Home
     val backScope = rememberCoroutineScope()
@@ -334,7 +334,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     }
     val dockPeek: (() -> Float)? = remember(main, peeking) {
         val peek = peeking
-        if (!main && peek != null && (peek.depth == 1 && peek.page in tabs || peek.page == Page.Board)) {
+        if (!main && peek != null && peek.depth == 1 && peek.page in tabs) {
             { backProgress.value }
         } else null
     }
@@ -369,7 +369,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 leaving: Boolean,
                 position: PagePosition,
             ) = position.bar.Provide {
-                val primary = depth == 1 && destination in tabs || destination == Page.Board
+                val primary = depth == 1 && destination in tabs
                 val dashboard = destination == Page.Home && s.deviceId.isNotBlank()
                 val lobbyView = destination == Page.Lobby || (destination == Page.Home && s.deviceId.isBlank())
                 val overlay = primary && s.env.optBoolean("floatingBar", true)

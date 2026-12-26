@@ -30,10 +30,13 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -66,10 +69,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     Section(tr("界面风格", "Interface style"))
     kit.Panel {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                kit.Label(tr("设计语言", "UI style"), Modifier.weight(1f), size = 15, bold = true)
-                kit.Label(uiLabels[currentUi], size = 12, color = colors.muted)
-            }
+            AppearanceHeading(tr("设计语言", "UI style"), uiLabels[currentUi])
             SegmentedTabs(uiShortLabels, currentUi) { theme("uiStyle", uiStyles[it]) }
         }
     }
@@ -99,7 +99,8 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 
     Section(tr("色彩风格", "Color style"))
     val dark = colors.surface.luminance() < .5f
-    styles.indices.chunked(2).forEach { row ->
+    val compactColors = LocalDensity.current.fontScale > 1.2f
+    styles.indices.chunked(if (compactColors) 1 else 2).forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             row.forEach { i ->
                 val checked = style == i
@@ -131,10 +132,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
         Section(tr("液态玻璃", "Liquid glass"))
         kit.Panel {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    kit.Label(tr("材质质量", "Glass quality"), Modifier.weight(1f), size = 15, bold = true)
-                    kit.Label(glassHints[glassIndex], size = 12, color = colors.muted)
-                }
+                AppearanceHeading(tr("材质质量", "Glass quality"), glassHints[glassIndex])
                 SegmentedTabs(glassLabels, glassIndex) { theme("liquidGlass", glassModes[it]) }
             }
         }
@@ -172,6 +170,18 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     }
 }
 
+@Composable private fun AppearanceHeading(title: String, value: String) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        kit.Label(title, Modifier.padding(end = 12.dp), size = 15, bold = true)
+        kit.Label(value, size = 12, color = colors.muted)
+    }
+}
+
 @Composable private fun Screen.AccentGrid(seed: Long, dynamic: Boolean) {
     val fixed = presets
     val custom = buildSet {
@@ -201,7 +211,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             verticalArrangement = Arrangement.spacedBy(5.dp)) {
             if (value == 0L) {
                 Box(Modifier.size(46.dp).background(colors.surface, CircleShape), contentAlignment = Alignment.Center) {
-                    kit.Label("+", color = colors.primary, size = 24)
+                    Glyph(R.drawable.ic_detail_add, colors.primary, 24.dp)
                 }
             } else Swatch(Color(value.toInt()), checked, Modifier.size(46.dp))
             val name = fixed[value] ?: if (value == 0L) tr("自定义", "Custom") else "#" + hexColor(value)
@@ -226,13 +236,18 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             hex = hexColor(argb)
         }
         kit.Sheet(tr("自定义主题色", "Custom accent"), { editing = null }) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                Modifier.fillMaxWidth().imePadding().padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 HsvGradientSlider(
+                    label = tr("色相", "Hue"),
                     fraction = (hue / 360f).coerceIn(0f, 1f),
                     gradient = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red),
                     onFractionChange = { applyHsv(it * 360f, sat, value) },
                 )
                 HsvGradientSlider(
+                    label = tr("饱和度", "Saturation"),
                     fraction = sat.coerceIn(0f, 1f),
                     gradient = listOf(
                         Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 0f, value))),
@@ -241,6 +256,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                     onFractionChange = { applyHsv(hue, it, value) },
                 )
                 HsvGradientSlider(
+                    label = tr("亮度", "Brightness"),
                     fraction = value.coerceIn(0f, 1f),
                     gradient = listOf(
                         Color.Black,
@@ -262,14 +278,23 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    if (original != 0L) kit.Action(tr("删除", "Delete")) {
+                if (parsed == null) {
+                    kit.Label(tr("请输入 6 位十六进制颜色", "Enter a six-digit hex color"), size = 13, color = colors.muted)
+                }
+                if (original != 0L) {
+                    kit.CommandRow(tr("删除主题色", "Delete color"), icon = R.drawable.ic_detail_delete, destructive = true) {
                         command("theme", "customColors" to (custom - original),
                             "seed" to if (original == seed) DEFAULT_SEED_COLOR else seed)
                         editing = null
                     }
-                    kit.Action(tr("取消", "Cancel")) { editing = null }
-                    kit.Action(tr("应用", "Apply"), enabled = parsed != null, primary = true) {
+                }
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { editing = null }
+                    kit.Action(tr("应用", "Apply"), Modifier.weight(1f), enabled = parsed != null, primary = true) {
                         if (parsed != null) {
                             val saved = (custom - original + parsed) - fixed.keys
                             command("theme", "seed" to parsed, "customColors" to saved, "dynamic" to false)
@@ -283,6 +308,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 }
 
 @Composable private fun HsvGradientSlider(
+    label: String,
     fraction: Float,
     gradient: List<Color>,
     onFractionChange: (Float) -> Unit,
@@ -291,7 +317,12 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .height(30.dp)
+            .height(48.dp)
+            .semantics {
+                contentDescription = label
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                setProgress { latestOnChange(it.coerceIn(0f, 1f)); true }
+            }
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     val w = size.width.coerceAtLeast(1).toFloat()
@@ -343,7 +374,8 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 
 @Composable private fun <T> SettingsGrid(items: List<T>, cell: @Composable (T) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp)) {
-        val columns = if (maxWidth >= 280.dp) 4 else 3
+        val columnWidth = 64.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = ((maxWidth + 4.dp) / (columnWidth + 4.dp)).toInt().coerceIn(1, 4)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items.chunked(columns).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -445,7 +477,11 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             loading = false
         }
     }
-    if (icons.isEmpty() && !loading) kit.Action(tr("重新加载图标", "Reload icons")) { loading = true }
+    if (icons.isEmpty()) {
+        if (loading) kit.Progress(modifier = Modifier.fillMaxWidth().padding(16.dp))
+        else kit.Action(tr("重新加载图标", "Reload icons"), Modifier.fillMaxWidth()) { loading = true }
+        return
+    }
     val groups = mapOf("classic" to tr("经典", "Classic"), "color" to tr("纯色", "Solid"), "gradient" to tr("渐变", "Gradient"))
     icons.groupBy { it["group"] as String }.forEach { (group, items) ->
         Section(groups[group] ?: group)
@@ -474,7 +510,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                         ) {
                             Box(Modifier.size(22.dp).background(colors.primary, CircleShape).border(2.dp, colors.card, CircleShape),
                                 contentAlignment = Alignment.Center) {
-                                Glyph(R.drawable.ic_card_check, colors.card, 14.dp)
+                                Glyph(R.drawable.ic_card_check, colors.onPrimary, 14.dp)
                             }
                         }
                     }
