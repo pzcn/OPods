@@ -1,9 +1,10 @@
 //! Synchronous, versioned JNI entry. Android owns the service and serializes calls.
 //! No raw handles or JVM references are retained between calls.
 use jni::{
+    errors::LogErrorAndDefault,
     objects::{JByteArray, JClass, JString},
-    sys::{jlong, jstring},
-    JNIEnv,
+    sys::jlong,
+    EnvUnowned,
 };
 use opods_core::{oplus::Oplus, testkit::Preview, Driver, Event, Probe};
 use serde_json::Value;
@@ -199,25 +200,27 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
     serde_json::to_string(&driver.update(event, now)).ok()
 }
 #[no_mangle]
-pub extern "system" fn Java_dev_pedroz_opods_Native_exchange(
-    mut env: JNIEnv,
-    _class: JClass,
+pub extern "system" fn Java_dev_pedroz_opods_Native_exchange<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
     id: jlong,
-    request: JString,
-    bytes: JByteArray,
+    request: JString<'local>,
+    bytes: JByteArray<'local>,
     now: jlong,
-) -> jstring {
-    let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let req: String = env.get_string(&request).ok()?.into();
-        let data = env.convert_byte_array(&bytes).ok()?;
-        exchange(id, &req, &data, now.max(0) as u64)
-    }))
-    .ok()
-    .flatten()
-    .unwrap_or_else(|| r#"{"error":"bridge"}"#.into());
-    env.new_string(text)
-        .map(|s| s.into_raw())
-        .unwrap_or(std::ptr::null_mut())
+) -> JString<'local> {
+    env.with_env(|env| {
+        // Preserve the JSON error response even if the driver panics.
+        let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let req = request.try_to_string(env).ok()?;
+            let data = env.convert_byte_array(&bytes).ok()?;
+            exchange(id, &req, &data, now.max(0) as u64)
+        }))
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| r#"{"error":"bridge"}"#.into());
+        env.new_string(text)
+    })
+    .resolve::<LogErrorAndDefault>()
 }
 
 #[test]

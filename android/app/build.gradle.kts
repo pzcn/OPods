@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val ndkRevision = "28.2.13676358"
+val ndkRevision = "30.0.16248370"
 val rustOutput = layout.buildDirectory.dir("generated/opods/jni")
 val repo = rootProject.projectDir.parentFile
 // Generate only the public names and IDs. Never build a web URL from a Bluetooth alias.
@@ -84,7 +84,13 @@ val buildRust = tasks.register<Exec>("buildRust") {
 }
 
 android {
-    sourceSets.getByName("main").java.setSrcDirs(emptyList<String>())
+    sourceSets.getByName("main") {
+        java.directories.clear()
+        jniLibs.directories.add(rustOutput.get().asFile.absolutePath)
+        assets.directories.add(noticeAssets.get().asFile.absolutePath)
+        assets.directories.add(repo.resolve("catalog").absolutePath)
+        assets.directories.add(artworkAssets.get().asFile.absolutePath)
+    }
     testOptions.unitTests.isIncludeAndroidResources = true
     namespace = "dev.pedroz.opods"
     buildFeatures { buildConfig = true; compose = true }
@@ -105,10 +111,6 @@ android {
         versionName = providers.environmentVariable("VERSION_NAME").getOrElse(baseline.substringBefore("+"))
         ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }
     }
-    sourceSets.getByName("main").jniLibs.srcDir(rustOutput.get().asFile)
-    sourceSets.getByName("main").assets.srcDir(noticeAssets.get().asFile)
-    sourceSets.getByName("main").assets.srcDir(repo.resolve("catalog"))
-    sourceSets.getByName("main").assets.srcDir(artworkAssets.get().asFile)
     buildTypes.getByName("release").apply {
         // Only an isolated preview may use the runner's disposable debug key.
         if (System.getenv("OBUDS_PREVIEW") == "true") {
@@ -131,21 +133,23 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-material-android:$miuix")
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:$miuix")
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:$miuix")
-    implementation("androidx.activity:activity-compose:1.12.4")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
-    implementation("androidx.compose.foundation:foundation:1.13.0")
-    implementation("androidx.compose.animation:animation:1.13.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
+    val lifecycle = "2.11.1"
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:$lifecycle")
+    implementation("androidx.lifecycle:lifecycle-viewmodel:$lifecycle")
+    val compose = "1.13.1"
+    implementation("androidx.compose.foundation:foundation:$compose")
+    implementation("androidx.compose.animation:animation:$compose")
     implementation("androidx.compose.material3:material3:1.5.0")
     val filament = "1.82.0"
     implementation("com.google.android.filament:filament-android:$filament")
     implementation("com.google.android.filament:gltfio-android:$filament")
     implementation("com.google.android.filament:filament-utils-android:$filament")
     testImplementation("org.robolectric:robolectric:4.18.1")
-    testImplementation("androidx.compose.ui:ui-test-junit4:1.13.0")
-    debugImplementation("androidx.compose.ui:ui-test-manifest:1.13.0")
+    testImplementation("androidx.compose.ui:ui-test-junit4:$compose")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:$compose")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20250517")
+    testImplementation("org.json:json:20261213")
 }
 
 val demoSnapshots = layout.buildDirectory.file("generated/opods/test/preview.json")

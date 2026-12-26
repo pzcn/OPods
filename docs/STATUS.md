@@ -130,7 +130,7 @@ GitHub Actions 在推送到 `main` 或向 `main` 提交拉取请求时并行运�
 
 ## 本地构建与测试
 
-安装 JDK 21、Rust stable、Android SDK 37.2（`platforms;android-37.2`）、Build Tools 37.0.0、NDK 28.2.13676358。设置 `JAVA_HOME` 和 `ANDROID_HOME`，确保 `cargo` 在 PATH 中。仓库自带 Gradle Wrapper。以下命令从仓库根目录执行，Windows PowerShell 下将 `./android/gradlew` 换成 `.\android\gradlew.bat`。
+安装 JDK 21、Rust stable、Android SDK 37.2（`platforms;android-37.2`）、Build Tools 37.0.0、NDK r30（`ndk;30.0.16248370`）。设置 `JAVA_HOME` 和 `ANDROID_HOME`，确保 `cargo` 在 PATH 中。仓库自带 Gradle Wrapper。以下命令从仓库根目录执行，Windows PowerShell 下将 `./android/gradlew` 换成 `.\android\gradlew.bat`。
 
 ```sh
 rustup target add aarch64-linux-android
