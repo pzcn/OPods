@@ -8,6 +8,9 @@ import android.content.res.Configuration
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Complete an interrupted restore before any service starts recording new history.
+        runCatching { BackupArchive.recoverInterrupted(this) }
+            .onFailure { android.util.Log.e("OPods", "Could not recover the local backup") }
         // Snapshot upgrades before setup can change language, theme or restore a backup.
         // An interrupted first run must stay incomplete, even with preferences saved.
         val prefs = prefs()

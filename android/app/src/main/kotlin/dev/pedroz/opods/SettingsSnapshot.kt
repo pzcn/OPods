@@ -36,7 +36,7 @@ internal fun Context.appendAppearance(out: JSONObject) {
     out.put("uiStyle", p.getString("uiStyle", "miuix"))
     val scale = if (p.getBoolean("textScaleEnabled", true)) p.getFloat("textScale", 1f) else 1f
     out.put("textScale", scale.toDouble())
-    for (key in listOf("floatingBar", "filledIcons")) out.put(key, p.getBoolean(key, true))
+    for (key in listOf("floatingBar", "filledIcons", "haptics")) out.put(key, p.getBoolean(key, true))
     out.put("customColors", JSONArray(p.getString("customColors", "[]") ?: "[]"))
     out.put("liquidGlass", p.getString("liquidGlass", "ultra"))
 }

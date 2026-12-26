@@ -340,12 +340,16 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
                         tint = if (spinning) c.primary else c.text,
                     ) {
                         resetJob?.cancel()
+                        haptic.toggle(!spinning)
                         spinning = !spinning
                     }
                     InspectToolButton(
                         icon = R.drawable.ic_dash_refresh,
                         label = tr("回到正面", "Reset view"),
-                    ) { resetPose() }
+                    ) {
+                        haptic.tick()
+                        resetPose()
+                    }
                 } else if (paths != null && s.color != null && !s.preview) {
                     InspectToolButton(
                         icon = R.drawable.ic_dash_refresh,
@@ -374,15 +378,11 @@ private fun InspectToolButton(
     tint: Color = colors.text,
     click: () -> Unit,
 ) {
-    val feedback = LocalHapticFeedback.current
     Box(
         Modifier
             .size(42.dp)
             .clip(CircleShape)
-            .clickable(role = Role.Button) {
-                feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                click()
-            }
+            .clickable(role = Role.Button, onClick = click)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {

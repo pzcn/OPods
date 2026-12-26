@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -334,7 +335,9 @@ private enum class ScanResult(val code: String, val zh: String, val en: String, 
                     else -> null
                 }
                 val locked = nativeKey != null || keys.isEmpty()
+                val feedback = LocalHapticFeedback.current
                 val control = if (locked) Modifier else Modifier.toggleable(checked, enabled = editable, role = Role.Checkbox) {
+                    feedback.tick()
                     command("featureSelection", "keys" to keys, "enabled" to it)
                 }
                 Row(

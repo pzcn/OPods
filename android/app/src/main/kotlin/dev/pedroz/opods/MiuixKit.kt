@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.motionEventSpy
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
@@ -503,7 +504,7 @@ internal object MiuixKit : PodsKit {
         }
     }
 
-    @Composable override fun Toggle(title: String, checked: Boolean, summary: String?, enabled: Boolean, icon: Int?, change: (Boolean) -> Unit) {
+    @Composable override fun ToggleRow(title: String, checked: Boolean, summary: String?, enabled: Boolean, icon: Int?, change: (Boolean) -> Unit) {
         if (LocalGlassMode.current == GlassMode.Ultra && glassAvailable) {
             BasicComponent(
                 title = title,
@@ -529,7 +530,7 @@ internal object MiuixKit : PodsKit {
         }
     }
 
-    @Composable override fun Check(title: String, checked: Boolean, summary: String?, enabled: Boolean, icon: Int?, change: (Boolean) -> Unit) {
+    @Composable override fun CheckRow(title: String, checked: Boolean, summary: String?, enabled: Boolean, icon: Int?, change: (Boolean) -> Unit) {
         CheckboxPreference(
             title = title,
             checked = checked,
@@ -542,7 +543,7 @@ internal object MiuixKit : PodsKit {
         )
     }
 
-    @Composable override fun Radio(title: String, selected: Boolean, summary: String?, enabled: Boolean, icon: Int?, click: () -> Unit) {
+    @Composable override fun RadioRow(title: String, selected: Boolean, summary: String?, enabled: Boolean, icon: Int?, click: () -> Unit) {
         RadioButtonPreference(
             title = title,
             selected = selected,
@@ -555,20 +556,20 @@ internal object MiuixKit : PodsKit {
         )
     }
 
-    @Composable override fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean, icon: Int?,
+    @Composable override fun ChoiceRow(title: String, items: List<String>, index: Int, enabled: Boolean, icon: Int?,
         style: ChoiceStyle, descriptions: List<String>, select: (Int) -> Unit) {
         if (items.isEmpty()) return Info(title, value = "—", icon = icon)
         if (style == ChoiceStyle.Inline && index in items.indices) {
             // Some translated labels or accessibility font sizes do not fit equal-width segments.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 if (!segmentsFit(items, maxWidth - 32.dp, 16.dp)) {
-                    Choice(title, items, index, enabled, icon, ChoiceStyle.Menu, descriptions, select)
+                    ChoiceRow(title, items, index, enabled, icon, ChoiceStyle.Menu, descriptions, select)
                 } else {
                     BasicComponent(
                         title = title, insideMargin = rowInsets, startAction = leadingIcon(icon, enabled), enabled = enabled,
                         bottomAction = {
                             val modifier = Modifier.padding(top = 10.dp)
-                            Segmented(items, index, if (enabled) modifier else modifier.clearAndSetSemantics { disabled() }) {
+                            Segments(items, index, if (enabled) modifier else modifier.clearAndSetSemantics { disabled() }) {
                                 if (enabled && it != index && it in items.indices) select(it)
                             }
                         },
@@ -605,7 +606,7 @@ internal object MiuixKit : PodsKit {
         }
     }
 
-    @Composable override fun Segmented(labels: List<String>, selected: Int, modifier: Modifier, select: (Int) -> Unit) {
+    @Composable override fun Segments(labels: List<String>, selected: Int, modifier: Modifier, select: (Int) -> Unit) {
         if (labels.isEmpty()) return
         val safeSelected = selected.coerceIn(labels.indices)
         val mode = if (glassAvailable) LocalGlassMode.current else GlassMode.Off
@@ -686,11 +687,17 @@ internal object MiuixKit : PodsKit {
             return
         }
         val gesture = remember(values, enabled) { SliderCommit() }
+        val haptics = LocalHapticFeedback.current
         SliderPreference(
             title = title, valueText = values[shown], value = shown.toFloat(), enabled = enabled,
             valueRange = 0f..values.lastIndex.toFloat(), steps = values.size - 2,
             showKeyPoints = values.size in 3..11, insideMargin = rowInsets,
-            onValueChange = { draft = it.roundToInt().coerceIn(values.indices) },
+            hapticEffect = SliderDefaults.SliderHapticEffect.None,
+            onValueChange = {
+                val next = it.roundToInt().coerceIn(values.indices)
+                if (enabled) haptics.slider(draft ?: shown, next, values.lastIndex)
+                draft = next
+            },
             modifier = Modifier.semantics { contentDescription = title }.motionEventSpy { event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> gesture.down()
@@ -780,6 +787,10 @@ internal object MiuixKit : PodsKit {
     @Composable override fun Sheet(title: String, dismiss: () -> Unit, content: @Composable () -> Unit) {
         val backdrop = LocalGlassBackdrop.current
         val glassMode = LocalGlassMode.current
+        val body = windowContent {
+            if (backdrop == null) WindowTitle(title)
+            content()
+        }
         if (backdrop != null && glassMode == GlassMode.Ultra) {
             val stroke = rememberGravityRotatedStroke(iosSpecular, extraDegrees = -45f)
             GlassBottomSheet(
@@ -790,7 +801,7 @@ internal object MiuixKit : PodsKit {
                 stroke = stroke.value,
             ) { innerPadding ->
                 Column(Modifier.fillMaxWidth().padding(innerPadding).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
-                    content()
+                    body()
                 }
             }
         } else if (backdrop != null) {
@@ -801,17 +812,15 @@ internal object MiuixKit : PodsKit {
                 title = title,
             ) { innerPadding ->
                 Column(Modifier.fillMaxWidth().padding(innerPadding).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
-                    content()
+                    body()
                 }
             }
         } else {
-            val body = windowContent {
+            WindowBottomSheet(show = true, onDismissRequest = dismiss) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-                    WindowTitle(title)
-                    content()
+                    body()
                 }
             }
-            WindowBottomSheet(show = true, onDismissRequest = dismiss) { body() }
         }
     }
 }

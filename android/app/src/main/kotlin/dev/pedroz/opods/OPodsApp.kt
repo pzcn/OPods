@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -39,7 +40,7 @@ import org.json.JSONObject
 internal enum class Page(val zh: String, val en: String) {
     Home("仪表盘", "Dashboard"), Control("控制", "Controls"), Settings("设置", "Settings"),
     Welcome("OPods", "OPods"), Guide("使用指南", "Quick guide"), Lobby("我的耳机", "My earbuds"),
-    Connect("连接与后台", "Connection"), Theme("外观", "Appearance"), Icons("应用图标", "App icon"),
+    Connect("连接与后台", "Connection"), Theme("主题与外观", "Theme & appearance"), Icons("应用图标", "App icon"),
     Backup("备份与恢复", "Backup and restore"), About("关于", "About"), Notices("通知", "Notifications"),
     Actions("快捷操作", "Quick actions"), LiveSettings("实时通知", "Live updates"), Debug("调试设置", "Debug settings"),
     Unlock("功能解锁", "Feature unlock"), Features("隐藏功能", "Hidden features"), Device("耳机信息", "Earbud information"), Board("编辑仪表盘", "Edit dashboard"),
@@ -129,6 +130,7 @@ internal class Screen(
     }
     CompositionLocalProvider(
         LocalDensity provides Density(density.density, scale),
+        LocalHapticFeedback provides rememberAppHaptics(env.optBoolean("haptics", true)),
         LocalFilledIcons provides env.optBoolean("filledIcons", true),
     ) {
         activeRenderer.Theme(

@@ -18,9 +18,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object DeviceStore {
-    private const val KEY_DEVICES = "savedDevices"
-    private const val KEY_SELECTED = "selectedDevice"
-    private const val KEY_DASHBOARDS = "dashboards"
+    internal const val KEY_DEVICES = "savedDevices"
+    internal const val KEY_SELECTED = "selectedDevice"
+    internal const val KEY_DASHBOARDS = "dashboards"
 
     private fun decodeDevices(raw: String) = runCatching { JSONArray(raw) }.getOrElse { JSONArray() }
 

@@ -5,7 +5,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -196,7 +195,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     kit.Divider(66)
                     BluetoothLink()
                 }
-                Hint(tr("OPods 仅在本地与耳机通信，不会上传任何配对或健康数据。", "OPods communicates locally with your earbuds and never uploads personal data."))
+                Hint(tr("设备和健康记录默认保存在本机。只有手动备份时才会写入你选择的位置。", "Device and health records stay on this phone unless you back them up to a location you choose."))
             }
             else -> QuickGuideScreen(
                 standalone = false,
@@ -409,7 +408,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                                 Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(RoundedCornerShape(18.dp))
                                     .background(if (selected) colors.primarySoft else colors.card)
                                     .border(1.5.dp, if (selected) colors.primary else Color.Transparent, RoundedCornerShape(18.dp))
-                                    .selectable(selected, role = Role.RadioButton) { command("theme", "value" to id) }
+                                    .radioChoice(selected) { command("theme", "value" to id) }
                                     .padding(vertical = 12.dp, horizontal = 4.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -802,15 +801,21 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
     val addr = item.str("address")
     val live = s.online && !s.preview && s.address.equals(addr, true)
     val linked = connected.any { it.equals(addr, true) }
+    val needsPairing = !live && !linked && !item.optBoolean("paired", true)
     val summary = when {
         live -> tr("正在使用", "Active")
         linked -> tr("蓝牙已连接", "Bluetooth connected")
+        needsPairing -> tr("需在系统蓝牙配对", "Pair in Bluetooth settings")
         else -> tr("未连接", "Disconnected")
     }
     val path = s.lobbyThumbnail(item)
     val open = if (!canOpen) Modifier else Modifier.clickable(role = Role.Button) {
-        if (!live) command("selectDevice", "address" to addr)
-        root(Page.Home)
+        if (needsPairing) {
+            system("bluetooth")
+        } else {
+            if (!live) command("selectDevice", "address" to addr)
+            root(Page.Home)
+        }
     }
     Row(
         Modifier.fillMaxWidth().then(open).padding(horizontal = 14.dp, vertical = 12.dp),
@@ -856,15 +861,21 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
     ) {
         if (env.optBoolean("companionSupported")) {
-            val authorized = item.optBoolean("companion")
+            val needsPairing = !item.optBoolean("paired", true)
+            val authorized = !needsPairing && item.optBoolean("companion")
             val label = when {
+                needsPairing -> tr("前往配对", "Pair earbuds")
                 authorized -> tr("已授权后台", "Background allowed")
                 !allowed -> tr("允许附近设备", "Allow nearby devices")
                 else -> tr("后台授权", "Allow background")
             }
             val grant = if (authorized) Modifier else Modifier.clip(RoundedCornerShape(14.dp))
                 .clickable(enabled = interactive, role = Role.Button, onClickLabel = "$label · $name") {
-                    if (allowed) command("companionAssociate", "address" to addr) else command("authorize")
+                    when {
+                        needsPairing -> system("bluetooth")
+                        allowed -> command("companionAssociate", "address" to addr)
+                        else -> command("authorize")
+                    }
                 }
             Row(
                 Modifier.weight(1f).then(grant).heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 6.dp),

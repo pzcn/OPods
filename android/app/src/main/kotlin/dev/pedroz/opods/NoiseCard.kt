@@ -158,7 +158,7 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
             options.forEach { option ->
                 kit.Radio(noiseName(option), selected = mode == option) {
                     choose = false
-                    if (mode != option) commit(option)
+                    if (mode != option) write("anc", option)
                 }
             }
         }

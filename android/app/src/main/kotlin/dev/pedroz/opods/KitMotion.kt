@@ -128,7 +128,7 @@ import kotlinx.coroutines.launch
                 val next = (pull.value + available.y * resistance).coerceIn(0f, maxPullPx)
                 if (!armed && next >= thresholdPx) {
                     armed = true
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                 }
                 scope.launch { pull.snapTo(next) }
                 return Offset(0f, available.y)

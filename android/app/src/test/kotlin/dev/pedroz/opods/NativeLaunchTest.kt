@@ -21,7 +21,9 @@ class NativeLaunchTest {
         val artwork = json("image" to "current")
         val env = json("savedDevices" to devices, "artwork" to artwork, "shortcut" to "find",
             "selectedDevice" to "AA", "theme" to "light")
+        assertTrue(requireNotNull(app.updatedSettings(env, "theme")).getBoolean("haptics"))
         app.prefs().edit().putString("theme", "dark").putBoolean("dynamic", true)
+            .putBoolean("haptics", false)
             .putFloat("textScale", 1.2f).putBoolean("textScaleEnabled", false)
             .putBoolean("notifCase", false).putString("notifActions", "[\"wind\"]")
             .putBoolean("fast", true).putInt("mistStyle", 1).apply()
@@ -29,6 +31,7 @@ class NativeLaunchTest {
         assertEquals("dark", appearance.str("theme"))
         assertEquals(1.0, appearance.getDouble("textScale"), 0.0)
         assertTrue(appearance.getBoolean("dynamic"))
+        assertFalse(appearance.getBoolean("haptics"))
         assertEquals("light", env.str("theme"))
         assertFalse(appearance.has("shortcut"))
         assertSame(devices, appearance.arr("savedDevices"))

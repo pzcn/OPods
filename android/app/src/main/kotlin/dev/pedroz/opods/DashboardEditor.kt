@@ -396,6 +396,7 @@ private val badgeInset = 24.dp
 @Composable private fun Screen.EditorCard(
     id: String, compact: Boolean, visible: Boolean, held: Boolean, modifier: Modifier, change: () -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current
     val title = cardTitle(id)
     val label = when {
         !s.ready -> title
@@ -413,7 +414,10 @@ private val badgeInset = 24.dp
             val action = if (visible) tr("移除 $title", "Remove $title") else tr("添加 $title", "Add $title")
             val ink = if (visible) colors.card else colors.onPrimary
             Box(Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape)
-                .clickable(role = Role.Button, onClick = change)
+                .clickable(role = Role.Button) {
+                    haptics.tick()
+                    change()
+                }
                 .semantics { contentDescription = action }, contentAlignment = Alignment.Center) {
                 Box(Modifier.size(30.dp).background(colors.surface, CircleShape).padding(2.dp)
                     .background(if (visible) colors.text else colors.primary, CircleShape),

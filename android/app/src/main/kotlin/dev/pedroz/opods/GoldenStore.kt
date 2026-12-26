@@ -6,8 +6,8 @@ import org.json.JSONObject
 
 /** Local on-device Golden Sound profiles per headset. Earbuds hold only the active profile. */
 internal object GoldenStore {
-    private const val PREFS = "opods_golden"
-    private const val MAX_PROFILES = 20
+    internal const val PREFS = "opods_golden"
+    internal const val MAX_PROFILES = 20
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

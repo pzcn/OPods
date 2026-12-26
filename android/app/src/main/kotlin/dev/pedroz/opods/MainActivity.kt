@@ -250,7 +250,6 @@ class MainActivity : ComponentActivity() {
                 if (method.startsWith("whiteNoise") && value is JSONObject && value.has("deviceKey")) {
                     state.accept(json("id" to j.optLong("id"), "whiteNoise" to value))
                 }
-                if (method == "backupRestore" && value == true) refreshEnvironment()
                 done(value)
             }
         }
@@ -298,13 +297,20 @@ class MainActivity : ComponentActivity() {
                     result.success(selected)
                     return
                 }
-                "backupExport", "backupInspect", "backupRestore", "backupCancel" -> {
-                    backup.handle(method, result) {
-                        NativeLanguage.refresh(this, force = true)
-                        Live.service?.syncFastPair()
-                        CompanionBridge.syncPresence(this)
-                    }
+                "backupExport", "backupInspect" -> {
+                    backup.handle(method, result)
                     return
+                }
+                "backupApplied" -> {
+                    NativeLanguage.refresh(this, force = true)
+                    WhiteNoiseManager.refreshPreferences(this)
+                    val address = Live.address
+                    if (address != null && !Live.preview && !DeviceStore.hasDevice(this, address)) {
+                        Live.service?.end("idle")
+                    }
+                    Live.service?.syncFastPair()
+                    Live.music?.sync()
+                    CompanionBridge.syncPresence(this)
                 }
                 "language" -> {
                     val value = j.getString("value")
@@ -614,7 +620,7 @@ class MainActivity : ComponentActivity() {
                     return
                 }
                 "exportDiscovery" -> {
-                    backup.handle(method, result, j.getString("content")) {}
+                    backup.handle(method, result, j.getString("content"))
                     return
                 }
                 "notification" -> {
@@ -695,7 +701,7 @@ class MainActivity : ComponentActivity() {
                         editor.putFloat("textScale", scale)
                         editor.putBoolean("textScaleEnabled", kotlin.math.abs(scale - 1.0f) > 0.01f)
                     }
-                    for (key in listOf("floatingBar", "filledIcons"))
+                    for (key in listOf("floatingBar", "filledIcons", "haptics"))
                         if (j.has(key)) editor.putBoolean(key, j.getBoolean(key))
                     if (j.has("customColors")) editor.putString("customColors", j.getJSONArray("customColors").toString())
                     if (j.has("liquidGlass")) {
@@ -779,10 +785,14 @@ class MainActivity : ComponentActivity() {
         val allowed = btGranted()
         val enabled = allowed && runCatching { radio?.isEnabled == true }.getOrDefault(false)
         val list = JSONArray()
+        var paired: Set<String>? = null
         if (enabled && radio != null) {
             // getName() calls the Bluetooth service. Resolve each device once before sorting.
-            val devices = runCatching { radio.bondedDevices }.getOrNull().orEmpty()
-            devices.mapNotNull { device ->
+            val devices = runCatching { radio.bondedDevices }.getOrNull()
+            // Check saved entries against all bonds, before filtering the add-device picker.
+            // A missing permission or a failed Bluetooth query leaves pairing status unknown.
+            paired = devices?.mapTo(mutableSetOf()) { it.address.uppercase() }
+            devices.orEmpty().mapNotNull { device ->
                 val name = runCatching { device.name }.getOrNull().orEmpty()
                 val familiar = familiarDevice.containsMatchIn(name)
                 if (!familiar && runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull() !=
@@ -832,6 +842,7 @@ class MainActivity : ComponentActivity() {
             val item = saved.optJSONObject(i) ?: continue
             item.put("name", NativeLanguage.model(item.optString("name")).ifBlank { tr("我的耳机", "My earbuds") })
             item.put("companion", associated.contains(item.optString("address").uppercase()))
+            paired?.let { item.put("paired", item.optString("address").uppercase() in it) }
             enriched.put(item)
         }
         Diagnostics.append(this, out, nm)

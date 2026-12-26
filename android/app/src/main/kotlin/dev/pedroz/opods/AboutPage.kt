@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -34,7 +33,6 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @Composable
 internal fun Screen.AboutScreen(scroll: ScrollState) {
@@ -79,10 +77,10 @@ private fun Screen.AboutContent(scroll: ScrollState) {
     val version = env.str("appVersion", BuildConfig.VERSION_NAME)
     fun open(path: String) = command("openGitHub", "url" to "https://github.com/$path")
     fun tapVersion() {
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         taps++
         if (taps >= 7) {
             taps = 0
+            haptic.result(true)
             go(Page.Debug)
         } else if (taps >= 4) {
             val n = 7 - taps
@@ -127,9 +125,7 @@ private fun Screen.AboutContent(scroll: ScrollState) {
             }
 
             val miuixScrollMod = if (kit === MiuixKit) {
-                Modifier
-                    .scrollEndHaptic()
-                    .overScrollVertical({ overScrollOffset = it })
+                Modifier.overScrollVertical({ overScrollOffset = it })
             } else Modifier
             val overscrollFactory = if (kit === MiuixKit) null else LocalOverscrollFactory.current
 

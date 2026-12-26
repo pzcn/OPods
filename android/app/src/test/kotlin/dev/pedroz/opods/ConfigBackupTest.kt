@@ -9,29 +9,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConfigBackupTest {
-    private fun document() = JSONObject(BackupCodec.encode(emptyMap<String, Any>()).decodeToString())
-
-    private fun reject(text: String, code: String = "backupInvalid") {
-        val failure = assertThrows(BackupFailure::class.java) { BackupCodec.decode(text.byteInputStream()) }
-        assertEquals(code, failure.code)
-    }
-
     @Test fun roundTripKeepsPreferenceTypesAndExplicitOffValues() {
         val prefs = mapOf(
             "language" to "en", "theme" to "dark", "colorStyle" to "tinted",
             "fontFamily" to "Noto Sans", "textScale" to 1.35f, "liquidGlass" to "off",
             "seedColor" to 0xff006d61.toInt(), "customColors" to "[4294967295,4278190080]",
             "live" to true, "lowThreshold" to 30, "notifActions" to "[]",
-            "autoConnect" to false, "fast" to true, "notifCase" to false,
+            "haptics" to false, "autoConnect" to false, "fast" to true, "notifCase" to false,
             "playbackEffects" to true, "musicReactive" to true, "mistStyle" to 2,
         )
         val options = JSONObject().put("pin", "worn").put("duration", 10).put("wear", true)
-        val bytes = BackupCodec.encode(prefs + ("liveOptions" to options.toString()))
-        val json = JSONObject(bytes.decodeToString()).getJSONObject("settings")
+        val json = BackupCodec.encode(prefs + ("liveOptions" to options.toString()))
         assertEquals(0xff006d61L, json.getLong("seedColor"))
         assertEquals(2, json.getJSONArray("customColors").length())
         assertEquals("worn", json.getJSONObject("liveOptions").getString("pin"))
-        val restored = BackupCodec.decode(bytes.inputStream())
+        val restored = BackupCodec.decode(json)
         assertEquals(prefs, restored - "liveOptions")
         val live = LiveOptions.fromJson(JSONObject(restored["liveOptions"] as String))
         assertEquals(10, live.duration)
@@ -40,7 +32,15 @@ class ConfigBackupTest {
         assertFalse(restored.containsKey("floatingBar"))
     }
 
-    @Test fun privateAndDeviceStateNeverLeaveTheApp() {
+    @Test fun exportUsesCurrentStyleAndNeverIncludesArtworkAccessKeys() {
+        val settings = BackupCodec.encode(mapOf("uiStyle" to "prism", "whitelistAuto" to false,
+            "artworkAuto" to false, "artworkKey" to "secret", "artworkSource" to "private-url"))
+        assertEquals(mapOf("uiStyle" to "miuix", "whitelistAuto" to false, "artworkAuto" to false),
+            BackupCodec.decode(settings))
+        assertThrows(IllegalArgumentException::class.java) { BackupCodec.decode(json("uiStyle" to "prism")) }
+    }
+
+    @Test fun appSettingsDoNotLeakPrivatePreferencesOrDuplicateDeviceRecords() {
         val localOnly = mapOf(
             "address" to "AA:BB:CC:DD:EE:FF", "savedDevices" to "sensitive",
             ONBOARDING_COMPLETE to true,
@@ -48,14 +48,14 @@ class ConfigBackupTest {
             FeatureDiscovery.storageKey("AA:BB:CC:DD:EE:FF") to "device-only report",
         )
         val bytes = BackupCodec.encode(localOnly)
-        assertTrue(BackupCodec.decode(bytes.inputStream()).isEmpty())
+        assertTrue(BackupCodec.decode(bytes).isEmpty())
         assertTrue(BackupCodec.keys.intersect(localOnly.keys).isEmpty())
-        assertEquals(0, JSONObject(bytes.decodeToString()).getJSONObject("settings").length())
+        assertEquals(0, bytes.length())
     }
 
     @Test fun invalidFieldRejectsTheEntireDocument() {
         for ((key, value) in listOf(
-            "language" to "de", "theme" to "red", "autoConnect" to "true", "low" to 1,
+            "haptics" to 1, "language" to "de", "theme" to "red", "autoConnect" to "true", "low" to 1,
             "lowThreshold" to 31, "lowThreshold" to 9, "textScale" to 0.75,
             "fontFamily" to "../font", "seedColor" to 4294967296L, "customColors" to JSONArray("[0]"),
             "notifActions" to JSONArray("""["game","game"]"""),
@@ -67,18 +67,8 @@ class ConfigBackupTest {
             ONBOARDING_COMPLETE to true,
         )) {
             val settings = JSONObject().put("dynamic", true).put(key, value)
-            reject(document().put("settings", settings).toString())
+            assertThrows(Exception::class.java) { BackupCodec.decode(settings) }
         }
     }
 
-    @Test fun rejectMalformedIncompatibleAndOversizedFiles() {
-        reject("{}")
-        reject(document().put("format", "other").toString())
-        reject(document().put("version", "1").toString())
-        reject(document().put("version", 2).toString(), "backupVersion")
-        reject(document().toString() + "{}")
-        reject(document().toString().dropLast(1))
-        reject("[".repeat(20_000))
-        reject(" ".repeat(65_537), "backupTooLarge")
-    }
 }

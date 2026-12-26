@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +73,25 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             AppearanceHeading(tr("设计语言", "UI style"), uiLabels[currentUi])
             SegmentedTabs(uiShortLabels, currentUi) { theme("uiStyle", uiStyles[it]) }
         }
+        kit.Divider()
+        val icon = LauncherIcons.choices.firstOrNull { it.id == env.str("appIcon") } ?: LauncherIcons.choices.first()
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button) { go(Page.Icons) }
+                .heightIn(min = 62.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BrandIcon(34.dp)
+            kit.Label(Page.Icons.title, Modifier.weight(1f), size = 16, bold = true)
+            kit.Label(tr(icon.zh, icon.en), size = 14, color = colors.muted)
+            Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
+        }
+        kit.Divider(64)
+        kit.Toggle(
+            tr("震动反馈", "Haptic feedback"), env.optBoolean("haptics", true),
+            tr("遵循系统触感设置", "Respects system touch feedback settings"),
+            icon = R.drawable.ic_card_gestures,
+        ) { theme("haptics", it) }
     }
 
     Section(tr("外观模式", "Appearance"))
@@ -107,7 +127,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                 val shape = RoundedCornerShape(20.dp)
                 val edge by animateColorAsState(if (checked) colors.primary else Color.Transparent)
                 kit.Panel(Modifier.weight(1f).clip(shape).border(1.5.dp, edge, shape)
-                    .selectable(checked, role = Role.RadioButton) { if (!checked) theme("style", styles[i]) }) {
+                    .radioChoice(checked) { theme("style", styles[i]) }) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         kit.Theme(Appearance(dark, active, styles[i], false)) {
@@ -183,6 +203,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 }
 
 @Composable private fun Screen.AccentGrid(seed: Long, dynamic: Boolean) {
+    val haptics = LocalHapticFeedback.current
     val fixed = presets
     val custom = buildSet {
         val stored = env.arr("customColors")
@@ -205,7 +226,10 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                 onLongClick = if (value in custom) ({ editing = value }) else null,
                 onClick = {
                     if (value == 0L) editing = 0L
-                    else command("theme", "seed" to value, "dynamic" to false)
+                    else if (!checked) {
+                        haptics.tick()
+                        command("theme", "seed" to value, "dynamic" to false)
+                    }
                 }
             ).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -297,6 +321,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                     kit.Action(tr("应用", "Apply"), Modifier.weight(1f), enabled = parsed != null, primary = true) {
                         if (parsed != null) {
                             val saved = (custom - original + parsed) - fixed.keys
+                            if (dynamic || parsed != seed) haptics.tick()
                             command("theme", "seed" to parsed, "customColors" to saved, "dynamic" to false)
                             editing = null
                         }
@@ -468,6 +493,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 }
 
 @Composable internal fun Screen.Icons() {
+    val haptics = LocalHapticFeedback.current
     var icons by remember { mutableStateOf(emptyList<Map<*, *>>()) }
     var loading by remember { mutableStateOf(true) }
     var switching by remember { mutableStateOf(false) }
@@ -496,6 +522,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                         switching = true
                         request("setAppIcon", json("icon" to id)) {
                             switching = false
+                            if (it == true) haptics.tick() else haptics.result(false)
                             command("status")
                         }
                     }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,

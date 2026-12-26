@@ -47,7 +47,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -91,7 +90,6 @@ internal fun IosLiquidSwitch(
 ) {
     val c = colors
     val dark = c.surface.luminance() < .35f
-    val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val onChange by rememberUpdatedState(change)
@@ -133,7 +131,6 @@ internal fun IosLiquidSwitch(
                 toggleableState = ToggleableState(checked)
                 if (!enabled) disabled()
                 else onClick {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onChange(!currentChecked)
                     true
                 }
@@ -169,7 +166,6 @@ internal fun IosLiquidSwitch(
                             if (released) {
                                 val next = if (dragged) latest >= 0.5f else !currentChecked
                                 if (next != currentChecked) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onChange(next)
                                 }
                                 changeEvent.consume()
@@ -269,9 +265,9 @@ internal fun IosLiquidSlider(
     modifier: Modifier = Modifier,
 ) {
     if (values.size < 2) return
+    val haptic = LocalHapticFeedback.current
     val c = colors
     val dark = c.surface.luminance() < .35f
-    val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val lastIdx = values.lastIndex
@@ -322,7 +318,10 @@ internal fun IosLiquidSlider(
                 if (!enabled) disabled()
                 else setProgress { target ->
                     val next = target.roundToInt().coerceIn(0, lastIdx)
-                    if (next != currentIndex) onCommitUpdated(next)
+                    if (next != currentIndex) {
+                        haptic.tick()
+                        onCommitUpdated(next)
+                    }
                     true
                 }
             }
@@ -351,8 +350,8 @@ internal fun IosLiquidSlider(
                                 dragFraction = f
                                 val step = (f * lastIdx).roundToInt().coerceIn(0, lastIdx)
                                 if (step != latestIndex) {
+                                    haptic.slider(latestIndex, step, lastIdx)
                                     latestIndex = step
-                                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                     onPreviewUpdated(step)
                                 }
                             }
@@ -365,7 +364,7 @@ internal fun IosLiquidSlider(
                                 }
                                 change.consume()
                                 if (target != currentIndex) {
-                                    if (!active) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    if (!active) haptic.tick()
                                     onCommitUpdated(target)
                                 }
                                 break
@@ -506,7 +505,6 @@ internal fun IosLiquidSegmentedControl(
     val dark = c.card.luminance() < .4f
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
-    val haptic = LocalHapticFeedback.current
     val send by rememberUpdatedState(onSelect)
     val count = labels.size
     val selected = selectedIndex.takeIf { it in labels.indices } ?: -1
@@ -580,7 +578,6 @@ internal fun IosLiquidSegmentedControl(
                                 if (release) {
                                     val target = x.roundToInt().coerceIn(0, count - 1)
                                     if (target != selected) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                         send(target)
                                     }
                                     break
@@ -622,7 +619,6 @@ internal fun IosLiquidSegmentedControl(
                             role = Role.RadioButton,
                         ) {
                             if (selected != i) {
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                 send(i)
                             }
                         },

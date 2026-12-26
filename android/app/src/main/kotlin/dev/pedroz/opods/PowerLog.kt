@@ -8,14 +8,12 @@ import android.os.Looper
 import android.util.Log
 import org.json.JSONException
 import org.json.JSONObject
-import java.util.concurrent.Executors
 
-/** History is local to the phone. One ordered queue for samples, reads and device removal. */
+/** Samples, reads, backups and device removal run in order on the health queue. */
 internal object PowerLog {
-    private const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
-    private val worker = Executors.newSingleThreadExecutor()
+    const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
     private val main = Handler(Looper.getMainLooper())
-    private var store: Store? = null
+    internal val database = HealthDatabase(::Store)
 
     private class Store(context: Context) : SQLiteOpenHelper(context, "power.db", null, 1) {
         override fun onCreate(db: SQLiteDatabase) {
@@ -28,10 +26,9 @@ internal object PowerLog {
 
     private fun submit(context: Context, onError: (() -> Unit)? = null, action: (SQLiteDatabase) -> Unit) {
         val app = context.applicationContext
-        worker.execute {
+        HealthBackup.enqueue {
             try {
-                val db = store ?: Store(app).also { store = it }
-                action(db.writableDatabase)
+                action(database(app))
             } catch (e: Exception) {
                 // Statistics must not interrupt the headset control session.
                 Log.w("OPods", "Power history unavailable", e)

@@ -32,6 +32,32 @@ class LobbyLayoutTest {
     @Test fun miuixEditKeepsActionsSeparate() = edit(MiuixKit)
     @Test fun expressiveEditKeepsActionsSeparate() = edit(Md3eKit)
 
+    @Test fun onlyConfirmedMissingBondsOpenBluetoothSettings() {
+        NativeLanguage.resolve("en", "en")
+        val vm = PodsViewModel {}
+        val calls = mutableListOf<String>()
+        vm.environment(json(
+            ONBOARDING_COMPLETE to true, "enabled" to true, "allowed" to true,
+            "companionSupported" to true, "liquidGlass" to "off",
+            "savedDevices" to listOf(
+                json("address" to "00:11:22:33:44:55", "name" to "Restored", "paired" to false),
+                json("address" to "00:11:22:33:44:66", "name" to "Unknown"),
+            ),
+        ))
+        ui.setContent {
+            OPodsApp(vm, { method, args, done ->
+                if (method == "settings") calls += args.getString("target")
+                if (method == "selectDevice" || method == "companionAssociate") calls += method
+                done(true)
+            }, MiuixKit)
+        }
+        ui.onNodeWithText("Disconnected").assertExists()
+        ui.onNodeWithText("Pair in Bluetooth settings").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Edit earbuds").performScrollTo().performClick()
+        ui.onNodeWithText("Pair earbuds").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf("bluetooth", "bluetooth"), calls) }
+    }
+
     private fun edit(renderer: PodsKit) {
         NativeLanguage.resolve("en", "en")
         val first = "00:11:22:33:44:55"

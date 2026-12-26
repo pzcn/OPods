@@ -127,6 +127,7 @@ android {
 tasks.named("preBuild").configure { dependsOn(buildRust, prepareArtworkModels, prepareNotices) }
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     val miuix = "0.9.5-rc06"
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuix")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuix")

@@ -20,9 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -32,8 +30,7 @@ import kotlinx.coroutines.withContext
             Section(tr("外观", "Appearance"))
             kit.Panel {
                 kit.Link(Page.Effects.title, icon = R.drawable.ic_dash_stars) { go(Page.Effects) }
-                kit.Link(tr("主题", "Theme"), icon = R.drawable.ic_dash_theme) { go(Page.Theme) }
-                kit.Link(Page.Icons.title, icon = R.drawable.ic_dash_grid) { go(Page.Icons) }
+                kit.Link(Page.Theme.title, icon = R.drawable.ic_dash_theme) { go(Page.Theme) }
                 val langs = listOf("system", "zh", "en")
                 kit.Choice(tr("语言", "Language"), listOf(tr("跟随系统", "System"), "简体中文", "English"),
                     langs.indexOf(env.str("language")), icon = R.drawable.ic_dash_language) { command("language", "value" to langs[it]) }
@@ -118,9 +115,7 @@ import kotlinx.coroutines.withContext
                             val active = env.optInt("mistStyle") == index
                             val fill by animateColorAsState(if (active) colors.primary.copy(.13f) else colors.card)
                             Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(fill)
-                                .selectable(active, role = Role.RadioButton) {
-                                    if (!active) command("playbackEffect", "mistStyle" to index)
-                                }
+                                .radioChoice(active) { command("playbackEffect", "mistStyle" to index) }
                                 .padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 Glyph(icon, if (active) colors.primary else colors.muted, 30.dp)
@@ -131,35 +126,7 @@ import kotlinx.coroutines.withContext
                 }
             }
         }
-        Page.Backup -> {
-            var inspect by remember { mutableStateOf(false) }
-            kit.Panel {
-                kit.CommandRow(tr("备份设置", "Back up settings"), tr("保存为 JSON 文件", "Save as JSON"),
-                    icon = R.drawable.ic_dash_backup) {
-                    request("backupExport") { if (it == true) message(tr("已保存备份", "Backup saved")) }
-                }
-                kit.CommandRow(tr("恢复设置", "Restore settings"), tr("选择备份文件", "Choose a file"),
-                    icon = R.drawable.ic_dash_history) {
-                    request("backupInspect") { inspect = it == true }
-                }
-            }
-            Hint(tr("只保存外观、语言、连接和通知等偏好，不包含配对记录或健康数据。","Only app preferences are included. Pairings and health data stay on this phone."))
-            if (inspect) kit.Dialog(tr("覆盖当前设置？", "Replace settings?"), tr("将保留设备和历史记录。", "Devices and history will be kept."),
-                { inspect = false; command("backupCancel") }) {
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(top = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    kit.Action(tr("取消","Cancel"), Modifier.weight(1f)) { inspect = false; command("backupCancel") }
-                    kit.Action(tr("恢复","Restore"), Modifier.weight(1f), primary = true) {
-                        inspect = false
-                        request("backupRestore") { if (it == true) message(tr("已恢复设置", "Settings restored")) }
-                    }
-                }
-            }
-            DisposableEffect(Unit) { onDispose { if (inspect) command("backupCancel") } }
-        }
+        Page.Backup -> BackupPage()
         Page.Notices, Page.LiveSettings, Page.Actions -> Notifications(page)
         Page.Licenses -> {
             val context = LocalContext.current

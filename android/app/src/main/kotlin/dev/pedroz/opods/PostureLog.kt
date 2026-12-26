@@ -8,15 +8,13 @@ import android.os.Looper
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.Executors
 
-/** Local on-device posture history and mobility snapshots. Never leaves the phone. */
+/** Local posture history and mobility snapshots, also available in user-initiated backups. */
 internal object PostureLog {
-    private const val RETENTION_SECS = 30L * 24 * 60 * 60
-    private const val MIN_VALID_UTC = 1_577_836_800L // 2020-01-01T00:00:00Z
-    private val worker = Executors.newSingleThreadExecutor()
+    const val RETENTION_SECS = 30L * 24 * 60 * 60
+    const val MIN_VALID_UTC = 1_577_836_800L // 2020-01-01T00:00:00Z
     private val main = Handler(Looper.getMainLooper())
-    private var store: Store? = null
+    internal val database = HealthDatabase(::Store)
 
     private class Store(context: Context) : SQLiteOpenHelper(context, "posture.db", null, 1) {
         override fun onCreate(db: SQLiteDatabase) {
@@ -41,10 +39,9 @@ internal object PostureLog {
 
     private fun submit(context: Context, onError: (() -> Unit)? = null, action: (SQLiteDatabase) -> Unit) {
         val app = context.applicationContext
-        worker.execute {
+        HealthBackup.enqueue {
             try {
-                val db = store ?: Store(app).also { store = it }
-                action(db.writableDatabase)
+                action(database(app))
             } catch (e: Exception) {
                 Log.w("OPods", "Posture history unavailable", e)
                 if (onError != null) main.post { onError() }
@@ -85,6 +82,14 @@ internal object PostureLog {
         }
     }
 
+    internal fun trimMobility(db: SQLiteDatabase, device: String) {
+        db.execSQL(
+            "DELETE FROM mobility WHERE device=? AND id NOT IN " +
+                "(SELECT id FROM mobility WHERE device=? ORDER BY time DESC, id DESC LIMIT 60)",
+            arrayOf(device, device),
+        )
+    }
+
     fun saveMobility(context: Context, address: String, payload: JSONObject, done: (Boolean) -> Unit) {
         val device = address.uppercase()
         val time = payload.optLong("time", System.currentTimeMillis()).takeIf { it > 0L }
@@ -99,11 +104,7 @@ internal object PostureLog {
                         "VALUES(?,?,?,?,?,?,?,?)",
                     arrayOf<Any?>(device, time, *angles.toTypedArray()),
                 )
-                db.execSQL(
-                    "DELETE FROM mobility WHERE device=? AND id NOT IN " +
-                        "(SELECT id FROM mobility WHERE device=? ORDER BY time DESC, id DESC LIMIT 60)",
-                    arrayOf(device, device),
-                )
+                trimMobility(db, device)
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()

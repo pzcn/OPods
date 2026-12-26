@@ -1,9 +1,12 @@
 package dev.pedroz.opods
 
 import android.app.Application
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import org.robolectric.annotation.GraphicsMode
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -126,7 +129,11 @@ class ComposeScreenTest {
         ui.onNodeWithText("已管理设备").assertDoesNotExist()
         ui.onNodeWithContentDescription("刷新").assertDoesNotExist()
         ui.onNodeWithContentDescription("返回").performClick()
-        ui.onNodeWithText("应用图标").assertExists()
+        ui.onNodeWithText("应用图标").assertDoesNotExist()
+        ui.onNodeWithText("主题与外观").performScrollTo().performClick()
+        ui.onNodeWithText("震动反馈").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("应用图标").performScrollTo().performClick()
+        ui.onNodeWithText("重新加载图标").assertExists()
     }
 
     @Test fun clipDashboardShowsSupportedCards() {
@@ -565,6 +572,38 @@ class ComposeScreenTest {
 
     private val liquidAppearance = Appearance(false, Color(0xff006d61), "vivid", false)
 
+    @Test fun miuixSingleFeedbackForRowAndThumb() = checkSwitchFeedback(MiuixKit, GlassMode.Off)
+    @Test fun glassSingleFeedbackForRowAndThumb() = checkSwitchFeedback(MiuixKit, GlassMode.Ultra)
+    @Test fun md3eSingleFeedbackForRowAndThumb() = checkSwitchFeedback(Md3eKit, GlassMode.Off)
+
+    private fun checkSwitchFeedback(renderer: PodsKit, glass: GlassMode) {
+        val checked = mutableStateOf(false)
+        val enabled = mutableStateOf(true)
+        val recorded = RecordedFeedback()
+        ui.setContent {
+            CompositionLocalProvider(LocalHapticFeedback provides recorded) {
+                CompositionLocalProvider(LocalHapticFeedback provides rememberAppHaptics(enabled.value)) {
+                    renderer.Theme(liquidAppearance.copy(glass = glass)) {
+                        kit.Toggle("Switch", checked.value) { checked.value = it }
+                    }
+                }
+            }
+        }
+        val label = ui.onNodeWithText("Switch", useUnmergedTree = true)
+        label.performTouchInput { click() }
+        ui.runOnIdle { assertEquals(true, checked.value) }
+        ui.onAllNodes(isToggleable(), useUnmergedTree = true).onLast().performTouchInput { click() }
+        ui.runOnIdle {
+            assertEquals(false, checked.value)
+            enabled.value = false
+        }
+        label.performTouchInput { click() }
+        ui.runOnIdle {
+            assertEquals(true, checked.value)
+            assertEquals(listOf(HapticFeedbackType.ToggleOn, HapticFeedbackType.ToggleOff), recorded.events)
+        }
+    }
+
     @Test fun liquidSwitchDragCommitsOnceAndIgnoresVerticalScroll() {
         val changes = mutableListOf<Boolean>()
         ui.setContent {
@@ -684,7 +723,7 @@ class ComposeScreenTest {
             }, MiuixKit)
         }
         ui.onNodeWithContentDescription("设置").performClick()
-        ui.onNodeWithText("主题").performScrollTo().performClick()
+        ui.onNodeWithText("主题与外观").performScrollTo().performClick()
         ui.onNodeWithText("材质质量").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("轻量").performScrollTo()
         capture("appearance")
@@ -1314,7 +1353,7 @@ class ComposeScreenTest {
         ui.onNodeWithText("实时通知").performScrollTo().assertExists()
         ui.onNodeWithText("已开启").assertDoesNotExist()
         capture("settings-clean")
-        ui.onNodeWithText("主题").performScrollTo().performClick()
+        ui.onNodeWithText("主题与外观").performScrollTo().performClick()
         ui.onNodeWithText("自定义").performScrollTo().performClick()
         ui.onNodeWithText("自定义主题色").assertExists()
         capture("color-picker-sheet")
@@ -1336,7 +1375,7 @@ class ComposeScreenTest {
             }, MiuixKit)
         }
         ui.onNodeWithContentDescription("设置").performClick()
-        ui.onNodeWithText("主题").performScrollTo().performClick()
+        ui.onNodeWithText("主题与外观").performScrollTo().performClick()
         ui.onNodeWithText("界面风格").assertExists()
         ui.onNodeWithText("晴空蓝").performScrollTo().assertIsSelected()
         ui.onNodeWithText("系统字体").assertDoesNotExist()

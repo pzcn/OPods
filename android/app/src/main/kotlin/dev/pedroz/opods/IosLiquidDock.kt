@@ -62,7 +62,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -73,7 +72,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -567,7 +565,6 @@ internal fun IosLiquidButton(
     click: () -> Unit,
 ) {
     val c = colors
-    val feedback = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val maxShiftPx = with(density) { 14.dp.toPx() }
@@ -590,7 +587,6 @@ internal fun IosLiquidButton(
                 role = Role.Button
                 contentDescription = label
                 onClick {
-                    feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClickUpdated()
                     true
                 }
@@ -633,7 +629,6 @@ internal fun IosLiquidButton(
                         scope.launch { pressAnim.animateTo(0f, spring(0.48f, 380f)) }
                         scope.launch { dragAnim.animateTo(Offset.Zero, spring(0.44f, 320f, Offset.VisibilityThreshold)) }
                         if (completed) {
-                            feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onClickUpdated()
                         }
                     }

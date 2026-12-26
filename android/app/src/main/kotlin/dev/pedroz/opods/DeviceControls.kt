@@ -12,9 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -208,12 +206,10 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         // A custom curve is not slot 0. An explicit final entry keeps Off selectable.
         val choices = if (current in presets) presets else presets + current
         val labels = choices.map { if (it == 0) tr("关闭", "Off") else s.optionName("eq", it) }
-        val haptics = LocalHapticFeedback.current
         kit.Choice(title, labels, choices.indexOf(current), enabled = s.canEdit("eq") && choices.size > 1,
             icon = icon, style = ChoiceStyle.Menu) {
             val target = choices[it]
             if (target != current && target in presets && s.accepts("eq", target)) {
-                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 write("eq", target)
             }
         }

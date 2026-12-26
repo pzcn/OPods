@@ -155,7 +155,7 @@ internal fun mobilityCount(record: JSONObject): String {
             ) { command("notification", "postureAlert" to it) }
         }
     }
-    Hint(tr("姿态和活动度记录仅保存在本机，移除耳机时一并删除。", "Posture and mobility records are saved locally and deleted when you remove the earbuds."))
+    Hint(tr("移除耳机会清除本机的姿态和活动度记录，已有备份不受影响。", "Removing earbuds clears local posture and mobility records. Existing backups are kept."))
 }
 
 @Composable private fun Screen.Mobility(guided: Boolean) = key(s.session, guided) {

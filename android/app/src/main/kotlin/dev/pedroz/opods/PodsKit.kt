@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -103,12 +104,12 @@ internal interface PodsKit {
         destructive: Boolean = false, click: () -> Unit)
     @Composable fun CheckMark(checked: Boolean, enabled: Boolean)
     @Composable fun Thumb(checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit)
-    @Composable fun Toggle(title: String, checked: Boolean, summary: String? = null, enabled: Boolean = true, icon: Int? = null, change: (Boolean) -> Unit)
-    @Composable fun Check(title: String, checked: Boolean, summary: String? = null, enabled: Boolean = true, icon: Int? = null, change: (Boolean) -> Unit)
-    @Composable fun Radio(title: String, selected: Boolean, summary: String? = null, enabled: Boolean = true, icon: Int? = null, click: () -> Unit)
-    @Composable fun Choice(title: String, items: List<String>, index: Int, enabled: Boolean = true, icon: Int? = null,
-        style: ChoiceStyle = ChoiceStyle.Menu, descriptions: List<String> = emptyList(), select: (Int) -> Unit)
-    @Composable fun Segmented(labels: List<String>, selected: Int, modifier: Modifier = Modifier, select: (Int) -> Unit)
+    @Composable fun ToggleRow(title: String, checked: Boolean, summary: String?, enabled: Boolean, icon: Int?, change: (Boolean) -> Unit)
+    @Composable fun CheckRow(title: String, checked: Boolean, summary: String?, enabled: Boolean, icon: Int?, change: (Boolean) -> Unit)
+    @Composable fun RadioRow(title: String, selected: Boolean, summary: String?, enabled: Boolean, icon: Int?, click: () -> Unit)
+    @Composable fun ChoiceRow(title: String, items: List<String>, index: Int, enabled: Boolean, icon: Int?,
+        style: ChoiceStyle, descriptions: List<String>, select: (Int) -> Unit)
+    @Composable fun Segments(labels: List<String>, selected: Int, modifier: Modifier, select: (Int) -> Unit)
     @Composable fun Progress(progress: Float? = null, modifier: Modifier = Modifier)
     @Composable fun NumberWheel(value: Int, range: IntRange, label: (Int) -> String, change: (Int) -> Unit)
     @Composable fun Action(title: String, modifier: Modifier = Modifier, enabled: Boolean = true, primary: Boolean = false, click: () -> Unit)
@@ -123,10 +124,11 @@ internal val LocalKit = staticCompositionLocalOf<PodsKit> { error("Missing OPods
 internal val kit: PodsKit @Composable get() = LocalKit.current
 internal val colors: Palette @Composable get() = kit.palette()
 
-// Dialog and popup windows restore the system density. Capture the app's text scale before entering them.
+// Dialog and popup windows may provide their own density and feedback.
 @Composable internal fun windowContent(content: @Composable () -> Unit): @Composable () -> Unit {
     val density = LocalDensity.current
-    return { CompositionLocalProvider(LocalDensity provides density, content = content) }
+    val haptics = LocalHapticFeedback.current
+    return { CompositionLocalProvider(LocalDensity provides density, LocalHapticFeedback provides haptics, content = content) }
 }
 
 @Composable internal fun Section(title: String) = kit.SectionTitle(title)

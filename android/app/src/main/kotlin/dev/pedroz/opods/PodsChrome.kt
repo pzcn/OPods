@@ -26,9 +26,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -79,7 +77,6 @@ internal enum class BrandSize(val icon: Dp, val gap: Dp, val wordmark: Dp) {
     backdrop: Backdrop? = LocalPageBackdrop.current,
     click: () -> Unit,
 ) {
-    val feedback = LocalHapticFeedback.current
     val glassMode = LocalGlassMode.current
     val dark = colors.surface.luminance() < .35f
     if (backdrop != null && glassMode == GlassMode.Ultra && glassAvailable) {
@@ -88,10 +85,7 @@ internal enum class BrandSize(val icon: Dp, val gap: Dp, val wordmark: Dp) {
     }
     if (backdrop != null && glassMode == GlassMode.Standard && glassAvailable) {
         GlassIconButton(
-            onClick = {
-                feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                click()
-            },
+            onClick = click,
             backdrop = backdrop,
             style = bionicGlassStyle,
             material = null,
@@ -108,10 +102,7 @@ internal enum class BrandSize(val icon: Dp, val gap: Dp, val wordmark: Dp) {
     Box(
         Modifier.size(44.dp).graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(CircleShape)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
-                feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                click()
-            }
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = click)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {

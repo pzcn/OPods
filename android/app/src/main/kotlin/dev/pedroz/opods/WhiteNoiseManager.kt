@@ -59,7 +59,7 @@ internal object WhiteNoiseManager {
         "iot-earbuds-cn.heytapimage.com",
         "iot-heythings-cn.heytapimage.com",
     )
-    private const val PREFS = "opods_whitenoise"
+    internal const val PREFS = "opods_whitenoise"
     private const val MAX_META_BYTES = 256 * 1024
     private const val MAX_AUDIO_BYTES = 30 * 1024 * 1024L
     private const val MAX_CUSTOM_BYTES = 50 * 1024 * 1024L
@@ -331,6 +331,9 @@ internal object WhiteNoiseManager {
         if (deviceKey != null && normalizeDeviceKey(deviceKey) != key) return
         Live.updateWhiteNoise(snapshot(context, key))
     }
+
+    // Refresh the active page after a restore without starting playback or changing the track.
+    fun refreshPreferences(context: Context) = publish(context)
 
     fun syncCatalog(context: Context, productId: String, deviceKey: String? = null) {
         val app = context.applicationContext

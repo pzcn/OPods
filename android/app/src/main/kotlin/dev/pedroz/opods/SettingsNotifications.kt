@@ -200,6 +200,7 @@ private val actionReflow = BoundsTransform { _, _ -> tween(210) }
             val from = localOrder.indexOf(key)
             val to = from + delta
             if (draggedKey != null || from < 0 || to !in localOrder.indices) return false
+            haptic.tick()
             localOrder = localOrder.toMutableList().apply { add(to, removeAt(from)) }
             update("notifActions", localOrder)
             return true
@@ -247,7 +248,10 @@ private val actionReflow = BoundsTransform { _, _ -> tween(210) }
                                     if (isDragging) Modifier.shadow(8.dp, RoundedCornerShape(16.dp)).background(colors.cardHigh, RoundedCornerShape(16.dp))
                                     else Modifier
                                 )
-                                .toggleable(true, enabled = draggedKey == null, role = Role.Checkbox) { toggleAction(key) }
+                                .toggleable(true, enabled = draggedKey == null, role = Role.Checkbox) {
+                                    haptic.tick()
+                                    toggleAction(key)
+                                }
                                 .semantics {
                                     customActions = buildList {
                                         if (index > 0) add(CustomAccessibilityAction(tr("上移", "Move up")) { move(key, -1) })

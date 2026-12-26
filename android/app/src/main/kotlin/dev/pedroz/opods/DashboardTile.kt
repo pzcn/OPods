@@ -225,9 +225,13 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     var showChoices by remember(choices, s.canEdit(control)) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Int?>(null) }
     val affected = conflicts[control].orEmpty().filter { (s.effective(it) ?: 0) > 0 }
+    val feedback = LocalHapticFeedback.current
     fun requestValue(target: Int) {
         if (target == s.effective(control) || !s.accepts(control, target)) return
-        if (target > 0 && (task || affected.isNotEmpty())) confirm = target else write(control, target)
+        if (target > 0 && (task || affected.isNotEmpty())) confirm = target else {
+            if (toggle) feedback.toggle(target > 0)
+            write(control, target)
+        }
     }
     // Grid recycling during editing must never stop a live task or send a device command.
     if (task && !editPreview) LifecycleResumeEffect(control, s.session) {
@@ -258,6 +262,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
                 kit.Action(tr("确认", "Confirm"), Modifier.weight(1f), primary = true) {
                     confirm = null
                     if (s.accepts(control, target) && affected.all { s.accepts(it, 0) }) {
+                        if (toggle) feedback.toggle(target > 0)
                         affected.forEach { write(it, 0) }
                         write(control, target)
                     }
@@ -282,7 +287,9 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         CompactCard(cardIcon(id), title, status, active, compact, open) {
             when {
                 toggle -> Box(Modifier.semantics(mergeDescendants = true) { contentDescription = title }) {
-                    kit.Thumb(active, canToggle) { checked -> if (canToggle && checked != active) requestValue(next) }
+                    ControlFeedback {
+                        kit.Thumb(active, canToggle) { checked -> if (canToggle && checked != active) requestValue(next) }
+                    }
                 }
                 duration != null -> Column(Modifier.widthIn(max = 68.dp), horizontalAlignment = Alignment.End) {
                     kit.Label(tr("监测时长", "Tracked"), size = 11, color = colors.muted, maxLines = 1)

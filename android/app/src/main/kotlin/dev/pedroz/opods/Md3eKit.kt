@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -617,7 +618,7 @@ internal object Md3eKit : PodsKit {
         )
     }
 
-    @Composable override fun Toggle(
+    @Composable override fun ToggleRow(
         title: String,
         checked: Boolean,
         summary: String?,
@@ -637,7 +638,7 @@ internal object Md3eKit : PodsKit {
         }
     }
 
-    @Composable override fun Check(
+    @Composable override fun CheckRow(
         title: String,
         checked: Boolean,
         summary: String?,
@@ -657,7 +658,7 @@ internal object Md3eKit : PodsKit {
         }
     }
 
-    @Composable override fun Radio(
+    @Composable override fun RadioRow(
         title: String,
         selected: Boolean,
         summary: String?,
@@ -677,7 +678,7 @@ internal object Md3eKit : PodsKit {
         }
     }
 
-    @Composable override fun Segmented(labels: List<String>, selected: Int, modifier: Modifier, select: (Int) -> Unit) {
+    @Composable override fun Segments(labels: List<String>, selected: Int, modifier: Modifier, select: (Int) -> Unit) {
         if (labels.isEmpty()) return
         val safeSelected = selected.coerceIn(labels.indices)
         SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
@@ -699,7 +700,7 @@ internal object Md3eKit : PodsKit {
         else LinearWavyProgressIndicator(progress = { progress }, modifier = modifier)
     }
 
-    @Composable override fun Choice(
+    @Composable override fun ChoiceRow(
         title: String,
         items: List<String>,
         index: Int,
@@ -713,7 +714,7 @@ internal object Md3eKit : PodsKit {
         if (style == ChoiceStyle.Inline && index in items.indices) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 if (!segmentsFit(items, maxWidth - 32.dp, 24.dp, 13)) {
-                    Choice(title, items, index, enabled, icon, ChoiceStyle.Menu, descriptions, select)
+                    ChoiceRow(title, items, index, enabled, icon, ChoiceStyle.Menu, descriptions, select)
                 } else {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -726,7 +727,7 @@ internal object Md3eKit : PodsKit {
                             )
                         }
                         val segMod = if (enabled) Modifier else Modifier.clearAndSetSemantics { disabled() }
-                        Segmented(items, index, segMod) { if (enabled) select(it) }
+                        Segments(items, index, segMod) { if (enabled) select(it) }
                     }
                 }
             }
@@ -911,6 +912,7 @@ internal object Md3eKit : PodsKit {
         var draft by remember(values, enabled) { mutableStateOf<Int?>(null) }
         val shown = (draft ?: index).coerceIn(values.indices)
         val gesture = remember(values, enabled) { SliderCommit() }
+        val haptics = LocalHapticFeedback.current
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -934,7 +936,11 @@ internal object Md3eKit : PodsKit {
             slider.value = shown.toFloat()
             Slider(
                 state = slider,
-                onValueChange = { draft = it.roundToInt().coerceIn(values.indices) },
+                onValueChange = {
+                    val next = it.roundToInt().coerceIn(values.indices)
+                    if (enabled) haptics.slider(draft ?: shown, next, values.lastIndex)
+                    draft = next
+                },
                 enabled = enabled,
                 modifier = Modifier
                     .fillMaxWidth()
