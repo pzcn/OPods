@@ -29,6 +29,23 @@ class DashboardLayoutTest {
         assertEquals(emptyList<List<String>>(), dashboardRows(emptyList(), 2))
     }
 
+    @Test fun optionalCardsRespectSavedOrderAndLeaveTheDefaultGridUnchanged() {
+        val existing = listOf("anc", "dual", "spatial", "hires", "game", "codec")
+        val extra = listOf("listening", "batteryTrend", "white")
+        assertEquals(existing, defaultDashboard(extra + existing.reversed()))
+        assertEquals(listOf("dual"), defaultDashboard(extra + "dual"))
+        assertEquals(false, dashboardRowIsWide(listOf("batteryTrend"), 2))
+        assertEquals(true, dashboardRowIsWide(listOf("batteryTrend"), 1))
+        assertEquals(true, dashboardRowIsWide(listOf("white"), 2))
+        val order = listOf("listening", "batteryTrend", "white", "dual", "anc")
+        assertEquals(order, dashboardLayout(order))
+        assertEquals(listOf(listOf("listening", "batteryTrend"), listOf("white"), listOf("dual"), listOf("anc")),
+            dashboardRows(order, 2))
+        val offline = PodsState(json("selectedDevice" to "AA", "savedDevices" to listOf(json("address" to "AA"))))
+        assertEquals(extra, offline.dashboardCards())
+        assertEquals(emptyList<String>(), PodsState().dashboardCards())
+    }
+
     @Test fun partialDeviceReportDoesNotDiscardHiddenCards() {
         val layout = dashboardLayout(listOf("device", "wear", "posture", "peers", "battery", "dual", "game"))
         assertEquals(listOf("wear", "posture", "dual", "game"), layout)

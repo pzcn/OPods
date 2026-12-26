@@ -39,10 +39,10 @@ class ComposeScreenTest {
 
     @Before fun language() { NativeLanguage.resolve("zh", "zh") }
 
-    private fun capture(name: String, settle: Boolean = true) {
+    private fun capture(name: String, settle: Boolean = true, node: SemanticsNodeInteraction? = null) {
         val directory = System.getenv("OPODS_CAPTURE_DIR") ?: return
         if (settle) ui.mainClock.advanceTimeBy(950)
-        val image = ui.onRoot().captureToImage().asAndroidBitmap()
+        val image = (node ?: ui.onRoot()).captureToImage().asAndroidBitmap()
         java.io.File(directory, "$name.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -1208,6 +1208,155 @@ class ComposeScreenTest {
             assertEquals(emptyList<List<String>>(), layouts)
             assertEquals(emptyList<Pair<String, Int>>(), writes)
         }
+    }
+
+    @Test fun dashboardDailyCardsAndPlayback() = checkDashboardCards(MiuixKit, "dashboard-daily")
+
+    @Config(qualifiers = "w340dp-h760dp-xhdpi")
+    @Test fun md3eNarrowDashboardDailyCardsAndPlayback() = checkDashboardCards(Md3eKit, "dashboard-daily-md3e")
+
+    private fun checkDashboardCards(renderer: PodsKit, image: String) {
+        val cards = listOf("anc", "dual", "listening", "posture", "white", "codec", "game")
+        val calls = mutableListOf<Pair<String, org.json.JSONObject>>()
+        val device = json("model" to "OPPO Enco X3", "product" to "067410", "verified" to true, "ready" to true,
+            "controlsReady" to true, "firmware" to "115.115.067",
+            "parts" to listOf(json("percent" to 70, "wear" to 7), json("percent" to 75, "wear" to 7),
+                json("percent" to 82)),
+            "controls" to json("codec" to json("value" to 8), "postureMonitor" to json("value" to 1),
+                "anc" to json("value" to 1, "options" to listOf(1, 2, 3, 4, 5, 7, 8)),
+                "game" to json("value" to 0, "options" to listOf(0, 1)),
+                "dual" to json("value" to 1)),
+            "posture" to json("activeStep" to 0, "calibrated" to true),
+            "peers" to listOf(json("name" to "Find X8", "local" to true, "connected" to true),
+                json("name" to "Laptop", "connected" to true, "playing" to true)))
+        val settings = json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
+            "theme" to if (renderer === Md3eKit) "dark" else "light",
+            "savedDevices" to listOf(json("address" to "AA", "controlKeys" to listOf("postureMonitor", "codec", "dual"))),
+            "dashboards" to json("AA" to cards))
+        vm.environment(settings)
+        vm.accept(json("id" to 7L, "address" to "AA", "phase" to "connected", "device" to device,
+            "whiteNoise" to sampleWhiteNoise(deviceKey = "AA")))
+        val dispatchCards: Dispatch = { method, args, done ->
+            calls.add(method to args)
+            val start = args.optLong("sinceMillis")
+            done(when (method) {
+                "listeningHistory" -> HealthHistory(buckets = listOf(
+                    json("utc" to start / 1000, "safe" to 3540, "moderate" to 1740, "loud" to 720)))
+                "postureHistory" -> HealthHistory(buckets = listOf(
+                    json("utc" to start / 1000, "normal" to 3600, "mild" to 600, "bad" to 300)),
+                    mobility = listOf(json("time" to start - 1000)))
+                else -> true
+            })
+        }
+        ui.setContent { OPodsApp(vm, dispatchCards, renderer) }
+        ui.onNodeWithText("今日听音").assertHasClickAction()
+        ui.onNodeWithText("较高音量 12%", substring = true).assertExists()
+        ui.onNodeWithText("今日低头 20%").assertExists()
+        ui.onNodeWithText("上次检测 ", substring = true).assertExists()
+        ui.onNodeWithText("LHDC V5").assertExists()
+        ui.onNodeWithText("预计可播放", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("选择降噪强度").assertHasClickAction()
+        capture("$image-top")
+        ui.onNodeWithContentDescription("播放白噪音").performScrollTo().performClick()
+        ui.runOnIdle {
+            val play = calls.single { it.first == "whiteNoisePlay" }.second
+            assertEquals("AA", play.getString("deviceKey"))
+            assertEquals("22", play.getString("trackId"))
+            assertEquals(false, play.getBoolean("selectDefault"))
+            vm.accept(json("id" to 7L, "whiteNoise" to sampleWhiteNoise("AA", active = "23", playing = true, timer = 30)))
+        }
+        ui.onNodeWithText("夜间露营").assertExists()
+        ui.onNodeWithText("剩余 ", substring = true).assertExists()
+        ui.onNodeWithText("LHDC V5").performScrollTo()
+        ui.onRoot().performTouchInput { swipeUp() }
+        capture(image)
+        ui.onNodeWithContentDescription("停止白噪音").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(1, calls.count { it.first == "whiteNoiseStop" })
+            assertEquals(2, calls.count { it.second.has("sinceMillis") })
+            assertEquals(0, calls.count { it.first == "powerHistory" })
+            vm.accept(json("id" to 0L, "phase" to "idle"))
+        }
+        ui.onNodeWithContentDescription("播放白噪音").assertIsNotEnabled()
+        ui.onNodeWithText("今日听音").assertHasClickAction()
+    }
+
+    @Test fun dashboardShowsRollingDayAndOpensAllThreeBatterySeries() = checkBatteryTrend(MiuixKit, "battery-day")
+
+    @Config(qualifiers = "w340dp-h760dp-xhdpi")
+    @Test fun narrowMd3eBatteryTrend() = checkBatteryTrend(Md3eKit, "battery-day-md3e")
+
+    @Test fun lastBatteryCardStaysHalfWidthWithIsolatedCaseReadings() {
+        val device = json("address" to "AA", "name" to "Enco X3")
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
+            "savedDevices" to listOf(device), "dashboards" to json("AA" to listOf("batteryTrend"))))
+        val case = json("time" to System.currentTimeMillis() - 60_000L,
+            "levels" to listOf(null, null, 80), "fresh" to listOf(false, false, true))
+        val dispatchCase: Dispatch = { method, _, done ->
+            done(if (method == "powerHistory") HealthHistory(power = listOf(case)) else true)
+        }
+        vm.accept(json("id" to 9L, "address" to "AA", "phase" to "connected",
+            "device" to json("ready" to true, "verified" to true, "controlsReady" to true)))
+        ui.setContent { OPodsApp(vm, dispatchCase, MiuixKit) }
+        ui.runOnIdle { vm.accept(json("id" to 0L, "phase" to "idle")) }
+        ui.mainClock.advanceTimeBy(400)
+        ui.onNodeWithContentDescription("左耳 暂无记录").assertExists()
+        ui.onNodeWithContentDescription("右耳 暂无记录").assertExists()
+        ui.onNodeWithContentDescription("充电盒 最近一次电量 80%").assertExists()
+        ui.onNodeWithText("电量变化").assertWidthIsEqualTo(173.dp)
+    }
+
+    private fun checkBatteryTrend(renderer: PodsKit, image: String) {
+        val now = System.currentTimeMillis()
+        val dayAgo = now - DAY_MILLIS
+        fun sample(minute: Int, left: Int?, right: Int?, case: Int?) = json(
+            "time" to dayAgo + minute * 60_000L, "elapsed" to minute * 60_000L, "session" to 9L,
+            "levels" to listOf(left, right, case), "fresh" to listOf(left != null, right != null, case != null))
+        val rows = buildList {
+            add(sample(-10, 98, 94, 100))
+            for (i in 0..34) add(sample(75 + i * 10, 98 - i * 2, 93 - i * 2, if (i < 5) 92 else null))
+            add(sample(461, null, null, 87))
+            for (i in 0..37) add(sample(950 + i * 10, 100 - i, 95 - i * 2, if (i < 2) 71 else null))
+            add(sample(1410, 70, 52, 64))
+        }
+        val requests = mutableListOf<Long>()
+        val read: Dispatch = { method, args, done ->
+            if (method == "powerHistory") {
+                requests += args.optLong("sinceMillis")
+                done(HealthHistory(power = rows))
+            } else if (method == "listeningHistory") {
+                done(HealthHistory(buckets = listOf(json("utc" to args.optLong("sinceMillis") / 1000,
+                    "safe" to 3540, "moderate" to 1740, "loud" to 720))))
+            } else done(true)
+        }
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
+            "theme" to if (renderer === Md3eKit) "dark" else "light",
+            "savedDevices" to listOf(json("address" to "AA")),
+            "dashboards" to json("AA" to listOf("listening", "batteryTrend", "white"))))
+        vm.accept(json("id" to 9L, "address" to "AA", "phase" to "connected", "device" to json(
+            "model" to "OPPO Enco X3", "product" to "067410", "verified" to true, "ready" to true,
+            "parts" to listOf(json("percent" to 70, "wear" to 7), json("percent" to 52, "wear" to 7),
+                json("percent" to 64)),
+            "controlsReady" to true, "controls" to json("postureMonitor" to json("value" to 1))),
+            "whiteNoise" to sampleWhiteNoise(deviceKey = "AA")))
+        ui.setContent { OPodsApp(vm, read, renderer) }
+        ui.onNodeWithText("左耳").assertExists()
+        ui.onNodeWithText("右耳").assertExists()
+        val listeningX = ui.onNodeWithText("今日听音").fetchSemanticsNode().boundsInRoot.right
+        val trendX = ui.onNodeWithText("电量变化").fetchSemanticsNode().boundsInRoot.left
+        org.junit.Assert.assertTrue("Both cards share the row", trendX >= listeningX)
+        ui.onNodeWithText("过去 24 小时").assertExists()
+        ui.onNodeWithContentDescription("充电盒 最近一次电量 64%").assertExists()
+        ui.runOnIdle { org.junit.Assert.assertTrue(requests.single() in dayAgo..(System.currentTimeMillis() - DAY_MILLIS)) }
+        capture(image)
+        capture("$image-card", settle = false, node = ui.onNodeWithText("电量变化"))
+        ui.onNodeWithText("电量变化").performClick()
+        ui.onNodeWithText("24 小时").assertIsSelected()
+        ui.onNodeWithText("充电盒 64%").assertExists()
+        ui.onNodeWithText("左耳 70%").assertExists()
+        ui.onNodeWithText("右耳 52%").assertExists()
+        ui.onNodeWithText("续航预测", substring = true).assertDoesNotExist()
+        ui.runOnIdle { assertEquals(0L, requests.last()) }
     }
 
     private fun sampleWhiteNoise(

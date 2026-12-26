@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
@@ -97,14 +98,16 @@ internal fun batteryHistory(rows: List<JSONObject>, session: Long?, hours: Int, 
     return BatteryHistory(start, end, readings, period)
 }
 
-@Composable internal fun Screen.BatteryDetails(rows: List<JSONObject>) {
+@Composable internal fun Screen.BatteryDetails(rows: List<JSONObject>, fromTrend: Boolean = false) {
     val current = s.session.takeIf { s.ready && !s.preview }
-    var range by rememberSaveable { mutableIntStateOf(0) }
+    var range by rememberSaveable { mutableIntStateOf(if (fromTrend) 1 else 0) }
     val chart = remember(rows, range, current) {
         batteryHistory(rows, current, listOf(0, 24, 168)[range], System.currentTimeMillis())
     }
-    if (s.online) BatterySummary()
-    Section(if (s.online) tr("电量变化", "Battery history") else s.name + tr(" · 本地电量记录", " · Saved battery history"))
+    if (!fromTrend) {
+        if (s.online) BatterySummary()
+        Section(if (s.online) tr("电量变化", "Battery history") else s.name + tr(" · 本地电量记录", " · Saved battery history"))
+    }
     val first = if (current == null) tr("最近一次", "Latest") else tr("本次", "Current")
     SegmentedTabs(listOf(first, tr("24 小时", "24 hr"), tr("7 天", "7 days")), range) { range = it }
     kit.Panel {
@@ -112,7 +115,7 @@ internal fun batteryHistory(rows: List<JSONObject>, session: Long?, hours: Int, 
             EmptyHealth(R.drawable.ic_dash_power, tr("这段时间暂无电量记录", "No readings for this period"),
                 tr("连接耳机后会自动记录电量变化。", "Battery readings are saved while connected."))
         } else {
-            key(range) { BatteryChart(chart) }
+            key(range) { BatteryChart(chart, includeCase = fromTrend) }
         }
     }
     BatteryUsage(chart.samples)
@@ -204,7 +207,30 @@ internal fun batteryUsage(samples: List<JSONObject>): LongArray {
     Hint(tr("统计至最近一次记录，仅计入可确认的佩戴时段。", "Includes confirmed wear time up to the last reading."))
 }
 
-@Composable internal fun BatteryChart(history: BatteryHistory) {
+@Composable internal fun batteryColors(): List<Color> {
+    val dark = colors.card.luminance() < .5f
+    return remember(dark) {
+        if (dark) listOf(Color(0xFF83B7FF), Color(0xFFFFB173), Color(0xFF6EDCB9))
+        else listOf(Color(0xFF2964CC), Color(0xFFB75413), Color(0xFF128062))
+    }
+}
+
+internal fun DrawScope.drawBatteryTrace(chart: BatteryHistory, side: Int, color: Color, width: Float, radius: Float) {
+    var previous = Offset.Zero
+    for (row in chart.readings) {
+        val p = row[side] ?: continue
+        val point = Offset(chart.fraction(row.time) * size.width, size.height * (1 - p.level / 100f))
+        if (p.linked) {
+            val corner = Offset(point.x, previous.y)
+            drawLine(color, previous, corner, width, StrokeCap.Round)
+            drawLine(color, corner, point, width, StrokeCap.Round)
+        }
+        drawCircle(color, radius, point)
+        previous = point
+    }
+}
+
+@Composable internal fun BatteryChart(history: BatteryHistory, includeCase: Boolean = false) {
     val hasCase = remember(history) { history.readings.any { it[2] != null } }
     // A case-only report cannot supply either earbud's cursor value when its line is hidden.
     val buds = remember(history) {
@@ -213,15 +239,11 @@ internal fun batteryUsage(samples: List<JSONObject>): LongArray {
             if (rows.isEmpty()) null else BatteryHistory(history.start, history.end, rows, history.samples)
         }
     }
-    var showCase by remember { mutableStateOf(false) }
+    var showCase by rememberSaveable { mutableStateOf(includeCase) }
     val onlyCase = buds == null
     val chart = if (showCase) history else buds ?: history
     var focus by remember(chart) { mutableIntStateOf(chart.readings.lastIndex) }
-    val dark = colors.card.luminance() < .5f
-    val palette = remember(dark) {
-        if (dark) listOf(Color(0xFF83B7FF), Color(0xFFFFB173), Color(0xFF6EDCB9))
-        else listOf(Color(0xFF2964CC), Color(0xFFB75413), Color(0xFF128062))
-    }
+    val palette = batteryColors()
     val lastSide = if (onlyCase || (showCase && hasCase)) 2 else 1
     val longRange = chart.end - chart.start >= 86_400_000L
     fun date(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
@@ -283,18 +305,7 @@ internal fun batteryUsage(samples: List<JSONObject>): LongArray {
                 val traces = List(lastSide + 1) { side ->
                     val layer = obtainGraphicsLayer()
                     layer.record {
-                        var previous = Offset.Zero
-                        for (row in chart.readings) {
-                            val p = row[side] ?: continue
-                            val point = Offset(chart.fraction(row.time) * size.width, size.height * (1 - p.level / 100f))
-                            if (p.linked) {
-                                val corner = Offset(point.x, previous.y)
-                                drawLine(palette[side], previous, corner, 2.dp.toPx(), StrokeCap.Round)
-                                drawLine(palette[side], corner, point, 2.dp.toPx(), StrokeCap.Round)
-                            }
-                            drawCircle(palette[side], 2.dp.toPx(), point)
-                            previous = point
-                        }
+                        drawBatteryTrace(chart, side, palette[side], 2.dp.toPx(), 2.dp.toPx())
                     }
                     layer
                 }

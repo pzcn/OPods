@@ -38,7 +38,7 @@ internal fun remaining(s: PodsState): String? {
         else listOf("anc", "dual", "spatial") + common
     } else defaultDashboard(available)
     val layout = dashboardLayout(stored ?: default)
-    val shown = layout.filter { it in available || cold && it in dashboardPriority && !(s.product == "06E010" && it == "anc") }
+    val shown = layout.filter { it in available || cold && !(s.product == "06E010" && it == "anc") }
     val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     val columns = if (width < 300.dp || LocalDensity.current.fontScale > 1.45f) 1 else 2
     when (page) {
@@ -63,8 +63,10 @@ internal fun remaining(s: PodsState): String? {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SessionBar(showStatus = false)
-            dashboardRows(shown, columns).forEach { ids ->
-                key(ids) { DashboardRow(ids, placeholders) }
+            DashboardDay(enabled = !s.preview && shown.any { it == "listening" || it == "posture" || it == "batteryTrend" }) {
+                dashboardRows(shown, columns).forEach { ids ->
+                    key(ids) { DashboardRow(ids, placeholders, columns) }
+                }
             }
             if (shown.isEmpty() && s.ready) kit.Panel { kit.Link(Page.Board.title) { go(Page.Board) } }
         }
@@ -185,9 +187,10 @@ internal fun remaining(s: PodsState): String? {
     }
 }
 
-private val wideCards = listOf("anc", "dual")
+private val defaultWideCards = listOf("anc", "dual")
+private val wideCards = defaultWideCards + "white"
 private val priority = listOf("spatial", "hires", "game", "codec", "wear", "posture", "gestures", "lost", "wind", "finder", "fit")
-private val dashboardPriority = wideCards + priority + "sound"
+private val dashboardIds = wideCards + priority + listOf("sound", "listening", "batteryTrend")
 
 internal fun defaultDashboard(available: List<String>): List<String> {
     val small = priority.filter(available::contains)
@@ -196,17 +199,22 @@ internal fun defaultDashboard(available: List<String>): List<String> {
         small.size >= 2 -> 2
         else -> small.size
     }
-    return wideCards.filter(available::contains) + small.take(count)
+    return defaultWideCards.filter(available::contains) + small.take(count)
 }
 
-@Composable private fun Screen.DashboardRow(ids: List<String>, placeholders: List<String>) {
-    if (ids.size == 1) {
+// Keep the small battery chart in one grid cell even when it is the last card.
+internal fun dashboardRowIsWide(ids: List<String>, columns: Int) =
+    ids.size == 1 && (columns == 1 || ids.first() != "batteryTrend")
+
+@Composable private fun Screen.DashboardRow(ids: List<String>, placeholders: List<String>, columns: Int) {
+    if (dashboardRowIsWide(ids, columns)) {
         val id = ids.first()
         if (id == "anc" && id !in placeholders) NoiseCard()
         else DashboardTile(id, Modifier.fillMaxWidth(), false, id in placeholders)
     } else {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ids.forEach { id -> DashboardTile(id, Modifier.weight(1f).fillMaxHeight(), true, id in placeholders) }
+            if (ids.size == 1) Spacer(Modifier.weight(1f))
         }
     }
 }
@@ -232,7 +240,7 @@ internal fun dashboardRows(cards: List<String>, columns: Int): List<List<String>
 
 internal fun dashboardLayout(saved: List<String>): List<String> =
     saved.map { if (it == "peers") "dual" else it }
-        .filter { it in dashboardPriority }.distinct()
+        .filter { it in dashboardIds }.distinct()
 
 /** A partial device snapshot should never erase or move currently unsupported cards. */
 internal fun reorderDashboard(order: List<String>, available: List<String>, from: Int, to: Int): List<String> {

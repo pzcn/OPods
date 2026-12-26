@@ -1,0 +1,140 @@
+package dev.pedroz.opods
+
+import android.app.Application
+import android.os.Looper
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import java.time.Instant
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+class DashboardHealthTest {
+    private val start = Instant.parse("2026-12-24T18:15:00Z").toEpochMilli()
+
+    @Test fun lastFreshReadingPerHourIsIndependentForBothEarsAndTheCase() {
+        fun row(offset: Long, left: Int?, right: Int?, case: Int?, freshLeft: Boolean = true) = json(
+            "time" to start + offset, "levels" to listOf(left, right, case),
+            "fresh" to listOf(freshLeft, right != null, case != null))
+        val series = batteryHours(listOf(
+            row(-1, 96, 98, 99), row(0, 90, 94, null), row(1000, 85, null, null),
+            row(3_600_000L, null, null, 66), row(7_200_000L, 65, 71, null, freshLeft = false),
+            row(DAY_MILLIS, 51, null, null), row(DAY_MILLIS + 1, 32, 32, 30),
+        ), start + DAY_MILLIS)
+        assertEquals(24, series.first().size)
+        assertEquals(listOf(85, 51), series[0].filterNotNull())
+        assertEquals(51, series[0].last())
+        assertEquals(listOf(94, null, 71), series[1].take(3))
+        assertEquals(66, series[2][1])
+        assertEquals(1, series[2].filterNotNull().size)
+    }
+
+    @Test fun listeningUsesLocalDayAndLatestBucketWithoutCountingItTwice() {
+        fun bucket(minutes: Long, low: Int, mid: Int, high: Int) =
+            json("utc" to start / 1000 + minutes * 60, "safe" to low, "moderate" to mid, "loud" to high)
+        val rows = listOf(bucket(-60, 100, 200, 300), bucket(0, 10, 20, 30), bucket(0, 60, 10, 10),
+            bucket(60, 0, 10, 10), bucket(1440, 999, 888, 777))
+        val today = dailyListening(rows, start, ZoneId.of("Asia/Kathmandu"))
+        assertEquals(DailyListening(60, 20, 20), today)
+        assertEquals(100, today.duration)
+        assertEquals(20, today.highPercent)
+        assertEquals(0, dailyListening(emptyList(), start, ZoneId.of("UTC")).highPercent)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class DashboardHistoryQueryTest {
+    private fun read(load: ((HealthHistory?) -> Unit) -> Unit): HealthHistory {
+        var result: HealthHistory? = null
+        load { result = it }
+        HealthBackup.exclusive { /* Wait for the history queue before running callbacks. */ }
+        shadowOf(Looper.getMainLooper()).idle()
+        return requireNotNull(result)
+    }
+
+    @Test fun lowerBoundIsInclusiveAndPreservesOlderMobilityAndFullDetailHistory() {
+        val app = RuntimeEnvironment.getApplication()
+        val device = "TEST-DAILY"
+        val from = System.currentTimeMillis() / 1000 - 5
+        val since = from * 1000
+        HealthBackup.exclusive {
+            val posture = PostureLog.database(app)
+            val listening = ListeningHealthLog.database(app)
+            posture.execSQL("INSERT INTO mobility(device,time,forward) VALUES(?,?,41)", arrayOf<Any>(device, since - 2))
+            posture.execSQL("INSERT INTO mobility(device,time,forward) VALUES(?,?,42)", arrayOf<Any>(device, since - 1))
+            for (sec in listOf(from - 1, from)) {
+                posture.execSQL("INSERT INTO buckets VALUES(?,?,10,0,0,0)", arrayOf<Any>(device, sec))
+                listening.execSQL("INSERT INTO buckets VALUES(?,?,10,0,0,40,400)", arrayOf<Any>(device, sec))
+            }
+        }
+        val posture = read { PostureLog.history(app, device, since, it) }
+        assertEquals(from, posture.buckets.single().getLong("utc"))
+        assertEquals(since - 1, posture.mobility.single().getLong("time"))
+        assertEquals(from, read { ListeningHealthLog.history(app, device, since, it) }.buckets.single().getLong("utc"))
+        val full = read { PostureLog.history(app, device, it) }
+        assertEquals(2, full.buckets.size)
+        assertEquals(2, full.mobility.size)
+        assertEquals(2, read { ListeningHealthLog.history(app, device, it) }.buckets.size)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "w340dp-h660dp-xhdpi")
+class DashboardHealthCardTest {
+    @get:Rule val ui = createComposeRule()
+
+    @Test fun editingSkipsHistoryAndAnOfflineDeviceSwitchDiscardsThePreviousRead() {
+        NativeLanguage.resolve("zh", "zh")
+        val vm = PodsViewModel {}
+        val editing = mutableStateOf(true)
+        val replies = mutableMapOf<String, (Int) -> Unit>()
+        var opened: Page? = null
+        val dispatch: Dispatch = { method, args, done ->
+            assertEquals("listeningHistory", method)
+            val start = args.getLong("sinceMillis") / 1000L
+            replies[args.getString("address")] = { duration ->
+                done(HealthHistory(buckets = listOf(json("utc" to start, "safe" to duration))))
+            }
+        }
+        fun select(address: String) = vm.environment(json("selectedDevice" to address,
+            "savedDevices" to listOf(json("address" to address))))
+        select("AA")
+        ui.setContent {
+            val state = vm.state.collectAsState().value
+            MiuixKit.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "", false, GlassMode.Off)) {
+                DashboardDay(enabled = !editing.value) {
+                    Screen(state, vm, dispatch, { opened = it }, {}, {}).ListeningCard(
+                        Modifier, compact = true, editPreview = editing.value)
+                }
+            }
+        }
+        ui.runOnIdle {
+            assertEquals(0, replies.size)
+            editing.value = false
+        }
+        ui.runOnIdle {
+            assertEquals(setOf("AA"), replies.keys)
+            select("BB")
+        }
+        ui.runOnIdle {
+            replies.getValue("BB")(27)
+            replies.getValue("AA")(48)
+        }
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText("27 秒", substring = true).assertExists()
+        ui.onNodeWithText("48 秒", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("今日听音").performClick()
+        ui.runOnIdle { assertEquals(Page.Listening, opened) }
+    }
+}

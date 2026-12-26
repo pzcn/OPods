@@ -321,7 +321,7 @@ class MainActivity : ComponentActivity() {
                 "powerHistory" -> {
                     val address = j.getString("address")
                     require(DeviceStore.hasDevice(this, address))
-                    PowerLog.history(this, address) { rows ->
+                    PowerLog.history(this, address, j.optLong("sinceMillis")) { rows ->
                         if (rows == null) result.error("history", tr("无法读取电量记录", "Unable to load battery history"))
                         else result.success(rows)
                     }
@@ -330,7 +330,7 @@ class MainActivity : ComponentActivity() {
                 "postureHistory" -> {
                     val address = j.getString("address")
                     require(DeviceStore.hasDevice(this, address))
-                    PostureLog.history(this, address) { rows ->
+                    PostureLog.history(this, address, j.optLong("sinceMillis")) { rows ->
                         if (rows == null) result.error("history", tr("无法读取颈椎健康记录", "Unable to load posture history"))
                         else result.success(rows)
                     }
@@ -339,7 +339,7 @@ class MainActivity : ComponentActivity() {
                 "listeningHistory" -> {
                     val address = j.getString("address")
                     require(DeviceStore.hasDevice(this, address))
-                    ListeningHealthLog.history(this, address) { rows ->
+                    ListeningHealthLog.history(this, address, j.optLong("sinceMillis")) { rows ->
                         if (rows == null) result.error("history", tr("无法读取听音健康记录", "Unable to load listening history"))
                         else result.success(rows)
                     }

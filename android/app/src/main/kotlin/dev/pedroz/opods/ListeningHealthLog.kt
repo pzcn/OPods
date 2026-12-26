@@ -131,10 +131,13 @@ internal object ListeningHealthLog {
         }
     }
 
-    fun history(context: Context, address: String, done: (HealthHistory?) -> Unit) {
+    fun history(context: Context, address: String, done: (HealthHistory?) -> Unit) =
+        history(context, address, 0L, done)
+
+    fun history(context: Context, address: String, sinceMillis: Long, done: (HealthHistory?) -> Unit) {
         val device = address.uppercase()
         submit(context, { done(null) }) { db ->
-            val cutoff = (System.currentTimeMillis() / 1000L) - RETENTION_SECS
+            val cutoff = maxOf(sinceMillis / 1000L, System.currentTimeMillis() / 1000L - RETENTION_SECS)
             val buckets = mutableListOf<JSONObject>()
             db.rawQuery(
                 "SELECT utc, safe_secs, moderate_secs, loud_secs, peak_pct, sum_pct_secs " +

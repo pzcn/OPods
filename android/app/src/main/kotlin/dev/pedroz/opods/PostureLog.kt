@@ -116,10 +116,14 @@ internal object PostureLog {
         }
     }
 
-    fun history(context: Context, address: String, done: (HealthHistory?) -> Unit) {
+    fun history(context: Context, address: String, done: (HealthHistory?) -> Unit) =
+        history(context, address, 0L, done)
+
+    // The dashboard only needs the latest assessment, even if it predates today's buckets.
+    fun history(context: Context, address: String, sinceMillis: Long, done: (HealthHistory?) -> Unit) {
         val device = address.uppercase()
         submit(context, { done(null) }) { db ->
-            val cutoff = (System.currentTimeMillis() / 1000L) - RETENTION_SECS
+            val cutoff = maxOf(sinceMillis / 1000L, System.currentTimeMillis() / 1000L - RETENTION_SECS)
             val buckets = mutableListOf<JSONObject>()
             db.rawQuery(
                 "SELECT utc, normal, mild, bad, unknown FROM buckets WHERE device=? AND utc>=? ORDER BY utc ASC",
@@ -139,8 +143,8 @@ internal object PostureLog {
             val mobility = mutableListOf<JSONObject>()
             db.rawQuery(
                 "SELECT time, forward, backward, left_tilt, right_tilt, rotate_left, rotate_right " +
-                    "FROM mobility WHERE device=? ORDER BY time DESC, id DESC LIMIT 30",
-                arrayOf(device),
+                    "FROM mobility WHERE device=? ORDER BY time DESC, id DESC LIMIT ?",
+                arrayOf(device, if (sinceMillis > 0) "1" else "30"),
             ).use { c ->
                 while (c.moveToNext()) {
                     val obj = JSONObject().put("time", c.getLong(0))

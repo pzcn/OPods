@@ -80,7 +80,7 @@ private fun formatWhiteNoiseSize(bytes: Long): String = when {
     else -> ""
 }
 
-private fun formatWhiteNoiseCountdown(ms: Long): String {
+internal fun formatWhiteNoiseCountdown(ms: Long): String {
     val totalSec = ((ms + 999L) / 1000L).coerceAtLeast(0L)
     val h = totalSec / 3600L
     val m = (totalSec % 3600L) / 60L
@@ -89,7 +89,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
     else String.format(java.util.Locale.US, "%02d:%02d", m, s)
 }
 
-@Composable private fun SceneGlyph(scene: String, tint: Color, size: Dp = 20.dp) {
+@Composable internal fun SceneGlyph(scene: String, tint: Color, size: Dp = 20.dp) {
     when (scene) {
         "meditation" -> Glyph(R.drawable.ic_control_lotus, tint, size)
         "custom" -> Glyph(R.drawable.ic_card_sound, tint, size)
@@ -157,7 +157,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
     }
 }
 
-@Composable private fun PlayingBars(tint: Color, modifier: Modifier = Modifier) {
+@Composable internal fun PlayingBars(tint: Color, modifier: Modifier = Modifier) {
     val anim = rememberInfiniteTransition(label = "WhitePlayingBars")
     val p1 by anim.animateFloat(.32f, 1f, infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b1")
     val p2 by anim.animateFloat(.88f, .28f, infiniteRepeatable(tween(430, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b2")

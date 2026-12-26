@@ -48,7 +48,7 @@ internal fun mobilityCount(record: JSONObject) =
         key(s.session) { Mobility(guided = page == Page.MobilityFull) }
         return
     }
-    val power = page == Page.Power
+    val power = page == Page.Power || page == Page.PowerDay
     val hearing = page == Page.Listening
     val prefix = if (power) "power" else if (hearing) "listening" else "posture"
     var history by remember { mutableStateOf(HealthHistory()) }
@@ -60,7 +60,7 @@ internal fun mobilityCount(record: JSONObject) =
         }
     }
     if (power) {
-        BatteryDetails(history.power)
+        BatteryDetails(history.power, fromTrend = page == Page.PowerDay)
         return
     }
     val records = history.mobility

@@ -47,6 +47,7 @@ internal enum class Page(val zh: String, val en: String) {
     Noise("降噪控制", "Noise control"), Gestures("耳机手势", "Gestures"), EQ("均衡器与音效", "Equalizer"),
     Game("游戏模式", "Game mode"),
     Peers("多设备连接", "Multipoint"), Power("电量与续航", "Battery history"), Listening("听音健康", "Listening health"),
+    PowerDay("电量变化", "Battery levels"),
     Posture("颈椎健康", "Neck health"), Mobility("活动度检测", "Mobility"),
     MobilityHistory("活动度记录", "Mobility history"), MobilityFull("完整评估", "Full assessment"),
     Golden("黄金听感", "Golden Sound"),
@@ -728,7 +729,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
         Page.Unlock, Page.Features, Page.Debug -> DebugPage(page)
         Page.Golden -> GoldenPage()
         Page.White -> WhitePage()
-        Page.Power, Page.Listening, Page.Posture, Page.Mobility, Page.MobilityHistory, Page.MobilityFull -> HealthPage(page)
+        Page.Power, Page.PowerDay, Page.Listening, Page.Posture, Page.Mobility, Page.MobilityHistory, Page.MobilityFull -> HealthPage(page)
         else -> SettingsPage(page)
     }
 }

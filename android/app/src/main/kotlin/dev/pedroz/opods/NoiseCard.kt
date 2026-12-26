@@ -41,6 +41,7 @@ import kotlin.math.roundToInt
 private val levels = listOf(3, 8, 4, 7)
 private val transparency = listOf(2, 6)
 private val families = listOf(5, 10, 1, 2)
+private enum class NoisePicker { All, Strength }
 
 private fun noiseFamily(mode: Int) = when (mode) {
     in levels -> 5
@@ -69,13 +70,14 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
     val enabled = mode != null && s.canEdit("anc")
     val title = controlName("anc")
     val haptic = LocalHapticFeedback.current
-    var choose by remember(enabled) { mutableStateOf(false) }
+    var picker by remember(enabled, mode, options) { mutableStateOf<NoisePicker?>(null) }
     var lastLevel by remember { mutableStateOf<Int?>(null) }
     if (mode in levels) SideEffect { lastLevel = mode }
 
     val primary = if (mode == null) listOf(5, 1, 2) else families.filter { noiseTarget(it, options, lastLevel) != null }
+    val strengths = levels.filter(options::contains)
     val secondary = when (group) {
-        5 -> levels.filter(options::contains)
+        5 -> strengths
         2 -> transparency.filter(options::contains)
         else -> emptyList()
     }.takeIf { it.size >= 2 && primary.size >= 2 }.orEmpty()
@@ -93,7 +95,7 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp,
             top = if (compactHeading) 16.dp else 12.dp, bottom = if (extra == null) 16.dp else 6.dp)) {
             Row(Modifier.fillMaxWidth().clickable(enabled = enabled && options.isNotEmpty(),
-                onClickLabel = tr("全部模式", "All modes")) { choose = true },
+                onClickLabel = tr("全部模式", "All modes")) { picker = NoisePicker.All },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (compactHeading) 8.dp else 16.dp)) {
                 val tint = if (mode == null) colors.muted else colors.primary
@@ -109,6 +111,20 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
                     val updating = tr("处理中", "Updating")
                     Box(Modifier.semantics { contentDescription = updating }) {
                         Glyph(R.drawable.ic_dash_refresh, colors.primary, 16.dp)
+                    }
+                } else if (compactHeading && enabled && group != 5 && primary.size >= 2 && strengths.size >= 2) {
+                    // Select an explicit level straight from Off or Transparency, without first sending ANC on.
+                    val action = tr("选择降噪强度", "Set ANC level")
+                    val iconOnly = LocalWindowInfo.current.containerSize.width < with(density) { (320.dp * fontScale).toPx() }
+                    Row(
+                        Modifier.heightIn(min = 36.dp).clip(CircleShape).clickable(role = Role.Button) { picker = NoisePicker.Strength }
+                            .then(if (iconOnly) Modifier.semantics { contentDescription = action } else Modifier)
+                            .padding(horizontal = if (iconOnly) 12.dp else 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Glyph(R.drawable.ic_dash_sliders, colors.primary, 16.dp)
+                        if (!iconOnly) kit.Label(action, size = 13, color = colors.primary, bold = true)
                     }
                 }
             }
@@ -153,12 +169,16 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
         }
         extra?.invoke()
     }
-    if (choose && enabled) kit.Dialog(title, null, { choose = false }) {
-        Column(Modifier.selectableGroup()) {
-            options.forEach { option ->
-                kit.Radio(noiseName(option), selected = mode == option) {
-                    choose = false
-                    if (mode != option) write("anc", option)
+    if (picker != null && enabled) {
+        val strengthOnly = picker == NoisePicker.Strength
+        val pickerTitle = if (strengthOnly) tr("降噪强度", "ANC level") else title
+        kit.Dialog(pickerTitle, null, { picker = null }) {
+            Column(Modifier.selectableGroup()) {
+                (if (strengthOnly) strengths else options).forEach { option ->
+                    kit.Radio(noiseName(option), selected = mode == option) {
+                        picker = null
+                        if (mode != option) write("anc", option)
+                    }
                 }
             }
         }

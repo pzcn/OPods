@@ -34,7 +34,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import java.time.ZonedDateTime
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterIsInstance
@@ -54,10 +53,19 @@ internal fun PodsState.dashboardCards(keys: Set<String> = this.keys): List<Strin
     if ("fit" in keys) add("fit")
     if (device.optJSONObject("posture") != null || "posture" in keys || "postureMonitor" in keys) add("posture")
     if (keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }) add("gestures")
+    // These use the phone's history and player, independent of the earbud's control keys.
+    if (deviceId.isNotBlank()) {
+        add("listening")
+        add("batteryTrend")
+        add("white")
+    }
 }
 
 internal fun cardTitle(key: String): String = when (key) {
     "dual" -> Page.Peers.title
+    "listening" -> tr("今日听音", "Listening today")
+    "batteryTrend" -> Page.PowerDay.title
+    "white" -> Page.White.title
     "codec" -> tr("编码与固件", "Codec & firmware")
     "sound" -> tr("音效", "Sound")
     "finder" -> controlName("ring")
@@ -69,6 +77,9 @@ internal fun cardIcon(id: String): Int = when (id) {
     "wear" -> R.drawable.ic_card_wear
     "game" -> R.drawable.ic_card_game
     "dual" -> R.drawable.ic_card_dual
+    "listening" -> R.drawable.ic_card_listening
+    "batteryTrend" -> R.drawable.ic_control_trend
+    "white" -> R.drawable.ic_control_lotus
     "codec" -> R.drawable.ic_card_codec
     "sound" -> R.drawable.ic_card_sound
     "hires" -> R.drawable.ic_card_hires
@@ -88,7 +99,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     if (!controlReady(key) && !canStop(key)) return tr("同步中…", "Syncing…")
     return when (id) {
         "codec" -> device.str("firmware").takeIf(String::isNotBlank)
-            ?.let { tr("固件 $it", "Firmware $it") } ?: tr("固件未上报", "Firmware unavailable")
+            ?.let { tr("固件 $it", "Firmware $it") }
         "finder" -> when {
             ringSide == "left" -> tr("左耳响铃中", "Left ringing")
             ringSide == "right" -> tr("右耳响铃中", "Right ringing")
@@ -122,51 +133,61 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     }
 }
 
-@Composable private fun Screen.postureCardText(): Pair<String, String?> {
+@Composable private fun Screen.PostureCard(
+    modifier: Modifier, compact: Boolean, enabled: Boolean, editPreview: Boolean,
+) {
+    val history = if (!editPreview) dashboardHistory("posture") else null
     val posture = s.device.obj("posture")
-    when {
-        !s.online && s.saved == null -> return tr("未连接", "Disconnected") to null
-        posture.optBoolean("calibrating") -> return tr("正在校准", "Calibrating") to null
-        posture.number("activeStep") != null -> return tr("正在检测活动度", "Measuring mobility") to null
-        posture.opt("calibrated") == false -> return tr("待校准", "Not calibrated") to null
-        s.value("postureMonitor") == 0 -> return tr("监测已关闭", "Tracking off") to null
+    val start = dashboardDayStartMillis() / 1000L
+    val live = posture.optJSONArray("buckets")
+    val segments = remember(history, live, start) {
+        // The live bucket supersedes its stored copy. Unclassified time is excluded, as in HealthTrend.
+        val now = System.currentTimeMillis() / 1000L
+        val today = (history?.buckets.orEmpty() + live?.objects().orEmpty()).associateBy { it.optLong("utc") }
+            .filterKeys { it in start..now }.values
+        listOf("normal", "mild", "bad").map { key -> today.sumOf { it.optInt(key) } }
     }
-    val revision = s.frame.optLong("postureRevision")
-    var stored by remember(s.deviceId) { mutableStateOf(emptyList<JSONObject>()) }
-    LaunchedEffect(s.deviceId, revision, s.saved != null) {
-        if (s.saved != null && !s.preview) request("postureHistory", json("address" to s.selected)) { result ->
-            val latest = vm.state.value
-            if (result is HealthHistory && latest.deviceId == s.deviceId && latest.frame.optLong("postureRevision") == revision) {
-                stored = result.buckets
-            }
+    val total = segments.sum()
+    val status = when {
+        !s.online && s.saved == null -> tr("未连接", "Disconnected")
+        posture.optBoolean("calibrating") -> tr("正在校准", "Calibrating")
+        (posture.number("activeStep") ?: 0) > 0 -> tr("正在检测活动度", "Measuring mobility")
+        posture.opt("calibrated") == false -> tr("待校准", "Not calibrated")
+        s.value("postureMonitor") == 0 -> tr("监测已关闭", "Tracking off")
+        total > 0 -> {
+            val percentage = (100.0 * (segments[1] + segments[2]) / total).roundToInt()
+            tr("今日低头 $percentage%", "Head down $percentage% today")
+        }
+        s.value("postureMonitor") == 1 -> tr("监测已开启", "Tracking on")
+        else -> tr("今日暂无记录", "No records today")
+    }
+    val last = history?.mobility?.firstOrNull()?.takeIf { it.optLong("time") > 0 }?.let(::mobilityDate)
+    Box(modifier, propagateMinConstraints = true) {
+        CompactCard(cardIcon("posture"), cardTitle("posture"), status, s.value("postureMonitor") == 1, compact,
+            onClick = if (enabled && !editPreview) ({ go(Page.Posture) }) else null,
+            footer = {
+                if (total > 0) {
+                    val palette = healthColors()
+                    val (normal, mild, severe) = segments.map(::healthDuration)
+                    val detail = tr("正常 $normal，轻度低头 $mild，重度低头 $severe",
+                        "Normal $normal, mild $mild, severe $severe")
+                    Row(Modifier.padding(top = 8.dp).fillMaxWidth().height(5.dp).clip(CircleShape)
+                        .semantics { contentDescription = detail }) {
+                        segments.forEachIndexed { index, seconds ->
+                            if (seconds > 0) Spacer(Modifier.weight(seconds.toFloat()).fillMaxHeight().background(palette[index]))
+                        }
+                    }
+                }
+                if (last != null) kit.Label(tr("上次检测 $last", "Last test $last"),
+                    Modifier.padding(top = 6.dp), size = 11, color = colors.muted, maxLines = 2)
+            },
+        ) {
+            if (total > 0) Column(Modifier.padding(start = 4.dp), horizontalAlignment = Alignment.End) {
+                kit.Label(tr("监测时长", "Tracked"), size = 11, color = colors.muted, maxLines = 1)
+                kit.Label(healthDuration(total), size = 13, bold = true, maxLines = 2)
+            } else Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)
         }
     }
-    // Same UTC bucket can be present both in the database and the live device report.
-    val now = ZonedDateTime.now()
-    val start = now.toLocalDate().atStartOfDay(now.zone).toEpochSecond()
-    val live = posture.optJSONArray("buckets")
-    val (total, bent) = remember(stored, live, start) {
-        val today = (stored + live?.objects().orEmpty()).associateBy { it.optLong("utc") }
-            .filterKeys { it in start..now.toEpochSecond() }.values
-        val down = today.sumOf { it.optInt("mild") + it.optInt("bad") }
-        (down + today.sumOf { it.optInt("normal") }) to down
-    }
-    if (total <= 0) {
-        val label = if (s.value("postureMonitor") == 1) tr("监测已开启", "Tracking on")
-            else tr("今日暂无记录", "No records today")
-        return label to null
-    }
-    val percentage = (100.0 * bent / total).roundToInt()
-    val minutes = (total / 60.0).roundToInt()
-    val h = minutes / 60
-    val m = minutes % 60
-    val duration = when {
-        total < 60 -> tr("不足 1 分钟", "< 1 min")
-        h == 0 -> tr("$m 分钟", "$m min")
-        m == 0 -> tr("$h 小时", "$h hr")
-        else -> tr("$h 小时 $m 分", "${h}h ${m}m")
-    }
-    return tr("今日低头 $percentage%", "Head down $percentage% today") to duration
 }
 
 @Composable internal fun Screen.DashboardTile(
@@ -179,21 +200,33 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         return
     }
     key(s.deviceId, s.session, id) {
-        val control = when (id) {
-            "game" -> if (s.value("game") == null && (s.value("gaming") != null ||
-                "gaming" in s.keys && "game" !in s.keys)) "gaming" else "game"
-            "finder" -> "ring"
-            "posture" -> "postureMonitor"
-            "sound" -> "eq"
-            else -> id
+        when (id) {
+            "listening" -> ListeningCard(modifier, compact, editPreview)
+            "batteryTrend" -> BatteryTrendCard(modifier, editPreview)
+            "white" -> DashboardWhiteNoise(modifier, editPreview)
+            else -> EarbudTile(id, modifier, compact, editPreview)
         }
-        val task = id == "finder" || id == "fit"
-        val enabled = s.controlReady(control) || id == "posture" && s.saved != null || task && s.canStop(control) ||
-            id == "finder" && s.ringSide.isNotEmpty()
-        val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(200), label = "Device readiness")
-        val card = modifier.graphicsLayer { alpha = opacity }
-        if (id == "dual") MultipointCard(card)
-        else QuickCard(card, id, control, compact, task, enabled, editPreview)
+    }
+}
+
+@Composable private fun Screen.EarbudTile(id: String, modifier: Modifier, compact: Boolean, editPreview: Boolean) {
+    val control = when (id) {
+        "game" -> if (s.value("game") == null && (s.value("gaming") != null ||
+            "gaming" in s.keys && "game" !in s.keys)) "gaming" else "game"
+        "finder" -> "ring"
+        "posture" -> "postureMonitor"
+        "sound" -> "eq"
+        else -> id
+    }
+    val task = id == "finder" || id == "fit"
+    val enabled = s.controlReady(control) || id == "posture" && s.saved != null || task && s.canStop(control) ||
+        id == "finder" && s.ringSide.isNotEmpty()
+    val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(200), label = "Device readiness")
+    val card = modifier.graphicsLayer { alpha = opacity }
+    when (id) {
+        "dual" -> MultipointCard(card)
+        "posture" -> PostureCard(card, compact, enabled, editPreview)
+        else -> QuickCard(card, id, control, compact, task, enabled, editPreview)
     }
 }
 
@@ -214,7 +247,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         "game" -> controlName(control)
         else -> cardTitle(id)
     }
-    val (status, duration) = if (id == "posture") postureCardText() else s.cardStatus(id, control, active) to null
+    val status = s.cardStatus(id, control, active)
     val next = if (active) 0 else 1
     val canToggle = toggle && s.value(control) != null && s.accepts(control, next)
     val choices = when (id) {
@@ -276,7 +309,6 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         picker && s.canEdit(control) -> { { showChoices = true } }
         id == "codec" -> { { go(Page.Device) } }
         id == "gestures" -> { { go(Page.Gestures) } }
-        id == "posture" -> { { go(Page.Posture) } }
         id == "finder" && s.ringSide.isNotEmpty() -> { { command("stopRingSide") } }
         task && active -> { { write(control, 0) } }
         task && s.accepts(control, 1) -> { { requestValue(1) } }
@@ -284,21 +316,18 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         else -> null
     }
     Box(modifier, propagateMinConstraints = true) {
-        CompactCard(cardIcon(id), title, status, active, compact, open) {
+        CompactCard(cardIcon(id), title, status, active, compact, open, prominent = id == "codec" && active) {
             when {
                 toggle -> Box(Modifier.semantics(mergeDescendants = true) { contentDescription = title }) {
                     ControlFeedback {
                         kit.Thumb(active, canToggle) { checked -> if (canToggle && checked != active) requestValue(next) }
                     }
                 }
-                duration != null -> Column(Modifier.widthIn(max = 68.dp), horizontalAlignment = Alignment.End) {
-                    kit.Label(tr("监测时长", "Tracked"), size = 11, color = colors.muted, maxLines = 1)
-                    kit.Label(duration, size = 13, bold = true, maxLines = 1)
-                }
+                id == "codec" && active -> kit.Label(tr("音频编码", "Codec"), size = 12, color = colors.muted)
                 task -> Glyph(if (active) R.drawable.ic_card_stop else R.drawable.ic_card_play,
                     if (active) colors.primary else colors.muted, 20.dp)
                 picker -> Glyph(R.drawable.ic_card_choices, colors.muted, 18.dp)
-                else -> Glyph(if (id == "codec") R.drawable.ic_card_chip else R.drawable.ic_card_go, colors.muted, 18.dp)
+                else -> Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)
             }
         }
         // Keep the transition alive when a write makes the picker temporarily read-only.
@@ -371,7 +400,7 @@ private object CardMenuPosition : PopupPositionProvider {
 
 // A tap inside a scroll container can deliver press and release in the same frame.
 // Always play the short release animation, even when the device immediately goes busy.
-@Composable private fun Modifier.tilePress(
+@Composable internal fun Modifier.tilePress(
     click: (() -> Unit)?, label: String? = null, shape: RoundedCornerShape = RoundedCornerShape(12.dp),
     fill: Color = Color.Transparent,
 ): Modifier {
@@ -397,9 +426,10 @@ private object CardMenuPosition : PopupPositionProvider {
         onClickLabel = label, onClick = click)
 }
 
-@Composable private fun CompactCard(
+@Composable internal fun CompactCard(
     icon: Int, title: String, status: String?, active: Boolean, compact: Boolean,
-    onClick: (() -> Unit)?, trailing: @Composable () -> Unit,
+    onClick: (() -> Unit)?, prominent: Boolean = false, footer: (@Composable () -> Unit)? = null,
+    trailing: @Composable () -> Unit,
 ) {
     val tint by animateColorAsState(if (active) colors.primary else colors.muted, tween(220), label = "Card accent")
     val shape = RoundedCornerShape(20.dp)
@@ -414,7 +444,8 @@ private object CardMenuPosition : PopupPositionProvider {
     }
     val lines = if (compact || NativeLanguage.english) 2 else 1
     Column(Modifier.fillMaxWidth().heightIn(min = 108.dp)
-        .tilePress(onClick, shape = shape, fill = colors.card).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+        .tilePress(onClick, shape = shape, fill = colors.card).padding(12.dp),
+        verticalArrangement = if (footer != null) Arrangement.Top else Arrangement.SpaceBetween) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(32.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
                 .background(tint.copy(.12f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
@@ -424,13 +455,15 @@ private object CardMenuPosition : PopupPositionProvider {
             trailing()
         }
         Column(Modifier.padding(top = 12.dp)) {
-            kit.Label(title, size = 15, color = colors.text, bold = true, maxLines = lines)
+            kit.Label(title, size = if (prominent) 20 else 15, color = colors.text, bold = true, maxLines = lines)
             AnimatedContent(status, transitionSpec = {
                 (fadeIn(tween(160)) + slideInVertically { it / 2 }) togetherWith
                     (fadeOut(tween(100)) + slideOutVertically { -it / 2 })
             }, label = "Card value") { value ->
-                if (value != null) kit.Label(value, Modifier.padding(top = 2.dp), 12, tint, maxLines = lines)
+                if (value != null) kit.Label(value, Modifier.padding(top = 2.dp), 12,
+                    if (prominent) colors.muted else tint, maxLines = lines)
             }
+            footer?.invoke()
         }
     }
 }
@@ -532,7 +565,7 @@ internal fun JSONObject.peerIcon(): Int {
 ) {
     val local = peer?.optBoolean("local") == true
     val connected = peer?.optBoolean("connected") == true
-    val playing = peer?.optBoolean("playing") == true
+    val playing = connected && peer.optBoolean("playing")
     val key = "peer.$index"
     val pending = key in s.busy
     val target = if (connected) 0 else 1
@@ -565,20 +598,30 @@ internal fun JSONObject.peerIcon(): Int {
         else -> null
     }
     val c = colors
-    val fill by animateColorAsState(if (connected) c.primary else lerp(c.card, c.muted, .16f),
+    val fill by animateColorAsState(when {
+        playing -> c.primary
+        connected -> lerp(c.card, c.primary, .14f)
+        else -> lerp(c.card, c.muted, .16f)
+    },
         tween(240), label = "Peer connection")
-    val foreground = c.onPrimary
+    val foreground = when {
+        playing -> c.onPrimary
+        connected -> c.primary
+        else -> c.muted
+    }
     val shape = RoundedCornerShape(18.dp)
     Column(modifier.tilePress(tap, action, shape).padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.size(52.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
-                Glyph(icon, if (connected) foreground else c.muted, 24.dp)
+                Glyph(icon, foreground, 24.dp)
             }
-            if (playing && connected) {
-                Box(Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(20.dp)
-                    .background(c.text, CircleShape), contentAlignment = Alignment.Center) {
-                    Glyph(R.drawable.ic_card_sound, c.card, 12.dp)
+            if (playing) {
+                Box(Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp).size(24.dp)
+                    .background(c.card, CircleShape), contentAlignment = Alignment.Center) {
+                    if (env.optBoolean("playbackEffects", true) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                        PlayingBars(c.primary)
+                    } else Glyph(R.drawable.ic_detail_eq, c.primary, 16.dp)
                 }
             }
             if (priority) {

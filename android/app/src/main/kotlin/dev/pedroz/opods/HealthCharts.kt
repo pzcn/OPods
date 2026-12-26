@@ -61,7 +61,7 @@ internal fun healthDuration(sec: Int): String {
     }
 }
 
-@Composable private fun healthColors() = if (colors.card.luminance() < .5f)
+@Composable internal fun healthColors() = if (colors.card.luminance() < .5f)
     listOf(Color(0xFF4ED3B3), Color(0xFFFFC36C), Color(0xFFFF897A))
 else listOf(Color(0xFF12A58A), Color(0xFFF5AE43), Color(0xFFED7061))
 

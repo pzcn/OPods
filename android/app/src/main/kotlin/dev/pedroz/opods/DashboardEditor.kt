@@ -77,8 +77,10 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
     val activeOrder = dragOrder ?: order
     val activeVisible = activeOrder.filter(available::contains)
     val activeHidden = available.filter { it !in activeOrder }
-    val activeVisibleWide by rememberUpdatedState(dashboardRows(activeVisible, columns).filter { it.size == 1 }.flatten().toSet())
-    val activeHiddenWide by rememberUpdatedState(dashboardRows(activeHidden, columns).filter { it.size == 1 }.flatten().toSet())
+    fun fullRows(cards: List<String>) = dashboardRows(cards, columns)
+        .filter { dashboardRowIsWide(it, columns) }.flatten().toSet()
+    val activeVisibleWide by rememberUpdatedState(fullRows(activeVisible))
+    val activeHiddenWide by rememberUpdatedState(fullRows(activeHidden))
 
     fun commit(next: List<String>) {
         val current = vm.state.value

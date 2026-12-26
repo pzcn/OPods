@@ -88,6 +88,8 @@ class HealthHistoryTest {
             }
         }
         assertEquals(listOf(1, 2), load().map { it.getInt("session") })
+        val recent = requireNotNull(await<HealthHistory?> { PowerLog.history(app, "aa", now - 1, it) })
+        assertEquals(listOf(2), recent.power.map { it.getInt("session") })
         PowerLog.remove(app, "AA")
         assertTrue(load().isEmpty())
     }

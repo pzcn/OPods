@@ -77,9 +77,12 @@ internal object PowerLog {
         }
     }
 
-    fun history(context: Context, address: String, done: (HealthHistory?) -> Unit) {
+    fun history(context: Context, address: String, done: (HealthHistory?) -> Unit) =
+        history(context, address, 0L, done)
+
+    fun history(context: Context, address: String, sinceMillis: Long, done: (HealthHistory?) -> Unit) {
         submit(context, { done(null) }) { db ->
-            val after = System.currentTimeMillis() - WEEK_MS
+            val after = maxOf(sinceMillis, System.currentTimeMillis() - WEEK_MS)
             val rows = db.rawQuery(
                 "SELECT sample FROM readings WHERE device=? AND time>=? ORDER BY time,rowid",
                 arrayOf(address.uppercase(), after.toString()),
