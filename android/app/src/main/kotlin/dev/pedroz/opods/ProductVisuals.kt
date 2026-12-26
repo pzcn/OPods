@@ -417,8 +417,6 @@ internal class TurntableFrames(private val data: ByteArray) {
 }
 
 @Composable internal fun Mist(env: JSONObject, preview: Boolean, address: String? = null) {
-    val context = LocalContext.current
-    val owner = LocalLifecycleOwner.current
     val reactive = env.optBoolean("musicReactive")
     var spectrum by remember(address) { mutableStateOf(emptyList<Double>()) }
     DisposableEffect(reactive, address) {
@@ -426,24 +424,41 @@ internal class TurntableFrames(private val data: ByteArray) {
         meter?.listen(address) { spectrum = it }
         onDispose { meter?.listen(null, null) }
     }
+    MistLayer(style = env.optInt("mistStyle")) { t ->
+        when {
+            !reactive -> emptyList()
+            preview -> List(4) { (sin(t * 4.0 + it * 0.8) + 1) / 2 }
+            else -> spectrum
+        }
+    }
+}
+
+@Composable internal fun MistLayer(
+    style: Int,
+    speed: Float = 1f,
+    bands: (Float) -> List<Double> = { emptyList() },
+) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
     var time by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(owner) {
-        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+    val leaving = LocalPageLeaving.current
+    LaunchedEffect(owner, leaving, speed) {
+        if (leaving || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val initial = time
             val start = withFrameMillis { it }
             while (true) {
-                withFrameMillis { time = (it - start) / 1000f }
+                withFrameMillis { time = initial + (it - start) * speed / 1000f }
                 kotlinx.coroutines.delay(26)
             }
         }
     }
     val primary = colors.primary
     val dark = colors.surface.luminance() < 0.35f
-    val style = env.optInt("mistStyle")
     val mist = remember { if (Build.VERSION.SDK_INT >= 33) createMist(context) else null }
     Canvas(Modifier.fillMaxSize()) {
         val t = time
-        val levels = if (reactive && preview) List(4) { (sin(t * 4.0 + it * 0.8) + 1) / 2 } else if (reactive) spectrum else emptyList()
+        val levels = bands(t)
         if (mist != null) {
             mist.draw(this, primary, dark, style, t, levels)
         } else {
@@ -461,7 +476,7 @@ private fun interface MistPainter {
     fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, primary: Color, dark: Boolean, style: Int, time: Float, levels: List<Double>)
 }
 
-private fun mistTint(color: Color, hueShift: Float, dark: Boolean): Color {
+internal fun mistTint(color: Color, hueShift: Float, dark: Boolean): Color {
     val hsl = FloatArray(3)
     androidx.core.graphics.ColorUtils.colorToHSL(color.toArgb(), hsl)
     hsl[0] = (hsl[0] + hueShift + 360f) % 360f

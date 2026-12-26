@@ -55,8 +55,14 @@ class LobbyLayoutTest {
                 done(true)
             }, renderer)
         }
+        val edit = ui.onNodeWithContentDescription("Edit earbuds")
+        val editBounds = edit.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val settingsBounds = ui.onNodeWithContentDescription("Settings").fetchSemanticsNode().boundsInRoot
+        assertTrue(settingsBounds.right <= editBounds.left)
+        assertEquals(settingsBounds.center.y, editBounds.center.y, 1f)
         ui.onNodeWithText("Add earbuds").performScrollTo().performClick()
-        ui.onNodeWithText("Edit").performScrollTo().performClick()
+        edit.performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Done editing").assertIsDisplayed()
         ui.onNodeWithText("Close list").assertDoesNotExist()
         ui.onNodeWithText("Bluetooth settings").assertDoesNotExist()
         ui.onNodeWithText("Background allowed").assertHasNoClickAction()
@@ -88,7 +94,7 @@ class LobbyLayoutTest {
             assertEquals(listOf("companionAssociate" to second, "removeDevice" to second), calls)
             back.onBackPressed()
         }
-        ui.onNodeWithText("Edit").assertExists()
+        edit.assertExists()
         ui.onNodeWithText("Add earbuds").assertExists()
         ui.onNodeWithText(second).assertDoesNotExist()
     }

@@ -9,7 +9,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -19,7 +18,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -27,11 +25,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
-import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
@@ -429,28 +424,9 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     .padding(horizontal = 24.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Row(
-                    Modifier.widthIn(max = 520.dp).fillMaxWidth().graphicsLayer {
-                        alpha = (1f - welcomeExit * 1.4f).coerceIn(0f, 1f)
-                        translationY = -14f * welcomeExit
-                    },
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    val isEn = NativeLanguage.english
-                    Row(
-                        Modifier.clip(CircleShape).background(colors.card.copy(.72f))
-                            .clickable(enabled = welcome && !returning) {
-                                command("language", "value" to if (isEn) "zh" else "en")
-                            }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Glyph(R.drawable.ic_dash_language, colors.muted, 16.dp)
-                        kit.Label(if (isEn) "English" else "简体中文", size = 13, color = colors.muted, bold = true)
-                    }
-                }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val available = maxHeight
+                    val compact = available < 230.dp
                     Column(
                         Modifier.graphicsLayer {
                             alpha = (1f - welcomeExit * 1.25f).coerceIn(0f, 1f)
@@ -460,46 +436,31 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                         },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        AppMarkEmblem(96.dp)
-                        Spacer(Modifier.height(22.dp))
-                        BasicText(
-                            "OPods",
-                            style = TextStyle(
-                                color = colors.text,
-                                fontSize = 44.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-1.5).sp,
-                            ),
+                        if (available >= 170.dp) {
+                            BrandIcon(if (compact) 60.dp else 96.dp)
+                            Spacer(Modifier.height(if (compact) 8.dp else 18.dp))
+                        }
+                        GlassWordmark(
+                            width = if (compact) 174.dp else 222.dp,
+                            durationMillis = 2000,
+                            animate = !reduced && !returning,
                         )
-                        Spacer(Modifier.height(6.dp))
-                        kit.Label(tr("你的耳机，更多可能", "More from your earbuds"), size = 16, color = colors.muted)
+                        if (available >= 106.dp) {
+                            Spacer(Modifier.height(6.dp))
+                            kit.Label(tr("你的耳机，更多可能", "More from your earbuds"), size = 16, color = colors.muted)
+                        }
                     }
                 }
-                Column(
-                    Modifier.widthIn(max = 480.dp).fillMaxWidth().graphicsLayer {
+                kit.Action(
+                    tr("开始使用", "Get started"),
+                    Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(min = 52.dp).graphicsLayer {
                         alpha = (1f - welcomeExit * 1.25f).coerceIn(0f, 1f)
                         translationY = 36f * welcomeExit
                     },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    kit.Action(
-                        tr("开始使用", "Get started"),
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        enabled = welcome && !returning,
-                        primary = true,
-                        click = onStart,
-                    )
-                    kit.Label(
-                        tr("从备份恢复", "Restore from backup"),
-                        Modifier.clip(CircleShape)
-                            .clickable(enabled = welcome && !returning) { go(Page.Backup) }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        size = 14,
-                        color = colors.muted,
-                        bold = true,
-                    )
-                }
+                    enabled = welcome && !returning,
+                    primary = true,
+                    click = onStart,
+                )
             }
         }
 
@@ -555,17 +516,6 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     click = onContinue,
                 )
             }
-        }
-    }
-}
-
-@Composable private fun AppMarkEmblem(size: androidx.compose.ui.unit.Dp) {
-    val accent = colors.primary
-    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize().padding(size * .1f)) {
-            val stroke = size.toPx() * .095f
-            drawArc(accent, 347f, 300f, false, style = Stroke(stroke, cap = StrokeCap.Round))
-            drawCircle(accent, size.toPx() * .115f, Offset(this.size.width * .86f, this.size.height * .14f))
         }
     }
 }
@@ -715,6 +665,16 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
             )
             kit.Label("OPods", Modifier.weight(1f), size = 24, bold = true)
             HeaderIcon(R.drawable.ic_dash_settings, Page.Settings.title, headerBackdrop) { go(Page.Settings) }
+            if (saved.isNotEmpty()) {
+                HeaderIcon(
+                    if (editing) R.drawable.ic_card_check else R.drawable.ic_dash_edit,
+                    if (editing) tr("完成编辑", "Done editing") else tr("编辑耳机列表", "Edit earbuds"),
+                    headerBackdrop,
+                ) {
+                    pairing = false
+                    editing = !editing
+                }
+            }
         }
     }
     if (saved.isEmpty()) {
@@ -732,13 +692,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
             )
         }
     } else {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            kit.Label(tr("我的耳机", "My earbuds"), Modifier.weight(1f), 19, colors.text, bold = true)
-            kit.Action(if (editing) tr("完成", "Done") else tr("编辑", "Edit"), primary = editing) {
-                pairing = false
-                editing = !editing
-            }
-        }
+        kit.Label(tr("我的耳机", "My earbuds"), Modifier.padding(start = 4.dp, top = 4.dp), 19, colors.text, bold = true)
         SavedEarbuds(saved, connected, editing) { removing = it }
     }
     AnimatedVisibility(

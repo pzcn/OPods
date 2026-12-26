@@ -1,8 +1,10 @@
 package dev.pedroz.opods
 
+import android.graphics.drawable.AdaptiveIconDrawable
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,29 +13,55 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 
 @Composable internal fun Glyph(@DrawableRes icon: Int, tint: Color, size: Dp = 20.dp) {
     Image(painterResource(icon), null, Modifier.size(size), colorFilter = ColorFilter.tint(tint))
+}
+
+@Composable internal fun Screen.BrandIcon(side: Dp) {
+    val resources = LocalResources.current
+    val selected = env.str("appIcon", "default")
+    val icon = remember(LocalConfiguration.current, selected) {
+        val choice = LauncherIcons.choices.firstOrNull { it.id == selected } ?: LauncherIcons.choices.first()
+        resources.getDrawable(choice.resource, null) as AdaptiveIconDrawable
+    }
+    val c = colors
+    Canvas(
+        Modifier.size(side).shadow(
+            elevation = if (c.surface.luminance() < .35f) 18.dp else 12.dp,
+            shape = RoundedCornerShape(25),
+            ambientColor = c.primary,
+            spotColor = c.primary,
+        ),
+    ) {
+        LauncherIcons.drawPreview(icon, drawContext.canvas.nativeCanvas, size.minDimension.roundToInt())
+    }
 }
 
 @Composable internal fun HeaderIcon(

@@ -89,6 +89,9 @@ class ComposeScreenTest {
 
     @Test fun welcomeToDemoAndSettings() {
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("OPods").assertIsDisplayed()
+        ui.onNodeWithText("简体中文").assertDoesNotExist()
+        ui.onNodeWithText("从备份恢复").assertDoesNotExist()
         capture("welcome")
         ui.onNodeWithText("开始使用").performClick()
         ui.mainClock.advanceTimeBy(4600)
@@ -426,7 +429,7 @@ class ComposeScreenTest {
         capture("earbuds-list")
         ui.mainClock.autoAdvance = false
         try {
-            ui.onNodeWithText("编辑").performClick()
+            ui.onNodeWithContentDescription("编辑耳机列表").performClick()
             ui.mainClock.advanceTimeBy(96)
             val mid = y()
             capture("earbuds-expanding", settle = false)
@@ -436,7 +439,7 @@ class ComposeScreenTest {
             org.junit.Assert.assertTrue(start < mid && mid < y())
             capture("earbuds-editing", settle = false)
             ui.onNodeWithContentDescription("移除 Enco Clip2").assertIsDisplayed()
-            ui.onNodeWithText("完成").performClick()
+            ui.onNodeWithContentDescription("完成编辑").performClick()
             ui.mainClock.advanceTimeBy(80)
             second.assertHasNoClickAction()
             ui.onNodeWithContentDescription("移除 Enco Clip2").assertDoesNotExist()

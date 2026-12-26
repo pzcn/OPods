@@ -96,19 +96,23 @@ internal object LauncherIcons {
         return true
     }
 
-    /** Draw the visible 72dp square of each 108dp resource. The activity applies the preview mask. */
+    /** Draw the visible 72dp square of the 108dp adaptive icon. Compose applies the mask. */
+    fun drawPreview(icon: AdaptiveIconDrawable, canvas: Canvas, side: Int) {
+        val margin = side / 4
+        for (layer in listOf(icon.background, icon.foreground)) {
+            layer.setBounds(-margin, -margin, side + margin, side + margin)
+            layer.draw(canvas)
+        }
+    }
+
     fun previews(context: Context): List<Map<String, Any>> {
         val side = 192
-        val margin = side / 4
         val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         try {
             return choices.map { choice ->
                 val icon = context.getDrawable(choice.resource) as AdaptiveIconDrawable
-                for (layer in listOf(icon.background, icon.foreground)) {
-                    layer.setBounds(-margin, -margin, side + margin, side + margin)
-                    layer.draw(canvas)
-                }
+                drawPreview(icon, canvas, side)
                 val output = ByteArrayOutputStream()
                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
                 mapOf(

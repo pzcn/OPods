@@ -1,14 +1,7 @@
 package dev.pedroz.opods
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -21,19 +14,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,16 +29,25 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @Composable
 internal fun Screen.AboutScreen(scroll: ScrollState) {
+    // Keep the brand palette local to About, preserving the active renderer and day/night mode.
+    val appearance = Appearance(
+        dark = colors.surface.luminance() < .35f,
+        seed = Color(DEFAULT_SEED_COLOR),
+        style = "vivid",
+        black = false,
+        glass = LocalGlassMode.current,
+    )
+    kit.Theme(appearance) { AboutContent(scroll) }
+}
+
+@Composable
+private fun Screen.AboutContent(scroll: ScrollState) {
     val c = colors
-    val dark = c.surface.luminance() < .35f
     val haptic = LocalHapticFeedback.current
     var heroHeight by remember { mutableIntStateOf(0) }
     var overScrollOffset by remember { mutableFloatStateOf(0f) }
@@ -107,12 +104,7 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
             val canPin = roomy && (heroHeight == 0 || heroHeight + topPx <= viewportPx)
             val contentMinHeight = if (canPin) (viewportHeight - topPad - bottomPad).coerceAtLeast(0.dp) else 0.dp
 
-            AboutAmbientGlow(
-                primary = c.primary,
-                surface = c.surface,
-                dark = dark,
-                alphaProvider = { (1f - scrollProgress).coerceIn(0f, 1f) },
-            )
+            AboutBackground(topPad + heroTop)
 
             val miuixScrollMod = if (kit === MiuixKit) {
                 Modifier
@@ -198,7 +190,7 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
 }
 
 @Composable
-private fun AboutHeader(
+private fun Screen.AboutHeader(
     version: String,
     topSpace: Dp,
     bottomSpace: Dp,
@@ -208,7 +200,6 @@ private fun AboutHeader(
     onLicense: () -> Unit,
 ) {
     val c = colors
-    val dark = c.surface.luminance() < .35f
     Column(
         modifier = modifier.padding(top = topSpace, bottom = bottomSpace, start = 8.dp, end = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -224,31 +215,16 @@ private fun AboutHeader(
                     scaleY = 1f - p * 0.05f
                 },
         ) {
-            Image(
-                painter = painterResource(R.drawable.ic_opods),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(86.dp)
-                    .shadow(
-                        elevation = if (dark) 18.dp else 12.dp,
-                        shape = RoundedCornerShape(24.dp),
-                        ambientColor = c.primary,
-                        spotColor = c.primary,
-                    )
-                    .clip(RoundedCornerShape(24.dp)),
-            )
+            BrandIcon(86.dp)
         }
 
-        BasicText(
-            text = "OPods",
-            style = TextStyle(
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.8).sp,
-                color = c.text,
-            ),
+        val signatureVisible by remember(progress) { derivedStateOf { progress() < .35f } }
+        GlassWordmark(
+            width = 166.dp,
+            durationMillis = 1550,
+            visible = signatureVisible,
             modifier = Modifier
-                .padding(top = 14.dp, bottom = 4.dp)
+                .padding(top = 10.dp, bottom = 2.dp)
                 .graphicsLayer {
                     val p = ((progress() - 0.20f) / 0.15f).coerceIn(0f, 1f)
                     alpha = 1f - p
@@ -297,54 +273,29 @@ private fun AboutHeader(
 }
 
 @Composable
-private fun AboutAmbientGlow(
-    primary: Color,
-    surface: Color,
-    dark: Boolean,
-    alphaProvider: () -> Float,
-) {
-    val visible by remember(alphaProvider) { derivedStateOf { alphaProvider() > 0f } }
-    if (!visible) return
-
-    val companion = remember(primary) {
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(primary.toArgb(), hsv)
-        Color.hsv((hsv[0] + 38f) % 360f, (hsv[1] * 0.78f).coerceIn(0f, 1f), hsv[2])
-    }
-    val cool = remember(primary) {
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(primary.toArgb(), hsv)
-        Color.hsv((hsv[0] + 322f) % 360f, (hsv[1] * 0.70f).coerceIn(0f, 1f), hsv[2])
-    }
-    val animate = android.animation.ValueAnimator.areAnimatorsEnabled()
-    val phase = if (animate) {
-        val transition = rememberInfiniteTransition(label = "AboutGlow")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Restart),
-            label = "AboutGlowPhase",
+private fun AboutBackground(brandTop: Dp) {
+    val primary = colors.primary
+    val dark = colors.surface.luminance() < .35f
+    // Carry the two mist colours through the spaces between cards.
+    val wash = remember(primary, dark) {
+        val key = mistTint(primary, -8f, dark)
+        val fill = mistTint(primary, 32f, dark)
+        Brush.linearGradient(
+            0f to key.copy(if (dark) .24f else .17f),
+            .42f to fill.copy(if (dark) .20f else .14f),
+            .76f to key.copy(if (dark) .085f else .06f),
+            1f to fill.copy(if (dark) .18f else .12f),
         )
-    } else null
+    }
+    Box(Modifier.fillMaxSize().background(wash))
 
-    Canvas(
-        Modifier
-            .fillMaxWidth()
-            .height(440.dp)
-            .graphicsLayer { alpha = alphaProvider() },
+    // Anchor the centre of the welcome mist just below the wordmark, independent of
+    // the height of the scrollable credits or a wrapped version line.
+    Box(
+        Modifier.fillMaxWidth().padding(top = (brandTop - 34.dp).coerceAtLeast(0.dp))
+            .wrapContentHeight(Alignment.Top, unbounded = true).height(440.dp)
+            .graphicsLayer(),
     ) {
-        val t = ((phase?.value ?: 0f) * 2.0 * PI).toFloat()
-        val strength = if (dark) 0.30f else 0.22f
-        val r1 = size.minDimension * 0.85f
-        val r2 = size.minDimension * 0.78f
-        val r3 = size.minDimension * 0.68f
-        val c1 = Offset(size.width * (0.28f + 0.08f * sin(t)), size.height * (0.28f + 0.05f * cos(t)))
-        val c2 = Offset(size.width * (0.76f + 0.07f * cos(t)), size.height * (0.34f + 0.06f * sin(t)))
-        val c3 = Offset(size.width * (0.50f + 0.06f * sin(t + 1.4f)), size.height * 0.14f)
-
-        drawRect(Brush.radialGradient(listOf(primary.copy(strength), Color.Transparent), c1, r1))
-        drawRect(Brush.radialGradient(listOf(companion.copy(strength * 0.85f), Color.Transparent), c2, r2))
-        drawRect(Brush.radialGradient(listOf(lerp(cool, primary, 0.35f).copy(strength * 0.72f), Color.Transparent), c3, r3))
-        drawRect(Brush.verticalGradient(0.55f to Color.Transparent, 1.0f to surface))
+        MistLayer(style = 0, speed = .28f)
     }
 }

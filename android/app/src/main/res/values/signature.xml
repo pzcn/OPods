@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- OPods, in pen order. Each stroke is one contour in a 328 x 108 viewport.
+         Shared by the welcome and About headers. -->
+    <string name="signature_o" translatable="false">M65,27 C52,4 13,34 12,65 C11,104 56,93 67,57 C73,36 65,19 51,19 C43,19 39,25 37,29</string>
+    <string name="signature_stem" translatable="false">M83,90 C88,68 95,39 106,20</string>
+    <string name="signature_bowl" translatable="false">M85,31 C99,16 149,4 145,34 C142,53 114,62 98,58</string>
+    <string name="signature_lower" translatable="false">M180,45 C162,41 144,60 148,78 C153,97 183,91 189,61 C192,49 184,45 180,45 C174,51 196,67 217,50 C226,44 235,44 239,52 C234,38 207,46 203,73 C200,97 226,95 239,59 C250,30 256,9 252,14 C246,20 222,103 253,85 C267,77 276,44 296,44 C301,44 305,46 308,49 C298,38 274,47 279,58 C283,66 304,66 299,79 C296,88 278,93 270,85</string>
+</resources>
