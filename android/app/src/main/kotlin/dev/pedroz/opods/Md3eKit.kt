@@ -774,12 +774,17 @@ internal object Md3eKit : PodsKit {
                         )
                     }
                 }
-                DropdownMenu(
-                    expanded = open,
-                    onDismissRequest = { open = false },
-                    shape = RoundedCornerShape(20.dp),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) { menu() }
+                // Align short action labels with the value on the trailing edge of the row.
+                val anchor = if (style == ChoiceStyle.CompactMenu) Modifier.wrapContentWidth(Alignment.End) else Modifier
+                Box(Modifier.matchParentSize().then(anchor)) {
+                    DropdownMenu(
+                        expanded = open,
+                        onDismissRequest = { open = false },
+                        modifier = Modifier.heightIn(max = style.menuMaxHeight ?: Dp.Unspecified),
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) { menu() }
+                }
             }
         }
         if (useDialog && open) {

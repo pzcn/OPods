@@ -712,6 +712,56 @@ class ComposeScreenTest {
         }
     }
 
+    @Test fun gestureActionsUseMiuixDropdown() = checkGestureMenu(MiuixKit)
+
+    @Test fun gestureActionsUseMiuixDropdownWithoutGlass() = checkGestureMenu(MiuixKit, glass = false)
+
+    @Config(qualifiers = "w340dp-h640dp-xhdpi")
+    @Test fun gestureActionsUseMd3eDropdown() = checkGestureMenu(Md3eKit)
+
+    private fun checkGestureMenu(renderer: PodsKit, glass: Boolean = true) {
+        val md3e = renderer === Md3eKit
+        vm.environment(json(ONBOARDING_COMPLETE to true, "theme" to if (md3e) "dark" else "light",
+            "textScale" to if (md3e) 1.25 else 1.0, "floatingBar" to false,
+            "liquidGlass" to if (glass) "ultra" else "off"))
+        val key = "gesture.2.1.2"
+        val frame = demoFrame()
+        frame.getJSONObject("device").getJSONObject("controls").put(key,
+            json("value" to 6, "options" to listOf(0, 1, 3, 5, 6, 7, 8, 13, 17)))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, renderer) }
+        ui.onNodeWithText("控制").performClick()
+        ui.onNodeWithText("耳机手势").performScrollTo().performClick()
+        // Binary actions also use a menu. Picking the current action must not send a command.
+        ui.onAllNodesWithText("单击").onFirst().performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(480)
+        ui.onNodeWithText("无操作").assertIsDisplayed()
+        ui.onAllNodesWithText("播放 / 暂停").onLast().performClick()
+        ui.mainClock.advanceTimeBy(400)
+        ui.onNodeWithText("无操作").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(emptyList<Pair<String, Int>>(), writes) }
+        ui.onAllNodesWithText("双击").onLast().performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(480)
+        // Miuix hosts its non-glass popup in a window-sized dialog. Measure the menu itself.
+        if (md3e) ui.onNode(isPopup()).assertExists()
+        ui.onNodeWithText("取消").assertDoesNotExist()
+        ui.onNodeWithText("语音助手").assertIsDisplayed()
+        val menu = ui.onNode(hasScrollAction() and hasAnyDescendant(hasText("语音助手")))
+        val name = when {
+            md3e -> "gesture-md3e"
+            glass -> "gesture-miuix"
+            else -> "gesture-miuix-plain"
+        }
+        capture(name, node = menu)
+        val bounds = menu.fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("Menu should stay compact: $bounds",
+            bounds.height <= 304f * ui.density.density && bounds.width < 280f * ui.density.density)
+        ui.onNodeWithText("游戏模式").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(400)
+        ui.onNodeWithText("语音助手").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(listOf(key to 17), writes) }
+    }
+
     @Test fun liquidSwitchDragCommitsOnceAndIgnoresVerticalScroll() {
         val changes = mutableListOf<Boolean>()
         ui.setContent {

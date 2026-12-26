@@ -52,6 +52,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
@@ -596,11 +597,13 @@ internal object MiuixKit : PodsKit {
             }
             backdrop != null -> GlassDropdownPreference(
                 items = items, selectedIndex = index, title = title, backdrop = backdrop,
+                sizing = style.menuMaxHeight?.let { GlassPopupSizing(maxHeight = it) } ?: GlassPopupSizing(),
                 enabled = enabled, startAction = leadingIcon(icon, enabled), insideMargin = rowInsets,
                 onSelectedIndexChange = choose,
             )
             else -> WindowDropdownPreference(
                 items = items, selectedIndex = index, title = title, enabled = enabled,
+                maxHeight = style.menuMaxHeight,
                 startAction = leadingIcon(icon, enabled), insideMargin = rowInsets, onSelectedIndexChange = choose,
             )
         }

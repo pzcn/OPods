@@ -279,7 +279,8 @@ internal fun controlIcon(key: String) = when (key) {
             val options = (values + custom + actual).distinct()
             val style = when {
                 k == "spatial" && options.size in 2..3 -> ChoiceStyle.Inline
-                k.startsWith("gesture.") || k == "priority" || options.size > 6 -> ChoiceStyle.List
+                k.startsWith("gesture.") -> ChoiceStyle.CompactMenu
+                k == "priority" || options.size > 6 -> ChoiceStyle.List
                 else -> ChoiceStyle.Menu
             }
             kit.Choice(label, options.map { s.optionName(k, it) }, options.indexOf(actual), editable, icon, style) {

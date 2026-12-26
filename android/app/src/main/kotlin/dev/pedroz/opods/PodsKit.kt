@@ -25,7 +25,9 @@ internal data class Palette(
 )
 
 /** Compact menus for short names, inline for comparable modes, lists for detailed options. */
-internal enum class ChoiceStyle { Menu, Inline, List }
+internal enum class ChoiceStyle(val menuMaxHeight: Dp? = null) {
+    Menu, CompactMenu(304.dp), Inline, List,
+}
 
 internal enum class GlassMode { Off, Standard, Ultra }
 
