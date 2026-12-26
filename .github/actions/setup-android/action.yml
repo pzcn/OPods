@@ -8,7 +8,12 @@ runs:
       with:
         distribution: temurin
         java-version: '21'
-        cache: gradle
+
+    # One owner for the wrapper, dependencies and Gradle's local task cache.
+    - name: Set up Gradle caching
+      uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      with:
+        cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
     - name: Set up Rust toolchain
       uses: dtolnay/rust-toolchain@stable
@@ -16,6 +21,7 @@ runs:
         targets: aarch64-linux-android
 
     - name: Install Android SDK 37.2 & matching NDK
+      id: sdk
       shell: bash
       run: |
         set -euo pipefail
@@ -28,3 +34,12 @@ runs:
         "$SDKMANAGER" "platforms;android-37.2" "build-tools;37.0.0" "ndk;$NDK_VER"
         test -f "$ANDROID_HOME/platforms/android-37.2/android.jar"
         test -x "$ANDROID_HOME/ndk/$NDK_VER/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+        echo "ndk=$NDK_VER" >> "$GITHUB_OUTPUT"
+
+    # rust-cache includes the job ID, toolchain and Cargo manifests in its key.
+    - name: Cache Cargo dependencies for Android
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        key: aarch64-linux-android-ndk-${{ steps.sdk.outputs.ndk }}
+        cache-bin: false
+        save-if: ${{ github.ref == 'refs/heads/main' }}

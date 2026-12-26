@@ -57,7 +57,7 @@ jobs:
       - name: Build release APK
         run: |
           set -euo pipefail
-          bash android/gradlew -p android --max-workers=2 :app:assembleRelease
+          bash android/gradlew -p android --max-workers=2 --build-cache :app:assembleRelease
           mkdir -p dist
           if [[ "$OBUDS_PREVIEW" == true ]]; then
             cp android/app/build/outputs/apk/release/app-release.apk "dist/$APK_NAME.apk"
