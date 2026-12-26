@@ -28,6 +28,37 @@ class BatteryHistoryTest {
         assertTrue(batteryHistory(rows, 6, now + 2 * six).readings.isEmpty())
     }
 
+    @Test fun offlineLevelsRetainTheActualTimeOfEachPartsLastReading() {
+        fun part(ago: Long, side: Int, level: Int) = sample(ago)
+            .put("fresh", org.json.JSONArray(List(3) { it == side }))
+            .put("levels", org.json.JSONArray(List(3) { if (it == side) level else 100 }))
+        val rows = listOf(
+            part(2 * DAY_MILLIS, 2, 40),
+            part(5 * minute, 0, 65),
+            part(4 * minute, 1, 69),
+            part(4 * minute, 0, 64),
+            sample(3 * minute, fresh = false),
+            part(2 * minute, 1, 127),
+            sample(minute, mode = "end"),
+            part(-minute, 2, 80),
+        )
+        val latest = batteryHistory(rows, 7 * 24, now).latestBySide
+        assertEquals(listOf(64, 69, 40), latest.mapIndexed { side, row -> row?.get(side)?.level })
+        assertEquals(listOf(now - 4 * minute, now - 4 * minute, now - 2 * DAY_MILLIS), latest.map { it?.time })
+        assertNull(batteryHistory(rows, 24, now).latestBySide[2])
+        val day = batteryHours(rows, now)
+        assertEquals(listOf(64), day[0].filterNotNull())
+        assertEquals(listOf(69), day[1].filterNotNull())
+        assertTrue(day[2].all { it == null })
+    }
+
+    @Test fun offlineLevelsOmitUnavailablePartsAndRejectExpiredSamples() {
+        val rows = listOf(sample(PowerLog.WEEK_MS + 1), sample(minute, fresh = false), sample(0, mode = "end"))
+        assertTrue(batteryHistory(rows, 7 * 24, now).latestBySide.all { it == null })
+        val latest = batteryHistory(rows + sample(0), 7 * 24, now).latestBySide
+        assertEquals(listOf(70, null, null), latest.mapIndexed { side, row -> row?.get(side)?.level })
+    }
+
     @Test fun periodsHaveFixedTimeBoundsAndRespectCaseOnlySamples() {
         val day = 24 * 60 * minute
         val case = sample(0).put("fresh", org.json.JSONArray(listOf(false, false, true)))

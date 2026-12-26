@@ -1873,12 +1873,16 @@ class ComposeScreenTest {
         ui.onNode(hasText("充电盒") and hasText("上次")).performClick()
         ui.mainClock.advanceTimeBy(500)
         ui.onNodeWithText("连接 6 小时").assertIsSelected()
+        ui.onNodeWithText("上次记录 · ", substring = true).assertIsDisplayed()
         ui.onNodeWithText("左耳 69%").assertIsDisplayed()
+        ui.onNodeWithText("右耳 68%").assertIsDisplayed()
+        ui.onNodeWithText("充电盒 73%").assertIsDisplayed()
         ui.onNodeWithText("5 分钟").assertIsDisplayed()
         capture("battery-gap-$hoursAgo")
         ui.onNodeWithText("24 小时").performClick()
         if (hoursAgo > 24) {
             ui.onNodeWithText("左耳 69%").assertDoesNotExist()
+            ui.onNodeWithText("上次记录的电量").assertDoesNotExist()
             ui.onNodeWithText("查看过去 7 天").performClick()
             ui.onNodeWithText("7 天").assertIsSelected()
         }
@@ -2033,6 +2037,8 @@ class ComposeScreenTest {
         ui.onNodeWithText("白噪音").performScrollTo().performClick()
         ui.onNodeWithText("音源").assertExists()
         ui.onNodeWithText("耳机手势联动").assertDoesNotExist()
+        ui.onNodeWithText("耳机专注").assertDoesNotExist()
+        ui.onNodeWithText("手机播放").assertDoesNotExist()
         ui.onNodeWithText("默认白噪音").assertDoesNotExist()
         ui.onNodeWithText("默认").assertDoesNotExist()
         capture("white-basic")
@@ -2107,12 +2113,18 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals(listOf("conversation" to 0, "voiceCommand" to 1), writes) }
     }
 
+    private fun zenFrame(
+        value: Int?, worn: Boolean = true, scene: Int = -1, name: String = "", valid: Boolean = true,
+    ) = demoFrame().put("whiteNoise", sampleWhiteNoise()).apply {
+        val device = obj("device")
+        device.put("parts", org.json.JSONArray(listOf(json("wear" to 7), json("wear" to if (worn) 7 else 1))))
+        device.put("zenFile", json("id" to scene, "name" to name, "valid" to valid))
+        if (value != null) device.obj("controls").put("offlineZen", json("value" to value, "options" to listOf(0, 1)))
+    }
+
     @Test fun offlineZenUsesTheEarbudSwitchWithoutStartingPhoneAudio() {
         vm.environment(json(ONBOARDING_COMPLETE to true))
-        val frame = demoFrame().put("whiteNoise", sampleWhiteNoise())
-        frame.getJSONObject("device").getJSONObject("controls")
-            .put("offlineZen", json("value" to 0, "options" to listOf(0, 1)))
-        vm.accept(frame)
+        vm.accept(zenFrame(0, worn = false))
         val requests = mutableListOf<String>()
         ui.setContent {
             OPodsApp(vm, { method, args, done ->
@@ -2121,12 +2133,81 @@ class ComposeScreenTest {
             }, MiuixKit)
         }
         ui.onNodeWithContentDescription("控制").performClick()
-        ui.onNodeWithText("播放耳机内的白噪音").assertDoesNotExist()
+        ui.onNodeWithText("耳机专注").assertDoesNotExist()
         ui.onNodeWithText("白噪音").performScrollTo().performClick()
-        ui.onNodeWithText("播放耳机内的白噪音").performScrollTo().performClick()
+        ui.onNodeWithText("清晨阳光").assertExists()
+        ui.onNodeWithText("长捏耳机柄 3 秒播放", substring = true).assertExists()
+        ui.onNodeWithText("手机播放").assertExists()
+        ui.onNodeWithText("耳机专注").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(0, writes.size)
+            vm.accept(zenFrame(0))
+        }
+        ui.onNodeWithText("耳机专注").performClick()
         ui.runOnIdle {
             assertEquals(listOf("offlineZen" to 1), writes)
+            vm.accept(zenFrame(1, worn = false))
+            org.junit.Assert.assertTrue(vm.state.value.accepts("offlineZen", 0))
+        }
+        ui.onNodeWithContentDescription("播放").performScrollTo().performClick()
+        ui.onNodeWithText("冥想").performScrollTo().performClick()
+        ui.onNodeWithText("请先关闭耳机专注").assertExists()
+        ui.mainClock.advanceTimeBy(2600)
+        ui.onNodeWithText("耳机专注").performScrollTo().assertIsEnabled()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        ui.runOnIdle {
+            assertEquals(listOf("offlineZen" to 1, "offlineZen" to 0), writes)
             org.junit.Assert.assertFalse("whiteNoisePlay" in requests || "whiteNoiseDownload" in requests)
+        }
+    }
+
+    @Config(qualifiers = "w320dp-h680dp-xhdpi")
+    @Test fun offlineZenShowsOnlyTheValidStoredSceneAndNeverChangesPhoneSelection() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "liquidGlass" to "off"))
+        // The earbuds can report their scene while the old phone catalog is still attached.
+        vm.accept(zenFrame(null, scene = 23, name = "风吹竹林").put("whiteNoise", sampleWhiteNoise("BB")))
+        ui.setContent { OPodsApp(vm, dispatch, Md3eKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("白噪音").performScrollTo().performClick()
+        ui.onNodeWithText("风吹竹林").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("正在读取…").assertExists()
+        ui.onNodeWithText("夜间露营").assertDoesNotExist()
+        ui.runOnIdle { vm.accept(zenFrame(0, scene = 23, name = "camp.bin")) }
+        ui.onNodeWithText("camp.bin").assertDoesNotExist()
+        ui.onAllNodesWithText("夜间露营").assertCountEquals(2)
+        capture("white-offline")
+        ui.runOnIdle { vm.accept(zenFrame(0, scene = 23, name = "camp.bin", valid = false)) }
+        ui.onNodeWithText("文件不完整").assertExists()
+        ui.onAllNodesWithText("夜间露营").assertCountEquals(1)
+        ui.runOnIdle { assertEquals(0, writes.size) }
+    }
+
+    @Test fun offlineZenDashboardTracksEarbudPushesAndStopsOnlyTheSameDevice() {
+        val phone = sampleWhiteNoise("AA")
+        val calls = mutableListOf<String>()
+        fun show(active: Int, address: String = "AA") {
+            vm.accept(zenFrame(active, scene = 23).put("phase", "connected").put("address", address)
+                .put("whiteNoise", phone))
+        }
+        show(0)
+        val state = mutableStateOf(vm.state.value)
+        val record: Dispatch = { method, _, done -> calls += method; done(true) }
+        ui.setContent {
+            MiuixKit.Theme(liquidAppearance.copy(glass = GlassMode.Off)) {
+                Screen(state.value, vm, record, {}, {}, {}).DashboardWhiteNoise(Modifier, editPreview = false)
+            }
+        }
+        ui.onNodeWithContentDescription("播放白噪音").assertExists()
+        ui.runOnIdle { show(1); state.value = vm.state.value }
+        ui.onNodeWithText("耳机播放中").assertExists()
+        ui.onNodeWithText("夜间露营").assertExists()
+        ui.onNodeWithContentDescription("停止耳机专注").performClick()
+        // A card left on screen from the previous connection must not stop a new device.
+        ui.runOnIdle { show(1, "BB") }
+        ui.onNodeWithContentDescription("停止耳机专注").performClick()
+        ui.runOnIdle {
+            assertEquals(listOf("offlineZen" to 0), writes)
+            assertEquals(emptyList<String>(), calls)
         }
     }
 

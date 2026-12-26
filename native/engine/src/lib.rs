@@ -214,6 +214,14 @@ pub struct FocusTrigger {
     pub action: u8,
 }
 
+/// On-earbud Zen Mode Air scene. The factory sound has the signed file ID -1.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+pub struct ZenFile {
+    pub id: i32,
+    pub name: String,
+    pub valid: bool,
+}
+
 #[derive(Default, Clone, PartialEq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -274,6 +282,8 @@ pub struct Device {
     /// Deduplicated focus / white-noise trigger pushed via 0x0204 event 0xF1 (0x12) or 0x0A.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus_trigger: Option<FocusTrigger>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zen_file: Option<ZenFile>,
     /// Active exclusive earbud task, including Golden Sound calibration and profile sync.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_task: Option<String>,

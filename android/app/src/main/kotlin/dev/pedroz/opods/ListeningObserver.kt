@@ -16,6 +16,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
+internal fun Context.zenCallActive(): Boolean {
+    // Includes ringing, calls on another Bluetooth route and VoIP. No call log
+    // or phone-state permission is needed, and a silent/muted call still counts.
+    val mode = getSystemService(AudioManager::class.java)?.mode ?: return false
+    return mode >= AudioManager.MODE_RINGTONE
+}
+
 // Audio mode and music activity are phone-wide. Neither identifies the headset.
 internal fun listeningState(
     mode: Int, callHere: Boolean = false, musicActive: Boolean = false,
@@ -35,6 +42,7 @@ internal fun listeningState(
 internal class ListeningObserver(
     context: Context,
     private val address: String,
+    private val onCallChanged: (Boolean) -> Unit = {},
     private val onChanged: (String) -> Unit,
 ) : BluetoothProfile.ServiceListener {
     private val app = context.applicationContext
@@ -45,6 +53,7 @@ internal class ListeningObserver(
     private val releases = mutableListOf<() -> Unit>()
     private val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
     private var active = false
+    private var inCall = false
     var state = "unknown"
         private set
 
@@ -111,6 +120,11 @@ internal class ListeningObserver(
 
     private fun refresh() {
         if (!active) return
+        val call = app.zenCallActive()
+        if (call != inCall) {
+            inCall = call
+            onCallChanged(call)
+        }
         val next = runCatching { readState() }.getOrDefault("unknown")
         if (state != next) {
             state = next

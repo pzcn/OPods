@@ -20,14 +20,34 @@ import org.robolectric.annotation.GraphicsMode
 class BatteryChartTest {
     @get:Rule val ui = createComposeRule()
 
-    private fun render(chart: BatteryHistory) {
+    private fun render(chart: BatteryHistory, offline: Boolean = false) {
         NativeLanguage.resolve("zh", "zh")
         ui.setContent {
             MiuixKit.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "", false)) {
-                BatteryChart(chart)
+                BatteryChart(chart, includeCase = offline, offline = offline)
             }
         }
         ui.mainClock.advanceTimeBy(600)
+    }
+
+    @Test fun offlineLegendKeepsSeparateReadingsUntilTheUserPicksATime() {
+        val now = 1_750_000_000_000L
+        val times = listOf(now - HOUR_MILLIS, now - 60_000L)
+        val chart = batteryHistory(listOf(
+            json("time" to times[0], "levels" to listOf(80, 54, 31), "fresh" to listOf(false, false, true)),
+            json("time" to times[1], "levels" to listOf(63, 54, 99), "fresh" to listOf(true, false, false)),
+        ), 24, now)
+        render(chart, offline = true)
+        ui.onNodeWithText("上次记录的电量").assertIsDisplayed()
+        ui.onNodeWithText("左耳 63%").assertIsDisplayed()
+        ui.onNodeWithText("充电盒 31%").assertIsDisplayed()
+        ui.onNodeWithText("右耳", substring = true).assertDoesNotExist()
+        val format = java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")
+            .withZone(java.time.ZoneId.systemDefault())
+        times.forEach { ui.onNodeWithText(format.format(java.time.Instant.ofEpochMilli(it))).assertIsDisplayed() }
+        ui.onNodeWithText("充电盒").performClick()
+        ui.onNodeWithText("充电盒 31%").assertDoesNotExist()
+        ui.onNodeWithText("上次记录 · ", substring = true).assertIsDisplayed()
     }
 
     @Test fun hiddenCaseOnlyReadingsDoNotStealTheEarbudCursor() {

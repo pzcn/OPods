@@ -123,7 +123,7 @@ internal fun controlName(key: String): String = when (key) {
     "virtualBass" -> tr("虚拟低音", "Virtual bass")
     "swift" -> tr("Windows Swift Pair", "Windows Swift Pair")
     "camera" -> tr("遥控拍照", "Camera control")
-    "offlineZen" -> tr("播放耳机内的白噪音", "Play sound stored on earbuds")
+    "offlineZen" -> tr("耳机专注", "Zen Mode Air")
     "freeTalk" -> tr("智能免摘对话", "Conversation mode")
     "gameEq" -> tr("PEL 赛场高清音效", "Enhanced PEL audio")
     "gameAudio" -> tr("游戏音效强化", "Enhanced sound effects")

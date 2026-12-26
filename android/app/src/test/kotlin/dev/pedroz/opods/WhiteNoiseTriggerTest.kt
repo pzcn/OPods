@@ -1,6 +1,7 @@
 package dev.pedroz.opods
 
 import android.app.Application
+import android.media.AudioManager
 import android.os.Looper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +19,46 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class WhiteNoiseTriggerTest {
+    @Test fun earbudsAndCallsInterruptThePhonePlayerWithoutChangingItsDefault() {
+        val app = RuntimeEnvironment.getApplication()
+        val audio = app.getSystemService(AudioManager::class.java)
+        val buds = "AA:BB:CC:DD:EE:03"
+        val other = "AA:BB:CC:DD:EE:04"
+        val file = app.filesDir.resolve("white_noise/official_24.mp3")
+        file.parentFile!!.mkdirs()
+        file.writeBytes(ByteArray(2048))
+        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(file.absolutePath), ShadowMediaPlayer.MediaInfo(60_000, 0))
+        fun playing(): Boolean {
+            shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+            return WhiteNoiseManager.snapshot(app, buds).getBoolean("playing")
+        }
+        try {
+            WhiteNoiseManager.attach(app, buds)
+            WhiteNoiseManager.play(app, "24", buds)
+            WhiteNoiseManager.playbackChanged(other, playingOnBuds = true, inCall = false)
+            assertTrue(playing())
+            WhiteNoiseManager.playbackChanged(buds, playingOnBuds = true, inCall = false)
+            assertFalse(playing())
+            WhiteNoiseManager.onEarbudTrigger(app, buds, "toggle")
+            assertFalse(playing())
+            WhiteNoiseManager.playbackChanged(buds, playingOnBuds = false, inCall = false)
+            assertFalse(playing())
+            WhiteNoiseManager.play(app, "24", buds)
+            assertTrue(playing())
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            assertTrue(app.zenCallActive())
+            WhiteNoiseManager.playbackChanged(buds, playingOnBuds = false, inCall = true)
+            WhiteNoiseManager.play(app, "23", buds)
+            assertFalse(playing())
+            assertEquals("24", WhiteNoiseManager.snapshot(app, buds).getString("selectedTrackId"))
+            audio.mode = AudioManager.MODE_NORMAL
+            assertFalse(playing())
+        } finally {
+            audio.mode = AudioManager.MODE_NORMAL
+            WhiteNoiseManager.resetSession()
+        }
+    }
+
     @Test fun focusGestureTogglesTheSelectedSoundOnlyForTheActiveEarbuds() {
         val app = RuntimeEnvironment.getApplication()
         val buds = "AA:BB:CC:DD:EE:01"

@@ -159,6 +159,10 @@ impl Oplus {
             }
             0x0a => {
                 self.log_protocol(now, 0x204, Some(event), &[], data);
+                if self.has("offlineZen") {
+                    self.offline_zen_event(data);
+                    return;
+                }
                 if self.bit(21) || self.keys.iter().any(|row| row[1] == 1 && row[3] == 18) {
                     match data.first() {
                         Some(0) => self.emit_focus_trigger("stop", 0, 0, now),
@@ -185,7 +189,15 @@ impl Oplus {
         }
     }
     fn battery(&mut self, b: &[u8], source: &'static str, now: u64) -> bool {
-        let Some(list) = parts(b) else { return false };
+        // Both 0x8106 and 0x0204/1 carry a counted list. A vendor extension
+        // after the list is not another reading. Keep strict lengths elsewhere.
+        let Some(list) = b
+            .first()
+            .and_then(|&count| b.get(..1 + usize::from(count) * 2))
+            .and_then(parts)
+        else {
+            return false;
+        };
         if list.iter().any(|(_, v)| v & 127 > 100 && v & 127 != 127) {
             return false;
         }

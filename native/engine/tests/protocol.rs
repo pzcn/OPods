@@ -126,6 +126,40 @@ fn battery_observations_are_independent_of_ui_changes() {
     assert!(d.update(Event::Poll, 300_005).power.is_empty());
 }
 #[test]
+fn battery_count_excludes_extension_bytes_from_queries_and_pushes() {
+    let mut d = driver_with_capabilities(resolve("067410", "").unwrap(), &[]);
+    let query = only_frame(&d.update(Event::Refresh, 100));
+    assert_eq!(query.cmd, 0x106);
+    let reply = encode(0x8106, query.seq, &[0, 2, 1, 88, 2, 0x80 | 75, 3, 15]);
+    let batch = d.update(Event::Received(&reply), 110);
+    assert_eq!(batch.power.len(), 1);
+    let report = &batch.power[0];
+    assert_eq!(report.fresh, [true, true, false]);
+    assert_eq!(report.parts[0].percent, Some(88));
+    assert_eq!(report.parts[1].percent, Some(75));
+    assert!(report.parts[1].charging);
+    assert_eq!(report.parts[2].percent, None);
+
+    let push = encode(0x204, 255, &[1, 2, 1, 0xff, 2, 74, 0xfe]);
+    let batch = d.update(Event::Received(&push), 120);
+    assert_eq!(batch.power.len(), 1);
+    assert_eq!(batch.power[0].fresh, [false, true, false]);
+    assert_eq!(batch.power[0].parts[0].percent, None);
+    assert_eq!(batch.power[0].parts[1].percent, Some(74));
+    assert!(!batch.power[0].parts[1].charging);
+
+    for invalid in [
+        &[1, 0, 1, 55][..],      // no declared readings
+        &[1, 2, 1, 55, 2],       // missing value
+        &[1, 2, 1, 55, 1, 3, 4], // duplicate part, even with an extension
+    ] {
+        let push = encode(0x204, 255, invalid);
+        assert!(d.update(Event::Received(&push), 130).power.is_empty());
+        assert_eq!(d.current().parts[1].percent, Some(74));
+    }
+}
+
+#[test]
 fn fast_pair_standalone_message_may_be_payload_of_a_buffered_frame() {
     let mut stream = FastPair::default();
     let message = [3, 3, 0, 3, 80, 70, 60];
@@ -3825,6 +3859,12 @@ fn camera_offline_zen_and_voice_commands_only_write_reported_switches_and_read_b
         assert!(d.update(change(key, 1), 100).frames.is_empty());
         d.update(Event::Received(&encode(0x503, 255, &[1, id, 0])), 110);
         assert_eq!(d.current().value(key), Some(0));
+        if key == "offlineZen" {
+            d.update(
+                Event::Received(&encode(0x204, 255, &[2, 2, 1, 3, 2, 3])),
+                115,
+            );
+        }
         let write = d.update(change(key, 1), 120);
         let write = Stream::default().feed(&write.frames[0]).remove(0);
         assert_eq!((write.cmd, write.data), (0x403, vec![id, 1]));

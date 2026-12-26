@@ -49,7 +49,10 @@ internal class PowerSession(val address: String, val id: Long) {
             val p = peers.optJSONObject(it)
             p != null && p.optBoolean("connected") && !p.optBoolean("local") && p.optBoolean("playing")
         }
-        val playing = audio == "playing" || remote
+        // Onboard playback has no Android audio stream. Only count the state
+        // reported by the buds, never a pending switch or the stored filename.
+        val onboard = snapshot.optJSONObject("controls")?.optJSONObject("offlineZen")?.number("value") == 1
+        val playing = audio == "playing" || remote || onboard
         val active = List(2) {
             val ear = parts[it]
             ear.worn || (!supported(4) && playing && !ear.docked && ear.percent != null)

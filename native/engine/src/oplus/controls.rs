@@ -577,7 +577,7 @@ impl Oplus {
             }
             // A wear-gated task can outlast the 30 s wear cache. Keep the
             // original intent pending and read both buds before arming the task.
-            "ring" | "fit" | "personal" | "postureCalibrate" | "postureDetect"
+            "ring" | "fit" | "personal" | "postureCalibrate" | "postureDetect" | "offlineZen"
                 if v > 0 && self.bit(4) && !self.fresh_wear(now) =>
             {
                 (0x109, vec![], query(0x109))
@@ -771,6 +771,20 @@ impl Oplus {
                     .ok_or(OpError::new("unsupported"))?;
                 if !self.switch_enabled(id, key) || !self.bit(7) {
                     return Err(OpError::new("unsupported"));
+                }
+                if key == "offlineZen" && v == 1 {
+                    if !self.fresh_wear(now) {
+                        return Err(OpError::new("checkWear"));
+                    }
+                    if self.state.parts[..2]
+                        .iter()
+                        .any(|p| p.charging || p.wear.is_none_or(|flags| flags & 2 == 0))
+                    {
+                        return Err(OpError::new("wear"));
+                    }
+                    if self.state.zen_file.as_ref().is_some_and(|f| !f.valid) {
+                        return Err(OpError::new("condition"));
+                    }
                 }
                 if key == "hires"
                     && v == 1

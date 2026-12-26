@@ -68,6 +68,9 @@ internal class BatteryHistory(
     private val timestamps = LongArray(readings.size) { readings[it].position }
     val times = timestamps.asList()
     val rollingDay = !connected && end - start == DAY_MILLIS
+    // Only the visible period's fresh points qualify. One bud's new report
+    // must not move the timestamp of the other bud or the case.
+    val latestBySide by lazy { List(3) { side -> readings.lastOrNull { it[side] != null } } }
     fun fraction(position: Long) = if (end == start) 1f else (position - start).toFloat() / (end - start)
 
     // A line can span intervening reports from another ear or the case. Index each
@@ -215,7 +218,7 @@ internal fun batteryHistory(window: BatteryWindow): BatteryHistory {
                     tr("连接耳机后会自动记录电量变化。", "Battery readings are saved while connected."))
             }
         } else {
-            key(range) { BatteryChart(chart, includeCase = fromTrend) }
+            key(range) { BatteryChart(chart, includeCase = fromTrend || !s.online, offline = !s.online) }
         }
     }
     if (chart.breaks.isNotEmpty() && chart.readings.isNotEmpty()) {
@@ -345,7 +348,7 @@ internal fun DrawScope.drawBatteryTrace(chart: BatteryHistory, side: Int, color:
 private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
     .format(DateTimeFormatter.ofPattern(pattern))
 
-@Composable internal fun BatteryChart(history: BatteryHistory, includeCase: Boolean = false) {
+@Composable internal fun BatteryChart(history: BatteryHistory, includeCase: Boolean = false, offline: Boolean = false) {
     val hasCase = remember(history) { history.readings.any { it[2] != null } }
     // A case-only report cannot supply either earbud's cursor value when its line is hidden.
     val buds = remember(history) {
@@ -358,11 +361,21 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
     val onlyCase = buds == null
     val chart = if (showCase) history else buds ?: history
     // Keep a selected point across minute ticks while the visible readings stay the same.
-    var focus by remember(showCase, chart.times) { mutableIntStateOf(chart.readings.lastIndex) }
+    var focus by remember(showCase, chart.times, offline) { mutableStateOf<Int?>(null) }
+    val latest = offline && focus == null
     val palette = batteryColors()
     val lastSide = if (onlyCase || (showCase && hasCase)) 2 else 1
     val longRange = chart.connected || chart.end - chart.start >= DAY_MILLIS
-    val reading = chart.readings.getOrNull(focus)
+    val reading = if (latest) null else chart.readings.getOrNull(focus ?: chart.readings.lastIndex)
+    val lastTimes = remember(offline, chart, lastSide) {
+        if (offline) List(lastSide + 1) { side ->
+            chart.latestBySide[side]?.let { batteryDate(it.time, "MM-dd HH:mm") }
+        } else emptyList()
+    }
+    val commonTime = lastTimes.filterNotNull().distinct().singleOrNull()
+    // Keep moving cursor state out of the cache that records the full traces.
+    val cursorReading by rememberUpdatedState(reading)
+    val showLatest by rememberUpdatedState(latest)
     val caption = when (reading?.mode) {
         "normal" -> tr("播放", "Playback")
         "anc" -> tr("降噪 / 通透", "ANC / Transparency")
@@ -372,8 +385,12 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
     }
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val time = reading?.let { batteryDate(it.time, if (longRange) "MM-dd HH:mm" else "HH:mm") }
-                ?: tr("暂无记录", "No readings")
+            val time = when {
+                latest && commonTime != null -> tr("上次记录 · $commonTime", "Last reading · $commonTime")
+                latest -> tr("上次记录的电量", "Last known levels")
+                reading != null -> batteryDate(reading.time, if (longRange) "MM-dd HH:mm" else "HH:mm")
+                else -> tr("暂无记录", "No readings")
+            }
             kit.Label(if (caption.isEmpty()) time else "$time · $caption", Modifier.weight(1f), 14, colors.muted)
             if (hasCase && !onlyCase) {
                 kit.Label(tr("充电盒", "Case"), Modifier.clip(CircleShape)
@@ -386,12 +403,18 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(tr("左耳", "Left"), tr("右耳", "Right"), tr("充电盒", "Case")).forEachIndexed { i, label ->
                 if (i <= lastSide && (!onlyCase || i == 2)) {
-                    val point = reading?.get(i)
+                    val row = if (latest) chart.latestBySide[i] ?: return@forEachIndexed else reading
+                    val point = row?.get(i)
                     val level = point?.let { "${it.level}%" } ?: "—"
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        LegendDot(palette[i])
-                        kit.Label("$label $level", size = 13, bold = true)
-                        if (point?.charging == true) Glyph(R.drawable.ic_dash_bolt, palette[i], 14.dp)
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LegendDot(palette[i])
+                            kit.Label("$label $level", size = 13, bold = true)
+                            if (point?.charging == true) Glyph(R.drawable.ic_dash_bolt, palette[i], 14.dp)
+                        }
+                        if (latest && commonTime == null) {
+                            lastTimes[i]?.let { kit.Label(it, size = 12, color = colors.muted) }
+                        }
                     }
                 }
             }
@@ -413,8 +436,8 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
                     detectTapGestures { select(it.x) }
                 }.pointerInput(chart) {
                     detectHorizontalDragGestures(
-                        onDragEnd = { focus = chart.readings.lastIndex },
-                        onDragCancel = { focus = chart.readings.lastIndex },
+                        onDragEnd = { focus = null },
+                        onDragCancel = { focus = null },
                     ) { change, _ -> select(change.position.x) }
                 }.drawWithCache {
                     val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
@@ -438,15 +461,14 @@ private fun batteryDate(ms: Long, pattern: String) = Instant.ofEpochMilli(ms).at
                                 val x = chart.fraction(boundary) * size.width
                                 drawLine(cursor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx(), pathEffect = dash)
                             }
-                            val current = chart.readings.getOrNull(focus)
-                            val x = current?.let { chart.fraction(it.position) * size.width }
+                            val x = cursorReading?.let { chart.fraction(it.position) * size.width }
                             if (x != null) drawLine(cursor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
                             traces.forEachIndexed { side, trace ->
                                 drawLayer(trace)
-                                if (x == null) return@forEachIndexed
-                                val point = current[side] ?: return@forEachIndexed
+                                val row = (if (showLatest) chart.latestBySide[side] else cursorReading) ?: return@forEachIndexed
+                                val point = row[side] ?: return@forEachIndexed
                                 val y = size.height * (1 - point.level / 100f)
-                                drawCircle(palette[side], 4.dp.toPx(), Offset(x, y))
+                                drawCircle(palette[side], 4.dp.toPx(), Offset(chart.fraction(row.position) * size.width, y))
                             }
                         }
                     }

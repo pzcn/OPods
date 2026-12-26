@@ -47,6 +47,21 @@ class PowerSessionTest {
         assertEquals("end", session.sample(snap, "end", 4, 4)!!.getString("mode"))
     }
 
+    @Test fun onboardPlaybackCountsOnceWithoutCreatingBatteryReadings() {
+        snap.put("zenFile", JSONObject("""{"id":-1,"valid":true}"""))
+        assertEquals("idle", session.sample(snap, "idle", 1, 1, frame())!!.getString("mode"))
+        val zen = JSONObject().put("value", 1)
+        snap.getJSONObject("controls").put("offlineZen", zen)
+        val started = session.sample(snap, "idle", 2, 2)!!
+        assertEquals("anc", started.getString("mode"))
+        assertEquals("[false,false,false]", started.getJSONArray("fresh").toString())
+        assertNull(session.sample(snap, "playing", 3, 3))
+        assertEquals("call", session.sample(snap, "call", 4, 4)!!.getString("mode"))
+        zen.put("value", 0)
+        assertEquals("idle", session.sample(snap, "idle", 5, 5)!!.getString("mode"))
+        assertEquals(1L, session.diagnostics().getJSONArray("lastRead").getLong(0))
+    }
+
     @Test fun stalePredictionsExpireWithoutInventingNewSamples() {
         val estimate = JSONObject("""{"minutes":[180,95],"diagnostics":{"lastRead":[1,600001]}}""")
         assertFalse(expireMinutes(estimate, 900001))

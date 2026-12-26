@@ -104,6 +104,31 @@ class MonitorService : Service() {
     private var listening: ListeningObserver? = null
     private var listeningHealth: ListeningHealthTracker? = null
     private var power: PowerSession? = null
+    private var callStopRequested = false
+
+    private fun syncZenPlayback(inCall: Boolean) {
+        val address = Live.address ?: return
+        val control = Live.snapshot.obj("controls").optJSONObject("offlineZen")
+        val playing = control?.number("value") == 1
+        WhiteNoiseManager.playbackChanged(address, playing, inCall)
+        if (!inCall || !playing) {
+            callStopRequested = false
+            return
+        }
+        if (callStopRequested || 0 !in control.arr("options").ints() ||
+            "offlineZen" in QuickActions.pendingKeys(Live.snapshot)) return
+        callStopRequested = true
+        val ticket = attempt
+        // Never nest a new Bluetooth transaction inside the current reply.
+        loop.post {
+            if (ticket != attempt || Live.service !== this || !callStopRequested) return@post
+            val current = Live.snapshot.obj("controls").obj("offlineZen")
+            if (current.number("value") == 1 && 0 in current.arr("options").ints() &&
+                "offlineZen" !in QuickActions.pendingKeys(Live.snapshot) && zenCallActive()) {
+                command(json("op" to "change", "key" to "offlineZen", "value" to 0))
+            }
+        }
+    }
 
     fun flushListening(address: String) {
         if (Live.address.equals(address, ignoreCase = true)) listeningHealth?.flush()
@@ -118,7 +143,9 @@ class MonitorService : Service() {
             }
         }
         listeningHealth = tracker
-        listening = ListeningObserver(this, address) { state ->
+        listening = ListeningObserver(this, address, onCallChanged = { inCall ->
+            if (session === power) syncZenPlayback(inCall)
+        }) { state ->
             if (session === power) {
                 Live.outputs = if (state == "playing") setOf(address) else emptySet()
                 tracker.onStateChanged(state)
@@ -318,6 +345,7 @@ class MonitorService : Service() {
         cameraLink = null
         wearReports.reset()
         lastFocusTriggerSeq = 0
+        callStopRequested = false
         WhiteNoiseManager.resetSession()
         listeningHealth?.stop()
         listeningHealth = null
@@ -557,6 +585,10 @@ class MonitorService : Service() {
                 }
             }
             EarbudFinderAudio.onDeviceUpdate()
+            if (Live.status == "connected" && (Live.snapshot.obj("controls").has("offlineZen") ||
+                    previous.obj("controls").has("offlineZen"))) {
+                syncZenPlayback(zenCallActive())
+            }
             Live.snapshot.optJSONObject("focusTrigger")?.let { trig ->
                 val seq = trig.optInt("seq", 0)
                 if (Live.status == "connected" && seq != 0 && seq != lastFocusTriggerSeq) {

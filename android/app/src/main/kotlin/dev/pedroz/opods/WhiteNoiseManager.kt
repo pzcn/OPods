@@ -79,6 +79,7 @@ internal object WhiteNoiseManager {
     private var timerMinutes = 0
     private var timerEndsAt = 0L
     private var activeDeviceKey: String? = null
+    private var earbudPlaying = false
     private var appContext: Context? = null
 
     private val stopTimerRunnable = Runnable { stop(notify = true) }
@@ -261,6 +262,7 @@ internal object WhiteNoiseManager {
         stop(notify = false)
         sessionToken = Any()
         activeDeviceKey = null
+        earbudPlaying = false
         downloads.clear()
         syncing = false
         lastError = null
@@ -275,6 +277,18 @@ internal object WhiteNoiseManager {
         activeDeviceKey = key
         publish(context, key)
     }
+
+    // A physical squeeze may start Zen Mode Air while the phone is still
+    // preparing a preview. Cancel autoplay as well as the current player.
+    fun playbackChanged(address: String, playingOnBuds: Boolean, inCall: Boolean) {
+        if (activeDeviceKey != normalizeDeviceKey(address)) return
+        earbudPlaying = playingOnBuds
+        if ((playingOnBuds || inCall) && (player != null || downloads.current?.autoPlay == true)) {
+            stop()
+        }
+    }
+
+    private fun playbackBlocked(context: Context) = earbudPlaying || context.zenCallActive()
 
     fun snapshot(context: Context, deviceKey: String? = null): JSONObject {
         val key = normalizeDeviceKey(deviceKey ?: activeDeviceKey)
@@ -422,6 +436,7 @@ internal object WhiteNoiseManager {
     ) {
         val app = context.applicationContext
         appContext = app
+        if (autoPlay && playbackBlocked(app)) return
         if (!autoPlay && downloads.current != null) return
         val item = readOfficialCatalog(app).firstOrNull { it.optString("id") == trackId } ?: return
         val audioUrl = item.optString("audioUrl").trim()
@@ -616,6 +631,7 @@ internal object WhiteNoiseManager {
     fun play(context: Context, trackId: String, deviceKey: String? = null, selectDefault: Boolean = true) {
         val app = context.applicationContext
         appContext = app
+        if (playbackBlocked(app)) return
         val key = normalizeDeviceKey(deviceKey ?: activeDeviceKey)
         if (selectDefault) prefs(app).edit().putString("selected_$key", trackId).apply()
 
@@ -658,6 +674,10 @@ internal object WhiteNoiseManager {
                 }
                 setOnPreparedListener { ready ->
                     if (player !== ready) return@setOnPreparedListener
+                    if (playbackBlocked(app)) {
+                        stop()
+                        return@setOnPreparedListener
+                    }
                     preparing = false
                     try {
                         ready.start()

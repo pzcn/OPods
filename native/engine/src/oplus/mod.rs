@@ -11,6 +11,7 @@ mod discovery;
 mod gestures;
 mod golden;
 mod parse;
+mod zen;
 
 #[cfg(test)]
 mod whitelist_tests;
@@ -217,13 +218,7 @@ impl Oplus {
         let manual_phone_binding = self.probe.enabled.contains("phoneLinkGestures")
             && self.keys.iter().any(|row| row[1] == 1 && row[3] == 18);
         if self.has("offlineZen") && !manual_phone_binding {
-            if self.native_switch(15) {
-                self.enqueue_low(Query {
-                    cmd: 0x10d,
-                    data: vec![1, 15],
-                    log: false,
-                });
-            }
+            self.refresh_offline_zen();
             return;
         }
         // Never discard an explicit stop just because a toggle preceded it.
@@ -327,6 +322,7 @@ impl Oplus {
         self.state.curves.clear();
         self.state.hearing = None;
         self.state.golden = None;
+        self.state.zen_file = None;
         self.state.posture = None;
         self.state.peers.clear();
         self.state.find_phone = false;
@@ -550,6 +546,7 @@ impl Oplus {
         for (bit, cmd, allow) in [
             (3, 0x108, !p.has("legacy")),
             (57, 0x130, true),
+            (21, 0x119, p.has("offlineZen")),
             (38, 0x124, self.can_boost()),
             (54, 0x12c, self.can_bands()),
             (34, 0x122, p.has("eq6") || p.has("eq10")),
@@ -937,6 +934,9 @@ impl Oplus {
             if cmd == 0x105 {
                 self.state.firmware_checked = true;
             }
+            if cmd == 0x119 && waiting.discovery.is_none() {
+                self.state.zen_file = None;
+            }
             if cmd == 0x12a && waiting.discovery.is_none() && !waiting.q.log {
                 self.fallback_spatial();
             }
@@ -1236,6 +1236,10 @@ impl Oplus {
         }
         if let Some(scan) = waiting.discovery {
             self.complete_scan(scan, &q, Some(&p.data), now);
+            return;
+        }
+        if q.cmd == 0x119 {
+            self.state.zen_file = p.data.strip_prefix(&[0]).and_then(ZenFile::parse);
             return;
         }
         if q.log {

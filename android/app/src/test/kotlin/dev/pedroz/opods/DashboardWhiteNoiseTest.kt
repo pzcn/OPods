@@ -35,6 +35,27 @@ class DashboardWhiteNoiseTest {
         assertNull(state(data.put("downloadingId", "rain")).dashboardNoise()?.action)
     }
 
+    @Test fun earbudPlaybackUsesCurrentFileEvenIfPhonePlayerIsStale() {
+        val file = json("id" to 22, "name" to "Earbud rain", "valid" to true)
+        val device = json("zenFile" to file, "controls" to json("offlineZen" to json("value" to 1)))
+        fun current(payload: JSONObject?) = PodsState(frame = json(
+            "id" to 31L, "phase" to "connected", "address" to "aa", "device" to device, "whiteNoise" to payload,
+        ))
+        val cold = current(null).dashboardNoise()!!
+        assertEquals(WhiteNoiseAction.StopEarbuds, cold.action)
+        assertTrue(cold.playing)
+        assertEquals("Earbud rain", cold.name)
+        val stale = data.put("deviceKey", "BB").put("playing", true).put("timerEndsAt", 345L)
+            .put("tracks", org.json.JSONArray(listOf(json("id" to "22", "name" to "Catalog rain"))))
+        assertEquals(cold, current(stale).dashboardNoise())
+        val local = stale.put("deviceKey", "AA")
+        assertEquals("Catalog rain", current(local).dashboardNoise()?.name)
+        assertEquals(0L, current(local).dashboardNoise()!!.endsAt)
+        file.put("valid", false)
+        assertEquals("", current(local).dashboardNoise()?.name)
+        assertNull(current(local).copy(env = json("selectedDevice" to "BB")).dashboardNoise())
+    }
+
     @Test fun aManualDownloadCannotBeCancelledByThePlayer() {
         data.put("selectedTrackId", "sea").put("downloadingId", "sea")
         val manual = state().dashboardNoise()!!

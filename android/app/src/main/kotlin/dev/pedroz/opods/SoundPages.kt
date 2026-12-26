@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
@@ -285,12 +286,13 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
     }
     val scope = s.deviceId.uppercase()
     LaunchedEffect(Unit) { command("whiteNoiseState") }
-    val data = s.frame.obj("whiteNoise")
-    if (data.str("deviceKey") != scope) {
+    val data = s.frame.optJSONObject("whiteNoise")?.takeIf { it.str("deviceKey") == scope }
+    val tracks = data?.arr("tracks")?.objects().orEmpty()
+    EarbudZen(tracks)
+    if (data == null) {
         kit.Panel { EmptyHealth(R.drawable.ic_control_lotus, tr("正在读取…", "Loading…")) }
         return
     }
-    val tracks = data.arr("tracks").objects()
     val defaultId = data.str("selectedTrackId")
     val activeTrackId = data.str("activeTrackId")
     val pendingPlayId = data.str("pendingPlayId")
@@ -332,6 +334,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
 
     var menuTrack by remember { mutableStateOf<JSONObject?>(null) }
     var delete by remember { mutableStateOf<JSONObject?>(null) }
+    val context = LocalContext.current
 
     fun toggleTrack(track: JSONObject) {
         val id = track.str("id")
@@ -340,6 +343,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
         if (isActive) {
             command("whiteNoiseStop")
         } else {
+            if (!canPlayPhoneNoise(context)) return
             viewedId = id
             val selectDefault = !supportsFocus
             if (cached) command("whiteNoisePlay", "trackId" to id, "selectDefault" to selectDefault)
@@ -531,10 +535,6 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                 }
             }
         }
-    }
-
-    if (s.value("offlineZen") != null) {
-        kit.Panel { Setting("offlineZen", icon = R.drawable.ic_control_lotus) }
     }
 
     // Visual sound library section

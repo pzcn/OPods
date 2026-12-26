@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -22,7 +23,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 
-internal enum class WhiteNoiseAction { Play, Download, Stop }
+internal enum class WhiteNoiseAction { Play, Download, Stop, StopEarbuds }
 
 internal data class DashboardNoise(
     val id: String, val name: String, val action: WhiteNoiseAction?,
@@ -33,7 +34,16 @@ internal data class DashboardNoise(
 
 internal fun PodsState.dashboardNoise(): DashboardNoise? {
     if (!online || preview) return null
-    val data = frame.optJSONObject("whiteNoise")?.takeIf { it.str("deviceKey") == deviceId.uppercase() } ?: return null
+    val data = frame.optJSONObject("whiteNoise")?.takeIf { it.str("deviceKey") == deviceId.uppercase() }
+    // A physical long press starts the earbuds without the phone player. A
+    // phone catalog may not even be attached yet, or belong to a prior device.
+    if (value("offlineZen") == 1) {
+        val file = device.optJSONObject("zenFile")?.takeIf { it.optBoolean("valid") }
+        val name = file?.let { storedZenScene(it, data?.arr("tracks")?.objects().orEmpty()) }
+        return DashboardNoise(file?.str("id").orEmpty(), name.orEmpty(), WhiteNoiseAction.StopEarbuds,
+            playing = true, downloading = false, endsAt = 0L, error = "")
+    }
+    if (data == null) return null
     val playing = data.optBoolean("playing")
     val pending = data.str("pendingPlayId")
     val download = data.str("downloadingId")
@@ -53,7 +63,8 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
 }
 
 @Composable internal fun Screen.DashboardWhiteNoise(modifier: Modifier, editPreview: Boolean) {
-    val noise = remember(s.deviceId, s.session, s.online, s.frame.optJSONObject("whiteNoise")) { s.dashboardNoise() }
+    val noise = remember(s.deviceId, s.session, s.online, s.frame.optJSONObject("whiteNoise"),
+        s.value("offlineZen"), s.device.optJSONObject("zenFile"), NativeLanguage.english) { s.dashboardNoise() }
     if (noise == null && s.online && !s.preview && !editPreview) {
         LaunchedEffect(s.deviceId, s.session) { command("whiteNoiseState") }
     }
@@ -62,6 +73,7 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
         s.preview -> tr("连接耳机后可播放", "Connect to play")
         noise == null && !editPreview -> tr("正在读取…", "Loading…")
         noise != null && noise.name.isNotBlank() -> noise.name
+        noise?.action == WhiteNoiseAction.StopEarbuds -> controlName("offlineZen")
         noise?.action == WhiteNoiseAction.Stop -> tr("当前音源", "Current sound")
         else -> tr("选择音源", "Choose a sound")
     }
@@ -82,21 +94,26 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
 
 @Composable private fun Screen.NoiseButton(noise: DashboardNoise?, editPreview: Boolean) {
     val action = noise?.action
-    val stopping = action == WhiteNoiseAction.Stop
-    val enabled = !editPreview && action != null
+    val onEarbuds = action == WhiteNoiseAction.StopEarbuds
+    val stopping = onEarbuds || action == WhiteNoiseAction.Stop
+    val enabled = !editPreview && action != null && (!onEarbuds || s.accepts("offlineZen", 0))
     val label = when {
         noise?.cancellingDownload == true -> tr("取消下载白噪音", "Cancel white noise download")
+        onEarbuds -> tr("停止耳机专注", "Stop Zen Mode Air")
         stopping -> tr("停止白噪音", "Stop white noise")
         action == WhiteNoiseAction.Download -> tr("下载并播放白噪音", "Download and play white noise")
         else -> tr("播放白噪音", "Play white noise")
     }
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
     val tap = if (editPreview) Modifier else Modifier.semantics { contentDescription = label }
         .clickable(enabled = enabled, role = Role.Button) {
             if (noise == null || !enabled) return@clickable
             val latest = vm.state.value
             if (latest.session != s.session || latest.deviceId != s.deviceId || latest.dashboardNoise() != noise) return@clickable
+            if (!stopping && !canPlayPhoneNoise(context)) return@clickable
             when (action) {
+                WhiteNoiseAction.StopEarbuds -> write("offlineZen", 0)
                 WhiteNoiseAction.Stop -> command("whiteNoiseStop")
                 WhiteNoiseAction.Play -> command("whiteNoisePlay", "trackId" to noise.id, "selectDefault" to false)
                 WhiteNoiseAction.Download -> command("whiteNoiseDownload", "trackId" to noise.id,
@@ -117,6 +134,7 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
 
 @Composable private fun NoiseStatus(noise: DashboardNoise, visible: Boolean) {
     val text = when {
+        noise.action == WhiteNoiseAction.StopEarbuds -> tr("耳机播放中", "Playing on earbuds")
         noise.playing && noise.endsAt > 0L -> {
             val lifecycle = LocalLifecycleOwner.current.lifecycle
             var now by remember(noise.endsAt) { mutableLongStateOf(System.currentTimeMillis()) }
