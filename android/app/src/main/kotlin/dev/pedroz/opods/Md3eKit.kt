@@ -1,6 +1,7 @@
 package dev.pedroz.opods
 
 import android.view.MotionEvent
+import androidx.collection.intListOf
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -161,6 +163,14 @@ private fun md3eColorScheme(appearance: Appearance): ColorScheme {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 internal object Md3eKit : PodsKit {
+    // Keep the popup aligned to the value even when a tablet has room outside the panel.
+    private val choiceAnchor = MenuAnchorPosition.Custom(
+        xCandidates = {
+            intListOf(if (layoutDirection == LayoutDirection.Ltr) anchorBounds.right - menuSize.width else anchorBounds.left)
+        },
+        yCandidates = { intListOf(anchorBounds.bottom, anchorBounds.top - menuSize.height) },
+    )
+
     override val supportsGlass: Boolean = false
 
     @Composable override fun Theme(appearance: Appearance, content: @Composable () -> Unit) {
@@ -774,16 +784,19 @@ internal object Md3eKit : PodsKit {
                         )
                     }
                 }
-                // Align short action labels with the value on the trailing edge of the row.
-                val anchor = if (style == ChoiceStyle.CompactMenu) Modifier.wrapContentWidth(Alignment.End) else Modifier
-                Box(Modifier.matchParentSize().then(anchor)) {
-                    DropdownMenu(
-                        expanded = open,
-                        onDismissRequest = { open = false },
-                        modifier = Modifier.heightIn(max = style.menuMaxHeight ?: Dp.Unspecified),
-                        shape = RoundedCornerShape(20.dp),
+                DropdownMenuPopup(
+                    expanded = open,
+                    onDismissRequest = { open = false },
+                    popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(choiceAnchor),
+                ) {
+                    DropdownMenuGroup(
+                        shapes = MenuDefaults.groupShapes(RoundedCornerShape(20.dp)),
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) { menu() }
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Column(Modifier.heightIn(max = style.menuMaxHeight ?: Dp.Unspecified)
+                            .verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) { menu() }
+                    }
                 }
             }
         }

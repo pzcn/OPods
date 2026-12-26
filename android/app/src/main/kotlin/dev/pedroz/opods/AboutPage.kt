@@ -34,6 +34,8 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
+internal const val PROJECT_ISSUES = "pzcn/OPods/issues"
+
 @Composable
 internal fun Screen.AboutScreen(scroll: ScrollState) {
     // Keep the brand palette local to About, preserving the active renderer and day/night mode.
@@ -169,7 +171,11 @@ private fun Screen.AboutContent(scroll: ScrollState) {
                                     kit.Link(
                                         tr("问题反馈", "Report an issue"),
                                         icon = R.drawable.ic_control_chat,
-                                    ) { open("pzcn/OPods/issues") }
+                                    ) { open(PROJECT_ISSUES) }
+                                    kit.Link(
+                                        Page.Privacy.title,
+                                        icon = R.drawable.ic_detail_lock,
+                                    ) { go(Page.Privacy) }
                                     kit.Link(
                                         Page.Licenses.title,
                                         icon = R.drawable.ic_dash_guide,
@@ -185,8 +191,8 @@ private fun Screen.AboutContent(scroll: ScrollState) {
                                         icon = R.drawable.ic_dash_theme,
                                     ) { open("compose-miuix-ui/miuix") }
                                     kit.Link(
-                                        "swift-lee",
-                                        tr("Windows 耳机管理工具", "Earbud manager for Windows"),
+                                        "HeyMelody for Windows",
+                                        "swift-lee/heymelody-windows",
                                         icon = R.drawable.ic_card_laptop,
                                     ) { open("swift-lee/heymelody-windows") }
                                 }

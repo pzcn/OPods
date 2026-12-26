@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
                 kit.Link(Page.Theme.title, icon = R.drawable.ic_dash_theme) { go(Page.Theme) }
                 val langs = listOf("system", "zh", "en")
                 kit.Choice(tr("语言", "Language"), listOf(tr("跟随系统", "System"), "简体中文", "English"),
-                    langs.indexOf(env.str("language")), icon = R.drawable.ic_dash_language) { command("language", "value" to langs[it]) }
+                    langs.indexOf(env.str("language", "system")), icon = R.drawable.ic_dash_language) { command("language", "value" to langs[it]) }
             }
             Section(tr("通知与提醒", "Notifications & alerts"))
             kit.Panel {
@@ -127,6 +127,7 @@ import kotlinx.coroutines.withContext
             }
         }
         Page.Backup -> BackupPage()
+        Page.Privacy -> PrivacyPage()
         Page.Notices, Page.LiveSettings, Page.Actions -> Notifications(page)
         Page.Licenses -> {
             val context = LocalContext.current

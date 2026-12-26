@@ -1,0 +1,136 @@
+package dev.pedroz.opods
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+internal fun Screen.PrivacyPage() {
+    kit.Panel {
+        PolicyText(
+            tr(
+                "OPods 由 pzcn 维护，无需注册账号。耳机档案、设置和健康记录保存在本机的应用私有空间，不会自动上传给开发者。应用不含广告或第三方行为分析工具。",
+                "OPods is maintained by pzcn. No account is required. Earbud profiles, settings and health records stay in private app storage on this device unless you export or back them up. OPods includes no ads or third-party analytics.",
+            ),
+            updated = tr("更新于 2026 年 12 月 26 日", "Updated December 26, 2026"),
+        )
+    }
+
+    PolicySection(
+        tr("蓝牙与后台运行", "Bluetooth and background activity"),
+        tr(
+            "为识别和控制耳机，OPods 通过蓝牙权限读取已配对设备的名称、地址和类型，记录耳机型号、固件、功能和电量。使用多设备连接时，还会读取耳机返回的其他设备名称、地址和连接状态，方便你切换设备。",
+            "To identify and control your earbuds, OPods uses Bluetooth permission to read paired device names, addresses and types. It records the earbud model, firmware, features and battery levels. Multipoint uses names, addresses and connection states reported by the earbuds so you can switch devices.",
+        ),
+        tr(
+            "OPods 会读取手机品牌和系统版本，适配连接和通知功能。授权后台伴随并开启自动连接后，系统可在所选耳机连接时唤醒 OPods 同步状态。关闭自动连接后，打开应用时仍可能同步耳机状态。",
+            "OPods checks the phone brand and Android version to adapt connection and notification features. With companion access granted and auto-connect enabled, Android can wake OPods to sync status when the selected earbuds connect. Even with auto-connect off, opening the app can trigger a sync.",
+        ),
+        tr(
+            "通知、桌面小组件和快捷磁贴可能显示耳机名称、电量或提醒。你可以在系统通知设置中限制锁屏显示。",
+            "Notifications, widgets and Quick Settings tiles may show earbud names, battery levels or alerts. Android notification settings control lock screen visibility.",
+        ),
+    )
+    PolicySection(
+        tr("听音、姿态与个性化音频", "Listening, posture and personal audio"),
+        tr(
+            "听音统计根据播放、通话和音频输出状态，记录使用时长和系统音量。只有「随声波动」动效需要录音权限，用来在前台分析系统播放的声音频谱。这两项功能都不会录制麦克风声音、通话或播放内容。",
+            "Listening history uses playback, call and audio output status to log duration and system volume. Only the Sound waves effect needs recording permission to analyze the frequency spectrum of system audio in the foreground. Neither feature records the microphone, calls or playback.",
+        ),
+        tr(
+            "开启姿态监测或进行活动度检测后，OPods 会记录不同姿态的时长或颈部活动角度。黄金听感使用听力测试和耳道扫描结果生成音频档案。健康和听力数据属于敏感信息，请谨慎分享。",
+            "Posture monitoring records time spent in each posture. Mobility assessments save neck movement angles. Golden Sound uses hearing test and ear canal scan results to build an audio profile. Health and hearing information is sensitive. Share it with care.",
+        ),
+        tr(
+            "写入新记录时，应用清理超过 30 天的听音和姿态统计、超过 7 天的电量采样。每副耳机最多保留最近 60 次活动度评估和 20 个黄金听感档案。",
+            "As new entries are written, OPods removes listening and posture statistics older than 30 days and battery readings older than 7 days. Each pair of earbuds keeps up to 60 recent mobility assessments and 20 Golden Sound profiles.",
+        ),
+    )
+    PolicySection(
+        tr("联网与资源下载", "Network requests and downloads"),
+        tr(
+            "应用启动时默认检查耳机型号库更新。获取耳机图片、模型、白噪音目录或音频时，OPods 会按需访问 OPPO、一加、HeyTap 及其资源服务器，或你指定的图源。自动获取图片和手势播放白噪音也可能在后台触发下载。",
+            "By default, OPods checks for device catalog updates at startup. Artwork, models, white noise lists and tracks may be fetched from OPPO, OnePlus, HeyTap, their content providers or your custom artwork source. Automatic artwork downloads and gesture playback can also trigger background requests.",
+        ),
+        tr(
+            "服务方可以看到 IP 地址、请求时间和资源路径。请求可包含平台、版本、耳机型号代码、颜色和语言，不包含蓝牙地址、健康记录或录音。要关闭自动同步或自动获取图片，可在「关于」连续点击版本号 7 次进入「调试设置」。",
+            "Providers can see your IP address, request time and resource path. Requests may include platform, version, model code, color and language. They exclude Bluetooth addresses, health records and audio recordings. Tap the version in About seven times to open Debug settings and turn off automatic catalog sync or artwork downloads.",
+        ),
+    )
+    PolicySection(
+        tr("备份与恢复", "Backup and restore"),
+        tr(
+            "你主动创建的备份包含设置、耳机名称和蓝牙地址、个性化音频档案、健康及电量记录。备份不含系统蓝牙配对密钥、WebDAV 凭据或导入的音频文件。",
+            "Backups you create include settings, earbud names and Bluetooth addresses, personal audio profiles, health records and battery history. They exclude system Bluetooth pairing keys, WebDAV credentials and imported audio files.",
+        ),
+        tr(
+            "本地备份文件未加密。请妥善保管。如果在系统文件选择器中选择云盘，该服务商会收到文件。",
+            "Local backup files are unencrypted. Keep them private. Choosing a cloud drive in the system file picker sends the file to that provider.",
+        ),
+        tr(
+            "使用 WebDAV 时，OPods 通过 HTTPS 登录你指定的服务器，验证连接或管理文件。上传前，应用用独立的备份密码在本机加密文件。服务器可见账号和文件名，收不到备份密码。服务器配置和密码在本机加密保存。",
+            "WebDAV connects to your chosen server over HTTPS to test sign-in or manage files. OPods encrypts each backup locally with a separate backup password before upload. The server sees your account and file names but never receives the backup password. Server settings and passwords are encrypted on this device.",
+        ),
+    )
+    PolicySection(
+        tr("管理和删除数据", "Manage and delete your data"),
+        tr(
+            "你可以在系统应用设置中撤回权限。关闭「附近设备」会影响耳机识别和控制，关闭录音权限只影响音频动效。撤回权限不会删除已有记录。",
+            "Revoke permissions in Android app settings. Disabling Nearby devices affects earbud detection and control. Disabling recording permission only affects the audio visualization. Revoking a permission keeps existing records.",
+        ),
+        tr(
+            "在「听音健康」可清除听音记录，在「颈椎健康」可关闭实时姿态监测。耳机档案和续航模型会保留到你删除为止。在「我的耳机」点编辑并移除耳机，可删除这副耳机的本机档案、健康和电量记录并解除后台伴随。系统蓝牙配对和耳机内的档案需另行清除。",
+            "Clear listening history in Listening health or turn off live tracking in Neck health. Earbud profiles and battery life models remain until deleted. In My earbuds, tap Edit and remove a pair to delete its local profiles, health and battery history and end its companion association. Clear system pairing and profiles on the earbuds separately.",
+        ),
+        tr(
+            "导入白噪音时，应用会在本机保存一份副本，你可以在白噪音页面删除。清除应用存储或卸载可删除应用内数据。已导出的文件请到保存位置删除。WebDAV 文件可在「备份与恢复 → 云端备份」中删除，移除账号会保留服务器上的文件。",
+            "Imported audio is copied into the app. Delete the copy in White noise. Clearing app storage or uninstalling removes the app’s local data. Delete exports where you saved them. Delete WebDAV files under Backup and restore → Cloud backups. Removing the account leaves server files intact.",
+        ),
+    )
+    Section(tr("诊断与联系", "Diagnostics and contact"))
+    kit.Panel {
+        PolicyText(
+            tr(
+                "诊断报告仅在你选择复制或导出时写入剪贴板或指定文件。报告可能含设备标识、固件信息和蓝牙通信片段，分享前请检查并遮盖敏感内容。",
+                "Diagnostics are copied to the clipboard or exported to a file only when you choose. Reports may include device identifiers, firmware details and Bluetooth message fragments. Review and redact them before sharing.",
+            ),
+            tr(
+                "点击外部链接后，目标网站按其隐私政策处理访问数据。如需咨询隐私问题或申请查阅、更正、删除数据，可通过下方链接联系维护者。GitHub 讨论公开可见，请勿发布个人信息、日志、备份或密码。",
+                "External sites handle visits under their own privacy policies. For privacy questions or requests to access, correct or delete data, contact the maintainer below. GitHub issues are public. Do not post personal information, logs, backups or passwords.",
+            ),
+        )
+        kit.Divider()
+        kit.Link(
+            tr("联系维护者", "Contact the maintainer"),
+            "github.com/$PROJECT_ISSUES",
+            icon = R.drawable.ic_control_chat,
+        ) { command("openGitHub", "url" to "https://github.com/$PROJECT_ISSUES") }
+    }
+}
+
+@Composable
+private fun PolicySection(title: String, vararg paragraphs: String) {
+    Section(title)
+    kit.Panel { PolicyText(*paragraphs) }
+}
+
+@Composable
+private fun PolicyText(vararg paragraphs: String, updated: String? = null) {
+    SelectionContainer {
+        Column(
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (updated != null) kit.Label(updated, size = 13, color = colors.muted)
+            val body = TextStyle(color = colors.text, fontSize = 15.sp, lineHeight = 23.sp)
+            paragraphs.forEach { BasicText(it, style = body) }
+        }
+    }
+}

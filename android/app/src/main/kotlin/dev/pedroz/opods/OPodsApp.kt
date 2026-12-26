@@ -52,7 +52,8 @@ internal enum class Page(val zh: String, val en: String) {
     MobilityHistory("活动度记录", "Mobility history"), MobilityFull("完整评估", "Full assessment"),
     Golden("黄金听感", "Golden Sound"),
     White("白噪音", "White noise"), Quick("快捷控制", "Quick control"),
-    Effects("播放动效", "Playback effects"), Licenses("开源许可", "Licenses");
+    Effects("播放动效", "Playback effects"), Licenses("开源许可", "Licenses"),
+    Privacy("隐私政策", "Privacy policy");
     val title get() = tr(zh, en)
 }
 

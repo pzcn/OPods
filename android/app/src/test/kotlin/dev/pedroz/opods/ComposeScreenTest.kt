@@ -1,8 +1,10 @@
 package dev.pedroz.opods
 
 import android.app.Application
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -712,6 +714,74 @@ class ComposeScreenTest {
         }
     }
 
+    @Test fun md3eLanguageMenuAtRowEnd() = checkLanguageMenu()
+
+    @Config(qualifiers = "w1200dp-h830dp-land-xhdpi")
+    @Test fun md3eLanguageMenuStaysInsideCenteredPanel() = checkLanguageMenu()
+
+    @Config(qualifiers = "w844dp-h490dp-land-xhdpi")
+    @Test fun md3eLanguageMenuOpensAboveOnShortScreens() = checkLanguageMenu(short = true)
+
+    private fun checkLanguageMenu(short: Boolean = false) {
+        val languages = mutableListOf<String>()
+        val env = json(ONBOARDING_COMPLETE to true, "floatingBar" to !short)
+        if (!short) env.put("language", "system")
+        vm.environment(env)
+        vm.accept(demoFrame())
+        ui.setContent {
+            OPodsApp(vm, { method, args, done ->
+                if (method == "language") languages += args.getString("value")
+                done(true)
+            }, Md3eKit)
+        }
+        if (short) ui.onNodeWithText("设置").performClick()
+        else ui.onNodeWithContentDescription("设置").performClick()
+        val row = ui.onNodeWithText("语言")
+        row.performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(480)
+        checkMenuPosition(row, above = short)
+        ui.onNodeWithText("English").performClick()
+        ui.mainClock.advanceTimeBy(400)
+        ui.onNode(isPopup()).assertDoesNotExist()
+        ui.runOnIdle { assertEquals(listOf("en"), languages) }
+    }
+
+    @Test fun md3eDeviceAndNotificationMenusFollowTheSelectedRow() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "floatingBar" to false, "liveSupported" to true,
+            "live" to true, "promotable" to true, "liveOptions" to json("pin" to "connected")))
+        vm.accept(demoFrame())
+        ui.setContent { OPodsApp(vm, dispatch, Md3eKit) }
+        fun select(title: String, choice: String) {
+            val row = ui.onNodeWithText(title)
+            row.performScrollTo().performClick()
+            ui.mainClock.advanceTimeBy(480)
+            checkMenuPosition(row)
+            ui.onNode(hasText(choice) and hasAnyAncestor(isPopup())).performScrollTo().performClick()
+            ui.mainClock.advanceTimeBy(400)
+            ui.onNode(isPopup()).assertDoesNotExist()
+        }
+        ui.onNodeWithText("控制").performClick()
+        select("大师调音", "丹拿特调")
+        ui.onNodeWithText("设置").performClick()
+        ui.onNodeWithText("实时通知").performScrollTo().performClick()
+        select("常驻显示", "佩戴期间")
+        select("常驻内容", "仅图标")
+    }
+
+    private fun checkMenuPosition(row: SemanticsNodeInteraction, above: Boolean? = null) {
+        // A popup has its own window. Comparing boundsInRoot would lose the popup offset.
+        val anchor = row.fetchSemanticsNode()
+        val menu = ui.onNode(isPopup()).fetchSemanticsNode()
+        val end = anchor.positionOnScreen.x + anchor.size.width
+        val right = menu.positionOnScreen.x + menu.size.width
+        val debug = "row ${anchor.positionOnScreen} ${anchor.size}, popup ${menu.positionOnScreen} ${menu.size}"
+        assertEquals(debug, end, right, 2f)
+        if (above != null) {
+            val y = anchor.positionOnScreen.y + if (above) -menu.size.height else anchor.size.height
+            assertEquals(debug, y, menu.positionOnScreen.y, 2f)
+        }
+    }
+
     @Test fun gestureActionsUseMiuixDropdown() = checkGestureMenu(MiuixKit)
 
     @Test fun gestureActionsUseMiuixDropdownWithoutGlass() = checkGestureMenu(MiuixKit, glass = false)
@@ -740,10 +810,11 @@ class ComposeScreenTest {
         ui.mainClock.advanceTimeBy(400)
         ui.onNodeWithText("无操作").assertDoesNotExist()
         ui.runOnIdle { assertEquals(emptyList<Pair<String, Int>>(), writes) }
-        ui.onAllNodesWithText("双击").onLast().performScrollTo().performClick()
+        val doubleTap = ui.onAllNodesWithText("双击").onLast()
+        doubleTap.performScrollTo().performClick()
         ui.mainClock.advanceTimeBy(480)
         // Miuix hosts its non-glass popup in a window-sized dialog. Measure the menu itself.
-        if (md3e) ui.onNode(isPopup()).assertExists()
+        if (md3e) checkMenuPosition(doubleTap)
         ui.onNodeWithText("取消").assertDoesNotExist()
         ui.onNodeWithText("语音助手").assertIsDisplayed()
         val menu = ui.onNode(hasScrollAction() and hasAnyDescendant(hasText("语音助手")))
@@ -802,14 +873,20 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals(listOf(3), changes) }
     }
 
-    @Test fun narrowLargeTextMovesLongModesIntoOneMenu() {
+    @Test fun narrowLargeTextMovesLongModesIntoOneMenu() = checkInlineMenu(MiuixKit)
+
+    @Config(qualifiers = "w320dp-h680dp-xhdpi")
+    @Test fun md3eLargeTextAnchorsInlineFallbackAtRowEnd() = checkInlineMenu(Md3eKit)
+
+    private fun checkInlineMenu(renderer: PodsKit) {
         val changes = mutableListOf<Int>()
         ui.setContent {
             androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(2f, 1.35f)
             ) {
-                MiuixKit.Theme(liquidAppearance.copy(glass = GlassMode.Off)) {
-                    kit.Panel {
+                renderer.Theme(liquidAppearance.copy(glass = GlassMode.Off)) {
+                    // Match the horizontal insets of the detail page hosting this control.
+                    kit.Panel(Modifier.padding(horizontal = 16.dp)) {
                         kit.Choice("Spatial audio", listOf("Off", "Fixed sound field", "Head tracking"), 0,
                             style = ChoiceStyle.Inline) { changes += it }
                     }
@@ -817,7 +894,12 @@ class ComposeScreenTest {
             }
         }
         ui.onNodeWithText("Head tracking").assertDoesNotExist()
-        ui.onNodeWithText("Spatial audio").performClick()
+        val row = ui.onNodeWithText("Spatial audio")
+        row.performClick()
+        if (renderer === Md3eKit) {
+            ui.mainClock.advanceTimeBy(480)
+            checkMenuPosition(row)
+        }
         ui.onNodeWithText("Head tracking").performClick()
         ui.runOnIdle { assertEquals(listOf(2), changes) }
     }
@@ -2010,6 +2092,48 @@ class ComposeScreenTest {
         ui.mainClock.advanceTimeBy(500)
     }
 
+    @Test fun privacyPolicyOpensOfflineFromAbout() = checkPrivacyPolicy(MiuixKit, english = false)
+
+    @Config(qualifiers = "w320dp-h560dp-xhdpi")
+    @Test fun privacyPolicyInEnglishIsReadableWithLargeText() = checkPrivacyPolicy(Md3eKit, english = true)
+
+    private fun checkPrivacyPolicy(renderer: PodsKit, english: Boolean) {
+        val links = mutableListOf<String>()
+        if (english) NativeLanguage.resolve("en", "en")
+        try {
+            vm.environment(json(ONBOARDING_COMPLETE to true, "textScale" to if (english) 1.3 else 1.0,
+                "theme" to if (english) "dark" else "light"))
+            ui.setContent {
+                OPodsApp(vm, { method, args, done ->
+                    if (method == "openGitHub") links += args.getString("url")
+                    done(true)
+                }, renderer)
+            }
+            ui.onNodeWithContentDescription(Page.Settings.title).performClick()
+            ui.onNodeWithText(Page.About.title).performScrollTo().performClick()
+            ui.mainClock.advanceTimeBy(500)
+            val title = if (english) "Privacy policy" else "隐私政策"
+            ui.onNodeWithText(title).performScrollTo().performClick()
+            ui.mainClock.advanceTimeBy(500)
+            ui.onNodeWithText(if (english) "No account is required" else "无需注册账号", substring = true).assertIsDisplayed()
+            capture(if (english) "privacy-en" else "privacy-zh")
+            ui.onNodeWithText(if (english) "Local backup files are unencrypted" else "本地备份文件未加密",
+                substring = true).performScrollTo().assertIsDisplayed()
+            val contact = ui.onNodeWithText(if (english) "Contact the maintainer" else "联系维护者")
+            contact.performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText(if (english) "GitHub issues are public" else "GitHub 讨论公开可见",
+                substring = true).assertIsDisplayed()
+            ui.runOnIdle { assertEquals(emptyList<String>(), links) }
+            contact.performClick()
+            ui.runOnIdle { assertEquals(listOf("https://github.com/pzcn/OPods/issues"), links) }
+            ui.onNodeWithContentDescription(if (english) "Back" else "返回").performClick()
+            ui.mainClock.advanceTimeBy(500)
+            ui.onNodeWithText(title).assertIsDisplayed().assertHasClickAction()
+        } finally {
+            NativeLanguage.resolve("zh", "zh")
+        }
+    }
+
     @Test fun aboutPageRendersMiuixHeroAndCredits() {
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev"))
         vm.accept(demoFrame())
@@ -2020,8 +2144,9 @@ class ComposeScreenTest {
         ui.onNodeWithText("GPL-3.0", substring = true).assertDoesNotExist()
         ui.onNodeWithText("OPPO 与一加耳机伴侣").assertDoesNotExist()
         ui.onNodeWithText("项目主页").assertExists()
-        ui.onNodeWithText("swift-lee").assertHasClickAction()
-        ui.onNodeWithText("Windows 耳机管理工具").assertExists()
+        ui.onNodeWithText("隐私政策").assertHasClickAction()
+        ui.onNodeWithText("HeyMelody for Windows").assertHasClickAction()
+        ui.onNodeWithText("swift-lee/heymelody-windows").assertExists()
         ui.onNodeWithText("InstallerX Revived").assertDoesNotExist()
         capture("about-light")
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev", "theme" to "dark"))
@@ -2139,9 +2264,9 @@ class ComposeScreenTest {
         val settingsY = top("关于")
         ui.onNodeWithText("关于").performClick()
         ui.onRoot().performTouchInput { swipeUp() }
-        val creditsY = top("swift-lee")
+        val creditsY = top("HeyMelody for Windows")
         restoration.emulateSavedInstanceStateRestore()
-        assertEquals("Restored About", creditsY, top("swift-lee"), 2f)
+        assertEquals("Restored About", creditsY, top("HeyMelody for Windows"), 2f)
         ui.onNodeWithContentDescription("返回").performClick()
         assertEquals("Restored Settings", settingsY, top("关于"), 2f)
     }
@@ -2500,7 +2625,7 @@ class ComposeScreenTest {
         openAbout()
         ui.onNodeWithText("0.11.44-1234567").performScrollTo().assertIsDisplayed().assertIsEnabled()
         capture("$capturePrefix-short")
-        ui.onNodeWithText("swift-lee").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("HeyMelody for Windows").performScrollTo().assertIsDisplayed()
         ui.mainClock.advanceTimeBy(300)
         capture("$capturePrefix-scrolled")
         // A transparent title still has semantics. Check the rendered glyphs.
