@@ -36,7 +36,7 @@ The [device catalog](docs/DEVICES.md) lists 92 candidate product IDs. Controls d
 
 ## Features
 
-- **Dashboard** · Check both earbuds and the case, review 24-hour battery history and arrange cards separately for each pair.
+- **Dashboard** · The **Listening & battery** card shows today’s listening time and 24-hour battery history for each earbud and the case. Tap either section for details. Each pair has its own layout.
 - **Sound and controls** · Adjust noise cancellation, transparency, EQ, spatial audio and gestures where supported.
 - **Android integration** · Use Quick Settings tiles, widgets and notification actions. Live Updates are available on compatible Android 16+ devices.
 - **Listening and posture** · Review listening history, play white noise with a timer and track posture on supported models.

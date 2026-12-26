@@ -33,7 +33,7 @@ private data class DashboardPlan(
 private fun PodsState.dashboardPlan(): DashboardPlan {
     val liveCards = dashboardCards()
     // Plan the default rows once from a complete inventory. A returning headset keeps
-    // its previous slots while it syncs. New devices start with the four common cards.
+    // its previous slots while it syncs. New devices start with the common cards.
     val syncing = online && (!ready || !device.optBoolean("initialReadsComplete", true))
     val inventory = if (syncing) dashboardCards(savedControls?.strings().orEmpty().toSet(),
         includeLive = false) else liveCards
@@ -55,13 +55,14 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
 @Composable internal fun Screen.Dashboard(scroll: ScrollState, bottom: Dp) {
     val plan = s.dashboardPlan()
     val cold = !s.ready && s.savedControls == null
-    val shown = plan.layout.filter { it in plan.available || cold && !(s.product == "06E010" && it == "anc") }
+    val available = dashboardOptions(plan.available, plan.layout)
+    val shown = plan.layout.filter { it in available || cold && !(s.product == "06E010" && it == "anc") }
     if (!s.preview && s.product.isNotBlank()) LaunchedEffect(s.product, s.color) {
         command("artworkFetch", "product" to s.product, "color" to s.color)
     }
     DashboardFeed(scroll, bottom, overview = { EarbudOverview() }) {
         SessionBar(showStatus = false)
-        DashboardDay(enabled = !s.preview && shown.any { it == "listening" || it == "posture" || it == "batteryTrend" }) {
+        DashboardDay(enabled = !s.preview && shown.any { it == "usage" || it == "posture" || it in separateHistoryCards }) {
             dashboardRows(shown, DASHBOARD_COLUMNS).forEach { ids ->
                 key(ids) { DashboardRow(ids, plan.placeholders) }
             }
@@ -250,8 +251,9 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
 
 // Width is a property of the card, independent of its neighbours and of the editor section.
 private const val DASHBOARD_COLUMNS = 2
-internal val wideDashboardCards = listOf("anc", "dual")
-private val commonCards = listOf("listening", "batteryTrend", "codec", "white")
+internal val wideDashboardCards = listOf("anc", "dual", "usage")
+private val commonCards = listOf("codec", "white")
+private val separateHistoryCards = listOf("listening", "batteryTrend")
 private val extraCards = listOf("posture", "spatial", "game", "hires", "sound", "wind", "finder")
 internal val dashboardIds = wideDashboardCards + commonCards + extraCards
 
@@ -294,9 +296,17 @@ internal fun dashboardRows(cards: List<String>, columns: Int): List<List<String>
     flush()
 }
 
-internal fun dashboardLayout(saved: List<String>): List<String> =
-    saved.map { if (it == "peers") "dual" else it }
-        .filter { it in dashboardIds }.distinct()
+// Existing layouts may have just one history tile, or place the two in different rows.
+// Offer one representation at a time, including while resetting or hiding cards in the editor.
+internal fun dashboardOptions(available: List<String>, order: List<String>): List<String> {
+    if ("usage" !in available || order.none { it in separateHistoryCards }) return available
+    return available.flatMap { if (it == "usage") separateHistoryCards else listOf(it) }
+}
+
+internal fun dashboardLayout(saved: List<String>): List<String> {
+    val allowed = if ("usage" in saved) dashboardIds else dashboardIds + separateHistoryCards
+    return saved.map { if (it == "peers") "dual" else it }.filter { it in allowed }.distinct()
+}
 
 internal fun resolveDashboard(saved: List<String>?, defaults: List<String>): List<String> {
     // An empty saved list deliberately hides every card. An obsolete layout should recover.

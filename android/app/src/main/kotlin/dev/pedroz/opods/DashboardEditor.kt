@@ -56,9 +56,12 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
  * drag below the line to hide. The held card floats smoothly under the finger until release.
  */
 @Composable internal fun Screen.DashboardEditor(
-    initial: List<String>, available: List<String>, defaults: List<String>, columns: Int,
+    initial: List<String>, inventory: List<String>, defaults: List<String>, columns: Int,
 ) {
     var order by remember(s.deviceId, s.ready) { mutableStateOf(initial) }
+    // Hiding the last old tile should still let the user add it back before leaving the editor.
+    var optionsLayout by remember(s.deviceId, s.ready) { mutableStateOf(initial) }
+    val available = dashboardOptions(inventory, optionsLayout)
     val hidden = available.filter { it !in order }
 
     val grid = rememberLazyGridState()
@@ -81,6 +84,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
         val current = vm.state.value
         if (!current.ready || current.deviceId != s.deviceId || current.session != s.session) return
         if (!reset && next == order) return
+        if (reset) optionsLayout = defaults
         order = next
         command("dashboard", "deviceId" to s.deviceId, "cards" to next, "reset" to reset)
     }

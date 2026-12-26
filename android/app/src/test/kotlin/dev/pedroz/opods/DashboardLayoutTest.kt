@@ -28,7 +28,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 class DashboardLayoutTest {
-    private val common = listOf("listening", "batteryTrend", "codec", "white")
+    private val common = listOf("usage", "codec", "white")
     private val retired = listOf("wear", "lost", "fit", "gestures")
 
     @Test fun defaultGridUsesSupportedWideCardsAndOnlyCompleteExtraRows() {
@@ -39,7 +39,8 @@ class DashboardLayoutTest {
                 val paired = supported.take(supported.size - supported.size % 2)
                 val order = defaultDashboard((wide + common + supported + retired).reversed())
                 assertEquals(wide + common + paired, order)
-                assertEquals(wide.map { listOf(it) } + (common + paired).chunked(2), dashboardRows(order, 2))
+                assertEquals((wide + "usage").map { listOf(it) } + (common.drop(1) + paired).chunked(2),
+                    dashboardRows(order, 2))
             }
         }
     }
@@ -73,8 +74,21 @@ class DashboardLayoutTest {
         assertEquals(emptyList<String>(), PodsState().dashboardCards())
     }
 
-    @Test fun onlyNoiseAndMultipointBreakPairsEvenAfterDragging() {
-        assertEquals(listOf("anc", "dual"), wideDashboardCards)
+    @Test fun historyCardsNeverDuplicateTheCombinedCard() {
+        val old = listOf("white", "listening", "codec", "batteryTrend")
+        for (saved in listOf(old, old - "listening", old - "batteryTrend")) {
+            assertEquals(saved, resolveDashboard(saved, common))
+            assertEquals(listOf("listening", "batteryTrend", "codec", "white"), dashboardOptions(common, saved))
+        }
+        assertEquals(listOf("usage", "white"), dashboardLayout(listOf("listening", "usage", "white", "batteryTrend")))
+        assertEquals(common, dashboardOptions(common, emptyList()))
+        assertEquals(common, dashboardOptions(common, common))
+    }
+
+    @Test fun wideCardsBreakPairsEvenAfterDragging() {
+        assertEquals(listOf("anc", "dual", "usage"), wideDashboardCards)
+        assertEquals(listOf(listOf("codec"), listOf("usage"), listOf("white")),
+            dashboardRows(reorderDashboard(common, common, 0, 1), 2))
         val initial = listOf("white", "listening", "anc", "game", "dual", "batteryTrend")
         assertEquals(listOf(listOf("white", "listening"), listOf("anc"), listOf("game"),
             listOf("dual"), listOf("batteryTrend")), dashboardRows(initial, 2))
@@ -203,5 +217,27 @@ class DashboardEditorWidthTest {
         hidden("white").assertWidthIsEqualTo(158.dp)
         ui.onNodeWithContentDescription("添加 " + cardTitle("white")).performClick()
         visible("white").assertWidthIsEqualTo(158.dp)
+    }
+
+    @Test fun lastSeparateHistoryCardCanBeAddedBackBeforeResettingToTheWideCard() {
+        NativeLanguage.resolve("zh", "zh")
+        val vm = PodsViewModel {}
+        vm.accept(json("phase" to "preview", "id" to 12L, "device" to json(
+            "ready" to true, "verified" to true, "controlsReady" to true)))
+        val defaults = listOf("usage", "codec", "white")
+        ui.setContent {
+            val screen = Screen(vm.state.value, vm, { _, _, _ -> }, {}, {}, {})
+            MiuixKit.Theme(Appearance(false, Color(0xff006d61), "", false, GlassMode.Off)) {
+                screen.DashboardEditor(listOf("listening"), defaults, defaults, 2)
+            }
+        }
+        fun action(label: String) = ui.onNodeWithContentDescription(label)
+        action("移除 今日听音").performClick()
+        action("添加 今日听音").performClick()
+        action("长按拖动排序 · 今日听音").assertWidthIsEqualTo(158.dp)
+        action("恢复默认").performClick()
+        action("长按拖动排序 · 听音与电量").assertWidthIsEqualTo(328.dp)
+        action("添加 电量变化").assertDoesNotExist()
+        action("添加 今日听音").assertDoesNotExist()
     }
 }

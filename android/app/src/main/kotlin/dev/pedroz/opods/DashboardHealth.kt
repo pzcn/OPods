@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -120,6 +121,7 @@ internal class DashboardHistories {
 internal data class DailyListening(val low: Int, val moderate: Int, val high: Int) {
     val duration = low + moderate + high
     val highPercent = if (duration > 0) (high * 100.0 / duration).roundToInt() else 0
+    val highLabel get() = tr("较高音量 $highPercent%", "High volume $highPercent%")
 }
 
 internal fun dailyListening(rows: List<JSONObject>, start: Long, zone: ZoneId): DailyListening {
@@ -128,12 +130,16 @@ internal fun dailyListening(rows: List<JSONObject>, start: Long, zone: ZoneId): 
     return DailyListening(hours.sumOf { it[0] }, hours.sumOf { it[1] }, hours.sumOf { it[2] })
 }
 
-@Composable internal fun Screen.ListeningCard(modifier: Modifier, compact: Boolean, editPreview: Boolean) {
-    val history = if (editPreview) null else dashboardHistory("listening")
+@Composable internal fun listeningToday(history: HealthHistory?): DailyListening? {
     val start = dashboardDayStartMillis()
-    val totals = remember(history, start) {
+    return remember(history, start) {
         history?.let { dailyListening(it.buckets, start, ZoneId.systemDefault()) }?.takeIf { it.duration > 0 }
     }
+}
+
+@Composable internal fun Screen.ListeningCard(modifier: Modifier, compact: Boolean, editPreview: Boolean) {
+    val history = if (editPreview) null else dashboardHistory("listening")
+    val totals = listeningToday(history)
     val status = when {
         editPreview -> Page.Listening.title
         history == null && !s.preview -> "—"
@@ -145,8 +151,7 @@ internal fun dailyListening(rows: List<JSONObject>, start: Long, zone: ZoneId): 
             onClick = if (editPreview) null else ({ go(Page.Listening) }),
             footer = {
                 if (totals != null) {
-                    kit.Label(tr("较高音量 ${totals.highPercent}%", "High volume ${totals.highPercent}%"),
-                        Modifier.padding(top = 8.dp), size = 12, color = colors.muted)
+                    kit.Label(totals.highLabel, Modifier.padding(top = 8.dp), size = 12, color = colors.muted)
                 }
             },
         ) {
@@ -156,15 +161,18 @@ internal fun dailyListening(rows: List<JSONObject>, start: Long, zone: ZoneId): 
     }
 }
 
-@Composable private fun ListeningRing(totals: DailyListening) {
+@Composable internal fun ListeningRing(totals: DailyListening, diameter: Dp = 30.dp) {
     val palette = healthColors()
-    Canvas(Modifier.size(30.dp)) {
-        val thickness = 4.dp.toPx()
+    val segments = listOf(totals.low, totals.moderate, totals.high)
+    val gap = if (segments.count { it > 0 } > 1) 4f else 0f
+    Canvas(Modifier.size(diameter)) {
+        val thickness = size.width / 8
         val bounds = Size(size.width - thickness, size.height - thickness)
         var start = -90f
-        listOf(totals.low, totals.moderate, totals.high).forEachIndexed { i, secs ->
+        segments.forEachIndexed { i, secs ->
             val sweep = secs * 360f / totals.duration
-            if (sweep > 0f) drawArc(palette[i], start, sweep, false,
+            val inset = minOf(gap, sweep / 2)
+            if (sweep > 0f) drawArc(palette[i], start + inset / 2, sweep - inset, false,
                 Offset(thickness / 2, thickness / 2), bounds, style = Stroke(thickness))
             start += sweep
         }

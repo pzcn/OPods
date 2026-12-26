@@ -44,7 +44,7 @@ internal fun PodsState.dashboardCards(
 ): List<String> = dashboardIds.filter { id ->
     when (id) {
         // Local history, saved earbud information and playback do not depend on a control reply.
-        "listening", "batteryTrend", "codec", "white" -> deviceId.isNotBlank()
+        "usage", "codec", "white" -> deviceId.isNotBlank()
         "anc" -> product != "06E010" && "anc" in keys
         "game" -> "game" in keys || "gaming" in keys
         "dual" -> "dual" in keys || "peers" in keys || includeLive && device.arr("peers").length() > 0
@@ -58,6 +58,7 @@ internal fun PodsState.dashboardCards(
 
 internal fun cardTitle(key: String): String = when (key) {
     "dual" -> Page.Peers.title
+    "usage" -> tr("听音与电量", "Listening & battery")
     "listening" -> tr("今日听音", "Listening today")
     "batteryTrend" -> Page.PowerDay.title
     "white" -> Page.White.title
@@ -71,7 +72,7 @@ internal fun cardIcon(id: String): Int = when (id) {
     "wear" -> R.drawable.ic_card_wear
     "game" -> R.drawable.ic_card_game
     "dual" -> R.drawable.ic_card_dual
-    "listening" -> R.drawable.ic_card_listening
+    "usage", "listening" -> R.drawable.ic_card_listening
     "batteryTrend" -> R.drawable.ic_control_trend
     "white" -> R.drawable.ic_control_lotus
     "codec" -> R.drawable.ic_card_codec
@@ -186,6 +187,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     }
     key(s.deviceId, s.session, id) {
         when (id) {
+            "usage" -> UsageCard(modifier, editPreview)
             "listening" -> ListeningCard(modifier, compact, editPreview)
             "batteryTrend" -> BatteryTrendCard(modifier, editPreview)
             "codec" -> EarbudInfoCard(modifier, compact, editPreview)

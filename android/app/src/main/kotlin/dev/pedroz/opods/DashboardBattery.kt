@@ -6,9 +6,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -39,7 +40,7 @@ internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>
     return series
 }
 
-@Composable internal fun Screen.BatteryTrendCard(modifier: Modifier, editPreview: Boolean) {
+@Composable internal fun Screen.BatteryTrendCard(modifier: Modifier, editPreview: Boolean, combined: Boolean = false) {
     val history = if (editPreview) null else dashboardHistory("power")
     var visible by remember { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -62,14 +63,28 @@ internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>
             history == null && !s.preview && s.saved != null -> "—"
             else -> tr("过去 24 小时暂无记录", "No readings in the last 24 hours")
         }
-        Box(card, propagateMinConstraints = true) {
+        if (combined) UsagePlaceholder(card, "batteryTrend", message, open)
+        else Box(card, propagateMinConstraints = true) {
             CompactCard(cardIcon("batteryTrend"), Page.PowerDay.title, message, false, compact = true, onClick = open) {
                 Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)
             }
         }
         return
     }
-    val palette = batteryColors()
+    val narrow = LocalWindowInfo.current.containerSize.width < with(LocalDensity.current) { 340.dp.toPx() * fontScale }
+    if (combined) {
+        Column(card.fillMaxWidth().tilePress(open).padding(horizontal = 17.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                kit.Label(Page.PowerDay.title, Modifier.weight(1f), size = 15, color = colors.text, bold = true)
+                kit.Label(tr("过去 24 小时", if (narrow) "24h" else "Last 24h"), size = 12, color = colors.muted)
+                Glyph(R.drawable.ic_card_go, colors.muted, 15.dp)
+            }
+            BatteryRows(series, combined = true)
+        }
+        return
+    }
     Column(card.fillMaxWidth().heightIn(min = 108.dp)
         .tilePress(open, shape = RoundedCornerShape(20.dp), fill = colors.card).padding(12.dp),
         verticalArrangement = Arrangement.SpaceBetween) {
@@ -77,14 +92,7 @@ internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>
             kit.Label(Page.PowerDay.title, Modifier.weight(1f), size = 15, bold = true)
             Glyph(R.drawable.ic_card_go, colors.muted, 15.dp)
         }
-        val narrow = LocalWindowInfo.current.containerSize.width < with(LocalDensity.current) { 340.sp.toPx() }
-        val names = listOf(tr("左耳", "Left"), tr("右耳", "Right"), tr("充电盒", "Case"))
-        val shortNames = listOf(tr("左", "L"), tr("右", "R"), tr("盒", "C"))
-        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            names.forEachIndexed { index, name ->
-                BatteryHourRow(name, shortNames[index].takeIf { narrow }, series[index], palette[index])
-            }
-        }
+        BatteryRows(series, combined = false, narrow = narrow)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             kit.Label(if (narrow) tr("24 小时", "24h") else tr("过去 24 小时", "Last 24h"),
                 size = 11, color = colors.muted)
@@ -93,34 +101,58 @@ internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>
     }
 }
 
-@Composable private fun BatteryHourRow(name: String, shortName: String?, levels: List<Int?>, color: Color) {
+@Composable private fun BatteryRows(series: List<List<Int?>>, combined: Boolean, narrow: Boolean = false) {
+    val palette = if (combined) null else batteryColors()
+    val names = listOf(tr("左耳", "Left"), tr("右耳", "Right"), tr("充电盒", "Case"))
+    val shortNames = if (narrow) listOf(tr("左", "L"), tr("右", "R"), tr("盒", "C")) else null
+    Column(Modifier.fillMaxWidth().padding(vertical = if (combined) 0.dp else 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        names.forEachIndexed { index, name ->
+            BatteryHourRow(name, shortNames?.get(index), series[index], palette?.get(index) ?: colors.primary, combined)
+        }
+    }
+}
+
+@Composable private fun BatteryHourRow(
+    name: String, shortName: String?, levels: List<Int?>, color: Color, combined: Boolean,
+) {
     val latest = levels.lastOrNull { it != null }
     val text = latest?.let { "$it%" } ?: "—"
     val track = colors.muted.copy(.28f)
     val density = LocalDensity.current
-    val labelWidth = with(density) { if (shortName != null) 14.sp.toDp() else 34.sp.toDp() }
-    val percentWidth = with(density) { 34.sp.toDp() }
+    // Android scales larger sp values less. Size both columns from their actual text sizes.
+    val labelSize = if (combined) 12 else 11
+    val percentSize = if (combined) 14 else 12
+    val labelWidth = with(density) { labelSize.sp.toDp() * when {
+        shortName != null -> 1.25f
+        combined -> 3.4f
+        else -> 3.1f
+    } }
+    val percentWidth = with(density) { percentSize.sp.toDp() * 3 }
     val summary = if (latest == null) tr("$name 暂无记录", "$name, no readings")
         else tr("$name 最近一次电量 $text", "$name, last reading $text")
     Row(Modifier.fillMaxWidth().semantics { contentDescription = summary },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        kit.Label(shortName ?: name, Modifier.width(labelWidth), size = 11, color = colors.muted)
-        Canvas(Modifier.weight(1f).height(18.dp)) {
+        kit.Label(shortName ?: name, Modifier.width(labelWidth), size = labelSize, color = colors.muted)
+        Canvas(Modifier.weight(1f).height(if (combined) 15.dp else 18.dp)) {
             val step = size.width / levels.size
-            val stroke = minOf(step * .68f, 3.dp.toPx())
-            val base = size.height - stroke / 2
+            val width = step * .69f
+            val dot = minOf(width / 2, 1.15.dp.toPx())
+            val radius = CornerRadius(minOf(width / 2, 1.6.dp.toPx()))
             levels.forEachIndexed { i, level ->
                 val x = (i + .5f) * step
                 if (level == null) {
-                    drawCircle(track, stroke / 2, Offset(x, base))
+                    drawCircle(track, dot, Offset(x, size.height - dot))
                 } else {
-                    val y = base - (size.height - stroke) * level / 100f
-                    drawLine(color, Offset(x, base), Offset(x, y), stroke, StrokeCap.Round)
+                    val height = (size.height * level / 100f).coerceAtLeast(2.dp.toPx())
+                    drawRoundRect(color, Offset(x - width / 2, size.height - height), Size(width, height),
+                        radius, alpha = if (combined) .68f + .32f * level / 100f else 1f)
                 }
             }
         }
         Box(Modifier.width(percentWidth), contentAlignment = Alignment.CenterEnd) {
-            kit.Label(text, size = 12, color = if (latest == null) colors.muted else colors.text, bold = latest != null)
+            kit.Label(text, size = percentSize,
+                color = if (latest == null) colors.muted else colors.text, bold = latest != null)
         }
     }
 }
