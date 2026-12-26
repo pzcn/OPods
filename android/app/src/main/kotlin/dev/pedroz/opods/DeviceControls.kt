@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 
 internal fun codec(n: Int?) = when (n) {
     1 -> "SBC"; 2 -> "AAC"; 3 -> "LDAC"; 7 -> "LHDC"; 8 -> "LHDC V5"; else -> "—"
@@ -431,11 +430,10 @@ internal fun controlIcon(key: String) = when (key) {
 
 @Composable internal fun Screen.Task(k: String, icon: Int? = null) {
     var asking by remember(s.session, k) { mutableStateOf(false) }
-    var countdown by remember(s.session, k) { mutableIntStateOf(0) }
     val ringSide = if (k == "ring") s.ringSide else ""
     androidx.lifecycle.compose.LifecycleResumeEffect(s.session, s.deviceId, k) {
         onPauseOrDispose {
-            countdown = 0
+            if (k == "postureCalibrate") asking = false
             closeTask(k)
             if (k == "ring") command("stopRingSide")
         }
@@ -455,7 +453,6 @@ internal fun controlIcon(key: String) = when (key) {
         k == "ring" && ringSide == "left" -> tr("左耳响铃中 · 点击停止", "Left ringing · Tap to stop")
         k == "ring" && ringSide == "right" -> tr("右耳响铃中 · 点击停止", "Right ringing · Tap to stop")
         active -> stop
-        countdown > 0 -> "$countdown"
         k == "ring" || s.worn -> null
         else -> tr("请佩戴双耳", "Wear both earbuds")
     }
@@ -463,17 +460,17 @@ internal fun controlIcon(key: String) = when (key) {
         when {
             k == "ring" && ringSide.isNotEmpty() -> command("stopRingSide")
             active -> write(k, 0)
-            countdown > 0 -> countdown = 0
             else -> asking = true
         }
     }
     if (asking && k == "ring") {
         FinderDialog { asking = false }
+    } else if (asking && k == "postureCalibrate") {
+        PostureCalibrationDialog { asking = false }
     } else if (asking) {
         val statusPill = if (s.worn) tr("已佩戴双耳", "Both earbuds in")
         else tr("请佩戴双耳", "Wear both earbuds")
         val guide = when (k) {
-            "postureCalibrate" -> tr("坐直并平视前方。确认后 3 秒开始校准。", "Sit upright and look straight ahead. Calibration starts 3 seconds after confirmation.")
             "personal" -> tr("请保持安静，校准时不要说话或调整耳机。", "Stay in a quiet place. Avoid talking or adjusting the earbuds during calibration.")
             else -> tr("轻旋耳塞使其贴合耳道，保持安静。", "Twist the earbuds gently for a snug seal and stay quiet.")
         }
@@ -498,9 +495,7 @@ internal fun controlIcon(key: String) = when (key) {
                     kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { asking = false }
                     kit.Action(tr("确认", "Confirm"), Modifier.weight(1f), enabled = true, primary = true) {
                         asking = false
-                        if (k == "postureCalibrate" && s.worn) countdown = 3
-                        else if (k == "postureCalibrate") message(failureLabel("wear"))
-                        else write(k, 1)
+                        write(k, 1)
                     }
                 }
             }
@@ -512,7 +507,7 @@ internal fun controlIcon(key: String) = when (key) {
             FinderIllustration(FinderSignal.Both, leftWorn = false, rightWorn = false, height = 100.dp)
         }
     }
-    if (k != "ring" && (active || countdown > 0)) {
+    if (k != "ring" && k != "postureCalibrate" && active) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -520,22 +515,12 @@ internal fun controlIcon(key: String) = when (key) {
             TaskIllustration(task = k, active = true, height = 142.dp)
             Spacer(Modifier.height(8.dp))
             kit.Label(
-                if (countdown > 0) tr("$countdown 秒后开始校准，请坐直平视前方…", "Starting in $countdown s. Look straight ahead…")
-                else if (k == "postureCalibrate") tr("正在校准姿态，请保持头部静止…", "Calibrating posture. Keep your head still…")
-                else if (k == "personal") tr("正在校准个性化降噪，请保持安静…", "Calibrating personalized ANC. Stay quiet…")
+                if (k == "personal") tr("正在校准个性化降噪，请保持安静…", "Calibrating personalized ANC. Stay quiet…")
                 else tr("正在检测耳塞贴合度，请保持安静…", "Testing ear tip seal. Stay quiet…"),
                 size = 13,
                 color = colors.primary,
                 bold = true,
             )
-        }
-    }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(countdown, s.worn) {
-        if (countdown > 0) {
-            delay(1000)
-            if (!s.worn || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) countdown = 0
-            else if (--countdown == 0) write(k, 1)
         }
     }
     if (k == "fit" && s.value("fitLeft") != null) {

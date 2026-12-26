@@ -87,7 +87,7 @@ impl Oplus {
                 0x508 => 0x124,
                 0x50a => {
                     self.log_protocol(now, cmd, None, &[], p);
-                    self.apply_posture_push(p);
+                    self.apply_posture_push(p, now);
                     return;
                 }
                 0x510 => 0x12a,
@@ -331,6 +331,14 @@ impl Oplus {
         }
     }
     fn task_result(&mut self, key: &str, result: &str) -> bool {
+        // The first calibration result disarms the task. Ignore duplicates
+        // and results received after a user has requested cancellation.
+        if key == "postureCalibrate"
+            && (self.stop.is_none_or(|(_, task)| task != key)
+                || self.urgent_stops.iter().any(|op| op.change.key == key))
+        {
+            return false;
+        }
         if self
             .pending_changes
             .iter()
@@ -348,6 +356,9 @@ impl Oplus {
             }
             // A terminal push supersedes the ACK, even if that ACK is lost.
             stopping = pending.change.value == 0;
+            if stopping && key == "postureCalibrate" {
+                return false;
+            }
             self.waiting = None;
             self.finish(result);
         } else {
@@ -358,7 +369,7 @@ impl Oplus {
             self.urgent_stops.retain(|u| u.change.key != key);
         }
         self.state.control(key, 0, vec![0, 1]);
-        if key == "fit" && !stopping {
+        if matches!(key, "fit" | "postureCalibrate") && !stopping {
             self.enqueue_urgent(self.stop_command(key));
         }
         true
@@ -693,7 +704,7 @@ impl Oplus {
         }
     }
 
-    pub(super) fn apply_posture_push(&mut self, p: &[u8]) {
+    pub(super) fn apply_posture_push(&mut self, p: &[u8], now: u64) {
         if !self.can_posture() || p.is_empty() {
             return;
         }
@@ -729,24 +740,45 @@ impl Oplus {
             0x03 => self.apply_posture_buckets(p),
             0x04 if p.len() >= 7 => {
                 let angle = f32::from_le_bytes([p[3], p[4], p[5], p[6]]);
-                if p[2] == 0 && !angle.is_finite() {
+                let step = p[1];
+                let code = p[2];
+                if !(1..=6).contains(&step)
+                    || (code == 0 && (!angle.is_finite() || angle.abs() > 180.0))
+                {
                     return;
                 }
-                self.confirm_posture();
-                let posture = self.state.posture.get_or_insert_with(PostureState::default);
-                // One socket read may contain many samples, but the host sees
-                // only the final snapshot. Keep the peak independent of liveRange.
-                if p[2] == 0 && posture.active_step == Some(p[1]) && angle.abs() <= 180.0 {
-                    posture.peak_angle = Some(posture.peak_angle.unwrap_or(0.0).max(angle.abs()));
-                }
-                // A nonzero code makes this a diagnostic sample. The angle
-                // field may contain NaN; keep the code and serialize a finite
-                // placeholder which consumers must ignore for code != 0.
-                posture.live_range = Some(PostureRange {
-                    step: p[1],
-                    code: p[2],
+                // Nonzero codes (including 1 with a plausible angle) are errors.
+                // Keep the raw code even if its angle cannot be serialized.
+                let range = PostureRange {
+                    step,
+                    code,
                     angle: if angle.is_finite() { angle } else { 0.0 },
+                };
+                self.confirm_posture();
+                // Match the actual start on the wire, not a queued operation
+                // or its preliminary wear check. A refused start drops its data.
+                let pending = self.pending.as_mut().filter(|pending| {
+                    pending.change.key == "postureDetect"
+                        && pending.change.value == i32::from(step)
+                        && self.waiting.as_ref().is_some_and(|w| w.q.cmd == 0x421)
                 });
+                if let Some(pending) = pending {
+                    pending.early_range = Some(range);
+                    return;
+                }
+                // Each matching report replaces the previous one, including
+                // errors. Preserve the sign and fraction until presentation.
+                let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                if posture.active_step == Some(step) {
+                    posture.live_range = Some(range);
+                } else if posture.active_step.is_none()
+                    && posture
+                        .late_range
+                        .is_some_and(|(expected, deadline)| step == expected && now < deadline)
+                {
+                    posture.late_range = None;
+                    posture.completed_range = Some(range);
+                }
             }
             0x05 => {
                 self.confirm_posture();

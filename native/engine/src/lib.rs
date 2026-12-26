@@ -146,9 +146,12 @@ pub struct PostureState {
     pub active_step: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live_range: Option<PostureRange>,
-    /// Maximum absolute valid angle in degrees for this run of active_step.
+    /// Last matching report from a confirmed stop, including a delayed result.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub peak_angle: Option<f32>,
+    pub completed_range: Option<PostureRange>,
+    /// Direction and deadline for a single report following a stop with no samples.
+    #[serde(skip)]
+    late_range: Option<(u8, u64)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub buckets: Vec<PostureBucket>,
     pub alert_seq: u64,
@@ -159,9 +162,22 @@ pub struct PostureState {
 impl PostureState {
     fn set_active_step(&mut self, step: Option<u8>) {
         self.active_step = step;
-        self.peak_angle = None;
-        if step.is_some() {
-            self.live_range = None;
+        self.live_range = None;
+        self.completed_range = None;
+        self.late_range = None;
+    }
+
+    fn finish_range(&mut self, step: u8, now: u64) {
+        let active = self.active_step;
+        let last = self.live_range.take();
+        self.set_active_step(None);
+        if active != Some(step) {
+            return;
+        }
+        match last {
+            Some(range) if range.step == step => self.completed_range = Some(range),
+            None => self.late_range = Some((step, now.saturating_add(2_000))),
+            _ => {}
         }
     }
 }

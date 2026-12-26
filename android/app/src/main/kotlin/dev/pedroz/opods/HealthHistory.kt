@@ -1,10 +1,8 @@
 package dev.pedroz.opods
 
 import org.json.JSONObject
-import kotlin.math.abs
 
-// Screen and SQLite order start with flexion. The firmware and illustration
-// number extension first, so a list index cannot be used as a step.
+// SQLite order starts with flexion. Protocol steps and assessment order differ.
 internal enum class MobilityDirection(val key: String, val step: Int, private val zh: String, private val en: String) {
     Forward("forward", 2, "低头前屈", "Look down"),
     Backward("backward", 1, "仰头后伸", "Look up"),
@@ -15,19 +13,25 @@ internal enum class MobilityDirection(val key: String, val step: Int, private va
 
     val label get() = tr(zh, en)
 
-    fun angle(posture: JSONObject): Double? {
-        if (posture.optInt("activeStep") != step) return null
-        val live = posture.optJSONObject("liveRange") ?: return null
-        if (live.optInt("step") != step || live.optInt("code", -1) != 0) return null
-        return abs(live.optDouble("angle")).takeIf { it <= 180 }
-    }
+    fun liveReport(posture: JSONObject): JSONObject? = posture.optJSONObject("liveRange")
+        ?.takeIf { posture.optInt("activeStep") == step && it.optInt("step") == step }
 
-    // A later packet in the same batch can be invalid even when an earlier
-    // packet established a valid peak for this direction.
-    fun peak(posture: JSONObject): Double? = posture.optDouble("peakAngle")
-        .takeIf { posture.optInt("activeStep") == step && it in 0.0..180.0 }
+    fun completedReport(posture: JSONObject): JSONObject? = posture.optJSONObject("completedRange")
+        ?.takeIf { posture.optInt("activeStep") == 0 && it.optInt("step") == step }
 }
 
+internal fun JSONObject.reportedAngle(): Int? {
+    // HeyMelody stores DetectType(step, angle.toInt()) only on raw status 0.
+    // Keep the sign. The value is a result, not a sample for a local maximum.
+    if (number("code") != 0) return null
+    return optDouble("angle").takeIf { it in -180.0..180.0 }?.toInt()
+}
+
+internal val assessmentOrder = listOf(
+    MobilityDirection.TurnLeft, MobilityDirection.TurnRight,
+    MobilityDirection.Forward, MobilityDirection.Backward,
+    MobilityDirection.TiltLeft, MobilityDirection.TiltRight,
+)
 internal val mobilityKeys = MobilityDirection.entries.map { it.key }
 
 /** Assembled on the database worker. Consumers only read the returned records. */

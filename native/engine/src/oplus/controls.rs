@@ -339,6 +339,14 @@ impl Oplus {
         let id = self.alloc_op_id(c.op_id);
         let key = c.key.as_str();
 
+        // Retire the previous result before even the wear check of a new run.
+        if key == "postureDetect" && c.value > 0 {
+            if let Some(posture) = self.state.posture.as_mut() {
+                posture.completed_range = None;
+                posture.late_range = None;
+            }
+        }
+
         // Lane 0: urgent task cancellation / stop.
         if c.value == 0 && is_task(key) {
             if let Some(pos) = self
@@ -795,6 +803,7 @@ impl Oplus {
             recall_transparency,
             pushed: false,
             previous_stop,
+            early_range: None,
         });
         self.tx_queue.push_front(Query {
             cmd,
@@ -845,7 +854,15 @@ impl Oplus {
             }
             if task == "postureDetect" {
                 let posture = self.state.posture.get_or_insert_with(PostureState::default);
-                posture.set_active_step((value > 0).then_some(value as u8));
+                if value > 0 {
+                    posture.set_active_step(Some(value as u8));
+                    posture.live_range = p.early_range.take();
+                } else if self.pending_changes.iter().any(|op| op.change.key == task) {
+                    // A new direction was requested while this stop was in flight.
+                    posture.set_active_step(None);
+                } else {
+                    posture.finish_range(self.posture_step, now);
+                }
             }
             self.finish(match task {
                 "postureCalibrate" if value == 1 => "postureCalibrating",

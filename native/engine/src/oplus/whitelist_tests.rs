@@ -115,7 +115,7 @@ fn posture_push_and_diagnostic_reply_do_not_bypass_the_profile_gate() {
     d.profile = catalog::resolve("06E010", "OPPO Enco Clip2");
     d.bitmap = vec![0xff; 9];
     assert!(!d.can_posture());
-    d.apply_posture_push(&[5]);
+    d.apply_posture_push(&[5], 1);
     assert!(!d.apply(0x129, &[0], 1));
     assert!(d.state.posture.is_none());
     assert!(d.state.controls.is_empty());

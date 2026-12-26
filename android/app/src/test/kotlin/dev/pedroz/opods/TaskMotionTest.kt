@@ -3,6 +3,7 @@ package dev.pedroz.opods
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
@@ -72,23 +73,41 @@ class TaskMotionTest {
         assertTrue(idle.sameAs(capture(FinderSignal.Idle)))
     }
 
-    @Test fun aStationaryReadingNeverLoopsOrFallsBackToTheDemo() {
-        val angle = mutableStateOf<Double?>(0.0)
+    @Test fun mobilityHoldsTheTargetUntilResetAndOnlyPreviewsReturnOnTheirOwn() {
+        val phase = mutableStateOf(MobilityPhase.Ready)
+        ui.mainClock.autoAdvance = false
         ui.setContent {
             MiuixKit.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "", false)) {
-                MobilityIllustration(MobilityDirection.Forward, demo = false, angle = angle.value, height = 144.dp)
+                MobilityIllustration(MobilityDirection.Forward, phase.value, height = 194.dp)
             }
         }
-        fun pose() = ui.onRoot().captureToImage().asAndroidBitmap()
-        val neutral = pose()
-        ui.runOnIdle { angle.value = 35.0 }
-        ui.mainClock.advanceTimeBy(300)
-        val flexion = pose()
-        assertFalse(neutral.sameAs(flexion))
-        ui.mainClock.advanceTimeBy(900)
-        assertTrue(flexion.sameAs(pose()))
-        ui.runOnIdle { angle.value = null }
-        ui.mainClock.advanceTimeBy(500)
-        assertTrue(neutral.sameAs(pose()))
+        fun pose(next: MobilityPhase, millis: Long = 64L): Bitmap {
+            ui.runOnIdle {
+                phase.value = next
+                Snapshot.sendApplyNotifications()
+            }
+            ui.mainClock.advanceTimeBy(millis)
+            return ui.onRoot().captureToImage().asAndroidBitmap()
+        }
+        val neutral = pose(MobilityPhase.Ready)
+        assertTrue(neutral.sameAs(pose(MobilityPhase.Ready, 900)))
+        val moving = pose(MobilityPhase.Move, mobilityMotionMillis / 2)
+        val target = pose(MobilityPhase.Move, mobilityMotionMillis / 2 + 64)
+        assertFalse(neutral.sameAs(moving))
+        assertFalse(moving.sameAs(target))
+        assertFalse(neutral.sameAs(target))
+        assertTrue(target.sameAs(pose(MobilityPhase.Move, mobilityMotionMillis)))
+        assertTrue(target.sameAs(pose(MobilityPhase.Hold, 900)))
+        val returning = pose(MobilityPhase.Reset, mobilityResetMillis / 2)
+        assertFalse(target.sameAs(returning))
+        assertFalse(neutral.sameAs(returning))
+        assertTrue(neutral.sameAs(pose(MobilityPhase.Reset, mobilityResetMillis / 2 + 64)))
+
+        // Compare the head without the preview's arrow.
+        fun Bitmap.head() = Bitmap.createBitmap(this, width * 5 / 16, 0, width * 3 / 8, height)
+        val preview = pose(MobilityPhase.Preview, 1_150).head()
+        assertFalse(neutral.head().sameAs(preview))
+        assertTrue(neutral.head().sameAs(pose(MobilityPhase.Preview, 1_250).head()))
+        assertTrue(neutral.head().sameAs(pose(MobilityPhase.Preview, 1_150).head()))
     }
 }

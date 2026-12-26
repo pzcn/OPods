@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -15,16 +16,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.json.JSONObject
 
-private fun mobilityDegrees(value: Double?) = if (value == null) "—" else "${value.roundToInt()}°"
+private fun mobilityDegrees(value: Number?) = if (value == null) "—" else "${value.toDouble().roundToInt()}°"
 
 internal fun mobilityDate(record: JSONObject): String {
     val ms = record.optLong("time")
@@ -33,16 +36,16 @@ internal fun mobilityDate(record: JSONObject): String {
         .format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
 }
 
-internal fun mobilityCount(record: JSONObject): String {
-    val done = mobilityKeys.count { record.has(it) && record.optDouble(it).isFinite() }
-    return tr("$done/6 项", "$done/6 dirs")
-}
+private fun mobilityCount(done: Int) = tr("$done/6 项", "$done/6 dirs")
+
+internal fun mobilityCount(record: JSONObject) =
+    mobilityCount(mobilityKeys.count { record.has(it) && record.optDouble(it).isFinite() })
 
 @Composable internal fun Screen.HealthPage(page: Page) = key(s.deviceId, page) { HealthPageContent(page) }
 
 @Composable private fun Screen.HealthPageContent(page: Page) {
     if (page == Page.Mobility || page == Page.MobilityFull) {
-        Mobility(guided = page == Page.MobilityFull)
+        key(s.session) { Mobility(guided = page == Page.MobilityFull) }
         return
     }
     val power = page == Page.Power
@@ -114,7 +117,7 @@ internal fun mobilityCount(record: JSONObject): String {
                 kit.Divider(66)
                 kit.Link(
                     tr("单项检测", "Single direction"),
-                    tr("选择方向，查看实时角度和峰值", "See the live angle and peak for one direction"),
+                    tr("选择方向，测量活动角度", "Measure your range in one direction"),
                     s.ready,
                     R.drawable.ic_health_rotate,
                 ) { go(Page.Mobility) }
@@ -157,59 +160,237 @@ internal fun mobilityCount(record: JSONObject): String {
     Hint(tr("移除耳机会清除本机的姿态和活动度记录，已有备份不受影响。", "Removing earbuds clears local posture and mobility records. Existing backups are kept."))
 }
 
-@Composable private fun Screen.Mobility(guided: Boolean) = key(s.session, guided) {
-    var results by remember { mutableStateOf(emptyMap<String, Double>()) }
+// OPods times its own illustration. The earbuds may send only one frame at the end.
+internal const val mobilityMotionMillis = 4_000L
+internal const val mobilityResetMillis = 1_600L
+private const val mobilityAdvanceMillis = 2_000L
+private const val mobilityResultWaitMillis = 2_000L
+
+private fun motionIssue(code: Int): String = when (code) {
+    0 -> tr("角度无效，请重新检测。", "Invalid angle. Try again.")
+    1 -> tr("检测失败，请回正后重试。", "Measurement failed. Return to the center and retry.")
+    2 -> tr("未检测到动作，请按示范缓慢移动。", "No movement detected. Follow the demonstration slowly.")
+    3 -> tr("头部晃动较大，请放慢动作。", "Too much movement. Slow down and steady your head.")
+    4 -> tr("方向不符，请回正后按示范移动。", "Return to the center and follow the direction shown.")
+    5 -> tr("耳机未开始检测，请重试。", "The earbuds did not start measuring. Try again.")
+    6 -> failureLabel("postureMusicErr")
+    7 -> failureLabel("postureCallErr")
+    8 -> failureLabel("postureTwsErr")
+    9 -> failureLabel("wear")
+    10 -> tr("检测超时，请回正后重试。", "Measurement timed out. Return to the center and retry.")
+    11 -> tr("耳机不支持活动度检测。", "These earbuds do not support mobility assessment.")
+    12 -> tr("当前耳机固件不支持活动度检测。", "This firmware does not support mobility assessment.")
+    else -> tr("耳机未返回有效角度（代码 $code）", "No valid angle from the earbuds (code $code)")
+}
+
+@Composable private fun Screen.Mobility(guided: Boolean) {
+    val directions = if (guided) assessmentOrder else MobilityDirection.entries
+    var prepared by remember { mutableStateOf(false) }
+    var calibrating by remember { mutableStateOf(false) }
+    var afterCalibration by remember { mutableStateOf<MobilityDirection?>(null) }
+    val supportsCalibration = "postureCalibrate" in s.keys
+    var reviewReading by remember { mutableStateOf<Double?>(null) }
+    var results by remember { mutableStateOf(emptyMap<String, Int>()) }
+    var failures by remember { mutableIntStateOf(0) }
+    var skipped by remember { mutableStateOf<MobilityDirection?>(null) }
+    var autoAdvance by remember { mutableStateOf(false) }
+    var returning by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<MobilityDirection?>(null) }
     var completed by remember { mutableStateOf<MobilityDirection?>(null) }
-    var peak by remember { mutableStateOf<Double?>(null) }
     var priorOutcome by remember { mutableLongStateOf(0) }
     var started by remember { mutableStateOf(false) }
+    var finishing by remember { mutableStateOf(false) }
+    var reportError by remember { mutableStateOf<Int?>(null) }
+    var stopFailed by remember { mutableStateOf(false) }
+    var retry by remember { mutableStateOf<MobilityDirection?>(null) }
+    var issue by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val posture = s.device.obj("posture")
     val direction = selected
-    val angle = direction?.angle(posture)
-    var received by remember(direction) { mutableStateOf(false) }
-    if (angle != null && !received) SideEffect { received = true }
-    fun record(item: MobilityDirection, value: Double) {
-        results = results + (item.key to value)
-        completed = item
-    }
-    val reportedPeak = direction?.peak(posture) ?: angle
-    LaunchedEffect(direction, reportedPeak) {
-        if (reportedPeak != null) peak = max(peak ?: 0.0, reportedPeak)
-    }
-    val running = s.canStop("postureDetect") || posture.optInt("activeStep") > 0
+    val code = direction?.liveReport(posture)?.number("code")
+    val finalReport = direction?.completedReport(posture)
+    val finalCode = finalReport?.number("code")
+    val finalAngle = finalReport?.reportedAngle()
+    val currentStep = posture.optInt("activeStep")
+    val running = s.canStop("postureDetect") || currentStep > 0
     val outcome = s.device.arr("opOutcomes").objects().lastOrNull { it.str("key") == "postureDetect" }
-    LaunchedEffect(direction, running, outcome?.optLong("id")) {
-        if (direction != null) {
-            val failed = outcome != null && outcome.optLong("id") > priorOutcome &&
-                outcome.str("status") in setOf("failed", "cancelled")
-            if (running) started = true
-            else if (started || failed) {
-                peak?.let { record(direction, it) }
-                selected = null
+    val next = directions.firstOrNull { it != skipped && it.key !in results }
+
+    fun calibrateThenMeasure(item: MobilityDirection) {
+        afterCalibration = item
+        calibrating = true
+    }
+
+    fun begin(item: MobilityDirection) {
+        val latest = vm.state.value
+        if (selected != null || saving || !latest.worn || !latest.accepts("postureDetect", item.step) ||
+            latest.session != s.session || latest.deviceId != s.deviceId) return
+        if (!prepared && "postureCalibrate" in latest.keys) {
+            calibrateThenMeasure(item)
+            return
+        }
+        autoAdvance = false
+        returning = false
+        reviewReading = null
+        results = results - item.key
+        completed = null
+        started = false
+        finishing = false
+        reportError = null
+        stopFailed = false
+        retry = null
+        issue = null
+        priorOutcome = latest.device.arr("opOutcomes").objects()
+            .lastOrNull { it.str("key") == "postureDetect" }?.optLong("id") ?: 0L
+        selected = item
+        write("postureDetect", item.step)
+    }
+
+    fun finish(item: MobilityDirection) {
+        if (selected != item || finishing) return
+        val latest = vm.state.value
+        if (latest.session != s.session || latest.deviceId != s.deviceId) return
+        val last = latest.device.obj("posture")
+        if (last.optInt("activeStep") != item.step) return
+        val sample = item.liveReport(last)
+        if (sample != null && sample.reportedAngle() == null) reportError = sample.number("code") ?: 0
+        finishing = true
+        write("postureDetect", 0)
+    }
+
+    // Start timing on the direction ACK. A sample or an unrelated UI refresh
+    // must never restart this clock, even on devices with animations disabled.
+    LaunchedEffect(direction, currentStep, finishing, stopFailed) {
+        if (direction == null || currentStep != direction.step || finishing || stopFailed) return@LaunchedEffect
+        delay(mobilityMotionMillis)
+        finish(direction)
+    }
+
+    LaunchedEffect(direction, running, currentStep, finishing, code, finalCode, finalAngle, outcome?.optLong("id")) {
+        if (direction == null) return@LaunchedEffect
+        val failed = outcome != null && outcome.optLong("id") > priorOutcome &&
+            outcome.str("status") in setOf("failed", "cancelled")
+        if (running) {
+            if (currentStep == direction.step) started = true
+            if (code != null && code != 0) {
+                reportError = code
+                issue = motionIssue(code)
             }
+            if (failed && outcome.number("value") == 0) {
+                priorOutcome = outcome.optLong("id")
+                stopFailed = true
+                finishing = false
+                issue = failureLabel(outcome.str("reason"))
+            } else if (reportError != null && !stopFailed && !finishing) {
+                finish(direction)
+            }
+        } else if (started || finishing || failed) {
+            // The stop ACK and the result push are independent. A matching
+            // late result changes the effect keys above and cancels the wait.
+            val validRun = started && finishing && !failed
+            val error = if (finalReport == null) reportError else finalCode?.takeIf { finalAngle == null }
+            if (validRun && error == null && finalAngle == null) delay(mobilityResultWaitMillis)
+            if (selected != direction) return@LaunchedEffect
+            // Only count failures reported by the earbuds. A missing ACK or
+            // locally expired wait must not consume the single allowed skip.
+            if (guided && validRun && error != null && error != 0) failures++
+            val skip = guided && skipped == null && failures >= 3 && error != null
+            if (validRun && (finalAngle != null || skip)) {
+                // A successful 90° flexion reading needs confirmation. Never
+                // reinterpret error frames or change the value sent by the buds.
+                when {
+                    skip -> skipped = direction
+                    direction == MobilityDirection.Forward && finalAngle == 90 ->
+                        reviewReading = finalReport.getDouble("angle")
+                    else -> results = results + (direction.key to requireNotNull(finalAngle))
+                }
+                failures = 0
+                completed = direction
+                returning = !skip
+                autoAdvance = guided && reviewReading == null && direction != directions.last()
+                issue = null
+            } else {
+                retry = direction
+                issue = when {
+                    failed -> failureLabel(outcome.str("reason"))
+                    started && error != null -> motionIssue(error)
+                    else -> tr("耳机未返回结果，请重试。", "No result from the earbuds. Try again.")
+                }
+            }
+            selected = null
+            finishing = false
+        }
+    }
+    LaunchedEffect(completed, returning) {
+        if (returning) {
+            delay(mobilityResetMillis)
+            returning = false
+        }
+    }
+    LaunchedEffect(s.worn) {
+        if (!s.worn) {
+            prepared = false
+            autoAdvance = false
+        }
+    }
+    LaunchedEffect(autoAdvance, completed, next, s.worn, returning) {
+        if (!autoAdvance || next == null) return@LaunchedEffect
+        if (!s.worn || returning) return@LaunchedEffect
+        delay(mobilityAdvanceMillis)
+        if (autoAdvance) {
+            autoAdvance = false
+            begin(next)
         }
     }
     androidx.lifecycle.compose.LifecycleResumeEffect(s.session, s.deviceId) {
         onPauseOrDispose {
+            autoAdvance = false
             selected = null
+            retry = null
+            issue = null
             closeTask("postureDetect")
+            if (calibrating) {
+                calibrating = false
+                afterCalibration = null
+                closeTask("postureCalibrate")
+            }
         }
     }
 
-    val preview = remember(results) {
-        MobilityDirection.entries.firstOrNull { it.key !in results } ?: MobilityDirection.Forward
+    if (calibrating) {
+        PostureCalibrationDialog(
+            onCalibrated = {
+                prepared = true
+                afterCalibration?.let(::begin)
+            },
+            next = afterCalibration,
+        ) {
+            calibrating = false
+            afterCalibration = null
+        }
     }
+    if (guided && !prepared && supportsCalibration && direction == null && results.isEmpty() && reviewReading == null) {
+        kit.Panel {
+            Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                TaskIllustration("postureCalibrate", active = false, height = 148.dp)
+                kit.Label(tr("先校准水平姿势，再按示范完成六个方向的检测。", "Calibrate your neutral position before measuring all six directions."),
+                    size = 14, color = colors.muted)
+                Spacer(Modifier.height(12.dp))
+                kit.Action(controlName("postureCalibrate"), Modifier.fillMaxWidth(),
+                    enabled = s.canEdit("postureCalibrate"), primary = true) { calibrating = true }
+            }
+        }
+        return
+    }
+    val preview = next ?: directions.first()
     kit.Panel {
         Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (direction != null) {
-                val demo = angle == null && !received && !posture.has("liveRange")
                 val status = when {
-                    demo -> tr("动作示范", "Demo")
-                    angle != null -> tr("实时", "Live")
-                    else -> tr("等待数据", "Waiting for data")
+                    finishing -> tr("正在读取结果", "Reading result")
+                    !started -> tr("准备中", "Getting ready")
+                    else -> tr("检测中", "Measuring")
                 }
                 kit.Label(
                     "${direction.label} · $status",
@@ -219,92 +400,170 @@ internal fun mobilityCount(record: JSONObject): String {
                     bold = true,
                 )
                 Spacer(Modifier.height(12.dp))
-                MobilityIllustration(direction, demo, angle, 148.dp)
+                val phase = when {
+                    !started -> MobilityPhase.Ready
+                    finishing || stopFailed -> MobilityPhase.Hold
+                    else -> MobilityPhase.Move
+                }
+                MobilityIllustration(direction, phase, 148.dp)
                 Spacer(Modifier.height(12.dp))
-                HealthGauge(
-                    value = mobilityDegrees(angle),
-                    fraction = ((angle ?: 0.0) / 90.0).toFloat(),
-                    detail = tr("峰值 ", "Peak ") + mobilityDegrees(peak),
-                    tint = colors.primary,
+                if (issue != null || !finishing) kit.Label(
+                    issue ?: if (!started) tr("请平视前方，保持静止。", "Look straight ahead and hold still.")
+                    else tr("跟随示范缓慢移动，以舒适为限。", "Move slowly as shown, staying within a comfortable range."),
+                    size = 14, color = if (issue == null) colors.muted else colors.error,
                 )
                 Spacer(Modifier.height(12.dp))
-                kit.Action(tr("结束检测", "Finish direction"), Modifier.fillMaxWidth(), primary = true) {
-                    if (selected != direction) return@Action
-                    // A report may have reached the ViewModel since the last rendered frame.
-                    val latest = vm.state.value
-                    if (latest.session != s.session || latest.deviceId != s.deviceId) return@Action
-                    val last = latest.device.obj("posture")
-                    val finalPeak = direction.peak(last) ?: direction.angle(last)
-                    val result = finalPeak?.let { max(peak ?: 0.0, it) } ?: peak
-                    write("postureDetect", 0)
-                    result?.let { record(direction, it) }
-                    selected = null
+                if (guided && !stopFailed) {
+                    kit.Action(tr("暂停评估", "Pause assessment"), Modifier.fillMaxWidth()) {
+                        selected = null
+                        retry = direction
+                        issue = null
+                        closeTask("postureDetect")
+                    }
+                } else {
+                    kit.Action(tr("结束检测", "Finish direction"), Modifier.fillMaxWidth(), enabled = started && !finishing, primary = true) {
+                        finish(direction)
+                    }
+                }
+            } else if (completed != null) {
+                val item = requireNotNull(completed)
+                val raw = reviewReading
+                val value = if (item == skipped) tr("已跳过", "Skipped") else mobilityDegrees(raw?.toInt() ?: results[item.key])
+                kit.Label(item.label + " · " + value, size = 20, color = colors.primary, bold = true)
+                if (item != skipped) {
+                    MobilityIllustration(item, MobilityPhase.Reset, 148.dp)
+                    if (returning) kit.Label(tr("请缓慢回正", "Slowly return to center"), size = 14, color = colors.muted)
+                }
+                Spacer(Modifier.height(12.dp))
+                if (raw != null) {
+                    kit.Label(
+                        tr("耳机报告成功，原始角度为 ${raw}°。请检查耳机佩戴和水平校准，无需刻意低头到这个角度。",
+                            "The earbuds reported success with a raw angle of ${raw}°. Check the fit and calibration. Do not try to reach this angle."),
+                        size = 14, color = colors.muted,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    kit.Action(if (supportsCalibration) tr("重新校准并重测", "Recalibrate and retry") else tr("重新检测", "Retry"),
+                        Modifier.fillMaxWidth(), enabled = s.worn && s.accepts("postureDetect", item.step), primary = true) {
+                        if (supportsCalibration) calibrateThenMeasure(item) else begin(item)
+                    }
+                    kit.Action(tr("保留本次读数", "Keep reading"), Modifier.fillMaxWidth()) {
+                        results = results + (item.key to raw.toInt())
+                        reviewReading = null
+                        autoAdvance = guided && s.worn
+                    }
+                } else if (guided && next != null && autoAdvance) {
+                    if (!returning) kit.Label(tr("平视前方，等待下一项", "Face forward and wait for the next movement"), size = 14, color = colors.muted)
+                    kit.Action(tr("暂停评估", "Pause assessment"), Modifier.fillMaxWidth()) { autoAdvance = false }
+                } else if (guided && next != null) {
+                    kit.Action(tr("继续评估", "Resume assessment"), Modifier.fillMaxWidth(),
+                        enabled = !saving && s.accepts("postureDetect", next.step) && s.worn, primary = true,
+                    ) { begin(next) }
+                } else {
+                    kit.Label(mobilityCount(results.size), size = 13, color = colors.muted)
                 }
             } else {
-                MobilityIllustration(preview, demo = true, angle = null, height = 144.dp)
+                MobilityIllustration(retry ?: preview, MobilityPhase.Preview, 144.dp)
                 Spacer(Modifier.height(12.dp))
                 kit.Label(
-                    tr("戴好双耳，按所选方向缓慢活动，以舒适为限。结果仅供参考。",
-                        "Wear both earbuds and move slowly in the selected direction, only as far as feels comfortable. Results are for reference only."),
-                    size = 13, color = colors.muted,
+                    issue ?: if (guided) tr("双耳佩戴，平视前方。各项检测会自动衔接，以舒适为限。",
+                        "Wear both earbuds and look straight ahead. The next movement starts automatically. Stay within a comfortable range.")
+                    else if (supportsCalibration && !prepared) tr("选择方向后先做水平校准。戴好双耳，平视前方。",
+                        "Choose a direction to calibrate first. Wear both earbuds and look straight ahead.")
+                    else tr("戴好双耳，平视前方后选择方向。缓慢活动，以舒适为限。结果仅供参考。",
+                        "Wear both earbuds and look straight ahead before choosing a direction. Move slowly within a comfortable range. Results are for reference only."),
+                    size = 13, color = if (issue == null) colors.muted else colors.error,
                 )
+                (retry ?: next?.takeIf { guided })?.let { item ->
+                    Spacer(Modifier.height(12.dp))
+                    val action = if (retry != null) tr("重试", "Retry") else tr("开始", "Start")
+                    kit.Action(action + " · " + item.label, Modifier.fillMaxWidth(),
+                        enabled = !saving && s.accepts("postureDetect", item.step) && s.worn, primary = true,
+                    ) { begin(item) }
+                }
             }
         }
     }
 
-    Section(tr("检测方向", "Directions"))
-    MobilityDirection.entries.chunked(2).forEach { pair ->
+    val showReference = direction == null && reviewReading == null && results.isNotEmpty() && (!guided || next == null)
+    Section(when {
+        showReference -> tr("检测结果 · 欢律参考", "Results · HeyMelody ranges")
+        !guided -> tr("选择检测方向", "Choose a movement")
+        else -> tr("检测方向", "Directions")
+    })
+    val haptics = LocalHapticFeedback.current
+    directions.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             pair.forEach { item ->
                 val value = results[item.key]
                 val active = direction == item
-                val canStart = !saving && direction == null && s.accepts("postureDetect", item.step) && s.worn
+                val canStart = !guided && !saving && direction == null && reviewReading == null && s.accepts("postureDetect", item.step) && s.worn
+                val review = item == completed && reviewReading != null
+                val action = if (value == null) tr("开始检测", "Start measurement") else tr("重新检测", "Measure again")
                 val arrival = if (completed == item && ValueAnimator.areAnimatorsEnabled()) {
                     val progress = remember { Animatable(0f) }
                     LaunchedEffect(progress) { progress.animateTo(1f, tween(400)) }
                     progress
                 } else null
                 val tint = colors.primary
+                val shape = RoundedCornerShape(18.dp)
                 Column(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (active || value != null) colors.primarySoft else colors.card)
+                    Modifier.weight(1f).fillMaxHeight().heightIn(min = 64.dp)
+                        .clip(shape)
+                        .background(if (active || value != null || canStart) colors.primarySoft else colors.card)
                         .drawBehind {
                             if (arrival != null) drawRect(tint.copy(alpha = (1f - arrival.value) * .18f))
                         }
-                        .clickable(enabled = canStart) {
-                            if (selected != null || saving) return@clickable
-                            peak = null
-                            completed = null
-                            started = false
-                            priorOutcome = outcome?.optLong("id") ?: 0L
-                            selected = item
-                            write("postureDetect", item.step)
-                        }
-                        .padding(14.dp),
+                        .then(if (guided) Modifier else Modifier
+                            .border(1.dp, if (canStart) tint.copy(alpha = .32f) else colors.divider, shape)
+                            .clickable(enabled = canStart, role = Role.Button, onClickLabel = action) {
+                                haptics.tick()
+                                begin(item)
+                            })
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    kit.Label(item.label, size = 14, color = colors.text, bold = true)
-                    Spacer(Modifier.height(6.dp))
-                    kit.Label(
-                        if (active) tr("检测中…", "Measuring…") else mobilityDegrees(value),
-                        Modifier.graphicsLayer {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        kit.Label(item.label, Modifier.weight(1f), size = if (guided) 14 else 15,
+                            color = if (guided || active || canStart) colors.text else colors.muted, bold = true)
+                        if (!guided && !active && !review) {
+                            Box(Modifier.padding(start = 6.dp).size(30.dp)
+                                .background(if (canStart) tint else colors.divider, CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                Glyph(if (value == null) R.drawable.ic_card_play else R.drawable.ic_dash_refresh,
+                                    if (canStart) colors.onPrimary else colors.muted, 17.dp)
+                            }
+                        }
+                    }
+                    if (guided || active || review || value != null) kit.Label(
+                        when {
+                            active -> tr("检测中…", "Measuring…")
+                            review -> tr("待确认", "Review")
+                            item == skipped -> tr("已跳过", "Skipped")
+                            else -> mobilityDegrees(value)
+                        },
+                        Modifier.padding(top = 6.dp).graphicsLayer {
                             val remaining = 1f - (arrival?.value ?: 1f)
                             translationY = -8.dp.toPx() * remaining
                             alpha = 1f - .65f * remaining
                         },
-                        size = 20,
+                        size = if (active || review) 15 else 20,
                         color = if (active || value != null) colors.primary else colors.muted,
                         bold = true,
                     )
+                    if (showReference && value != null) MobilityBandLabel(item, value)
                 }
             }
         }
     }
 
+    if (showReference) {
+        kit.Panel { MobilityGuide(results) }
+        Hint(mobilityAdvice(results))
+    }
     kit.Action(
         tr("保存记录", "Save record"),
         Modifier.fillMaxWidth(),
-        enabled = !saving && direction == null && results.isNotEmpty() && s.saved != null && !s.preview,
+        enabled = !saving && showReference && s.saved != null && !s.preview,
         primary = true,
     ) {
         if (saving || selected != null) return@Action
@@ -332,6 +591,11 @@ internal fun mobilityCount(record: JSONObject): String {
         return
     }
     records.forEach { record ->
+        val values = remember(record) {
+            mobilityKeys.mapNotNull { key ->
+                record.optDouble(key).takeIf { it in -180.0..180.0 }?.roundToInt()?.let { key to it }
+            }.toMap()
+        }
         kit.Panel {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -342,7 +606,7 @@ internal fun mobilityCount(record: JSONObject): String {
                 MobilityDirection.entries.chunked(columns).forEach { row ->
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { item ->
-                            val v = record.optDouble(item.key).takeIf { it.isFinite() }
+                            val v = values[item.key]
                             Column(
                                 Modifier.weight(1f).fillMaxHeight().background(colors.surface, RoundedCornerShape(12.dp)).padding(10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -353,6 +617,10 @@ internal fun mobilityCount(record: JSONObject): String {
                         }
                     }
                 }
+            }
+            if (values.isNotEmpty()) {
+                kit.Divider()
+                MobilityGuide(values, history = true)
             }
         }
     }

@@ -74,6 +74,9 @@ struct Pending {
     pushed: bool,
     // If a change of direction is declined, the old step still owns its deadline.
     previous_stop: Option<(u64, &'static str)>,
+    // A 0x050A/04 report can arrive before the matching 0x8421 reply.
+    // Keep it on this request until the earbuds accept the new direction.
+    early_range: Option<PostureRange>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1178,6 +1181,10 @@ impl Oplus {
         }
         let status = p.data.first().copied().unwrap_or(0xff);
         let body = if status == 0 {
+            if q.cmd == 0x421 {
+                // Distinguish a confirmed start with no reports from a missing ACK.
+                self.log_protocol(now, p.cmd, Some(status), &q.data, &p.data[1..]);
+            }
             &p.data[1..]
         } else if q.cmd == 0x109 && p.data.len() == 1 + 2 * usize::from(status) {
             &p.data

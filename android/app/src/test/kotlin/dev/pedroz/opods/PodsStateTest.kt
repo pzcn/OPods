@@ -166,6 +166,20 @@ class PodsStateTest {
         assertEquals(listOf(1, 0), sent)
     }
 
+    @Test fun calibrationFinishedBeforeFirstPendingFrameDoesNotBlockMobility() {
+        val sent = mutableListOf<String>()
+        val vm = PodsViewModel { sent += it.getString("key") }
+        val controls = json("postureCalibrate" to control(0, 0, 1), "postureDetect" to control(0, 0, 1, 2))
+        val idle = json("controls" to controls)
+        vm.accept(frame(extra = idle))
+        vm.change(vm.state.value, "postureCalibrate", 1)
+        val result = json("id" to 1, "key" to "postureCalibrate", "value" to 1,
+            "status" to "accepted", "reason" to "postureCalibrated")
+        vm.accept(frame(extra = json("controls" to controls, "opOutcomes" to listOf(result))))
+        vm.change(vm.state.value, "postureDetect", 2)
+        assertEquals(listOf("postureCalibrate", "postureDetect"), sent)
+    }
+
     @Test fun oldPageCannotChangeOrStopNewSession() {
         val sent = mutableListOf<Long>()
         val vm = PodsViewModel { sent += it.getLong("id") }

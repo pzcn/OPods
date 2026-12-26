@@ -1903,41 +1903,226 @@ fn range_report(step: u8, code: u8, angle: f32) -> Vec<u8> {
 }
 
 #[test]
-fn posture_peak_tracks_the_whole_read_independently_of_the_last_sample() {
+fn range_reports_before_start_ack_belong_only_to_the_accepted_request() {
     let mut d = worn_posture_driver();
-    let start = only_frame(&d.update(change("postureDetect", 2), 100));
-    let ack = encode(0x8421, start.seq, &[0]);
-    let samples = [ack, range_report(2, 0, -68.0), range_report(2, 0, 12.0)].concat();
-    let batch = d.update(Event::Received(&samples), 101);
-    let json = serde_json::to_value(&batch).unwrap();
-    let posture = &json["snapshot"]["posture"];
-    assert_eq!(posture["peakAngle"], 68.0);
-    assert_eq!(posture["liveRange"]["angle"], 12.0);
-    assert!(!batch.posture_buckets_changed);
-
-    for (step, code, angle) in [
-        (2, 3, 90.0),
-        (4, 0, -92.0),
-        (2, 0, 180.1),
-        (2, 0, f32::INFINITY),
-        (2, 0, f32::NAN),
-        (2, 0, 0.0),
-        (2, 0, -60.0),
-    ] {
-        d.update(Event::Received(&range_report(step, code, angle)), 102);
-        assert_eq!(d.current().posture.as_ref().unwrap().peak_angle, Some(68.0));
-    }
-    d.update(Event::Received(&range_report(2, 0, -180.0)), 103);
-    assert_eq!(
-        d.current().posture.as_ref().unwrap().peak_angle,
-        Some(180.0)
-    );
+    let first = only_frame(&d.update(change("postureDetect", 2), 100));
+    d.update(Event::Received(&range_report(2, 0, 80.0)), 101);
+    assert!(d.current().posture.as_ref().unwrap().live_range.is_none());
+    d.update(Event::Received(&encode(0x8421, first.seq, &[2])), 102);
+    let retry = only_frame(&d.update(change("postureDetect", 2), 103));
+    let samples = [
+        range_report(2, 0, -42.0),
+        range_report(2, 0, 19.0),
+        range_report(1, 0, 81.0),
+        encode(0x8421, retry.seq, &[0]),
+        range_report(5, 0, 77.0),
+    ]
+    .concat();
+    d.update(Event::Received(&samples), 104);
+    let posture = d.current().posture.as_ref().unwrap();
+    assert_eq!(posture.active_step, Some(2));
+    assert_eq!(posture.live_range.as_ref().unwrap().angle, 19.0);
 }
 
 #[test]
-fn posture_peak_resets_on_restart_and_disappears_on_stop_timeout_or_halt() {
-    fn peak(d: &Oplus) -> Option<f32> {
-        d.current().posture.as_ref().unwrap().peak_angle
+fn x3_ninety_degree_failure_is_never_a_measurement() {
+    let mut d = worn_posture_driver();
+    let start = only_frame(&d.update(change("postureDetect", 2), 100));
+    d.update(Event::Received(&encode(0x8421, start.seq, &[0])), 101);
+    // Nine-byte payload captured from X3. Code 1 is failure despite the angle.
+    let failure = encode(0x50a, 255, &[4, 2, 1, 0, 0, 0xb4, 0x42, 0, 0]);
+    d.update(Event::Received(&failure), 102);
+    let expected = serde_json::json!({"step":2, "code":1, "angle":90.0});
+    let posture = d.current().posture.as_ref().unwrap();
+    assert_eq!(serde_json::to_value(&posture.live_range).unwrap(), expected);
+    d.update(Event::Received(&range_report(2, 0, 32.0)), 103);
+    let live = &d.current().posture.as_ref().unwrap().live_range;
+    assert_eq!(live.as_ref().unwrap().code, 0);
+    d.update(Event::Received(&failure), 104);
+    let stop = only_frame(&d.update(change("postureDetect", 0), 110));
+    let batch = d.update(Event::Received(&encode(0x8421, stop.seq, &[0])), 111);
+    let json = serde_json::to_value(batch).unwrap();
+    assert_eq!(json["snapshot"]["posture"]["completedRange"], expected);
+}
+
+#[test]
+fn x3_timeouts_are_not_zero_degree_measurements() {
+    // X3 right tilt, left rotation, and forward flexion.
+    for step in [4, 5, 2] {
+        let mut d = worn_posture_driver();
+        let start = only_frame(&d.update(change("postureDetect", i32::from(step)), 100));
+        let report = encode(0x50a, 255, &[4, step, 10, 0, 0, 0, 0, 0, 0]);
+        d.update(Event::Received(&report), 101);
+        d.update(Event::Received(&encode(0x8421, start.seq, &[0])), 102);
+        let posture = d.current().posture.as_ref().unwrap();
+        assert_eq!(posture.live_range.as_ref().unwrap().code, 10);
+        assert_eq!(posture.live_range.as_ref().unwrap().step, step);
+    }
+}
+
+#[test]
+fn timeout_in_stop_batch_overrides_earlier_partial_angle() {
+    let mut d = worn_posture_driver();
+    let start = only_frame(&d.update(change("postureDetect", 5), 100));
+    d.update(Event::Received(&encode(0x8421, start.seq, &[0])), 101);
+    d.update(Event::Received(&range_report(5, 0, 21.0)), 102);
+    let stop = only_frame(&d.update(change("postureDetect", 0), 110));
+    let bytes = [
+        encode(0x50a, 255, &[4, 5, 10, 0, 0, 0, 0, 0, 0]),
+        encode(0x8421, stop.seq, &[0]),
+    ]
+    .concat();
+    let batch = d.update(Event::Received(&bytes), 111);
+    let json = serde_json::to_value(&batch).unwrap();
+    let completed = &json["snapshot"]["posture"]["completedRange"];
+    assert_eq!(completed["code"], 10);
+    assert_eq!(completed["step"], 5);
+}
+
+fn range_stopped_without_samples() -> Oplus {
+    let mut d = worn_posture_driver();
+    let start = only_frame(&d.update(change("postureDetect", 2), 100));
+    d.update(Event::Received(&encode(0x8421, start.seq, &[0])), 101);
+    let stop = only_frame(&d.update(change("postureDetect", 0), 110));
+    d.update(Event::Received(&encode(0x8421, stop.seq, &[0])), 111);
+    assert!(d
+        .current()
+        .posture
+        .as_ref()
+        .unwrap()
+        .completed_range
+        .is_none());
+    d
+}
+
+#[test]
+fn empty_stop_accepts_one_late_matching_result_or_diagnostic() {
+    for (code, angle) in [(0, -42.5), (1, 90.0), (10, 0.0)] {
+        let mut d = range_stopped_without_samples();
+        d.update(Event::Received(&range_report(4, 0, 88.0)), 120);
+        d.update(Event::Received(&range_report(2, 0, f32::NAN)), 121);
+        d.update(Event::Received(&range_report(2, 0, 181.0)), 122);
+        let bytes = [range_report(2, code, angle), range_report(2, 0, 66.0)].concat();
+        let batch = d.update(Event::Received(&bytes), 2_110);
+        let json = serde_json::to_value(batch).unwrap();
+        let posture = &json["snapshot"]["posture"];
+        assert_eq!(
+            posture["completedRange"],
+            serde_json::json!({"step":2,"code":code,"angle":angle})
+        );
+        assert!(posture["liveRange"].is_null());
+    }
+}
+
+#[test]
+fn delayed_range_cannot_cross_the_deadline_halt_rejected_retry_or_device() {
+    for exit in ["expired", "halt", "retry", "other_device"] {
+        let mut d = range_stopped_without_samples();
+        let now = match exit {
+            "expired" => 2_111,
+            "halt" => {
+                d.update(Event::Halt, 120);
+                121
+            }
+            "retry" => {
+                let start = only_frame(&d.update(change("postureDetect", 2), 120));
+                d.update(Event::Received(&encode(0x8421, start.seq, &[2])), 121);
+                122
+            }
+            _ => {
+                d = worn_posture_driver();
+                120
+            }
+        };
+        d.update(Event::Received(&range_report(2, 0, 65.0)), now);
+        let posture = d.current().posture.as_ref().unwrap();
+        assert!(posture.completed_range.is_none(), "{exit}");
+        assert!(posture.live_range.is_none());
+    }
+}
+
+#[test]
+fn last_range_in_the_stop_batch_is_recorded_only_for_that_run() {
+    let mut d = worn_posture_driver();
+    let start = only_frame(&d.update(change("postureDetect", 2), 100));
+    d.update(Event::Received(&encode(0x8421, start.seq, &[0])), 101);
+    let stop = only_frame(&d.update(change("postureDetect", 0), 110));
+    let bytes = [
+        range_report(2, 0, 79.25),
+        range_report(2, 0, -48.5),
+        encode(0x8421, stop.seq, &[0]),
+        range_report(2, 0, 71.0),
+    ]
+    .concat();
+    let batch = d.update(Event::Received(&bytes), 111);
+    let json = serde_json::to_value(&batch).unwrap();
+    let posture = &json["snapshot"]["posture"];
+    assert!(posture["activeStep"].is_null() && posture["liveRange"].is_null());
+    assert_eq!(
+        posture["completedRange"],
+        serde_json::json!({"step":2, "code":0, "angle":-48.5})
+    );
+    let retry = only_frame(&d.update(change("postureDetect", 2), 120));
+    d.update(Event::Received(&encode(0x8421, retry.seq, &[0])), 121);
+    let posture = d.current().posture.as_ref().unwrap();
+    assert!(posture.completed_range.is_none());
+    assert!(posture.live_range.is_none());
+}
+
+#[test]
+fn posture_uses_the_last_matching_report_with_its_signed_fraction() {
+    let mut d = worn_posture_driver();
+    let start = only_frame(&d.update(change("postureDetect", 2), 100));
+    let ack = encode(0x8421, start.seq, &[0]);
+    let samples = [ack, range_report(2, 0, 68.0), range_report(2, 0, -12.75)].concat();
+    let batch = d.update(Event::Received(&samples), 101);
+    let json = serde_json::to_value(&batch).unwrap();
+    let posture = &json["snapshot"]["posture"];
+    assert_eq!(posture["liveRange"]["angle"], -12.75);
+    assert!(!batch.posture_buckets_changed);
+
+    for (step, code, angle) in [
+        (4, 3, 90.0),
+        (4, 0, -92.0),
+        (2, 0, 180.1),
+        (2, 0, -180.1),
+        (2, 0, f32::INFINITY),
+        (2, 0, f32::NAN),
+    ] {
+        d.update(Event::Received(&range_report(step, code, angle)), 102);
+        let live = d
+            .current()
+            .posture
+            .as_ref()
+            .unwrap()
+            .live_range
+            .as_ref()
+            .unwrap();
+        assert_eq!((live.step, live.code, live.angle), (2, 0, -12.75));
+    }
+    for (code, angle) in [(0, -180.0), (3, 90.0), (0, 0.0), (0, 11.25)] {
+        d.update(Event::Received(&range_report(2, code, angle)), 103);
+        let live = d
+            .current()
+            .posture
+            .as_ref()
+            .unwrap()
+            .live_range
+            .as_ref()
+            .unwrap();
+        assert_eq!((live.code, live.angle), (code, angle));
+    }
+}
+
+#[test]
+fn live_range_resets_on_restart_and_disappears_on_stop_timeout_or_halt() {
+    fn live_angle(d: &Oplus) -> Option<f32> {
+        d.current()
+            .posture
+            .as_ref()?
+            .live_range
+            .as_ref()
+            .map(|r| r.angle)
     }
     for exit in ["stop", "timeout", "halt"] {
         let mut d = worn_posture_driver();
@@ -1945,13 +2130,13 @@ fn posture_peak_resets_on_restart_and_disappears_on_stop_timeout_or_halt() {
             let now = 100 + 10 * i as u64;
             let start = only_frame(&d.update(change("postureDetect", step), now));
             d.update(Event::Received(&encode(0x8421, start.seq, &[0])), now + 1);
-            assert_eq!(peak(&d), None);
+            assert_eq!(live_angle(&d), None);
             let angle = if i == 0 { 67.0 } else { 0.0 };
             d.update(
                 Event::Received(&range_report(step as u8, 0, angle)),
                 now + 2,
             );
-            assert_eq!(peak(&d), Some(angle));
+            assert_eq!(live_angle(&d), Some(angle));
         }
         match exit {
             "stop" => {
@@ -1965,11 +2150,11 @@ fn posture_peak_resets_on_restart_and_disappears_on_stop_timeout_or_halt() {
                 d.update(Event::Halt, 150);
             }
         }
-        assert_eq!(peak(&d), None, "{exit}");
-        let json = serde_json::to_value(d.current().posture.as_ref().unwrap()).unwrap();
-        assert!(json.get("peakAngle").is_none());
+        assert_eq!(live_angle(&d), None, "{exit}");
         d.update(Event::Received(&range_report(3, 0, 42.0)), 60_121);
-        assert_eq!(peak(&d), None, "{exit}");
+        assert_eq!(live_angle(&d), None, "{exit}");
+        let completed = &d.current().posture.as_ref().unwrap().completed_range;
+        assert_eq!(completed.is_some(), exit == "stop", "{exit}");
     }
 }
 
@@ -1979,6 +2164,7 @@ fn posture_range_errors_preserve_diagnostics_without_nonfinite_angles() {
     let start = only_frame(&d.update(change("postureDetect", 2), 100));
     d.update(Event::Received(&encode(0x8421, start.seq, &[0])), 110);
     for (code, angle) in [
+        (1, f32::NAN),
         (2, f32::NAN),
         (3, f32::INFINITY),
         (4, 22.0),
@@ -2104,14 +2290,16 @@ fn posture_calibration_live_angle_buckets_and_alerts_follow_wire_spec() {
     assert_eq!(d.current().result, "postureCalibrating");
 
     // Non-zero push code surfaces specific error and clears calibrating state.
-    d.update(Event::Received(&encode(0x50a, 255, &[0x01, 0x03])), 110);
+    let failed = d.update(Event::Received(&encode(0x50a, 255, &[0x01, 0x03])), 110);
+    assert!(ack_calibration_stop(&mut d, &failed, 111).frames.is_empty());
     assert!(!d.current().posture.as_ref().unwrap().calibrating);
     assert_eq!(d.current().result, "postureNotStationary");
 
     // Successful calibration push (0x01 0x00) marks calibrated and triggers 0x0129 readback.
     let cal2 = only_frame(&d.update(change("postureCalibrate", 1), 120));
     d.update(Event::Received(&encode(0x840d, cal2.seq, &[0])), 125);
-    let verify = only_frame(&d.update(Event::Received(&encode(0x50a, 255, &[0x01, 0x00])), 130));
+    let success = d.update(Event::Received(&encode(0x50a, 255, &[0x01, 0x00])), 130);
+    let verify = only_frame(&ack_calibration_stop(&mut d, &success, 131));
     assert_eq!(verify.cmd, 0x129);
     d.update(Event::Received(&encode(0x8129, verify.seq, &[0, 1])), 135);
     assert_eq!(d.current().posture.as_ref().unwrap().calibrated, Some(true));
@@ -2184,6 +2372,12 @@ fn posture_calibration_live_angle_buckets_and_alerts_follow_wire_spec() {
     assert_eq!(d.current().posture.as_ref().unwrap().alert_kind, "exercise");
 }
 
+fn ack_calibration_stop(d: &mut Oplus, batch: &Batch, now: u64) -> Batch {
+    let stop = only_frame(batch);
+    assert_eq!((stop.cmd, stop.data), (0x40d, vec![6, 0]));
+    d.update(Event::Received(&encode(0x840d, stop.seq, &[0])), now)
+}
+
 #[test]
 fn posture_calibration_terminal_push_survives_late_or_missing_start_ack() {
     for (code, expected) in [(0, "postureCalibrated"), (3, "postureNotStationary")] {
@@ -2198,17 +2392,23 @@ fn posture_calibration_terminal_push_survives_late_or_missing_start_ack() {
             assert_eq!(posture.calibration_code, Some(code));
             assert_eq!(d.current().result, expected);
 
+            if late_ack {
+                assert!(d
+                    .update(Event::Received(&encode(0x840d, start.seq, &[0])), 111)
+                    .frames
+                    .is_empty());
+            }
+            let duplicate = encode(0x50a, 255, &[1, if code == 0 { 3 } else { 0 }]);
+            assert!(d.update(Event::Received(&duplicate), 112).frames.is_empty());
+            let stopped = ack_calibration_stop(&mut d, &terminal, 115);
             if code == 0 {
-                // A terminal result frees the wire immediately for verification.
-                let verify = only_frame(&terminal);
+                let verify = only_frame(&stopped);
                 assert_eq!(verify.cmd, 0x129);
                 d.update(Event::Received(&encode(0x8129, verify.seq, &[0, 1])), 120);
             } else {
-                assert!(terminal.frames.is_empty());
+                assert!(stopped.frames.is_empty());
             }
-            if late_ack {
-                d.update(Event::Received(&encode(0x840d, start.seq, &[0])), 130);
-            }
+            assert!(d.update(Event::Received(&duplicate), 130).frames.is_empty());
             // Neither the write deadline nor the task deadline can undo a terminal result.
             assert!(d.update(Event::Poll, 3_100).frames.is_empty());
             assert!(d.update(Event::Poll, 20_101).frames.is_empty());
@@ -2222,10 +2422,28 @@ fn posture_calibration_terminal_push_survives_late_or_missing_start_ack() {
 }
 
 #[test]
+fn cancelled_calibration_ignores_results_before_and_after_stop_ack() {
+    let mut d = worn_posture_driver();
+    let result = encode(0x50a, 255, &[1, 0]);
+    assert!(d.update(Event::Received(&result), 90).frames.is_empty());
+    let start = only_frame(&d.update(change("postureCalibrate", 1), 100));
+    d.update(Event::Received(&encode(0x840d, start.seq, &[0])), 101);
+    let stop = d.update(change("postureCalibrate", 0), 110);
+    assert!(d.update(Event::Received(&result), 111).frames.is_empty());
+    assert!(ack_calibration_stop(&mut d, &stop, 112).frames.is_empty());
+    assert!(d.update(Event::Received(&result), 113).frames.is_empty());
+    let posture = d.current().posture.as_ref().unwrap();
+    assert_eq!(posture.calibration_code, None);
+    assert!(!posture.calibrating);
+    assert_eq!(d.current().result, "accepted");
+}
+
+#[test]
 fn posture_calibration_late_ack_cannot_finish_a_retry() {
     let mut d = worn_posture_driver();
     let first = only_frame(&d.update(change("postureCalibrate", 1), 100));
-    d.update(Event::Received(&encode(0x50a, 255, &[1, 3])), 110);
+    let failed = d.update(Event::Received(&encode(0x50a, 255, &[1, 3])), 110);
+    ack_calibration_stop(&mut d, &failed, 111);
     let retry = only_frame(&d.update(change("postureCalibrate", 1), 120));
     assert_ne!(first.seq, retry.seq);
     d.update(Event::Received(&encode(0x840d, first.seq, &[0])), 125);
@@ -2429,7 +2647,8 @@ fn calibration_followup_read_never_rejects_immediate_posture_monitor_toggle() {
     d.update(Event::Received(&encode(0x840d, cal.seq, &[0])), 105);
 
     // Calibration succeeds and automatically starts background 0x129 verification.
-    let verify = only_frame(&d.update(Event::Received(&encode(0x50a, 255, &[0x01, 0x00])), 110));
+    let success = d.update(Event::Received(&encode(0x50a, 255, &[0x01, 0x00])), 110);
+    let verify = only_frame(&ack_calibration_stop(&mut d, &success, 111));
     assert_eq!(verify.cmd, 0x129);
     assert_eq!(d.current().active_task, None);
 

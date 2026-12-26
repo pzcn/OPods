@@ -214,6 +214,7 @@ internal class PodsViewModel(private val send: (JSONObject) -> Unit = Live::acti
             seen.clear()
             ownedTask = null
         }
+        val calibrating = ownedTask == "postureCalibrate"
         ownedTask?.let { if (old.canStop(it) && !next.canStop(it)) ownedTask = null }
         current.value = next
         if (!event.has("phase")) return
@@ -222,17 +223,23 @@ internal class PodsViewModel(private val send: (JSONObject) -> Unit = Live::acti
         var failed = false
         for (op in outcomes) {
             if (!seen.add(op.optLong("id")) || initial) continue
+            val key = op.str("key")
+            // A terminal push and the start can be delivered in a single frame.
+            // No intermediate canStop flag is observable in that case.
+            if (key == ownedTask && op.optInt("value") > 0 && !next.canStop(key)) ownedTask = null
             when (op.str("status")) {
                 "failed" -> {
                     failed = true
-                    if (op.str("key") == ownedTask && !next.canStop(op.str("key"))) ownedTask = null
-                    notify(controlName(op.str("key")) + " · " + failureLabel(op.str("reason")))
+                    if (calibrating && key == "postureCalibrate") continue
+                    notify(controlName(key) + " · " + failureLabel(op.str("reason")))
                 }
                 "confirmed" -> if (op.str("key").startsWith("gesture.")) notify(tr("手势已保存", "Gesture saved"))
             }
         }
         val result = next.device.str("result")
-        if (!initial && !failed && old.session == next.session && result != old.device.str("result") &&
+        val shownInDialog = calibrating && (result.startsWith("posture") && !result.endsWith("Alert") ||
+            result == "timeout" || result == "wear")
+        if (!initial && !failed && !shownInDialog && old.session == next.session && result != old.device.str("result") &&
             result.isNotBlank() && result != "accepted") {
             val text = failureLabel(result)
             if (text != result) notify(text)

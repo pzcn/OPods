@@ -207,7 +207,7 @@ internal fun failureLabel(key: String): String = when (key) {
     "postureCallErr" -> tr("请结束通话后再试", "Finish the call and try again.")
     "postureCalibrationTimeout" -> tr("校准超时，请保持头部静止后重试", "Calibration timed out. Hold still and try again.")
     "postureTwsErr" -> tr("请确保左右耳机均已连接", "Make sure both earbuds are connected.")
-    "postureDetecting" -> tr("正在实时检测颈椎角度，请缓慢移动头部", "Measuring neck angle. Move your head slowly.")
+    "postureDetecting" -> tr("请跟随示范缓慢移动", "Follow the motion slowly.")
     "postureFatigueAlert" -> tr("低头时间较长，抬头放松一下颈椎吧", "Head down for a while. Lift your head and relax.")
     "postureExerciseAlert" -> tr("该活动颈椎了，轻轻转动肩颈缓解疲劳", "Time to stretch your neck and shoulders.")
     else -> key.toString()

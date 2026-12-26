@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -17,7 +16,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -379,17 +380,26 @@ private fun DrawScope.drawLevel(travel: Float, active: Boolean, accent: Color, i
     }
 }
 
-@Composable internal fun MobilityIllustration(direction: MobilityDirection, demo: Boolean, angle: Double?, height: Dp) {
-    val animate = ValueAnimator.areAnimatorsEnabled()
-    val preview = if (demo && animate) {
-        val progress = remember(direction) { Animatable(0f) }
-        LaunchedEffect(progress) { progress.animateTo(1f, tween(2300, easing = LinearEasing)) }
+internal enum class MobilityPhase { Preview, Ready, Move, Hold, Reset }
+
+@Composable internal fun MobilityIllustration(direction: MobilityDirection, phase: MobilityPhase, height: Dp) {
+    val duration = when (phase) {
+        MobilityPhase.Preview -> 2_300L
+        MobilityPhase.Move -> mobilityMotionMillis
+        MobilityPhase.Reset -> mobilityResetMillis
+        MobilityPhase.Ready, MobilityPhase.Hold -> 0L
+    }
+    val motion = if (duration > 0 && ValueAnimator.areAnimatorsEnabled()) {
+        val progress = remember(direction, phase) { mutableFloatStateOf(0f) }
+        LaunchedEffect(progress) {
+            // The earbud's measurement window follows elapsed time regardless of animator scale.
+            val start = withFrameMillis { it }
+            do {
+                val elapsed = withFrameMillis { it - start }
+                progress.floatValue = (elapsed.toFloat() / duration).coerceIn(0f, 1f)
+            } while (elapsed < duration)
+        }
         progress
-    } else null
-    // Match the gauge's 90° visual scale. Keep the original reading for text, peaks and storage.
-    val rotation = (angle ?: 0.0).coerceIn(0.0, 90.0).toFloat()
-    val live = if (!demo && angle != null && animate) {
-        animateFloatAsState(rotation, tween(95, easing = LinearEasing), label = "Mobility angle")
     } else null
     TaskCanvas(height) { accent, ink ->
         val example = when (direction) {
@@ -397,15 +407,20 @@ private fun DrawScope.drawLevel(travel: Float, active: Boolean, accent: Color, i
             MobilityDirection.TiltLeft, MobilityDirection.TiltRight -> 26f
             MobilityDirection.TurnLeft, MobilityDirection.TurnRight -> 55f
         }
-        val degrees = if (demo) {
-            val phase = preview?.value ?: .5f
-            example * (.5f - .5f * cos(phase * 2f * PI.toFloat()))
-        } else live?.value ?: rotation
-        drawMobility(direction.step, degrees, (degrees / example).coerceAtMost(1f), accent, ink)
+        val t = motion?.floatValue ?: 1f
+        val travel = when (phase) {
+            MobilityPhase.Preview -> .5f - .5f * cos((motion?.floatValue ?: .5f) * 2f * PI.toFloat())
+            MobilityPhase.Ready -> 0f
+            MobilityPhase.Move -> easeInOut(t)
+            MobilityPhase.Hold -> 1f
+            MobilityPhase.Reset -> 1f - easeInOut(t)
+        }
+        val showArrow = phase == MobilityPhase.Preview || (phase == MobilityPhase.Move && t < 1f)
+        drawMobility(direction.step, example * travel, travel, accent, ink, showArrow)
     }
 }
 
-private fun DrawScope.drawMobility(step: Int, degrees: Float, travel: Float, accent: Color, ink: Color) {
+private fun DrawScope.drawMobility(step: Int, degrees: Float, travel: Float, accent: Color, ink: Color, showArrow: Boolean) {
     val sign = if (step == 1 || step == 3 || step == 5) -1f else 1f
     if (step == 1 || step == 2) {
         withTransform({
@@ -426,7 +441,7 @@ private fun DrawScope.drawMobility(step: Int, degrees: Float, travel: Float, acc
             drawPath(profile, ink, style = strokeStyle(3.4f))
             drawBud(at = Offset(-8f, 0f), side = -1f, color = accent, tiltRad = 0.25f)
         }
-        drawCurvedArrow(
+        if (showArrow) drawCurvedArrow(
             Rect(center = Offset.Zero, radius = 84f),
             startRad = -sign * 0.57f,
             sweepRad = sign * (1f + travel * 0.32f),
@@ -438,7 +453,7 @@ private fun DrawScope.drawMobility(step: Int, degrees: Float, travel: Float, acc
                 withTransform({ rotate(degrees = degrees, pivot = Offset.Zero) }) {
                     drawHead(ink, accent)
                 }
-                drawCurvedArrow(
+                if (showArrow) drawCurvedArrow(
                     Rect(center = Offset.Zero, radius = 84f),
                     startRad = -1.37f,
                     sweepRad = 0.89f + travel * 0.25f,
@@ -446,7 +461,7 @@ private fun DrawScope.drawMobility(step: Int, degrees: Float, travel: Float, acc
                 )
             } else {
                 drawHead(ink, accent, yaw = degrees * PI.toFloat() / 180f, axis = true)
-                drawCurvedArrow(
+                if (showArrow) drawCurvedArrow(
                     Rect(left = -102f, top = 15f - 63f, right = 102f, bottom = 15f + 63f),
                     startRad = 1.98f,
                     sweepRad = -1.4f - 0.28f * travel,
