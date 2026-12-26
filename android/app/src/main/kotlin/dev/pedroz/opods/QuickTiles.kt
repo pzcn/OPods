@@ -68,10 +68,10 @@ internal abstract class EarbudTile(private val id: String) : TileService() {
         // TileService callbacks and the live snapshot both run on the main thread.
         private val listening = mutableSetOf<EarbudTile>()
 
-        fun refreshAll() {
+        fun refreshAll(available: Map<String, QuickAction>? = null) {
             if (listening.isEmpty()) return
             val connected = Live.status == "connected"
-            val actions = if (connected) QuickActions.available(Live.snapshot) else emptyMap()
+            val actions = available ?: if (connected) QuickActions.available(Live.snapshot, Live.ringSide) else emptyMap()
             for (tile in listening) tile.show(TileReading.read(tile.id, Live.session, connected, actions))
         }
     }
@@ -118,6 +118,7 @@ internal abstract class EarbudTile(private val id: String) : TileService() {
         if (reading.session != Live.session || Live.status != "connected") return refreshAll()
         if (reading.state == Tile.STATE_UNAVAILABLE || reading.isPending(Live.snapshot)) return
         val apply = Runnable {
+            if (Live.ringSide != null) return@Runnable refreshAll()
             val command = reading.command(Live.session, Live.status == "connected", Live.snapshot)
             if (command == null) refreshAll() else Live.service?.command(command)
         }

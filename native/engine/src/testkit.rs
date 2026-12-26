@@ -488,6 +488,8 @@ impl Driver for Preview {
         };
         let mut batch = self.inner.update(event, now);
         let mut changed = batch.snapshot.is_some();
+        let mut buckets_changed = batch.posture_buckets_changed;
+        let mut wear_report = batch.wear_report;
         let mut clock = now;
         for _ in 0..96 {
             if batch.frames.is_empty() || self.silent {
@@ -512,7 +514,11 @@ impl Driver for Preview {
             }
             batch = self.inner.update(Event::Received(&bytes), clock);
             changed |= batch.snapshot.is_some();
+            buckets_changed |= batch.posture_buckets_changed;
+            wear_report |= batch.wear_report;
         }
+        batch.posture_buckets_changed = buckets_changed;
+        batch.wear_report = wear_report;
         batch.frames.clear();
         if changed {
             batch.snapshot = Some(self.current().clone())

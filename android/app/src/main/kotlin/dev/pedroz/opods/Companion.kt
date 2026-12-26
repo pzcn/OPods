@@ -22,10 +22,10 @@ object DeviceStore {
     private const val KEY_SELECTED = "selectedDevice"
     private const val KEY_DASHBOARDS = "dashboards"
 
-    fun savedDevices(c: Context): JSONArray {
-        val raw = c.prefs().getString(KEY_DEVICES, null) ?: return JSONArray()
-        return runCatching { JSONArray(raw) }.getOrElse { JSONArray() }
-    }
+    private fun decodeDevices(raw: String) = runCatching { JSONArray(raw) }.getOrElse { JSONArray() }
+
+    fun savedDevices(c: Context): JSONArray =
+        c.prefs().getString(KEY_DEVICES, null)?.let(::decodeDevices) ?: JSONArray()
 
     fun hasDevice(c: Context, address: String): Boolean {
         val list = savedDevices(c)
@@ -36,11 +36,15 @@ object DeviceStore {
         return false
     }
 
-    fun selectedAddress(c: Context): String? {
-        val saved = c.prefs().getString(KEY_SELECTED, null)?.takeIf { it.isNotBlank() }
-        if (saved != null && hasDevice(c, saved)) return saved
-        val list = savedDevices(c)
-        return if (list.length() > 0) list.optJSONObject(0)?.optString("address")?.takeIf { it.isNotBlank() } else null
+    fun selectedAddress(c: Context, list: JSONArray = savedDevices(c)): String? {
+        val selected = c.prefs().getString(KEY_SELECTED, null)
+        var fallback: String? = null
+        for (i in 0 until list.length()) {
+            val address = list.optJSONObject(i)?.str("address")?.takeIf { it.isNotBlank() } ?: continue
+            if (address.equals(selected, true)) return address
+            if (fallback == null) fallback = address
+        }
+        return fallback
     }
 
     fun setSelectedAddress(c: Context, address: String?) {
@@ -49,88 +53,49 @@ object DeviceStore {
         editor.apply()
     }
 
-    fun upsertDevice(c: Context, address: String, name: String, product: String? = null, color: Int? = null) {
+    fun upsertDevice(c: Context, address: String, name: String) {
         val list = savedDevices(c)
-        val next = JSONArray()
-        var found = false
-        for (i in 0 until list.length()) {
-            val item = list.optJSONObject(i) ?: continue
-            if (item.optString("address").equals(address, ignoreCase = true)) {
-                val updated = JSONObject(item.toString())
-                if (name.isNotBlank()) updated.put("name", name)
-                if (!product.isNullOrBlank()) {
-                    if (updated.optString("product") != product) updated.remove("controlKeys")
-                    updated.put("product", product)
-                }
-                if (color != null && color in 0..255) updated.put("color", color)
-                next.put(updated)
-                found = true
-            } else {
-                next.put(item)
-            }
+        val existing = list.objects().firstOrNull { it.str("address").equals(address, true) }
+        if (existing == null) {
+            list.put(json("address" to address, "name" to name))
+        } else if (name.isNotBlank() && existing.str("product").isBlank()) {
+            existing.put("name", name)
         }
-        if (!found) {
-            val entry = JSONObject()
-                .put("address", address)
-                .put("name", name)
-            if (!product.isNullOrBlank()) entry.put("product", product)
-            if (color != null && color in 0..255) entry.put("color", color)
-            next.put(entry)
-        }
-        val editor = c.prefs().edit().putString(KEY_DEVICES, next.toString())
+        val editor = c.prefs().edit().putString(KEY_DEVICES, list.toString())
         if (c.prefs().getString(KEY_SELECTED, null).isNullOrBlank()) {
             editor.putString(KEY_SELECTED, address)
         }
         editor.apply()
     }
 
-    fun updateDeviceMeta(c: Context, address: String, model: String?, product: String?, color: Int? = null) {
-        if (!hasDevice(c, address)) return
-        upsertDevice(c, address, model.orEmpty(), product, color)
+    internal fun syncDevice(c: Context, address: String, info: SavedDeviceInfo): JSONObject? {
+        val devices = savedDevices(c)
+        val updated = info.update(devices, address) ?: return null
+        c.prefs().edit().putString(KEY_DEVICES, devices.toString()).apply()
+        return updated
     }
 
-    internal fun updateControlKeys(c: Context, address: String, keys: ControlKeys) {
-        val devices = savedDevices(c)
-        if (keys.update(devices, address)) {
-            c.prefs().edit().putString(KEY_DEVICES, devices.toString()).apply()
-        }
-    }
+    // A closed case is often absent from every live report. Cache just its last
+    // reading, including a miss, and never share a mutable JSONArray with writers.
+    private data class CaseReading(val raw: String, val address: String, val percent: Int?)
+    private var cachedCase: CaseReading? = null
 
     fun lastCaseBattery(c: Context, address: String): Int? {
-        val list = savedDevices(c)
-        for (i in 0 until list.length()) {
-            val item = list.optJSONObject(i) ?: continue
-            if (item.optString("address").equals(address, ignoreCase = true)) {
-                return item.optInt("lastCasePercent", -1).takeIf { it in 1..100 }
-            }
+        val raw = c.prefs().getString(KEY_DEVICES, null) ?: return null
+        cachedCase?.let {
+            if (it.raw == raw && it.address.equals(address, true)) return it.percent
         }
-        return null
-    }
-
-    fun updateCaseBattery(c: Context, address: String, percent: Int) {
-        if (percent !in 1..100) return
-        val list = savedDevices(c)
-        val next = JSONArray()
-        var changed = false
-        for (i in 0 until list.length()) {
-            val item = list.optJSONObject(i) ?: continue
-            if (item.optString("address").equals(address, ignoreCase = true)) {
-                if (item.optInt("lastCasePercent", -1) != percent) {
-                    next.put(JSONObject(item.toString()).put("lastCasePercent", percent))
-                    changed = true
-                } else {
-                    next.put(item)
-                }
-            } else {
-                next.put(item)
-            }
+        val list = decodeDevices(raw)
+        val saved = (0 until list.length()).firstNotNullOfOrNull { i ->
+            list.optJSONObject(i)?.takeIf { it.str("address").equals(address, true) }
         }
-        if (changed) {
-            c.prefs().edit().putString(KEY_DEVICES, next.toString()).apply()
-        }
+        val percent = saved?.optInt("lastCasePercent", -1)?.takeIf { it in 1..100 }
+        cachedCase = CaseReading(raw, address, percent)
+        return percent
     }
 
     fun removeDevice(c: Context, address: String) {
+        cachedCase = null
         val list = savedDevices(c)
         val next = JSONArray()
         for (i in 0 until list.length()) {

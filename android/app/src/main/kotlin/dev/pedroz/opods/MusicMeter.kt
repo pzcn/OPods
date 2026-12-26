@@ -1,7 +1,7 @@
 package dev.pedroz.opods
 
 import android.Manifest
-import android.content.Context
+import android.app.Application
 import android.content.pm.PackageManager
 import android.media.audiofx.Visualizer
 import android.os.Handler
@@ -12,7 +12,7 @@ import kotlin.math.sqrt
 
 /** The platform visualizer exposes a mix. Only use it while ListeningObserver
  * confirms local media playback on the headset shown on screen. */
-internal class MusicMeter(private val app: Context) : AutoCloseable {
+internal class MusicMeter(private val app: Application) : AutoCloseable {
     private var sink: ((List<Double>) -> Unit)? = null
     private var address: String? = null
     private var capture: Capture? = null

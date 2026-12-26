@@ -11,7 +11,7 @@
 | 首个里程碑 | 在 Android 上完成 OPPO 和一加耳机的日常管理与状态显示。先用 Enco X3 和 Enco Clip2 验证两类不同的能力组合；realme 暂缓适配与验收 |
 | 协议实现 | 使用 Rust 独立实现全部耳机协议逻辑。按协议族组织驱动，在驱动内部处理品牌、型号和固件差异 |
 | 平台集成 | Kotlin 持有 Android 蓝牙连接和后台服务，使用公开 API 管理权限、生命周期和系统显示入口 |
-| 应用界面 | Kotlin 与 Jetpack Compose 实现。页面使用 `PodsKit` 声明的控件，由 `MiuixKit` 实现，图表、模型和动效使用 Compose Foundation、Canvas 与 AndroidView |
+| 应用界面 | Kotlin 与 Jetpack Compose 实现。页面使用 `PodsKit` 声明的控件，支持 `MiuixKit` 与 `Md3eKit` 两套实现。图表、模型和动效使用 Compose Foundation、Canvas 与 AndroidView |
 | 扩展方向 | 为第二套 UI、AirPods、Galaxy Buds 和其他操作系统保留接口。1.0 不创建这些驱动或客户端的空工程 |
 
 ## 2. 一次连接由谁管理
@@ -90,7 +90,8 @@ Rust 按设备和连接会话保存状态。每次重连分配新的会话标识
 
 ## 5. Android 系统集成
 
-- **电量来源**。优先读取设备控制通道。机型和权限允许时，再使用 Fast Pair 消息流或 BLE 广播补充缺失值。辅助数据要能关联到当前设备，不能据此开启写权限。
+- **电量来源**。优先读取设备控制通道，按用户设置使用 Fast Pair 消息流补充缺失值。辅助通道关闭时丢弃未读完的报文和仅由该通道提供的电量，保留主通道读数。辅助数据不能开启写权限。
+- **活动度记录**。前屈、后伸、左右侧屈和左右旋转的协议步骤依次为 `2、1、3、4、5、6`。`MobilityDirection` 将界面标签、动画和协议步骤对应到本机记录字段。Rust 逐帧累计当前步骤有效角度的绝对值峰值，快照同时提供实时读数和 `peakAngle`。SQLite 保留未测方向的空值。
 - **实时通知**。Android 16 及以上按[原生 Live Updates 指南](https://developer.android.com/develop/ui/views/notifications/live-update)，在用户主动开启后根据提醒和常驻偏好请求状态栏胶囊。系统决定是否提升显示。
 - **提升诊断**。Android 36.0 通过通知附加字段请求提升，36.1 起使用原生方法。每次请求先检查通知结构，发布后从本应用的活动通知中匹配本次请求，读取系统设置的提升标记。无法匹配时显示结果未知。最近一次记录只保留在当前会话内，返回应用隐藏胶囊时仍可查看。
 - **卡片图片**。通知只读取当前型号和配色的本地缓存，后台缩放并在会话仍然匹配时更新。图片缺失时保留文字布局，通知本身不触发网络请求。
@@ -103,7 +104,7 @@ Rust 按设备和连接会话保存状态。每次重连分配新的会话标识
 
 | 变化 | 主要新增工作 | 应当复用的部分 |
 | --- | --- | --- |
-| 接入 MD3 Expressive 或其他 Compose 库 | 实现 `PodsKit` 并在应用入口注入，使用同一套页面和回归用例 | 设备会话、状态订阅、业务规则、错误语义和 Android 服务 |
+| 接入其他 Compose 库 | 实现 `PodsKit` 并在应用入口注入，使用同一套页面和回归用例 | 设备会话、状态订阅、业务规则、错误语义和 Android 服务 |
 | 新增同协议族型号 | 补充设备识别、能力资料、固件差异和回放样本 | 现有驱动、通用能力及页面 |
 | 接入 AirPods 或 Galaxy Buds | 新协议族实现独立驱动，按需要扩展传输方式和专属功能页面 | 通用设备模型、会话调度、测试工具及可复用的界面组件 |
 | 支持其他操作系统 | 新增蓝牙、权限、生命周期、系统显示与 Rust 绑定，核对平台开放能力 | Rust 核心、协议驱动、回放样本和适用的 UI |
@@ -112,9 +113,9 @@ Rust 按设备和连接会话保存状态。每次重连分配新的会话标识
 
 ### 替换 Compose 组件库
 
-在 [MainActivity.kt](../android/app/src/main/kotlin/dev/pedroz/opods/MainActivity.kt) 选择组件库，页面入口在 [OPodsApp.kt](../android/app/src/main/kotlin/dev/pedroz/opods/OPodsApp.kt)。应用只加载一套组件实现。页面透过 [PodsKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/PodsKit.kt) 获取颜色、标题栏、导航、卡片、选项、输入框、滑块和对话框。第三方控件类型与主题转换集中在 [MiuixKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/MiuixKit.kt)。
+页面入口 [OPodsApp.kt](../android/app/src/main/kotlin/dev/pedroz/opods/OPodsApp.kt) 按 `uiStyle` 选择 [MiuixKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/MiuixKit.kt) 或 [Md3eKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/Md3eKit.kt)。两套实现通过 [PodsKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/PodsKit.kt) 提供颜色、标题栏、导航、卡片、选项、输入框、滑块和对话框。
 
-以后可实现 `Md3eKit : PodsKit`，在 `OPodsApp` 的 `renderer` 参数传入实例。新增组件时先定义页面所需的行为，避免让页面依赖某个库的状态对象。当前未引入第二个组件库，也没有运行时风格切换开关。系统通知、磁贴和桌面组件继续由 Android 原生接口绘制。
+新增组件时先定义页面所需的行为，避免让页面依赖某个库的状态对象。系统通知、磁贴和桌面组件由 Android 原生接口绘制。
 
 各实现应维持相同的行为。拖动滑块只更新预览，松手提交一次，取消时放弃。对话框取消或返回不能发出写命令。响铃需要再次确认。设备切换会使旧会话的写操作失效。演示与真实耳机使用同一页面，Android 测试通过 Rust 示例生成两种演示快照。
 

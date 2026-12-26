@@ -85,11 +85,11 @@ private data class LiveEventGroup(
     val haptic = LocalHapticFeedback.current
     // The preferences use logical IDs. A device may implement "game" as "gaming",
     // and resolve() limits the live notification to three slots.
-    val available = QuickActions.available(s.device)
-    val ringing = "ring" in available || "silence" in available
+    val available = QuickActions.available(s.device, s.ringSide)
+    val ringing = QuickActions.ringing(available)
     val visibleKeys = if (s.ready) localOrder.filter(available::containsKey).take(3) else localOrder.take(3)
     val previewLabels: List<Pair<String, String>> = when {
-        ringing || s.ready -> QuickActions.resolve(s.device, localOrder).map { it.key to it.label }
+        ringing || s.ready -> QuickActions.resolve(available, localOrder).map { it.key to it.label }
         else -> localOrder.take(3).map { key ->
             key to when (key) {
                 "anc" -> tr("通透", "Ambient")
@@ -114,6 +114,7 @@ private data class LiveEventGroup(
                 Glyph(R.drawable.ic_dash_bell, colors.primary, 20.dp)
                 kit.Label(
                     when {
+                        "silence" in available && available.size > 1 -> tr("双端响铃中", "Phone and earbuds ringing")
                         "silence" in available -> tr("手机正在响铃", "Phone ringing")
                         ringing -> tr("耳机正在响铃", "Earbuds ringing")
                         else -> tr("操作预览", "Action preview")
@@ -840,9 +841,12 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
         codec(if (actual) state.value("codec") else 8).takeUnless { it == "—" }
     } else null
 
+    val ringingBuds = state.canStop("ring") || state.ringSide.isNotEmpty()
     val finder = when {
-        scene == null && state.device.optBoolean("findPhone") -> tr("手机响铃中", "Phone ringing")
-        scene == null -> if (state.canStop("ring")) tr("耳机响铃中", "Earbuds ringing") else null
+        scene == null && state.device.optBoolean("findPhone") -> if (ringingBuds) {
+            tr("双端响铃中", "Phone and earbuds ringing")
+        } else tr("手机响铃中", "Phone ringing")
+        scene == null -> if (ringingBuds) tr("耳机响铃中", "Earbuds ringing") else null
         stopped -> null
         scene == DemoScene.Ring -> tr("耳机响铃中", "Earbuds ringing")
         scene == DemoScene.Phone -> tr("手机响铃中", "Phone ringing")
@@ -905,7 +909,8 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
     val order = env.arr("notifActions").strings()
     val actionButtons: List<Pair<String, String>> = when {
         finder != null && scene != null -> listOf("stop" to tr("停止响铃", "Stop ringing"))
-        scene == null && state.ready -> QuickActions.resolve(state.device, order).take(3).map { it.key to it.label }
+        scene == null && (state.ready || finder != null) ->
+            QuickActions.resolve(state.device, order, state.ringSide).map { it.key to it.label }
         else -> order.take(3).map { key ->
             key to when (key) {
                 "anc" -> if (anc == 1) noiseName(7) else if (anc == 2) tr("通透关", "Ambient off") else noiseName(2)

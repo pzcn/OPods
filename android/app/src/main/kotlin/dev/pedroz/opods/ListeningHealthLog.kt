@@ -12,7 +12,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.time.Instant
@@ -135,18 +134,18 @@ internal object ListeningHealthLog {
         }
     }
 
-    fun history(context: Context, address: String, done: (String?) -> Unit) {
+    fun history(context: Context, address: String, done: (HealthHistory?) -> Unit) {
         val device = address.uppercase()
         submit(context, { done(null) }) { db ->
             val cutoff = (System.currentTimeMillis() / 1000L) - RETENTION_SECS
-            val buckets = JSONArray()
+            val buckets = mutableListOf<JSONObject>()
             db.rawQuery(
                 "SELECT utc, safe_secs, moderate_secs, loud_secs, peak_pct, sum_pct_secs " +
                     "FROM buckets WHERE device=? AND utc>=? ORDER BY utc ASC",
                 arrayOf(device, cutoff.toString()),
             ).use { c ->
                 while (c.moveToNext()) {
-                    buckets.put(
+                    buckets.add(
                         JSONObject()
                             .put("utc", c.getLong(0))
                             .put("safe", c.getInt(1))
@@ -157,7 +156,7 @@ internal object ListeningHealthLog {
                     )
                 }
             }
-            val out = JSONObject().put("buckets", buckets).toString()
+            val out = HealthHistory(buckets = buckets)
             main.post { done(out) }
         }
     }

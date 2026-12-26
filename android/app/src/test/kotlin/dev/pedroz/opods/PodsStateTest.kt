@@ -46,6 +46,34 @@ class PodsStateTest {
         assertFalse(s.accepts("anc", 1))
     }
 
+    @Test fun disconnectImmediatelyAfterFirstSyncKeepsLastConfirmedLayoutAndCase() {
+        val original = json("address" to "AA", "name" to "Bluetooth alias", "companion" to true)
+        val saved = json("address" to "aa", "name" to "Enco X3", "product" to "067410",
+            "color" to 2, "controlKeys" to listOf("anc", "wind"), "lastCasePercent" to 58)
+        val state = PodsState(env = json("selectedDevice" to "AA", "savedDevices" to listOf(original)))
+        val online = state.update(frame().put("savedDevice", saved))
+        val offline = online.update(json("phase" to "idle", "id" to 0))
+        assertEquals("Enco X3", offline.name)
+        assertEquals("067410", offline.product)
+        assertEquals(2, offline.color)
+        assertEquals(58, offline.saved?.number("lastCasePercent"))
+        assertTrue(offline.saved?.optBoolean("companion") == true)
+        assertEquals(setOf("anc", "wind"), offline.keys)
+        assertNull(offline.value("anc"))
+        assertFalse(offline.canEdit("anc"))
+        assertFalse(original.has("product"))
+    }
+
+    @Test fun savedDeviceUpdatesNeverResurrectOrOverwriteAnotherPair() {
+        val other = json("address" to "BB", "name" to "wrong")
+        val mismatched = session().update(frame().put("savedDevice", other))
+        assertEquals("Other buds", mismatched.env.arr("savedDevices").getJSONObject(1).str("name"))
+        val removed = PodsState().update(frame(address = "BB").put("savedDevice", other))
+        assertEquals(0, removed.env.arr("savedDevices").length())
+        val preview = session().update(json("phase" to "preview", "id" to 2, "address" to "BB", "savedDevice" to other))
+        assertEquals("Other buds", preview.env.arr("savedDevices").getJSONObject(1).str("name"))
+    }
+
     @Test fun previewNeverInheritsPhysicalDeviceCapabilities() {
         val s = PodsState(env, json("phase" to "preview", "id" to 100L, "device" to json("product" to "06E010")))
         assertTrue(s.keys.isEmpty())

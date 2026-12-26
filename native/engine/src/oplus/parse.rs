@@ -108,7 +108,7 @@ impl Oplus {
                 self.wear(data, now, true);
             }
             1 => {
-                self.battery(data, "push");
+                self.battery(data, "push", now);
             }
             3 | 6 => {
                 self.apply(if event == 3 { 0x10c } else { 0x112 }, data, now);
@@ -182,7 +182,7 @@ impl Oplus {
             }
         }
     }
-    fn battery(&mut self, b: &[u8], source: &'static str) -> bool {
+    fn battery(&mut self, b: &[u8], source: &'static str, now: u64) -> bool {
         let Some(list) = parts(b) else { return false };
         if list.iter().any(|(_, v)| v & 127 > 100 && v & 127 != 127) {
             return false;
@@ -201,6 +201,7 @@ impl Oplus {
             part.percent = (1..=100).contains(&(value & 127)).then_some(value & 127);
             part.charging = part.percent.is_some() && value & 128 != 0;
         }
+        self.recheck_finder(now);
         self.readings.push(PowerReading {
             parts: self.state.parts.clone(),
             fresh: self.state.parts.each_ref().map(|p| p.percent.is_some()),
@@ -214,7 +215,7 @@ impl Oplus {
             return false;
         }
         match cmd {
-            0x106 => return self.battery(b, "query"),
+            0x106 => return self.battery(b, "query", now),
             0x10b => {
                 self.state.color = Some(b[0]);
             }
@@ -251,12 +252,12 @@ impl Oplus {
             return false;
         };
         let lid = self.state.parts[2].wear;
-        let mut buds = 0;
+        let mut mask = 0;
         let mut dropped = false;
         for (id, flags) in list {
             self.state.parts[id as usize - 1].wear = Some(flags & 7);
             if id <= 2 {
-                buds += 1;
+                mask |= 1 << (id - 1);
                 dropped |= flags & 8 != 0;
             }
         }
@@ -265,7 +266,9 @@ impl Oplus {
             self.state.drop_seq += 1;
             self.state.result = "dropped".into();
         }
-        if buds == 2 {
+        self.wear_report |= mask;
+        // Dual-ear tasks still require both readings in the very same report.
+        if mask == 3 {
             self.wear_seen = Some(now);
         }
         if self
@@ -285,31 +288,7 @@ impl Oplus {
         if lid.is_some() && lid != self.state.parts[2].wear {
             self.enqueue_low(query(0x106))
         }
-        if self.state.parts[..2]
-            .iter()
-            .any(|v| v.wear.is_some_and(|x| x & 2 != 0))
-            && self.stop.is_some_and(|v| v.1 == "ring")
-        {
-            if self
-                .pending
-                .as_ref()
-                .is_some_and(|p| p.change.key == "ring" && p.change.value == 1)
-            {
-                // A wear report can arrive before the finder start ACK. Cancel
-                // an unsent start or stop immediately, ignoring its late ACK.
-                if self.waiting.as_ref().is_some_and(|w| w.q.cmd == 0x400) {
-                    self.waiting = None;
-                    self.enqueue_urgent(self.stop_command("ring"));
-                } else {
-                    self.tx_queue.retain(|q| q.cmd != 0x400);
-                }
-                self.finish("remove");
-                self.urgent_stops.retain(|u| u.change.key != "ring");
-                self.stop = None;
-            } else {
-                self.stop = Some((now, "ring"));
-            }
-        }
+        self.recheck_finder(now);
         if self.profile.is_some() {
             if self.bit(5) && !self.has("noFind") {
                 self.enable_task("ring");
@@ -320,6 +299,32 @@ impl Oplus {
         }
         true
     }
+    pub(super) fn recheck_finder(&mut self, now: u64) {
+        if self.stop.is_none_or(|(_, task)| task != "ring") || self.both_removed() {
+            return;
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.change.key == "ring" && p.change.value == 1)
+        {
+            // A wear or charging report can precede the start ACK. Cancel an
+            // unsent start or stop immediately and ignore the late ACK.
+            if self.waiting.as_ref().is_some_and(|w| w.q.cmd == 0x400) {
+                self.waiting = None;
+                self.enqueue_urgent(self.stop_command("ring"));
+            } else {
+                self.tx_queue.retain(|q| q.cmd != 0x400);
+            }
+            self.finish("remove");
+            self.urgent_stops.retain(|u| u.change.key != "ring");
+            self.stop = None;
+        } else {
+            self.stop = Some((now, "ring"));
+            self.expire_task(now);
+        }
+    }
+
     fn enable_task(&mut self, key: &str) {
         if !self.state.controls.contains_key(key) {
             self.state.control(key, 0, vec![0, 1])
@@ -660,14 +665,14 @@ impl Oplus {
         if !self.can_posture() || p.len() < 2 || p[0] != 0x03 {
             return;
         }
+        // A truncated history report must not replace a previously complete
+        // bucket or establish posture support from a partial reply.
+        let Some(records) = p.get(2..2 + usize::from(p[1]) * 12) else {
+            return;
+        };
         self.confirm_posture();
-        let count = usize::from(p[1]);
         let posture = self.state.posture.get_or_insert_with(PostureState::default);
-        for i in 0..count {
-            let off = 2 + i * 12;
-            let Some(rec) = p.get(off..off + 12) else {
-                break;
-            };
+        for rec in records.as_chunks::<12>().0 {
             let bucket = PostureBucket {
                 utc: u32::from_le_bytes([rec[0], rec[1], rec[2], rec[3]]),
                 normal: u16::from_le_bytes([rec[4], rec[5]]),
@@ -729,6 +734,11 @@ impl Oplus {
                 }
                 self.confirm_posture();
                 let posture = self.state.posture.get_or_insert_with(PostureState::default);
+                // One socket read may contain many samples, but the host sees
+                // only the final snapshot. Keep the peak independent of liveRange.
+                if p[2] == 0 && posture.active_step == Some(p[1]) && angle.abs() <= 180.0 {
+                    posture.peak_angle = Some(posture.peak_angle.unwrap_or(0.0).max(angle.abs()));
+                }
                 // A nonzero code makes this a diagnostic sample. The angle
                 // field may contain NaN; keep the code and serialize a finite
                 // placeholder which consumers must ignore for code != 0.

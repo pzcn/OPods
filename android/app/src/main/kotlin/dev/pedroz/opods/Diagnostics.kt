@@ -37,7 +37,7 @@ internal object Diagnostics {
         out.put("channelImportance", importance)
         out.put("channelBlocked", importance == NotificationManager.IMPORTANCE_NONE)
         LivePromotion.refresh(out, importance)
-        DeviceStore.selectedAddress(c)?.let {
+        out.str("selectedDevice").takeIf { it.isNotBlank() }?.let {
             out.put("presence", read(c, it))
             out.put("registered", CompanionBridge.registered(it))
         }

@@ -41,6 +41,48 @@ class QuickActionsTest {
         assertTrue(QuickActions.clean(JSONArray()).isEmpty())
     }
 
+    @Test fun widgetClickCannotFollowAnUnseenModeOrRunWhileBusy() {
+        control("anc", 1, 1, 5, 2)
+        val action = requireNotNull(QuickActions.noiseAction(snapshot))
+        val click = action.widgetToken
+        assertEquals(5, QuickActions.widgetCommand(snapshot, click)?.getInt("value"))
+        assertNull(QuickActions.widgetCommand(snapshot, "cycle"))
+        assertNull(QuickActions.widgetCommand(snapshot, action.token))
+        assertNull(QuickActions.widgetCommand(snapshot, click, "left"))
+        snapshot.put("busy", "anc")
+        assertNull(QuickActions.widgetCommand(snapshot, click))
+        snapshot.remove("busy")
+        control("anc", 5, 1, 5, 2)
+        assertNull(QuickActions.widgetCommand(snapshot, click))
+        control("anc", 1, 1, 7, 2)
+        assertNull(QuickActions.widgetCommand(snapshot, click))
+    }
+
+    @Test fun singleBudStopIsBoundToTheActiveSideAndOverridesNormalControls() {
+        control("anc", 1, 1, 5)
+        val previous = actions().single()
+        val stop = QuickActions.resolve(snapshot, emptyList(), "right").single()
+        assertEquals("stopRingSide", stop.key)
+        assertEquals("stopRingSide", QuickActions.command(snapshot, order, stop.token, "right")?.str("op"))
+        assertNull(QuickActions.command(snapshot, order, stop.token, "left"))
+        assertNull(command(stop))
+        assertNull(QuickActions.command(snapshot, order, previous.token, "right"))
+        snapshot.put("findPhone", true)
+        assertEquals(setOf("silence", "stopRingSide"),
+            QuickActions.resolve(snapshot, emptyList(), "left").map { it.key }.toSet())
+    }
+
+    @Test fun aPendingFinderStartCanAlreadyBeStoppedButCannotBeStartedFromNotification() {
+        control("anc", 1, 1, 5)
+        control("ring", 0, 0, 1)
+        snapshot.put("pendingOps", JSONArray().put(json("key" to "ring", "value" to 1)))
+        val stop = actions().single()
+        assertChange(stop, "ring", 0, "停止响铃")
+        assertNull(QuickActions.noiseAction(snapshot))
+        snapshot.remove("pendingOps")
+        assertNull(command(stop))
+    }
+
     @Test fun onlyTheFirstThreeUsableActionsAppearAndRemovedButtonsExpire() {
         control("anc", 1, 1)
         control("game", 0)

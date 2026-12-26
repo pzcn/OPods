@@ -68,4 +68,27 @@ class BatteryHistoryTest {
         assertEquals(2, chart.nearest(.6f))
         assertEquals(2, chart.nearest(2f))
     }
+
+    @Test fun cursorUsesLastMeasurementAtATimestampWithoutAdoptingBoundaryModes() {
+        val rows = listOf(sample(10 * minute), sample(5 * minute, mode = "idle"),
+            sample(5 * minute, mode = "call"), sample(5 * minute, fresh = false, mode = "anc"),
+            sample(5 * minute, mode = "end"), sample(0, session = 2))
+        val chart = batteryHistory(rows, null, 24, now)
+        assertEquals(listOf("normal", "idle", "call", "normal"), chart.readings.map { it.mode })
+        for (ago in listOf(6, 5, 4)) {
+            assertEquals(2, chart.nearest(chart.fraction(now - ago * minute)))
+        }
+    }
+
+    @Test fun usageRetainsBoundariesAndRejectsGapsInactiveAndDisconnectedIntervals() {
+        fun row(ago: Int, mode: String, active: Boolean = true, session: Long = 1) =
+            sample(ago * minute, session, fresh = false, mode = mode)
+                .put("active", org.json.JSONArray(listOf(false, active)))
+        val rows = listOf(row(31, "normal"), row(30, "anc"), row(27, "idle"), row(25, "call"),
+            row(21, "idle", active = false), row(20, "normal"), row(4, "call"), row(3, "anc", session = 2),
+            row(2, "end", session = 2), row(0, "normal", session = 2))
+        assertArrayEquals(longArrayOf(5 * minute, 2 * minute, 4 * minute), batteryUsage(rows))
+        assertArrayEquals(LongArray(3), batteryUsage(emptyList()))
+        assertArrayEquals(LongArray(3), batteryUsage(rows.take(1)))
+    }
 }

@@ -72,4 +72,45 @@ class ControlKeysTest {
         assertEquals(1, devices.length())
         assertFalse(devices.getJSONObject(0).has("controlKeys"))
     }
+
+    @Test fun saveMetadataBatteryAndKeysTogetherAndSkipRepeatWrites() {
+        val saved = saved("AA")
+        val devices = JSONArray().put(saved)
+        val frame = snapshot().put("model", "X3").put("color", 2)
+            .put("parts", JSONArray("[{},{},{\"percent\":52}]"))
+        val info = SavedDeviceInfo.from(frame)
+        assertEquals(saved, info.update(devices, "aa"))
+        assertEquals(52, saved.number("lastCasePercent"))
+        assertEquals("X3", saved.str("name"))
+        assertEquals(2, saved.number("color"))
+        assertEquals(listOf("anc", "gesture.1.1.2"), saved.arr("controlKeys").strings())
+        assertNull(info.update(JSONArray(devices.toString()), "AA"))
+        assertNull(info.update(devices, "BB"))
+        assertEquals(1, devices.length())
+    }
+
+    @Test fun partialReconnectKeepsKnownFieldsButDifferentProductClearsThem() {
+        val item = saved("AA").put("color", 2).put("controlKeys", JSONArray().put("anc"))
+        val devices = JSONArray().put(item)
+        val partial = snapshot().put("controlsReady", false).put("color", 256)
+            .put("parts", JSONArray("[{},{},{\"percent\":0}]"))
+        assertNull(SavedDeviceInfo.from(partial).update(devices, "AA"))
+        assertEquals(47, item.number("lastCasePercent"))
+        assertEquals(2, item.number("color"))
+        assertTrue(item.has("controlKeys"))
+        val next = SavedDeviceInfo.from(partial.put("product", "06E010"))
+        assertEquals(item, next.update(devices, "AA"))
+        assertEquals("06E010", item.str("product"))
+        for (field in listOf("controlKeys", "color", "lastCasePercent")) assertFalse(item.has(field))
+    }
+
+    @Test fun legacyEntriesRetainLayoutWhileReceivingTheirFirstProductId() {
+        val item = saved("AA").put("controlKeys", JSONArray().put("anc"))
+        item.remove("product")
+        val info = SavedDeviceInfo.from(snapshot().put("initialReadsComplete", false))
+        info.update(JSONArray().put(item), "AA")
+        assertEquals("067410", item.str("product"))
+        assertEquals(listOf("anc"), item.arr("controlKeys").strings())
+        assertEquals(47, item.number("lastCasePercent"))
+    }
 }

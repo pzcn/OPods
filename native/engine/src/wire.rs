@@ -4,8 +4,9 @@ const LIMIT: usize = 4096;
 
 pub fn encode(cmd: u16, seq: u8, data: &[u8]) -> Vec<u8> {
     assert!(data.len() <= LIMIT - 7);
-    let mut result = vec![0xaa];
     let n = data.len() + 7;
+    let mut result = Vec::with_capacity(n + 3);
+    result.push(0xaa);
     if n >= 128 {
         result.extend([(n as u8 & 127) | 128, (n >> 7) as u8]);
     } else {
@@ -27,7 +28,7 @@ impl Stream {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Packet> {
         let mut frames = Vec::new();
         for chunk in bytes.chunks(LIMIT) {
-            self.buffer.extend(chunk);
+            self.buffer.extend_from_slice(chunk);
             let mut pos = 0;
             while pos < self.buffer.len() {
                 let b = &self.buffer[pos..];
@@ -55,15 +56,26 @@ impl Stream {
                     pos += 1;
                     continue;
                 }
+                // A whole frame has two length fields. Reject conflicting lengths
+                // as soon as the header arrives, even when the outer size is large.
+                if kind == 0 && b.len() >= offset + 7 {
+                    let payload = u16::from_le_bytes([b[offset + 5], b[offset + 6]]);
+                    if size != 7 + usize::from(payload) {
+                        self.parts = None;
+                        pos += 1;
+                        continue;
+                    }
+                }
                 if b.len() < offset + size {
                     break;
                 }
                 let part = &b[offset + 2..offset + size];
                 pos += offset + size;
-                let body = match kind {
+                let assembled;
+                let body: &[u8] = match kind {
                     0 => {
                         self.parts = None;
-                        part.to_vec()
+                        part
                     }
                     1 => {
                         self.parts = (part[0] == 0).then(|| (1, part[1..].to_vec()));
@@ -76,19 +88,20 @@ impl Stream {
                         if expected != part[0] || buf.len() + part.len() > LIMIT {
                             continue;
                         }
-                        buf.extend(&part[1..]);
+                        buf.extend_from_slice(&part[1..]);
                         if kind == 2 {
                             self.parts = Some((expected.wrapping_add(1), buf));
                             continue;
                         }
-                        buf
+                        if buf.len() < 5
+                            || buf.len() != 5 + usize::from(u16::from_le_bytes([buf[3], buf[4]]))
+                        {
+                            continue;
+                        }
+                        assembled = buf;
+                        &assembled
                     }
                 };
-                if body.len() < 5
-                    || body.len() != 5 + usize::from(u16::from_le_bytes([body[3], body[4]]))
-                {
-                    continue;
-                }
                 frames.push(Packet {
                     cmd: u16::from_le_bytes([body[0], body[1]]),
                     seq: body[2],
@@ -106,21 +119,35 @@ pub struct FastPair(Vec<u8>);
 impl FastPair {
     pub fn feed(&mut self, b: &[u8]) -> Option<[u8; 3]> {
         let mut last = None;
-        self.0.extend_from_slice(b);
-        while self.0.len() >= 4 {
-            let len = u16::from_be_bytes([self.0[2], self.0[3]]) as usize;
-            if len > 1024 {
-                self.0.clear();
-                break;
-            }
-            if self.0.len() < len + 4 {
-                break;
-            }
-            if self.0[..2] == [3, 3] && len == 3 {
-                last = Some([self.0[4], self.0[5], self.0[6]])
-            }
-            self.0.drain(..len + 4);
-        }
+        self.for_each_battery(b, |report| last = Some(report));
         last
+    }
+
+    pub(crate) fn for_each_battery(&mut self, b: &[u8], mut report: impl FnMut([u8; 3])) {
+        // A complete standalone battery message needs no reassembly buffer.
+        if let ([], [3, 3, 0, 3, left, right, case]) = (self.0.as_slice(), b) {
+            report([*left, *right, *case]);
+            return;
+        }
+        for chunk in b.chunks(LIMIT) {
+            self.0.extend_from_slice(chunk);
+            let mut pos = 0;
+            while self.0.len() - pos >= 4 {
+                let frame = &self.0[pos..];
+                let len = u16::from_be_bytes([frame[2], frame[3]]) as usize;
+                if len > 1024 {
+                    self.0.clear();
+                    return;
+                }
+                if frame.len() < len + 4 {
+                    break;
+                }
+                if frame[..2] == [3, 3] && len == 3 {
+                    report([frame[4], frame[5], frame[6]]);
+                }
+                pos += len + 4;
+            }
+            self.0.drain(..pos);
+        }
     }
 }

@@ -57,6 +57,39 @@ fn split_combined_and_multibyte() {
     }
 }
 #[test]
+fn inconsistent_header_does_not_block_the_next_valid_frame() {
+    // The outer header claims 4096 bytes, the inner payload length says zero.
+    let mut data = vec![0xaa, 0x80, 0x20, 0, 0, 0, 1, 1, 0, 0];
+    data.extend(encode(0x106, 2, &[1, 2, 3]));
+    for split in 1..=data.len() {
+        let mut stream = Stream::default();
+        let packets = data
+            .chunks(split)
+            .flat_map(|b| stream.feed(b))
+            .collect::<Vec<_>>();
+        assert_eq!(packets.len(), 1);
+        assert_eq!((packets[0].cmd, packets[0].seq), (0x106, 2));
+    }
+}
+
+#[test]
+fn whole_frames_preserve_embedded_headers_and_length_boundaries() {
+    for size in [0, 1, 120, 121, 122, 255, 4096 - 7] {
+        let data = vec![0xaa; size];
+        let bytes = encode(0x123, 1, &data);
+        for split in [1, 2, 3, 7, 127, 2048, 4096] {
+            let mut stream = Stream::default();
+            let packets = bytes
+                .chunks(split)
+                .flat_map(|b| stream.feed(b))
+                .collect::<Vec<_>>();
+            assert_eq!(packets.len(), 1);
+            assert_eq!(packets[0].data, data);
+        }
+    }
+}
+
+#[test]
 fn checked_slices() {
     let mut s = Stream::default();
     let a = [170, 6, 9, 0, 0, 4, 2, 255];
@@ -93,11 +126,49 @@ fn battery_observations_are_independent_of_ui_changes() {
     assert!(d.update(Event::Poll, 300_005).power.is_empty());
 }
 #[test]
+fn fast_pair_standalone_message_may_be_payload_of_a_buffered_frame() {
+    let mut stream = FastPair::default();
+    let message = [3, 3, 0, 3, 80, 70, 60];
+    assert_eq!(stream.feed(&message), Some([80, 70, 60]));
+    assert_eq!(stream.feed(&[2, 1, 0, 7]), None);
+    assert_eq!(stream.feed(&message), None);
+    assert_eq!(stream.feed(&message), Some([80, 70, 60]));
+}
+
+#[test]
 fn fast_pair_stream() {
     let mut s = FastPair::default();
     assert_eq!(s.feed(&[3, 3, 0, 3, 78]), None);
     assert_eq!(s.feed(&[58, 90]), Some([78, 58, 90]));
+    let mut data = [2, 1, 0, 0].repeat(1_030);
+    data.extend([3, 3, 0, 3, 81, 72, 60, 3, 3, 0, 3, 80, 71, 59, 3, 3, 0]);
+    assert_eq!(s.feed(&data), Some([80, 71, 59]));
+    assert_eq!(s.feed(&[3, 79, 70, 58]), Some([79, 70, 58]));
 }
+
+#[test]
+fn closing_fast_pair_forgets_partial_frames_and_only_supplemental_readings() {
+    let mut d = preview(false);
+    d.update(Event::Received(&encode(0x204, 255, &[1, 1, 1, 79])), 100);
+    let wear = d.current().parts[1].wear;
+    d.update(
+        Event::FastPair(&[3, 3, 0, 3, 50, 0x80 | 61, 62, 3, 3, 0, 3, 21]),
+        101,
+    );
+    assert!(d.current().parts[1].charging);
+    let closed = d.update(Event::FastPairClosed, 102);
+    assert!(closed.power.is_empty());
+    assert_eq!(d.current().parts[0].percent, Some(79));
+    assert_eq!(d.current().parts[1].wear, wear);
+    assert!(!d.current().parts[1].charging);
+    assert_eq!(d.current().parts[1].percent, None);
+    assert_eq!(d.current().parts[2].percent, None);
+    let next = d.update(Event::FastPair(&[3, 3, 0, 3, 41, 42, 43]), 103);
+    assert_eq!(next.power[0].fresh, [false, true, true]);
+    assert_eq!(d.current().parts[1].percent, Some(42));
+    assert_eq!(d.current().parts[2].percent, Some(43));
+}
+
 #[test]
 fn capabilities() {
     let x = preview(false);
@@ -1326,6 +1397,205 @@ fn fit_and_anc_results_win_over_late_start_ack_and_window_exit() {
 }
 
 #[test]
+fn finder_rechecks_charging_before_start_and_after_dispatch() {
+    let charging = encode(0x204, 255, &[1, 2, 1, 0x80 | 81, 2, 65]);
+    let mut d = task_driver("ring");
+    d.update(Event::Received(&charging), 99);
+    assert!(d.update(change("ring", 1), 100).frames.is_empty());
+    assert_eq!(d.current().result, "remove");
+
+    for report in [
+        charging,
+        encode(0x204, 255, &[2, 1, 2, 4]), // Docked
+        encode(0x204, 255, &[2, 1, 1, 0]), // No longer confirmed removed
+    ] {
+        for confirmed in [false, true] {
+            let mut d = task_driver("ring");
+            let start = only_frame(&d.update(change("ring", 1), 100));
+            let ack = encode(0x8400, start.seq, &[0]);
+            if confirmed {
+                d.update(Event::Received(&ack), 101);
+            }
+            let stop = only_frame(&d.update(Event::Received(&report), 102));
+            assert_eq!((stop.cmd, stop.data), (0x400, vec![0]));
+            assert!(d.update(Event::Received(&ack), 103).frames.is_empty());
+            assert_eq!(d.current().value("ring"), Some(0));
+            assert!(d.update(Event::Poll, 8_200).frames.is_empty());
+        }
+    }
+}
+
+#[test]
+fn supplemental_charging_stops_finder_only_for_missing_primary_data() {
+    let mut d = task_driver("ring");
+    d.update(Event::Received(&encode(0x204, 255, &[1, 1, 1, 78])), 99);
+    let start = only_frame(&d.update(change("ring", 1), 100));
+    d.update(Event::Received(&encode(0x8400, start.seq, &[0])), 101);
+    let primary = Event::FastPair(&[3, 3, 0, 3, 0x80 | 78, 65, 50]);
+    assert!(d.update(primary, 102).frames.is_empty());
+    let missing = Event::FastPair(&[3, 3, 0, 3, 78, 0x80 | 65, 50]);
+    let stop = only_frame(&d.update(missing, 103));
+    assert_eq!((stop.cmd, stop.data), (0x400, vec![0]));
+}
+
+#[test]
+fn finder_sees_intermediate_charging_reports_in_a_single_fast_pair_read() {
+    let mut d = task_driver("ring");
+    let start = only_frame(&d.update(change("ring", 1), 100));
+    d.update(Event::Received(&encode(0x8400, start.seq, &[0])), 101);
+    // Only the left bud has primary data. A second report in the same read
+    // cannot undo the stop triggered by the right bud's first report.
+    let reports = [3, 3, 0, 3, 78, 0x80 | 65, 50, 3, 3, 0, 3, 78, 65, 50];
+    let batch = d.update(Event::FastPair(&reports), 102);
+    let stop = only_frame(&batch);
+    assert_eq!((stop.cmd, stop.data), (0x400, vec![0]));
+    assert!(!d.current().parts[1].charging);
+    assert_eq!(d.current().value("ring"), Some(0));
+}
+
+#[test]
+fn wear_evidence_is_per_bud_per_batch_even_when_the_snapshot_is_unchanged() {
+    let mut d = task_driver("ring");
+    let left = encode(0x204, 255, &[2, 1, 1, 5]);
+    let right = encode(0x204, 255, &[2, 1, 2, 5]);
+    let both = [left.as_slice(), right.as_slice()].concat();
+    for (bytes, mask) in [(&left, 1), (&right, 2), (&both, 3)] {
+        let report = d.update(Event::Received(bytes), 35_000);
+        assert_eq!(report.wear_report, mask);
+        assert!(report.snapshot.is_none());
+    }
+    for payload in [
+        &[2, 1, 3, 4][..],     // case only
+        &[2, 2, 1, 5],         // truncated
+        &[2, 2, 1, 5, 1, 7],   // duplicate
+        &[2, 2, 1, 5, 4, 5],   // invalid part
+        &[1, 2, 1, 64, 2, 68], // battery
+    ] {
+        let report = d.update(Event::Received(&encode(0x204, 255, payload)), 35_001);
+        assert_eq!(report.wear_report, 0);
+    }
+    assert_eq!(
+        d.update(Event::FastPair(&[3, 3, 0, 3, 70, 75, 60]), 35_002)
+            .wear_report,
+        0
+    );
+    // Two separate single-bud pushes cannot satisfy the stricter dual-ear check.
+    assert_eq!(only_frame(&d.update(change("ring", 1), 35_003)).cmd, 0x109);
+}
+
+#[test]
+fn refresh_wear_only_reads_once_and_never_starts_a_task() {
+    let mut d = task_driver("ring");
+    let read = only_frame(&d.update(Event::RefreshWear, 35_000));
+    assert_eq!(read.cmd, 0x109);
+    assert!(read.data.is_empty());
+    assert!(d.update(Event::RefreshWear, 35_001).frames.is_empty());
+    let wrong = encode(0x8109, read.seq - 1, &[0, 2, 1, 5, 2, 5]);
+    assert_eq!(d.update(Event::Received(&wrong), 35_002).wear_report, 0);
+    let reply = encode(0x8109, read.seq, &[0, 2, 1, 5, 2, 5]);
+    let done = d.update(Event::Received(&reply), 35_003);
+    assert_eq!(done.wear_report, 3);
+    assert!(done.frames.is_empty() && done.snapshot.is_none());
+    assert!(d.current().pending_ops.is_empty() && d.current().active_task.is_none());
+    assert_eq!(d.current().value("ring"), Some(0));
+    let next = only_frame(&d.update(Event::RefreshWear, 35_004));
+    let partial = encode(0x8109, next.seq, &[0, 1, 2, 5]);
+    let report = d.update(Event::Received(&partial), 35_005);
+    assert_eq!(report.wear_report, 2);
+    assert!(report.frames.is_empty());
+}
+
+#[test]
+fn refresh_wear_requires_ready_verified_device_and_read_capability() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let mut d = driver_with_capabilities(x3, &[0, 7]);
+    assert!(d.update(Event::RefreshWear, 100).frames.is_empty());
+    let mut d = task_driver("ring");
+    d.state.verified = false;
+    assert!(d.update(Event::RefreshWear, 100).frames.is_empty());
+    d.state.verified = true;
+    d.state.ready = false;
+    assert!(d.update(Event::RefreshWear, 101).frames.is_empty());
+}
+
+#[test]
+fn finder_stop_does_not_wait_for_refresh_or_discovery_replies() {
+    for (request, expected_read) in [
+        (Event::Refresh, 0x106),
+        (Event::RefreshWear, 0x109),
+        (Event::Discover(vec!["postureCalibration".into()]), 0x129),
+    ] {
+        let mut d = task_driver("ring");
+        let start = only_frame(&d.update(change("ring", 1), 100));
+        d.update(Event::Received(&encode(0x8400, start.seq, &[0])), 101);
+        assert!(d.update(request, 8_099).frames.is_empty());
+        let stop = only_frame(&d.update(Event::Poll, 8_100));
+        assert_eq!((stop.cmd, stop.data), (0x400, vec![0]));
+        let resumed = d.update(Event::Received(&encode(0x8400, stop.seq, &[0])), 8_101);
+        assert_eq!(only_frame(&resumed).cmd, expected_read);
+    }
+}
+
+#[test]
+fn halt_flushes_task_stops_queued_by_expiry_in_the_same_batch() {
+    for (key, cmd, deadline, data) in [
+        ("ring", 0x400, 8_100, vec![0]),
+        ("fit", 0x405, 15_100, vec![0]),
+        ("personal", 0x412, 15_100, vec![3]),
+        ("postureCalibrate", 0x40d, 20_100, vec![6, 0]),
+        ("postureDetect", 0x421, 60_100, vec![0, 1]),
+    ] {
+        for ack in [false, true] {
+            let mut d = task_driver(key);
+            let start = only_frame(&d.update(change(key, 1), 100));
+            let now = if ack {
+                d.update(Event::Received(&encode(cmd | 0x8000, start.seq, &[0])), 101);
+                deadline
+            } else {
+                3_100
+            };
+            let stop = only_frame(&d.update(Event::Halt, now));
+            assert_eq!(
+                (stop.cmd, stop.data.as_slice()),
+                (cmd, data.as_slice()),
+                "{key}"
+            );
+            assert!(d.update(Event::Halt, now + 1).frames.is_empty());
+        }
+    }
+}
+
+#[test]
+fn lost_posture_direction_ack_stops_both_possible_steps() {
+    for halt in [true, false] {
+        let mut d = worn_posture_driver();
+        let start = only_frame(&d.update(change("postureDetect", 2), 100));
+        d.update(Event::Received(&encode(0x8421, start.seq, &[0])), 101);
+        let switch = only_frame(&d.update(change("postureDetect", 5), 110));
+        assert_eq!(switch.data, [1, 5]);
+        let stops = if halt {
+            d.update(Event::Halt, 111).frames
+        } else {
+            let first = d.update(Event::Poll, 3110);
+            let seq = only_frame(&first).seq;
+            let next = d.update(Event::Received(&encode(0x8421, seq, &[0])), 3111);
+            [first.frames, next.frames].concat()
+        };
+        let frames = Stream::default().feed(&stops.concat());
+        assert_eq!(frames.len(), 2, "halt={halt}");
+        assert_eq!(
+            (frames[0].cmd, frames[0].data.as_slice()),
+            (0x421, &[0, 5][..])
+        );
+        assert_eq!(
+            (frames[1].cmd, frames[1].data.as_slice()),
+            (0x421, &[0, 2][..])
+        );
+        assert_eq!(d.current().posture.as_ref().unwrap().active_step, None);
+    }
+}
+
+#[test]
 fn finder_wear_report_before_ack_wins_over_both_start_and_window_exit() {
     let mut d = task_driver("ring");
     let start = only_frame(&d.update(change("ring", 1), 100));
@@ -1626,6 +1896,83 @@ fn posture_calibration_push_uses_its_own_codes_and_retains_unknown_values() {
     }
 }
 
+fn range_report(step: u8, code: u8, angle: f32) -> Vec<u8> {
+    let mut data = vec![4, step, code];
+    data.extend(angle.to_le_bytes());
+    encode(0x50a, 255, &data)
+}
+
+#[test]
+fn posture_peak_tracks_the_whole_read_independently_of_the_last_sample() {
+    let mut d = worn_posture_driver();
+    let start = only_frame(&d.update(change("postureDetect", 2), 100));
+    let ack = encode(0x8421, start.seq, &[0]);
+    let samples = [ack, range_report(2, 0, -68.0), range_report(2, 0, 12.0)].concat();
+    let batch = d.update(Event::Received(&samples), 101);
+    let json = serde_json::to_value(&batch).unwrap();
+    let posture = &json["snapshot"]["posture"];
+    assert_eq!(posture["peakAngle"], 68.0);
+    assert_eq!(posture["liveRange"]["angle"], 12.0);
+    assert!(!batch.posture_buckets_changed);
+
+    for (step, code, angle) in [
+        (2, 3, 90.0),
+        (4, 0, -92.0),
+        (2, 0, 180.1),
+        (2, 0, f32::INFINITY),
+        (2, 0, f32::NAN),
+        (2, 0, 0.0),
+        (2, 0, -60.0),
+    ] {
+        d.update(Event::Received(&range_report(step, code, angle)), 102);
+        assert_eq!(d.current().posture.as_ref().unwrap().peak_angle, Some(68.0));
+    }
+    d.update(Event::Received(&range_report(2, 0, -180.0)), 103);
+    assert_eq!(
+        d.current().posture.as_ref().unwrap().peak_angle,
+        Some(180.0)
+    );
+}
+
+#[test]
+fn posture_peak_resets_on_restart_and_disappears_on_stop_timeout_or_halt() {
+    fn peak(d: &Oplus) -> Option<f32> {
+        d.current().posture.as_ref().unwrap().peak_angle
+    }
+    for exit in ["stop", "timeout", "halt"] {
+        let mut d = worn_posture_driver();
+        for (i, step) in [2, 2, 3].into_iter().enumerate() {
+            let now = 100 + 10 * i as u64;
+            let start = only_frame(&d.update(change("postureDetect", step), now));
+            d.update(Event::Received(&encode(0x8421, start.seq, &[0])), now + 1);
+            assert_eq!(peak(&d), None);
+            let angle = if i == 0 { 67.0 } else { 0.0 };
+            d.update(
+                Event::Received(&range_report(step as u8, 0, angle)),
+                now + 2,
+            );
+            assert_eq!(peak(&d), Some(angle));
+        }
+        match exit {
+            "stop" => {
+                let stop = only_frame(&d.update(change("postureDetect", 0), 150));
+                d.update(Event::Received(&encode(0x8421, stop.seq, &[0])), 151);
+            }
+            "timeout" => {
+                d.update(Event::Poll, 60_120);
+            }
+            _ => {
+                d.update(Event::Halt, 150);
+            }
+        }
+        assert_eq!(peak(&d), None, "{exit}");
+        let json = serde_json::to_value(d.current().posture.as_ref().unwrap()).unwrap();
+        assert!(json.get("peakAngle").is_none());
+        d.update(Event::Received(&range_report(3, 0, 42.0)), 60_121);
+        assert_eq!(peak(&d), None, "{exit}");
+    }
+}
+
 #[test]
 fn posture_range_errors_preserve_diagnostics_without_nonfinite_angles() {
     let mut d = worn_posture_driver();
@@ -1639,9 +1986,7 @@ fn posture_range_errors_preserve_diagnostics_without_nonfinite_angles() {
         (77, 12.0),
         (0, 31.5),
     ] {
-        let mut push = vec![4, 2, code];
-        push.extend(angle.to_le_bytes());
-        d.update(Event::Received(&encode(0x50a, 255, &push)), 120);
+        d.update(Event::Received(&range_report(2, code, angle)), 120);
         let posture = d.current().posture.as_ref().unwrap();
         let range = posture.live_range.as_ref().unwrap();
         assert_eq!((range.step, range.code), (2, code));
@@ -1711,6 +2056,42 @@ fn cancelled_or_expired_wear_checks_cannot_start_a_posture_task() {
 }
 
 #[test]
+fn early_posture_buckets_are_persistable_on_the_first_ready_snapshot() {
+    let mut d = Oplus::new("OPPO Enco X3");
+    d.update(Event::Poll, 0);
+    d.update(
+        Event::Received(&encode(0x8100, 1, &[0, 0, 0, 0, 0, 0, 1])),
+        1,
+    );
+    d.update(Event::Received(&encode(0x8103, 2, &[0, 0x10, 0x74, 6])), 2);
+    let bucket = [3, 1, 0, 0, 0, 100, 10, 0, 0, 0, 0, 0, 0, 0];
+    d.update(Event::Received(&encode(0x50a, 255, &bucket)), 3);
+    assert!(!d.current().ready);
+    assert_eq!(d.current().posture.as_ref().unwrap().buckets.len(), 1);
+    let battery = encode(0x204, 255, &[1, 1, 1, 80]);
+    let ready = d.update(Event::Received(&battery), 4);
+    assert!(ready.snapshot.unwrap().ready);
+    assert!(ready.posture_buckets_changed);
+    assert!(
+        !d.update(Event::Received(&battery), 5)
+            .posture_buckets_changed
+    );
+}
+
+#[test]
+fn truncated_posture_report_cannot_overwrite_previous_history() {
+    let mut d = worn_posture_driver();
+    let mut bucket = vec![3, 1, 0, 0, 0, 100, 10, 0, 0, 0, 0, 0, 0, 0];
+    d.update(Event::Received(&encode(0x50a, 255, &bucket)), 100);
+    bucket[1] = 2;
+    bucket[6] = 99;
+    bucket.extend([0; 11]);
+    let truncated = d.update(Event::Received(&encode(0x50a, 255, &bucket)), 101);
+    assert!(!truncated.posture_buckets_changed);
+    assert_eq!(d.current().posture.as_ref().unwrap().buckets[0].normal, 10);
+}
+
+#[test]
 fn posture_calibration_live_angle_buckets_and_alerts_follow_wire_spec() {
     let mut d = worn_posture_driver();
 
@@ -1773,7 +2154,11 @@ fn posture_calibration_live_angle_buckets_and_alerts_follow_wire_spec() {
     bucket.extend(5u32.to_le_bytes());
     bucket.extend([0u8; 6]);
     bucket.extend(3600u16.to_le_bytes());
-    d.update(Event::Received(&encode(0x50a, 255, &bucket)), 230);
+    let report = encode(0x50a, 255, &bucket);
+    let first = d.update(Event::Received(&report), 230);
+    assert!(first.posture_buckets_changed);
+    let repeated = d.update(Event::Received(&report), 231);
+    assert!(!repeated.posture_buckets_changed);
     let buckets = &d.current().posture.as_ref().unwrap().buckets;
     assert_eq!(buckets.len(), 2);
     assert_eq!(buckets[0].utc, 5);
@@ -1790,7 +2175,8 @@ fn posture_calibration_live_angle_buckets_and_alerts_follow_wire_spec() {
     );
 
     // Fatigue (0x05) and exercise (0x06) alerts increment alert_seq cleanly.
-    d.update(Event::Received(&encode(0x50a, 255, &[0x05])), 240);
+    let fatigue = d.update(Event::Received(&encode(0x50a, 255, &[0x05])), 240);
+    assert!(!fatigue.posture_buckets_changed);
     assert_eq!(d.current().posture.as_ref().unwrap().alert_seq, 1);
     assert_eq!(d.current().posture.as_ref().unwrap().alert_kind, "fatigue");
     d.update(Event::Received(&encode(0x50a, 255, &[0x06])), 250);

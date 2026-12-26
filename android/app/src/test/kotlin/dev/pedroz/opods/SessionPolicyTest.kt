@@ -9,6 +9,43 @@ import org.junit.Test
 class SessionPolicyTest {
     private val pairs = setOf("AA", "BB")
 
+    @Test fun queuedDeviceSwitchRejectsOldWritesButCanStillStopSignals() {
+        assertTrue(SessionPolicy.allowChange("aa", "AA", "anc", 1))
+        assertFalse(SessionPolicy.allowChange("AA", "BB", "anc", 1))
+        assertFalse(SessionPolicy.allowChange("AA", null, "game", 0))
+        assertFalse(SessionPolicy.allowChange("AA", "BB", "ring", 1))
+        assertFalse(SessionPolicy.allowChange("AA", "BB", "ring", null))
+        assertTrue(SessionPolicy.allowChange("AA", "BB", "ring", 0))
+        assertTrue(SessionPolicy.allowChange("AA", null, "postureDetect", 0))
+    }
+
+    @Test fun localFinderRequiresRecentReportsFromTheRequestedEarInThisSession() {
+        val reports = WearReports()
+        assertFalse(reports.fresh("left", 0))
+        reports.record(1, 100)
+        assertTrue(reports.fresh("left", 30_099))
+        assertFalse(reports.fresh("right", 110))
+        reports.record(0, 30_000)
+        reports.record(2, 30_001)
+        assertFalse(reports.fresh("left", 30_100))
+        assertTrue(reports.fresh("right", 30_100))
+        reports.record(3, 31_000)
+        assertFalse(reports.fresh("left", 30_999))
+        assertTrue(reports.fresh("left", 31_000))
+        assertFalse(reports.fresh("both", 31_000))
+        reports.reset()
+        assertFalse(reports.fresh("right", 31_001))
+        assertFalse(reports.fresh("left", 31_001))
+    }
+
+    @Test fun queuedManualRequestCannotOverrideANewerSelectionRemovalOrPreview() {
+        assertTrue(SessionPolicy.currentSelection("aa", "AA", false))
+        assertFalse(SessionPolicy.currentSelection("AA", "BB", false))
+        assertFalse(SessionPolicy.currentSelection("AA", null, false))
+        assertFalse(SessionPolicy.currentSelection("AA", "AA", true))
+        assertFalse(SessionPolicy.currentSelection(null, null, false))
+    }
+
     @Test fun firstLaunchProbesOnlyAnUnambiguousSavedPairOnce() {
         val lobby = LobbySelection(automatic = true)
         assertEquals("AA", lobby.target(setOf("AA"), emptySet(), emptySet(), false, false))

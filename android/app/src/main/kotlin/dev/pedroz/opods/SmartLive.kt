@@ -54,10 +54,10 @@ internal class SmartLive {
 
     fun update(
         now: Long, phase: String, snapshot: JSONObject, options: LiveOptions,
-        threshold: Int, visible: Boolean,
+        threshold: Int, visible: Boolean, ringSide: String? = null,
     ): LiveChip? {
         val old = previous
-        val current = if (phase == "connected") LiveReadings.read(snapshot) else null
+        val current = if (phase == "connected") LiveReadings.read(snapshot, ringSide) else null
         previous = current
         if (english != NativeLanguage.english) {
             english = NativeLanguage.english

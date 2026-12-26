@@ -12,7 +12,7 @@ internal fun Context.canAutoConnect(target: String, onLaunch: Boolean = false) =
     SessionPolicy.allowAuto(target, DeviceStore.selectedAddress(this),
         prefs().getBoolean("autoConnect", true),
         Live.preview || Live.service != null || (!onLaunch && Live.lobbyVisible), onLaunch) &&
-        btGranted() && DeviceStore.hasDevice(this, target)
+        btGranted()
 
 object Native {
     init { System.loadLibrary("opods") }
@@ -44,7 +44,8 @@ object Live {
     private var endurance: JSONObject? = null
     private var listeningLive: JSONObject? = null
     private var whiteNoise: JSONObject? = null
-    private var ringSide: String? = null
+    internal var ringSide: String? = null
+        private set
     private var powerRevision = 0L
     private var postureRevision = 0L
     private var listeningRevision = 0L
@@ -74,8 +75,10 @@ object Live {
         "address" to address, "device" to snapshot)).canRingSide(side)
 
     fun updateRingSide(side: String?) {
+        if (ringSide == side) return
         ringSide = side
         sink?.invoke(JSONObject().put("id", session).put("ringSide", ringSide ?: JSONObject.NULL))
+        service?.refreshActions()
     }
 
     fun bumpPostureRevision() {
@@ -90,7 +93,7 @@ object Live {
     }
     val playing get() = SessionPolicy.playing(address, status, outputs)
     val preview get() = status == "preview"
-    fun publish(artwork: JSONObject? = null) {
+    fun publish(artwork: JSONObject? = null, savedDevice: JSONObject? = null) {
         music?.sync()
         if (sink == null) return
         val model = snapshot.optString("model")
@@ -111,8 +114,8 @@ object Live {
             .put("ringSide", ringSide ?: JSONObject.NULL)
             .put("endurance", endurance)
             .put("artwork", artwork)
+            .put("savedDevice", savedDevice)
             .put("whitelist", WhitelistStore.lastStatus())
-            .put("notifActionLabels", JSONObject(QuickActions.available(snapshot).mapValues { it.value.label }))
             .put("device", device))
     }
     fun reloadWhitelist() {
@@ -126,7 +129,8 @@ object Live {
         }
     }
     fun clear(phase: String = "idle", keepAddress: Boolean = false) {
-        if (endurance != null) powerRevision++
+        // The final sample can be queued before the first estimate reaches us.
+        if (status == "connected" || endurance != null) powerRevision++
         endurance = null
         listeningLive = null
         WhiteNoiseManager.resetSession()
@@ -146,7 +150,16 @@ object Live {
     fun send(request: JSONObject, bytes: ByteArray = byteArrayOf()): JSONObject {
         val out = JSONObject(Native.exchange(session, request.put("v", 1).toString(),
             bytes, SystemClock.elapsedRealtime()))
-        out.optJSONObject("snapshot")?.let { snapshot = it }
+        out.optJSONObject("snapshot")?.let { next ->
+            // Preserve the array identity for Compose while live angles or controls change.
+            if (!out.optBoolean("posture_buckets_changed")) {
+                val posture = next.optJSONObject("posture")
+                if (posture?.has("buckets") == true) {
+                    snapshot.optJSONObject("posture")?.optJSONArray("buckets")?.let { posture.put("buckets", it) }
+                }
+            }
+            snapshot = next
+        }
         return out
     }
     fun demo(clip: Boolean) {

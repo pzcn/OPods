@@ -146,11 +146,24 @@ pub struct PostureState {
     pub active_step: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live_range: Option<PostureRange>,
+    /// Maximum absolute valid angle in degrees for this run of active_step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peak_angle: Option<f32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub buckets: Vec<PostureBucket>,
     pub alert_seq: u64,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub alert_kind: String,
+}
+
+impl PostureState {
+    fn set_active_step(&mut self, step: Option<u8>) {
+        self.active_step = step;
+        self.peak_angle = None;
+        if step.is_some() {
+            self.live_range = None;
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
@@ -288,6 +301,7 @@ pub struct Change {
 pub enum Event<'a> {
     Poll,
     Refresh,
+    RefreshWear,
     Configure(Probe),
     ReloadWhitelist,
     Discover(Vec<String>),
@@ -323,6 +337,7 @@ pub enum Event<'a> {
     ClearProtocolLog,
     Received(&'a [u8]),
     FastPair(&'a [u8]),
+    FastPairClosed,
     Change(Change),
     Silence,
     DemoCase,
@@ -335,16 +350,26 @@ pub struct PowerReading {
     pub fresh: [bool; 3],
     pub source: &'static str,
 }
+fn is_zero(value: &u8) -> bool {
+    *value == 0
+}
+
 #[derive(Default, Serialize)]
 pub struct Batch {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub power: Vec<PowerReading>,
+    /// Valid wear reports in this batch, even if unchanged. Bit 0 left, bit 1 right.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub wear_report: u8,
     /// Wake up only for a deadline or a scheduled fallback read.
     pub wake_ms: Option<u64>,
     pub frames: Vec<Vec<u8>>,
     /// Progress snapshots need the UI stream but no notification redraw.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub discovery_only: bool,
+    /// Persist posture history only when the reported time buckets actually changed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub posture_buckets_changed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<Device>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -90,7 +90,7 @@ internal data class LiveReadings(
     val dropSeq: Long,
 ) {
     companion object {
-        fun read(data: JSONObject): LiveReadings {
+        fun read(data: JSONObject, ringSide: String? = null): LiveReadings {
             val parts = data.optJSONArray("parts")
             fun part(index: Int) = LivePart.read(parts?.optJSONObject(index))
             val controls = data.optJSONObject("controls")
@@ -106,7 +106,7 @@ internal data class LiveReadings(
                         peer != null && !peer.optBoolean("local") && peer.optBoolean("connected")
                     }
                 },
-                data.optBoolean("findPhone"), value("ring") == 1,
+                data.optBoolean("findPhone"), value("ring") == 1 || ringSide == "left" || ringSide == "right",
                 data.dropSeq,
             )
         }

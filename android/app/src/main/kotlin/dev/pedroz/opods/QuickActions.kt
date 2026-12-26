@@ -8,10 +8,12 @@ internal data class QuickAction(
     val label: String,
     val source: Int? = null,
     val target: Int? = null,
+    val pending: Boolean = false,
 ) {
     // PendingIntent compares the action, not extras. A previous button must never
     // turn into a toggle for a state the user hasn't seen yet.
     val token get() = "quick.$key.$source.$target"
+    val widgetToken get() = "widget.$token"
 }
 
 internal object QuickActions {
@@ -52,7 +54,15 @@ internal object QuickActions {
         return QuickAction("spatial", label, current, target)
     }
 
-    private val exclusiveTasks = listOf("ring", "fit", "personal", "postureCalibrate", "postureDetect")
+    private fun pendingTask(snapshot: JSONObject): String? {
+        val pending = snapshot.optJSONArray("pendingOps") ?: return null
+        for (i in 0 until pending.length()) {
+            val op = pending.optJSONObject(i) ?: continue
+            val key = op.optString("key")
+            if (key in tasks && op.optInt("value") > 0) return key
+        }
+        return null
+    }
 
     fun pendingKeys(snapshot: JSONObject): Set<String> = buildSet {
         snapshot.optJSONArray("pendingOps")?.let { ops ->
@@ -66,18 +76,20 @@ internal object QuickActions {
         }
     }
 
-    fun activeTask(snapshot: JSONObject): String? {
+    fun activeTask(snapshot: JSONObject): String? = runningTask(snapshot) ?: pendingTask(snapshot)
+
+    private fun runningTask(snapshot: JSONObject): String? {
         if (!snapshot.isNull("activeTask")) {
             val active = snapshot.optString("activeTask")
             if (active.isNotEmpty()) return active
         }
-        val controls = snapshot.optJSONObject("controls") ?: return null
-        return exclusiveTasks.firstOrNull { (controls.optJSONObject(it)?.optInt("value", 0) ?: 0) > 0 }
+        val controls = snapshot.optJSONObject("controls")
+        return tasks.firstOrNull { (controls?.optJSONObject(it)?.optInt("value", 0) ?: 0) > 0 }
     }
 
     // The same set drives the OS notification and the Compose action list. IDs are
     // user preferences, whereas action.key is the actual control on this model.
-    fun available(snapshot: JSONObject): Map<String, QuickAction> = buildMap {
+    fun available(snapshot: JSONObject, ringSide: String? = null): Map<String, QuickAction> = buildMap {
         val controls = snapshot.optJSONObject("controls")
         fun control(key: String) = controls?.optJSONObject(key)
         fun running(key: String) = control(key)?.optInt("value") == 1
@@ -90,48 +102,70 @@ internal object QuickActions {
         }
 
         val phone = snapshot.optBoolean("findPhone")
-        val buds = running("ring")
+        val pendingTask = pendingTask(snapshot)
+        val buds = running("ring") || pendingTask == "ring"
+        val side = when (ringSide) {
+            "left" -> 1
+            "right" -> 2
+            else -> null
+        }
         val verified = snapshot.optBoolean("ready") && snapshot.optBoolean("verified")
         val writable = verified && snapshot.optBoolean("controlsReady", true)
-        if (phone || buds) {
-            if (phone) put("silence", QuickAction("silence", if (buds) tr("停手机", "Stop phone") else tr("停止响铃", "Stop ringing")))
+        if (phone || buds || side != null) {
+            if (phone) put("silence", QuickAction("silence", if (buds || side != null) tr("停手机", "Stop phone") else tr("停止响铃", "Stop ringing")))
+            if (side != null) {
+                val label = if (phone) tr("停耳机", "Stop earbuds") else tr("停止响铃", "Stop ringing")
+                put("stopRingSide", QuickAction("stopRingSide", label, side, 0))
+            }
             if (buds && verified && 0 in options(control("ring"))) {
                 put("ring", QuickAction("ring", if (phone) tr("停耳机", "Stop earbuds") else tr("停止响铃", "Stop ringing"), 1, 0))
             }
             return@buildMap
         }
-        if (writable && activeTask(snapshot) == null) {
+        if (writable && pendingTask == null && runningTask(snapshot) == null) {
             noise(control("anc"))?.let { put("anc", it) }
             (toggle("game", tr("低延迟", "Low latency")) ?: toggle("gaming", tr("低延迟", "Low latency")))?.let { put("game", it) }
             (spatial(control("spatial")) ?: toggle("surround", tr("空间", "Spatial")))?.let { put("spatial", it) }
             toggle("wind", tr("抗风噪", "Wind"))?.let { put("wind", it) }
         }
         // Keep buttons in place and only mark controls currently awaiting confirmation.
+        if (isEmpty()) return@buildMap
         val pending = pendingKeys(snapshot)
         for (entry in entries) {
             if (entry.value.key in pending) {
-                entry.setValue(entry.value.copy(label = tr("切换中…", "Switching…")))
+                entry.setValue(entry.value.copy(label = tr("切换中…", "Switching…"), pending = true))
             }
         }
     }
 
-    fun resolve(snapshot: JSONObject, order: List<String>): List<QuickAction> {
-        val actions = available(snapshot)
-        if ("silence" in actions || "ring" in actions) return actions.values.toList()
+    fun ringing(actions: Map<String, QuickAction>) =
+        "silence" in actions || "ring" in actions || "stopRingSide" in actions
+
+    fun resolve(snapshot: JSONObject, order: List<String>, ringSide: String? = null) =
+        resolve(available(snapshot, ringSide), order)
+
+    fun resolve(actions: Map<String, QuickAction>, order: List<String>): List<QuickAction> {
+        if (ringing(actions)) return actions.values.toList()
         return order.distinct().mapNotNull(actions::get).take(3)
     }
 
     // The tile and widget are independent of the notification's button order.
     fun noiseAction(snapshot: JSONObject): QuickAction? =
-        if ("anc" !in pendingKeys(snapshot)) available(snapshot)["anc"] else null
+        available(snapshot)["anc"]?.takeUnless { it.pending }
 
-    fun command(snapshot: JSONObject, order: List<String>, token: String): JSONObject? {
-        val action = resolve(snapshot, order).firstOrNull { it.token == token } ?: return null
-        if (action.key == "silence") return JSONObject().put("op", "silence")
+    fun widgetCommand(snapshot: JSONObject, token: String, ringSide: String? = null): JSONObject? {
+        if (ringSide != null) return null
+        val action = noiseAction(snapshot)?.takeIf { it.widgetToken == token } ?: return null
+        return json("op" to "change", "key" to "anc", "value" to action.target)
+    }
+
+    fun command(snapshot: JSONObject, order: List<String>, token: String, ringSide: String? = null): JSONObject? {
+        val action = resolve(snapshot, order, ringSide).firstOrNull { it.token == token } ?: return null
+        if (action.key == "silence" || action.key == "stopRingSide") return json("op" to action.key)
         if (action.key == "ring" && action.target == 0) {
             return JSONObject().put("op", "change").put("key", action.key).put("value", 0)
         }
-        if (action.key in pendingKeys(snapshot)) return null
+        if (action.pending) return null
         return JSONObject().put("op", "change").put("key", action.key).put("value", action.target)
     }
 }

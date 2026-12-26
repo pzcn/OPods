@@ -53,15 +53,15 @@ internal object PostureLog {
     }
 
     fun saveBuckets(context: Context, address: String, buckets: JSONArray) {
-        val copy = JSONArray(buckets.toString())
+        // Live replaces snapshots, it never mutates the individual bucket records.
+        val records = buckets.objects()
         val device = address.uppercase()
         submit(context) { db ->
             val cutoff = (System.currentTimeMillis() / 1000L) - RETENTION_SECS
             var wrote = 0
             db.beginTransaction()
             try {
-                for (i in 0 until copy.length()) {
-                    val item = copy.optJSONObject(i) ?: continue
+                for (item in records) {
                     val utc = item.optLong("utc", 0L)
                     if (utc < MIN_VALID_UTC) continue
                     val normal = item.optInt("normal", 0).coerceIn(0, 65535)
@@ -89,23 +89,15 @@ internal object PostureLog {
         val device = address.uppercase()
         val time = payload.optLong("time", System.currentTimeMillis()).takeIf { it > 0L }
             ?: System.currentTimeMillis()
-        fun angle(key: String): Double? =
-            if (payload.has(key) && !payload.isNull(key)) {
-                payload.optDouble(key, Double.NaN).takeIf { it.isFinite() && it in -180.0..180.0 }
-            } else null
-        val forward = angle("forward")
-        val backward = angle("backward")
-        val leftTilt = angle("leftTilt")
-        val rightTilt = angle("rightTilt")
-        val rotateLeft = angle("rotateLeft")
-        val rotateRight = angle("rotateRight")
+        val angles = mobilityKeys.map { key -> payload.optDouble(key).takeIf { it in -180.0..180.0 } }
+        if (angles.all { it == null }) return done(false)
         submit(context, { done(false) }) { db ->
             db.beginTransaction()
             try {
                 db.execSQL(
                     "INSERT INTO mobility(device, time, forward, backward, left_tilt, right_tilt, rotate_left, rotate_right) " +
                         "VALUES(?,?,?,?,?,?,?,?)",
-                    arrayOf<Any?>(device, time, forward, backward, leftTilt, rightTilt, rotateLeft, rotateRight),
+                    arrayOf<Any?>(device, time, *angles.toTypedArray()),
                 )
                 db.execSQL(
                     "DELETE FROM mobility WHERE device=? AND id NOT IN " +
@@ -123,17 +115,17 @@ internal object PostureLog {
         }
     }
 
-    fun history(context: Context, address: String, done: (String?) -> Unit) {
+    fun history(context: Context, address: String, done: (HealthHistory?) -> Unit) {
         val device = address.uppercase()
         submit(context, { done(null) }) { db ->
             val cutoff = (System.currentTimeMillis() / 1000L) - RETENTION_SECS
-            val buckets = JSONArray()
+            val buckets = mutableListOf<JSONObject>()
             db.rawQuery(
                 "SELECT utc, normal, mild, bad, unknown FROM buckets WHERE device=? AND utc>=? ORDER BY utc ASC",
                 arrayOf(device, cutoff.toString()),
             ).use { c ->
                 while (c.moveToNext()) {
-                    buckets.put(
+                    buckets.add(
                         JSONObject()
                             .put("utc", c.getLong(0))
                             .put("normal", c.getInt(1))
@@ -143,7 +135,7 @@ internal object PostureLog {
                     )
                 }
             }
-            val mobility = JSONArray()
+            val mobility = mutableListOf<JSONObject>()
             db.rawQuery(
                 "SELECT time, forward, backward, left_tilt, right_tilt, rotate_left, rotate_right " +
                     "FROM mobility WHERE device=? ORDER BY time DESC, id DESC LIMIT 30",
@@ -151,19 +143,13 @@ internal object PostureLog {
             ).use { c ->
                 while (c.moveToNext()) {
                     val obj = JSONObject().put("time", c.getLong(0))
-                    if (!c.isNull(1)) obj.put("forward", c.getDouble(1))
-                    if (!c.isNull(2)) obj.put("backward", c.getDouble(2))
-                    if (!c.isNull(3)) obj.put("leftTilt", c.getDouble(3))
-                    if (!c.isNull(4)) obj.put("rightTilt", c.getDouble(4))
-                    if (!c.isNull(5)) obj.put("rotateLeft", c.getDouble(5))
-                    if (!c.isNull(6)) obj.put("rotateRight", c.getDouble(6))
-                    mobility.put(obj)
+                    mobilityKeys.forEachIndexed { i, key ->
+                        if (!c.isNull(i + 1)) obj.put(key, c.getDouble(i + 1))
+                    }
+                    mobility.add(obj)
                 }
             }
-            val out = JSONObject()
-                .put("buckets", buckets)
-                .put("mobility", mobility)
-                .toString()
+            val out = HealthHistory(buckets = buckets, mobility = mobility)
             main.post { done(out) }
         }
     }

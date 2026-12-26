@@ -68,9 +68,9 @@ class MonitorService : Service() {
     private var opened = false
     private var silent = false
     private var presenceTarget: String? = null
-    private var syncedMetaKey: String? = null
-    private var syncedControlKeys: ControlKeys? = null
-    private var lastSavedCasePercent: Int? = null
+    private var syncedDevice: SavedDeviceInfo? = null
+    private val wearReports = WearReports()
+    internal fun freshWear(side: String) = wearReports.fresh(side, SystemClock.elapsedRealtime())
     private var lastFocusTriggerSeq = 0
     private var listening: ListeningObserver? = null
     private var listeningHealth: ListeningHealthTracker? = null
@@ -146,6 +146,7 @@ class MonitorService : Service() {
                             intent.getParcelableArrayExtra(BluetoothDevice.EXTRA_UUID)?.filterIsInstance<ParcelUuid>()
                         }
                         syncSdpUuids(extraUuids)
+                        syncFastPair()
                         Live.publish()
                     }
                 }
@@ -197,14 +198,17 @@ class MonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         if (action != null) {
-            if (Live.service === this && active && intent.getLongExtra("id", -1) == Live.session) {
-                when (action) {
-                    "cycle" -> cycle()
-                    else -> if (Live.status == "connected") {
-                        QuickActions.command(Live.snapshot, Cards.config(this).actions, action)?.let { command(it) }
-                    }
+            if (Live.service === this && active && Live.status == "connected" &&
+                intent.getLongExtra("id", -1) == Live.session) {
+                val input = if (action.startsWith("widget.")) {
+                    QuickActions.widgetCommand(Live.snapshot, action, Live.ringSide)
+                } else {
+                    QuickActions.command(Live.snapshot, Cards.config(this).actions, action, Live.ringSide)
                 }
-            } else if (!active) stopSelf()
+                if (input != null) {
+                    if (input.str("op") == "stopRingSide") EarbudFinderAudio.stop() else command(input)
+                }
+            } else if (!active) stopSelfResult(startId)
             return START_NOT_STICKY
         }
         val address = intent?.getStringExtra("address")
@@ -212,7 +216,12 @@ class MonitorService : Service() {
         // The user may have switched devices while Android queued the request.
         val fromPresence = incomingSilent && intent.getBooleanExtra("presence", false)
         val onLaunch = !fromPresence && intent?.getBooleanExtra("onLaunch", false) == true
-        if (incomingSilent && (address == null || active || !canAutoConnect(address, onLaunch))) {
+        val stillWanted = if (incomingSilent) {
+            address != null && !active && canAutoConnect(address, onLaunch)
+        } else {
+            SessionPolicy.currentSelection(address, DeviceStore.selectedAddress(this), Live.preview)
+        }
+        if (!stillWanted) {
             if (fromPresence && address != null) Diagnostics.record(this, address, "skipped")
             if (!active) stopSelfResult(startId)
             return START_NOT_STICKY
@@ -242,9 +251,7 @@ class MonitorService : Service() {
             failures = 0
             hasConnected = false
             lowAlert = false
-            syncedMetaKey = null
-            syncedControlKeys = null
-            lastSavedCasePercent = null
+            syncedDevice = null
             liveDisplay = null
             capsule = null
             startForeground(Cards.SESSION, Cards.monitor(this))
@@ -273,6 +280,7 @@ class MonitorService : Service() {
     }
 
     private fun releaseLink() {
+        wearReports.reset()
         lastFocusTriggerSeq = 0
         WhiteNoiseManager.resetSession()
         listeningHealth?.stop()
@@ -369,7 +377,8 @@ class MonitorService : Service() {
                 }
             } catch (_: Exception) {
                 loop.post {
-                    if (ticket == attempt && !fast) failed()
+                    if (ticket != attempt) return@post
+                    if (fast) closeFastPair(sock) else failed()
                 }
             } finally { runCatching { sock.close() } }
         }
@@ -409,36 +418,51 @@ class MonitorService : Service() {
         loop.postDelayed({ dial() }, delay)
     }
 
+    // The extra socket can fail or be disabled without ending the control session.
+    // A late callback must never clear the replacement socket or its readings.
+    private fun closeFastPair(socket: BluetoothSocket) {
+        if (socket !== extra) return
+        extra = null
+        runCatching { socket.close() }
+        command(json("op" to "fastClosed"))
+    }
+
     @Suppress("MissingPermission")
     fun syncFastPair() {
         if (!prefs().getBoolean("fast", false)) {
-            extra?.let { runCatching { it.close() } }
-            extra = null
+            extra?.let(::closeFastPair)
             return
         }
         if (extra != null || Live.status != "connected") return
         val device = endpoint ?: return
         val uuid = UUID.fromString("df21fe2c-2515-4fdb-8886-f12c4d67927c")
         runCatching {
-            if (device.uuids.orEmpty().none { it.uuid == uuid }) return
+            if (offeredUuids.none { it.equals(uuid.toString(), true) }) return
             val socket = device.createRfcommSocketToServiceRecord(uuid)
             extra = socket
             runSocket(socket, attempt, true)
-            loop.postDelayed({ if (socket === extra && !socket.isConnected) runCatching { socket.close() } }, 8000)
+            loop.postDelayed({
+                if (socket === extra && !socket.isConnected) closeFastPair(socket)
+            }, 8000)
         }
     }
 
     fun command(input: JSONObject, data: ByteArray = byteArrayOf(), receivedAt: Long = SystemClock.elapsedRealtime()) {
         if (!active || !opened) return
         if (!btGranted()) return end("permission")
+        if (input.str("op") == "change" && !SessionPolicy.allowChange(
+                Live.address, DeviceStore.selectedAddress(this), input.str("key"), input.number("value"),
+            )) return
+        if (input.optString("op") == "refresh") syncFastPair()
         val ticket = attempt
         val sock = radio ?: return
         val previous = Live.snapshot
         val previousDrop = previous.dropSeq
         val previousPostureAlert = Live.snapshot.optJSONObject("posture")?.optLong("alertSeq", 0L) ?: 0L
-        val previousBucketsKey = Live.snapshot.optJSONObject("posture")?.optJSONArray("buckets")?.toString()
         val batch = Live.send(input, data)
         if (batch.has("error")) return failed()
+        // An unchanged wear report need not carry a new device snapshot.
+        if (batch.has("wear_report")) wearReports.record(batch.optInt("wear_report"), receivedAt)
         loop.removeCallbacks(wake)
         if (!batch.isNull("wake_ms")) loop.postDelayed(wake, batch.getLong("wake_ms"))
         val packets = batch.optJSONArray("frames")
@@ -452,6 +476,7 @@ class MonitorService : Service() {
         }
         val discoveryOnly = batch.optBoolean("discovery_only")
         if (batch.has("snapshot")) {
+            var savedDevice: JSONObject? = null
             if (BuildConfig.APPLICATION_ID.endsWith(".preview")) logSyncTiming(previous, Live.snapshot)
             if (Live.snapshot.optBoolean("ready") && Live.status != "connected") {
                 Live.status = "connected"
@@ -475,48 +500,23 @@ class MonitorService : Service() {
                         Cards.notifyPosture(this, posture.optString("alertKind"))
                     }
                     val buckets = posture.optJSONArray("buckets")
-                    if (buckets != null && buckets.length() > 0 && buckets.toString() != previousBucketsKey) {
+                    if (buckets != null && batch.optBoolean("posture_buckets_changed")) {
                         endpoint?.address?.let { addr ->
                             PostureLog.saveBuckets(this, addr, buckets)
                         }
                     }
                 }
-                val product = Live.snapshot.optString("product")
-                val color = if (!Live.snapshot.isNull("color")) Live.snapshot.optInt("color", -1).takeIf { it in 0..255 } else null
-                val verified = Live.snapshot.optBoolean("verified")
-                val metaKey = "$product:$color:$verified"
-                if (product.isNotBlank() && metaKey != syncedMetaKey) {
-                    syncedMetaKey = metaKey
-                    endpoint?.address?.let { addr ->
-                        DeviceStore.updateDeviceMeta(
-                            this,
-                            addr,
-                            Live.snapshot.optString("model"),
-                            product,
-                            color,
-                        )
-                    }
-                    ArtworkStore.ensure(
-                        this,
-                        product,
-                        color,
-                        allowMissingColor = verified,
-                        onUpdated = Live::publish,
-                    )
-                }
-                val controls = ControlKeys.from(Live.snapshot)
-                if (controls != null && controls != syncedControlKeys) {
-                    endpoint?.address?.let { addr ->
-                        DeviceStore.updateControlKeys(this, addr, controls)
-                        syncedControlKeys = controls
-                    }
-                }
-                val casePercent = Live.snapshot.optJSONArray("parts")?.optJSONObject(2)
-                    ?.optInt("percent", -1)?.takeIf { it in 1..100 }
-                if (casePercent != null && casePercent != lastSavedCasePercent) {
-                    lastSavedCasePercent = casePercent
-                    endpoint?.address?.let { addr ->
-                        DeviceStore.updateCaseBattery(this, addr, casePercent)
+                if (!discoveryOnly) {
+                    val info = SavedDeviceInfo.from(Live.snapshot)
+                    val last = syncedDevice
+                    if (info != last) {
+                        syncedDevice = info
+                        savedDevice = Live.address?.let { DeviceStore.syncDevice(this, it, info) }
+                        if (info.product.isNotBlank() && (last == null || last.product != info.product ||
+                                last.color != info.color || last.verified != info.verified)) {
+                            ArtworkStore.ensure(this, info.product, info.color,
+                                allowMissingColor = info.verified, onUpdated = Live::publish)
+                        }
                     }
                 }
             }
@@ -533,7 +533,7 @@ class MonitorService : Service() {
             }
             // Progress belongs to the diagnostic page. A read-only scan
             // should not redraw the earbud notification for every reply.
-            if (discoveryOnly) Live.publish() else render()
+            if (discoveryOnly) Live.publish() else render(savedDevice)
         }
         if (power != null) {
             batch.optJSONArray("power")?.let { reports ->
@@ -591,17 +591,17 @@ class MonitorService : Service() {
         }
         capsule = display.update(
             now, Live.status, Live.snapshot, options,
-            prefs().getInt("lowThreshold", 15).coerceIn(10, 30), liveHidden == null,
+            prefs().getInt("lowThreshold", 15).coerceIn(10, 30), liveHidden == null, Live.ringSide,
         )
         display.nextUpdateAt?.let { loop.postDelayed(capsuleDeadline, (it - now).coerceAtLeast(1L)) }
     }
 
-    fun render() {
+    fun render(savedDevice: JSONObject? = null) {
         if (!active) return
         syncFinder()
         val now = SystemClock.elapsedRealtime()
         updateCapsule(now)
-        Live.publish()
+        Live.publish(savedDevice = savedDevice)
         Cards.surfaces(this)
         loop.removeCallbacks(redraw)
         if (now - lastPublished < 450) {
@@ -615,10 +615,12 @@ class MonitorService : Service() {
         }
     }
 
-    fun cycle() {
+    internal fun refreshActions() {
         if (!active || Live.status != "connected") return
-        val next = QuickActions.noiseAction(Live.snapshot)?.target ?: return
-        command(JSONObject().put("op", "change").put("key", "anc").put("value", next))
+        updateCapsule(SystemClock.elapsedRealtime())
+        Cards.surfaces(this)
+        loop.removeCallbacks(redraw)
+        redraw.run()
     }
 
     private fun haltSignals() {

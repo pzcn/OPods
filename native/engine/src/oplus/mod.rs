@@ -117,6 +117,7 @@ pub struct Oplus {
     fatal: Option<&'static str>,
     stop: Option<(u64, &'static str)>,
     wear_seen: Option<u64>,
+    wear_report: u8,
     fast_part: [bool; 3],
     readings: Vec<PowerReading>,
     wait_for_push: Option<u64>,
@@ -172,6 +173,7 @@ impl Oplus {
             fatal: None,
             stop: None,
             wear_seen: None,
+            wear_report: 0,
             fast_part: [false; 3],
             readings: vec![],
             wait_for_push: None,
@@ -868,6 +870,26 @@ impl Oplus {
             },
         }
     }
+    fn enqueue_task_stop(&mut self, key: &str) {
+        self.enqueue_urgent(self.stop_command(key));
+        // During an unconfirmed direction change, either the requested step
+        // or the last acknowledged one may still be active on the earbuds.
+        if key == "postureDetect" {
+            if let Some(prev) = self
+                .state
+                .posture
+                .as_ref()
+                .and_then(|p| p.active_step)
+                .filter(|&s| s != self.posture_step)
+            {
+                self.enqueue_urgent(Query {
+                    cmd: 0x421,
+                    data: vec![0, prev],
+                    log: false,
+                });
+            }
+        }
+    }
     fn expire(&mut self, now: u64) {
         if self.waiting.as_ref().is_some_and(|w| w.deadline <= now) {
             let waiting = self.waiting.take().unwrap();
@@ -913,6 +935,10 @@ impl Oplus {
                 }
             }
         }
+        self.expire_task(now);
+    }
+
+    fn expire_task(&mut self, now: u64) {
         if let Some((deadline, key)) = self.stop {
             if now >= deadline {
                 if matches!(key, "goldenScan" | "goldenTest") {
@@ -934,7 +960,7 @@ impl Oplus {
                 }
                 self.stop = None;
                 self.urgent_stops.retain(|u| u.change.key != key);
-                self.enqueue_urgent(self.stop_command(key));
+                self.enqueue_task_stop(key);
                 if let Some(c) = self.state.controls.get_mut(key) {
                     c.value = 0;
                 }
@@ -947,7 +973,7 @@ impl Oplus {
                     }
                 } else if key == "postureDetect" {
                     if let Some(posture) = self.state.posture.as_mut() {
-                        posture.active_step = None;
+                        posture.set_active_step(None);
                     }
                     if self.state.result == "postureDetecting" {
                         self.state.result = "accepted".into();
@@ -1086,6 +1112,11 @@ impl Oplus {
                 }
             }
         }
+        // Keep the wire free for a finder stop. A read starting just before
+        // the deadline could otherwise delay the stop until its own timeout.
+        if self.stop.is_some_and(|(_, key)| key == "ring") {
+            return;
+        }
         // Lane 2: bootstrap, manual refresh, SyncPosture, and explicit probes.
         if self.reload_pending {
             self.reload_whitelist(now);
@@ -1217,21 +1248,9 @@ impl Oplus {
                     // (matching a lost start ACK) so the headset cannot keep
                     // ringing or running a task unchecked.
                     let task = controls::task_name(&start.change.key);
-                    let prev_step = if task == "postureDetect" {
-                        self.state.posture.as_ref().and_then(|p| p.active_step)
-                    } else {
-                        None
-                    };
                     self.stop = None;
                     self.urgent_stops.retain(|u| u.change.key != task);
-                    self.enqueue_urgent(self.stop_command(task));
-                    if let Some(prev) = prev_step.filter(|&s| s != self.posture_step) {
-                        self.enqueue_urgent(Query {
-                            cmd: 0x421,
-                            data: vec![0, prev],
-                            log: false,
-                        });
-                    }
+                    self.enqueue_task_stop(task);
                     if let Some(c) = self.state.controls.get_mut(task) {
                         c.value = 0;
                     }
@@ -1241,7 +1260,7 @@ impl Oplus {
                         }
                     } else if task == "postureDetect" {
                         if let Some(posture) = self.state.posture.as_mut() {
-                            posture.active_step = None;
+                            posture.set_active_step(None);
                         }
                     }
                     self.finish("unverified");
@@ -1454,15 +1473,16 @@ impl Oplus {
         if self.state.product.is_empty() {
             return;
         }
-        let before = self.state.clone();
-        self.push(p.cmd, &p.data, now);
-        // A gesture event can announce a stale table. Always wait for the
-        // binding or mode-cycle readback that follows this particular write.
-        if self.pending.as_ref().is_some_and(|p| {
+        // Only a write awaiting confirmation needs a per-push state copy.
+        // Gesture and mode-cycle writes always require their own readback.
+        if self.pending.as_ref().is_none_or(|p| {
             p.read.cmd == 0x108 || (p.read.cmd == 0x10c && p.read.data.first() == Some(&2))
         }) {
+            self.push(p.cmd, &p.data, now);
             return;
         }
+        let before = self.state.clone();
+        self.push(p.cmd, &p.data, now);
         if self.state != before && self.matches_target() {
             if self.wait_for_push.is_some() {
                 self.finish("confirmed");
@@ -1501,6 +1521,17 @@ impl Driver for Oplus {
                     && (!self.normal_reads.is_empty() || self.waiting.is_some())
                 {
                     self.state.refreshing = true;
+                }
+            }
+            Event::RefreshWear => {
+                // A local finder needs a recent reading, never an implicit task start.
+                if self.state.ready
+                    && self.state.verified
+                    && self.bit(4)
+                    && self.waiting.as_ref().is_none_or(|w| w.q.cmd != 0x109)
+                    && !self.tx_queue.iter().any(|q| q.cmd == 0x109)
+                {
+                    self.enqueue_normal(query(0x109));
                 }
             }
             Event::Configure(probe) => self.configure(probe),
@@ -1578,11 +1609,24 @@ impl Driver for Oplus {
                     self.receive(packet, now, &mut out)
                 }
             }
+            Event::FastPairClosed => {
+                // A new message stream can start while the control link stays open.
+                self.fast = wire::FastPair::default();
+                for (part, supplemental) in self.state.parts.iter_mut().zip(&mut self.fast_part) {
+                    if std::mem::take(supplemental) {
+                        part.percent = None;
+                        part.charging = false;
+                    }
+                }
+            }
             Event::FastPair(bytes) => {
-                if let Some(v) = self.fast.feed(bytes) {
+                // Socket reads can contain multiple reports. Even a transient
+                // charging report must stop the finder, regardless of chunking.
+                let mut stream = std::mem::take(&mut self.fast);
+                stream.for_each_battery(bytes, |v| {
                     let mut fresh = [false; 3];
+                    let lid_closed = self.state.parts[2].wear.is_some_and(|w| w & 4 == 0);
                     for (i, &raw) in v.iter().enumerate() {
-                        let lid_closed = self.state.parts[2].wear.is_some_and(|w| w & 4 == 0);
                         if i == 2 && lid_closed {
                             continue;
                         }
@@ -1595,6 +1639,7 @@ impl Driver for Oplus {
                             fresh[i] = self.state.parts[i].percent.is_some();
                         }
                     }
+                    self.recheck_finder(now);
                     if fresh.contains(&true) {
                         self.readings.push(PowerReading {
                             parts: self.state.parts.clone(),
@@ -1602,7 +1647,8 @@ impl Driver for Oplus {
                             source: "fast",
                         });
                     }
-                }
+                });
+                self.fast = stream;
             }
             Event::Change(change) => {
                 change_rejected = self.submit_change(change, now);
@@ -1613,15 +1659,19 @@ impl Driver for Oplus {
                 self.cancel_wear_check();
                 self.golden_write = None;
                 self.cancel_golden();
-                for q in &self.urgent_frames {
-                    if matches!(q.cmd, 0x40d | 0x40e)
-                        && matches!(q.data.as_slice(), [4] | [2, 0] | [4, 0, ..])
-                    {
-                        self.seq = self.seq % 0xbf + 1;
-                        out.frames.push(wire::encode(q.cmd, self.seq, &q.data));
-                    }
+                // expire() can have moved the active task's stop to the
+                // failsafe queue in this very update. Flush every queued stop
+                // before the host closes the transport, without any starts.
+                if let Some((_, key)) = self.stop.take() {
+                    self.enqueue_task_stop(key);
                 }
-                self.urgent_frames.clear();
+                if let Some(posture) = self.state.posture.as_mut() {
+                    posture.set_active_step(None);
+                }
+                for q in self.urgent_frames.drain(..) {
+                    self.seq = self.seq % 0xbf + 1;
+                    out.frames.push(wire::encode(q.cmd, self.seq, &q.data));
+                }
                 self.urgent_stops.clear();
                 self.tx_queue.clear();
                 self.pending_changes.clear();
@@ -1629,12 +1679,8 @@ impl Driver for Oplus {
                 self.low_reads.clear();
                 self.scans.clear();
                 self.pending = None;
+                self.waiting = None;
                 self.wait_for_push = None;
-                if let Some((_, key)) = self.stop.take() {
-                    let q = self.stop_command(key);
-                    out.frames
-                        .push(wire::encode(q.cmd, self.seq % 0xbf + 1, &q.data));
-                }
                 self.sync_op_state();
                 return out;
             }
@@ -1642,6 +1688,7 @@ impl Driver for Oplus {
         self.pump(now, &mut out);
         self.sync_op_state();
         out.power = std::mem::take(&mut self.readings);
+        out.wear_report = std::mem::take(&mut self.wear_report);
         out.error = self.fatal;
         out.wake_ms = [
             self.waiting.as_ref().map(|w| w.deadline),
@@ -1656,6 +1703,16 @@ impl Driver for Oplus {
         .min()
         .map(|t| t.saturating_sub(now).max(1));
         if self.first || change_rejected || report_requested || old != self.state {
+            out.posture_buckets_changed = self.state.posture.as_ref().is_some_and(|posture| {
+                // Android starts history persistence with the first battery
+                // reading. Include any posture reports received before it.
+                !posture.buckets.is_empty()
+                    && ((!old.ready && self.state.ready)
+                        || old
+                            .posture
+                            .as_ref()
+                            .is_none_or(|prev| prev.buckets != posture.buckets))
+            });
             if !self.first
                 && !change_rejected
                 && (report_requested || old.discovery != self.state.discovery)

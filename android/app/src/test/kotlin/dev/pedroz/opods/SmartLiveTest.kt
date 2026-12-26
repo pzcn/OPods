@@ -41,6 +41,18 @@ class SmartLiveTest {
         settings = LiveOptions(step = step, pin = pin, flags = mapOf("connect" to false, "caseBattery" to false))
     }
 
+    @Test fun localFinderFollowsTheSameDisplayPreferencesAsHardwareRinging() {
+        quiet()
+        settle(0)
+        fun finder(side: String?) = display.update(1000, "connected", data, settings, threshold, true, side)
+        assertEquals(LiveChip("耳机响铃", LiveIcon.RING), finder("left"))
+        assertNull(finder(null))
+        data.put("findPhone", true)
+        assertEquals(LiveChip("双端响铃", LiveIcon.RING), finder("right"))
+        settings = LiveOptions(flags = mapOf("findBuds" to false))
+        assertEquals(LiveChip("手机响铃", LiveIcon.RING), finder("right"))
+    }
+
     @Test fun initialReadingsMergeAndOnlyRealCaseBatteryFollowsConnection() {
         assertNull(at(0))
         box.put("percent", 60)

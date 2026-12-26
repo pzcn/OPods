@@ -87,8 +87,9 @@ internal object EarbudFinderAudio {
 
     fun start(context: Context, side: String): Boolean {
         // Android 8 does not expose output addresses. Never fall back to the default speaker.
-        if (Build.VERSION.SDK_INT < 28 || !Live.canRingSide(side)) return false
+        if (Build.VERSION.SDK_INT < 28 || Live.service?.freshWear(side) != true || !Live.canRingSide(side)) return false
         val address = Live.address?.takeIf { it.isNotBlank() } ?: return false
+        if (!SessionPolicy.currentSelection(address, DeviceStore.selectedAddress(context), Live.preview)) return false
         val app = context.applicationContext
         val am = app.getSystemService(AudioManager::class.java) ?: return false
         val output = runCatching {

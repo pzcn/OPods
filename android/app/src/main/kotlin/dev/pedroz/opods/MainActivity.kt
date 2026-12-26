@@ -23,6 +23,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
+private val familiarDevice = Regex("enco|oppo|oneplus|一加|o-free", RegexOption.IGNORE_CASE)
+
 class MainActivity : ComponentActivity() {
     private val state by viewModels<PodsViewModel>()
     private val listener: (JSONObject) -> Unit = { state.accept(it) }
@@ -33,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private var audioImportDeviceKey: String? = null
     private var audioImportSession = 0L
     private var resumed = false
+    private var firstResume = true
     private var pendingShortcut: String? = null
     private val lobby by lazy {
         DeviceLobby(this) { target ->
@@ -128,7 +131,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        refreshEnvironment()
+        // onCreate already collected the initial settings, permissions and device list.
+        if (!firstResume || !state.state.value.env.has("savedDevices")) refreshEnvironment()
+        firstResume = false
         Live.music?.resumed = true
         if (navigationReady) resumeConnection()
     }
@@ -147,7 +152,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         CompanionBridge.syncPresence(this)
-        Live.music = MusicMeter(applicationContext)
+        Live.music?.close()
+        Live.music = MusicMeter(application)
         Live.sink = listener
         WhitelistStore.ensureLoaded(this)
         WhitelistStore.sync(this, force = false) { Live.publish() }
@@ -160,7 +166,6 @@ class MainActivity : ComponentActivity() {
             window.setDecorFitsSystemWindows(false)
         }
         refreshEnvironment()
-        Live.publish(ArtworkStore.snapshot(this))
         setContent { OPodsApp(state, ::dispatch, renderer = MiuixKit) }
     }
 
@@ -208,6 +213,21 @@ class MainActivity : ComponentActivity() {
                 .putExtra("onLaunch", onLaunch),
         ) != null
     }.getOrDefault(false)
+
+    internal fun selectDevice(address: String) {
+        if (!DeviceStore.hasDevice(this, address)) return
+        // Initialize the lobby before committing a manual choice. Its cold start
+        // reconciles the selection with any session that predates this Activity.
+        val currentLobby = lobby
+        DeviceStore.setSelectedAddress(this, address)
+        currentLobby.select(address)
+        if (Live.preview) Live.clear()
+        val previous = Live.service
+        if (previous != null && Live.address.equals(address, ignoreCase = true)) return
+        // A successful start hands off inside MonitorService. When an unpaired
+        // target cannot start, the previous pair must lose its system controls.
+        if (!startMonitor(address)) previous?.end("idle")
+    }
 
     private fun finishCompanion() {
         CompanionBridge.syncPresence(this)
@@ -339,9 +359,21 @@ class MainActivity : ComponentActivity() {
                     } else if (Live.preview) {
                         Live.updateRingSide(side)
                         result.success(true)
+                    } else if (Live.service?.freshWear(side) != true) {
+                        Live.service?.command(json("op" to "refreshWear"))
+                        result.success("checkWear")
                     } else {
                         result.success(EarbudFinderAudio.start(this, side))
                     }
+                    return
+                }
+                "refreshWear" -> {
+                    val service = Live.service
+                    if (service != null && j.optLong("id", -1) == Live.session &&
+                        (!service.freshWear("left") || !service.freshWear("right"))) {
+                        service.command(json("op" to "refreshWear"))
+                    }
+                    result.success(null)
                     return
                 }
                 "stopRingSide" -> {
@@ -503,20 +535,10 @@ class MainActivity : ComponentActivity() {
                     val address = j.getString("address")
                     val name = j.optString("name")
                     DeviceStore.upsertDevice(this, address, name)
-                    DeviceStore.setSelectedAddress(this, address)
-                    lobby.select(address)
+                    selectDevice(address)
                     CompanionBridge.syncPresence(this)
-                    startMonitor(address, silent = false)
                 }
-                "selectDevice" -> {
-                    val address = j.getString("address")
-                    DeviceStore.setSelectedAddress(this, address)
-                    lobby.select(address)
-                    if (Live.preview) Live.clear()
-                    if (Live.service == null || !Live.address.equals(address, ignoreCase = true)) {
-                        startMonitor(address)
-                    }
-                }
+                "selectDevice" -> selectDevice(j.getString("address"))
                 "removeDevice" -> {
                     val address = j.getString("address")
                     CompanionBridge.disassociate(this, address)
@@ -620,7 +642,6 @@ class MainActivity : ComponentActivity() {
                     if (j.has("fallAlert")) editor.putBoolean("fallAlert", j.getBoolean("fallAlert"))
                     if (j.has("postureAlert")) editor.putBoolean("postureAlert", j.getBoolean("postureAlert"))
                     editor.apply()
-                    Live.service?.render()
                 }
                 "dashboard" -> {
                     val deviceId = j.optString("deviceId", "default")
@@ -735,7 +756,8 @@ class MainActivity : ComponentActivity() {
                 }
                 else -> { result.error("unsupported"); return }
             }
-            val env = environment()
+            val env = updatedSettings(state.state.value.env, method) ?: environment()
+            if (method == "notification") Live.service?.render()
             if (method == "status") {
                 SystemShortcuts.sync(this, env.str("appIcon"))
                 env.put("shortcut", pendingShortcut)
@@ -754,17 +776,20 @@ class MainActivity : ComponentActivity() {
     @Suppress("MissingPermission")
     private fun environment(): JSONObject {
         val radio = getSystemService(BluetoothManager::class.java)?.adapter
-        val enabled = btGranted() && radio?.isEnabled == true
+        val allowed = btGranted()
+        val enabled = allowed && runCatching { radio?.isEnabled == true }.getOrDefault(false)
         val list = JSONArray()
-        if (enabled) {
-            radio.bondedDevices.sortedBy { it.name }.forEach { d ->
-                val name = d.name.orEmpty()
-                val familiar = Regex("enco|oppo|oneplus|一加|o-free", RegexOption.IGNORE_CASE).containsMatchIn(name)
-                if (familiar || d.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO) {
-                    list.put(JSONObject().put("name", name.ifBlank { tr("蓝牙音频设备", "Bluetooth audio device") })
-                        .put("address", d.address).put("suggested", familiar))
-                }
-            }
+        if (enabled && radio != null) {
+            // getName() calls the Bluetooth service. Resolve each device once before sorting.
+            val devices = runCatching { radio.bondedDevices }.getOrNull().orEmpty()
+            devices.mapNotNull { device ->
+                val name = runCatching { device.name }.getOrNull().orEmpty()
+                val familiar = familiarDevice.containsMatchIn(name)
+                if (!familiar && runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull() !=
+                    BluetoothClass.Device.Major.AUDIO_VIDEO) return@mapNotNull null
+                json("name" to name.ifBlank { tr("蓝牙音频设备", "Bluetooth audio device") },
+                    "address" to device.address, "suggested" to familiar)
+            }.sortedBy { it.str("name") }.forEach { list.put(it) }
         }
         val nm = getSystemService(NotificationManager::class.java)!!
         val accent = if (Build.VERSION.SDK_INT >= 31) getColor(android.R.color.system_accent1_600) else 0
@@ -780,7 +805,7 @@ class MainActivity : ComponentActivity() {
             .distinctBy { it.lowercase() }
             .joinToString(" ")
             .lowercase()
-        val out = JSONObject().put("allowed", btGranted()).put("enabled", enabled).put("devices", list)
+        val out = JSONObject().put("allowed", allowed).put("enabled", enabled).put("devices", list)
             .put(ONBOARDING_COMPLETE, prefs().getBoolean(ONBOARDING_COMPLETE, false))
             .put(FEATURE_UNLOCK_ACCEPTED, prefs().getBoolean(FEATURE_UNLOCK_ACCEPTED, false))
             .put("appVersion", BuildConfig.VERSION_NAME)
@@ -789,53 +814,25 @@ class MainActivity : ComponentActivity() {
             .put("notices", nm.areNotificationsEnabled())
             .put("promotable", promotable)
             .put("liveSupported", Build.VERSION.SDK_INT >= 36 && (promotable || liveSettings))
-        for (key in listOf("low","live","dynamic","fast")) out.put(key, prefs().getBoolean(key, key=="low"))
+        out.put("fast", prefs().getBoolean("fast", false))
         out.put("appIcon", LauncherIcons.current(this))
         out.put("language", prefs().getString("language", "system"))
-        out.put("theme", prefs().getString("theme", "system"))
-        out.put("colorStyle", prefs().getString("colorStyle", "vivid"))
-        out.put("seedColor", prefs().getInt("seedColor", DEFAULT_SEED_COLOR.toInt()).toLong() and 0xFFFFFFFFL)
-        out.put("pureBlack", prefs().getBoolean("pureBlack", false))
-        out.put("mistStyle", prefs().getInt("mistStyle", 0))
-        val audioAllowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        out.put("audioAllowed", audioAllowed)
-        out.put("playbackEffects", prefs().getBoolean("playbackEffects", true))
-        out.put("musicReactive", prefs().getBoolean("musicReactive", false) && audioAllowed)
-        out.put("uiStyle", prefs().getString("uiStyle", "miuix"))
-        val rawScale = prefs().getFloat("textScale", 1.0f)
-        val effectiveScale = if (prefs().contains("textScaleEnabled") && !prefs().getBoolean("textScaleEnabled", true)) 1.0f else rawScale
-        out.put("textScale", effectiveScale.toDouble())
-        for (key in listOf("floatingBar", "filledIcons"))
-            out.put(key, prefs().getBoolean(key, true))
-        out.put("customColors", JSONArray(prefs().getString("customColors", "[]") ?: "[]"))
-        out.put("liquidGlass", prefs().getString("liquidGlass", "ultra"))
-        val notif = Cards.config(this)
-        out.put("liveOptions", LiveOptions.read(this).toJson())
-        out.put("notifTitleAnc", notif.titleAnc)
-        out.put("notifBuds", notif.showBuds)
-        out.put("notifCase", notif.showCase)
-        out.put("notifWear", notif.showWear)
-        out.put("notifAnc", notif.showAnc)
-        out.put("notifCodec", notif.showCodec)
-        out.put("notifProgress", notif.showProgress)
-        out.put("notifActions", JSONArray(notif.actions))
-        out.put("lowThreshold", notif.lowThreshold)
-        out.put("fallAlert", notif.fallAlert)
-        out.put("postureAlert", notif.postureAlert)
+        appendAppearance(out)
+        appendPlayback(out)
+        appendNotifications(out)
         out.put("companionSupported", CompanionBridge.supported)
         out.put("autoConnect", prefs().getBoolean("autoConnect", true))
         out.put("activeAddress", Live.address ?: JSONObject.NULL)
         out.put("connectedAddresses", JSONArray(lobby.connected))
-        out.put("selectedDevice", DeviceStore.selectedAddress(this) ?: JSONObject.NULL)
-        val associated = CompanionBridge.associatedAddresses(this)
         val saved = DeviceStore.savedDevices(this)
+        out.put("selectedDevice", DeviceStore.selectedAddress(this, saved) ?: JSONObject.NULL)
+        val associated = if (saved.length() > 0) CompanionBridge.associatedAddresses(this) else emptySet()
         val enriched = JSONArray()
         for (i in 0 until saved.length()) {
             val item = saved.optJSONObject(i) ?: continue
-            val copy = JSONObject(item.toString())
-            copy.put("name", NativeLanguage.model(item.optString("name")).ifBlank { tr("我的耳机", "My earbuds") })
-            copy.put("companion", associated.contains(item.optString("address").uppercase()))
-            enriched.put(copy)
+            item.put("name", NativeLanguage.model(item.optString("name")).ifBlank { tr("我的耳机", "My earbuds") })
+            item.put("companion", associated.contains(item.optString("address").uppercase()))
+            enriched.put(item)
         }
         Diagnostics.append(this, out, nm)
         out.put("savedDevices", enriched)

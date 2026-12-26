@@ -132,12 +132,12 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         s.value("postureMonitor") == 0 -> return tr("监测已关闭", "Tracking off") to null
     }
     val revision = s.frame.optLong("postureRevision")
-    var stored by remember { mutableStateOf(emptyList<JSONObject>()) }
-    LaunchedEffect(revision, s.saved != null) {
+    var stored by remember(s.deviceId) { mutableStateOf(emptyList<JSONObject>()) }
+    LaunchedEffect(s.deviceId, revision, s.saved != null) {
         if (s.saved != null && !s.preview) request("postureHistory", json("address" to s.selected)) { result ->
             val latest = vm.state.value
-            if (result is String && latest.deviceId == s.deviceId && latest.frame.optLong("postureRevision") == revision) {
-                stored = JSONObject(result).arr("buckets").objects()
+            if (result is HealthHistory && latest.deviceId == s.deviceId && latest.frame.optLong("postureRevision") == revision) {
+                stored = result.buckets
             }
         }
     }

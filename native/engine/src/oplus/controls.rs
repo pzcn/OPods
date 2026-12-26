@@ -581,12 +581,14 @@ impl Oplus {
                     if !self.fresh_wear(now) {
                         return Err(OpError::new("checkWear"));
                     }
-                    let mut parts = self.state.parts[..2].iter();
                     if key == "ring" {
-                        if !parts.all(|x| matches!(x.wear, Some(1 | 5))) {
+                        if !self.both_removed() {
                             return Err(OpError::new("remove"));
                         }
-                    } else if !parts.all(|x| x.wear.is_some_and(|n| n & 2 != 0)) {
+                    } else if !self.state.parts[..2]
+                        .iter()
+                        .all(|x| x.wear.is_some_and(|n| n & 2 != 0))
+                    {
                         return Err(OpError::new("wear"));
                     }
                 }
@@ -807,6 +809,12 @@ impl Oplus {
             .is_some_and(|at| now.saturating_sub(at) < 30_000)
     }
 
+    pub(super) fn both_removed(&self) -> bool {
+        self.state.parts[..2]
+            .iter()
+            .all(|part| !part.charging && matches!(part.wear, Some(1 | 5)))
+    }
+
     pub(super) fn ack(&mut self, q: &Query, body: &[u8], now: u64) {
         let Some(p) = self.pending.as_mut() else {
             return;
@@ -837,12 +845,7 @@ impl Oplus {
             }
             if task == "postureDetect" {
                 let posture = self.state.posture.get_or_insert_with(PostureState::default);
-                if value == 0 {
-                    posture.active_step = None;
-                } else {
-                    posture.active_step = Some(value as u8);
-                    posture.live_range = None;
-                }
+                posture.set_active_step((value > 0).then_some(value as u8));
             }
             self.finish(match task {
                 "postureCalibrate" if value == 1 => "postureCalibrating",

@@ -22,7 +22,10 @@ object Cards {
     private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java)!!
     private val connected get() = Live.status == "connected"
     private val model get() = NativeLanguage.model(Live.snapshot.optString("model")).ifBlank { "OPods" }
-    private val ancAction get() = if (connected) QuickActions.available(Live.snapshot)["anc"] else null
+    private data class WidgetState(
+        val session: Long, val title: String, val power: String, val adjustment: String, val action: String?,
+    )
+    private var lastWidget: WidgetState? = null
     private fun partObj(index: Int) = if (connected) {
         Live.snapshot.optJSONArray("parts")?.optJSONObject(index)
     } else null
@@ -92,9 +95,14 @@ object Cards {
         LiveIcon.RING -> R.drawable.ic_live_ring
     }
 
-    internal fun monitor(c: Context, chip: LiveChip? = null, cfg: NotifConfig = config(c)): Notification {
-        val content = if (connected) {
-            CardLogic.content(model, LiveReadings.read(Live.snapshot), cfg, lastCase(c), chip)
+    private fun readings() = if (connected) LiveReadings.read(Live.snapshot, Live.ringSide) else null
+
+    internal fun monitor(
+        c: Context, chip: LiveChip? = null, cfg: NotifConfig = config(c), current: LiveReadings? = readings(),
+    ): Notification {
+        val content = if (current != null) {
+            val history = if (cfg.showCase && current.power.box.percent == null) lastCase(c) else null
+            CardLogic.content(model, current, cfg, history, chip)
         } else CardContent(model, status(c), null, LiveIcon.BUDS, null)
         val promote = Build.VERSION.SDK_INT >= 36 && chip != null && manager(c).canPostPromotedNotifications()
         val smallIcon = if (promote) chip.icon else content.icon
@@ -114,7 +122,7 @@ object Cards {
             if (content.body != content.summary || content.body.length > 22) {
                 n.setStyle(Notification.BigTextStyle().bigText(content.body))
             }
-            for (action in QuickActions.resolve(Live.snapshot, cfg.actions)) {
+            for (action in QuickActions.resolve(Live.snapshot, cfg.actions, Live.ringSide)) {
                 n.addAction(Notification.Action.Builder(null, action.label, pending(c, action.token)).build())
             }
         }
@@ -173,10 +181,10 @@ object Cards {
     internal fun notify(c: Context, warned: Boolean, chip: LiveChip?): Boolean {
         if (!manager(c).areNotificationsEnabled()) return warned
         val cfg = config(c)
-        val alert = connected && cfg.lowAlert &&
-            LiveReadings.read(Live.snapshot).power.lowChip(cfg.lowThreshold) != null
+        val current = readings()
+        val alert = cfg.lowAlert && current?.power?.lowChip(cfg.lowThreshold) != null
         try {
-            LivePromotion.post(c, monitor(c, chip, cfg))
+            LivePromotion.post(c, monitor(c, chip, cfg, current))
             if (alert && !warned) {
                 manager(c).notify(LOW, Notification.Builder(c, WARN).setSmallIcon(R.drawable.ic_live_alert)
                     .setContentTitle(tr("耳机电量偏低", "Low earbud battery")).setContentText(model + " · " + status(c))
@@ -189,28 +197,33 @@ object Cards {
 
     fun cancelAlert(c: Context) = manager(c).cancel(LOW)
 
-    fun surfaces(c: Context) {
-        val widget = RemoteViews(c.packageName, R.layout.battery_widget)
-        widget.setTextViewText(R.id.model, if (connected) model else "OPods")
-        widget.setTextViewText(R.id.power, status(c))
-        widget.setOnClickPendingIntent(R.id.open, open(c))
-        val anc = ancAction
+    fun surfaces(c: Context, forceWidget: Boolean = false) {
+        val actions = if (connected) QuickActions.available(Live.snapshot, Live.ringSide) else emptyMap()
+        EarbudTile.refreshAll(actions)
+        val anc = actions["anc"]
         val mode = anc?.source
-        val ancPending = connected && "anc" in QuickActions.pendingKeys(Live.snapshot)
-        widget.setTextViewText(
-            R.id.adjust,
-            when {
-                mode == null -> ""
-                ancPending -> CardLogic.noise(mode) + tr(" · 切换中…", " · Switching…")
-                else -> CardLogic.noise(mode) + tr(" · 点按切换", " · Tap to switch")
-            },
-        )
-        widget.setOnClickPendingIntent(R.id.adjust, if (mode != null && !ancPending) pending(c, "cycle") else open(c))
+        val ancPending = anc?.pending == true
+        val adjustment = when {
+            mode == null -> ""
+            ancPending -> CardLogic.noise(mode) + tr(" · 切换中…", " · Switching…")
+            else -> CardLogic.noise(mode) + tr(" · 点按切换", " · Tap to switch")
+        }
+        val next = WidgetState(Live.session, if (connected) model else "OPods", status(c), adjustment,
+            if (ancPending) null else anc?.widgetToken)
+        // Most protocol events never change the widget. A new session still needs fresh intents.
+        if (!forceWidget && lastWidget == next) return
+        val widget = RemoteViews(c.packageName, R.layout.battery_widget)
+        widget.setTextViewText(R.id.model, next.title)
+        widget.setTextViewText(R.id.power, next.power)
+        val launch = open(c)
+        widget.setOnClickPendingIntent(R.id.open, launch)
+        widget.setTextViewText(R.id.adjust, next.adjustment)
+        widget.setOnClickPendingIntent(R.id.adjust, next.action?.let { pending(c, it) } ?: launch)
         AppWidgetManager.getInstance(c).updateAppWidget(ComponentName(c, BatteryWidget::class.java), widget)
-        EarbudTile.refreshAll()
+        lastWidget = next
     }
 }
 
 class BatteryWidget : AppWidgetProvider() {
-    override fun onUpdate(c: Context, manager: AppWidgetManager, ids: IntArray) = Cards.surfaces(c)
+    override fun onUpdate(c: Context, manager: AppWidgetManager, ids: IntArray) = Cards.surfaces(c, forceWidget = true)
 }

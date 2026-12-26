@@ -60,13 +60,17 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
     val syncingControls = online && !device.optBoolean("controlsReady")
     private val identified = online && device.optBoolean("verified") && device.optBoolean("ready")
     val ready = identified && !syncingControls
+    // Older saved entries can have control names but no product ID. They may reserve
+    // layout slots until the optional reads finish, never authorize a device command.
+    val savedControls = saved?.takeIf { it.str("product").ifBlank { product } == product }
+        ?.optJSONArray("controlKeys")
     val keys = buildSet {
-        if (!ready) addAll(saved?.arr("controlKeys")?.strings().orEmpty())
+        if (!ready) addAll(savedControls?.strings().orEmpty())
         addAll(controls.keys().asSequence())
     }
     val pending = device.arr("pendingOps").objects()
     val busy = QuickActions.pendingKeys(device)
-    val task = QuickActions.activeTask(device) ?: pending.firstOrNull { it.str("key") in tasks && it.optInt("value") > 0 }?.str("key")
+    val task = QuickActions.activeTask(device)
     val parts = device.arr("parts")
     private fun partWorn(index: Int): Boolean {
         val part = parts.optJSONObject(index) ?: return false
@@ -159,6 +163,21 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
         val full = event.has("phase")
         if (!full && event.optLong("id", -1) != session) return this
         var settings = env
+        // A service sync can be followed immediately by a disconnect. Carry the persisted
+        // record into the current screen without re-querying Bluetooth or the artwork cache.
+        val record = event.optJSONObject("savedDevice")
+        if (record != null && event.str("phase") == "connected" && event.optLong("id") != 0L &&
+            record.str("address").isNotBlank() && record.str("address").equals(event.str("address"), true)) {
+            val devices = env.arr("savedDevices").objects().map { old ->
+                if (!old.str("address").equals(record.str("address"), true)) old
+                else record.merged(json(
+                    "address" to old.str("address"),
+                    "name" to NativeLanguage.model(record.str("name")).ifBlank { old.str("name") },
+                    "companion" to old.optBoolean("companion"),
+                ))
+            }
+            settings = settings.merged(json("savedDevices" to devices))
+        }
         event.optJSONObject("artwork")?.let { settings = settings.merged(json("artwork" to env.obj("artwork").merged(it))) }
         event.optJSONObject("whitelist")?.let { settings = settings.merged(json("whitelist" to it)) }
         return PodsState(settings, if (full) event else frame.merged(event))

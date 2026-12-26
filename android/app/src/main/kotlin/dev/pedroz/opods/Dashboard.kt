@@ -20,15 +20,14 @@ internal fun remaining(s: PodsState): String? {
     val liveCards = s.dashboardCards()
     // The controller becomes usable before gestures and other optional reads finish.
     // Preserve cached slots only for this device and only for display, never for writes.
-    val saved = s.saved
     val available = if (page == Page.Home && s.ready && !s.device.optBoolean("initialReadsComplete", true) &&
-        saved != null && saved.str("product").ifBlank { s.product } == s.product) {
-        s.dashboardCards(s.keys + saved.arr("controlKeys").strings())
+        s.savedControls != null) {
+        s.dashboardCards(s.keys + s.savedControls.strings())
     } else liveCards
     val placeholders = available - liveCards.toSet()
     val layouts = env.obj("dashboards")
     val stored = layouts.optJSONArray(s.deviceId.ifBlank { "default" })?.strings()
-    val cold = !s.ready && s.saved?.has("controlKeys") != true
+    val cold = !s.ready && s.savedControls == null
     val default = if (cold) {
         val common = listOf("hires", "game", "codec")
         if (s.product == "06E010") listOf("dual") + common + "wear"

@@ -856,7 +856,9 @@ internal object Md3eKit : PodsKit {
             ) {
                 items(items.size) { idx ->
                     val item = items[idx]
-                    val active = idx == listState.firstVisibleItemIndex
+                    val active by remember(listState, idx) {
+                        derivedStateOf { idx == listState.firstVisibleItemIndex }
+                    }
                     Box(Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.Center) {
                         Text(
                             text = label(item),

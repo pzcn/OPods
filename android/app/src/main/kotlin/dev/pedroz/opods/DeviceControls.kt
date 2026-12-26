@@ -297,6 +297,9 @@ internal fun controlIcon(key: String) = when (key) {
     val ringSide = s.ringSide
     val danger = Color(0xFFD94D4D)
     val canRoute = s.preview || android.os.Build.VERSION.SDK_INT >= 28
+    LaunchedEffect(s.session) {
+        if (canRoute && !s.preview && !hardwareActive && ringSide.isEmpty()) command("refreshWear")
+    }
     val wearBanner = when {
         !canRoute -> tr("当前系统仅支持双耳响铃，请先摘下耳机", "Only dual ringing is supported. Remove both earbuds first.")
         s.leftWorn && s.rightWorn -> tr("佩戴中不可查找，请先摘下耳机", "Cannot ring while worn. Remove earbuds first.")
@@ -363,8 +366,12 @@ internal fun controlIcon(key: String) = when (key) {
                                     command("stopRingSide")
                                 } else {
                                     request("ringSide", json("side" to side)) { started ->
-                                        if (started == false) message(tr("无法单耳响铃，请检查耳机状态和蓝牙音频输出",
-                                            "Cannot ring this earbud. Check its status and Bluetooth audio output."))
+                                        when (started) {
+                                            "checkWear" -> message(tr("尚未确认佩戴状态，请稍后再试",
+                                                "Wear status is unconfirmed. Try again shortly."))
+                                            false -> message(tr("无法单耳响铃，请检查耳机状态和蓝牙音频输出",
+                                                "Cannot ring this earbud. Check its status and Bluetooth audio output."))
+                                        }
                                     }
                                 }
                             }

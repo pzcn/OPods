@@ -13,23 +13,10 @@ import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.isActive
-import org.json.JSONArray
 import org.json.JSONObject
-
-private val mobilityKeys = listOf("flexion", "extension", "leftBend", "rightBend", "leftTurn", "rightTurn")
-
-private fun mobilityLabel(index: Int) = when (index) {
-    0 -> tr("低头前屈", "Look down")
-    1 -> tr("仰头后伸", "Look up")
-    2 -> tr("向左歪头", "Tilt left")
-    3 -> tr("向右歪头", "Tilt right")
-    4 -> tr("向左转头", "Turn left")
-    else -> tr("向右转头", "Turn right")
-}
 
 private fun mobilityDegrees(value: Double?) = if (value == null) "—" else "${value.roundToInt()}°"
 
@@ -55,28 +42,28 @@ internal fun mobilityCount(record: JSONObject): String {
     val power = page == Page.Power
     val hearing = page == Page.Listening
     val prefix = if (power) "power" else if (hearing) "listening" else "posture"
-    var history by remember { mutableStateOf("") }
+    var history by remember { mutableStateOf(HealthHistory()) }
     val source = s.frame.optLong(prefix + "Revision")
     LaunchedEffect(source, s.saved != null) {
         if (s.saved != null && !s.preview) request(prefix + "History", json("address" to s.selected)) { result ->
             val latest = vm.state.value
-            if (latest.deviceId == s.deviceId && latest.frame.optLong(prefix + "Revision") == source && result is String) history = result
+            if (latest.deviceId == s.deviceId && latest.frame.optLong(prefix + "Revision") == source && result is HealthHistory) history = result
         }
     }
     if (power) {
-        val rows = remember(history) { if (history.isEmpty()) emptyList() else JSONArray(history).objects() }
-        BatteryDetails(rows)
+        BatteryDetails(history.power)
         return
     }
-    val data = remember(history) { if (history.isNotEmpty()) JSONObject(history) else JSONObject() }
-    val records = remember(data) { data.arr("mobility").objects() }
+    val records = history.mobility
     if (page == Page.MobilityHistory) {
         MobilityHistory(records)
         return
     }
     val posture = s.device.optJSONObject("posture")
     val liveBuckets = if (hearing) null else posture?.optJSONArray("buckets")
-    val buckets = remember(data, liveBuckets) { data.arr("buckets").objects() + liveBuckets?.objects().orEmpty() }
+    val buckets = remember(history, liveBuckets) {
+        if (liveBuckets == null) history.buckets else history.buckets + liveBuckets.objects()
+    }
     if (hearing) {
         val live = s.frame.obj("listeningLive")
         val volume = live.number("volumePct")?.takeIf { s.online && live.optBoolean("active") && it in 0..100 }
@@ -167,55 +154,54 @@ internal fun mobilityCount(record: JSONObject): String {
 
 @Composable private fun Screen.Mobility(guided: Boolean) = key(s.session, guided) {
     var results by remember { mutableStateOf(emptyMap<String, Double>()) }
-    var selected by remember { mutableIntStateOf(-1) }
+    var selected by remember { mutableStateOf<MobilityDirection?>(null) }
     var peak by remember { mutableStateOf<Double?>(null) }
     var priorOutcome by remember { mutableLongStateOf(0) }
     var started by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val posture = s.device.obj("posture")
-    val live = posture.obj("liveRange")
-    val angle = live.optDouble("angle").takeIf {
-        selected >= 0 && posture.optInt("activeStep") == selected + 1 && live.optInt("step") == selected + 1 &&
-            live.optInt("code", -1) == 0 && abs(it) <= 180
-    }?.let(::abs)
-    LaunchedEffect(angle) { if (angle != null) peak = max(peak ?: 0.0, angle) }
+    val direction = selected
+    val angle = direction?.angle(posture)
+    val reportedPeak = direction?.peak(posture) ?: angle
+    LaunchedEffect(direction, reportedPeak) {
+        if (reportedPeak != null) peak = max(peak ?: 0.0, reportedPeak)
+    }
     val running = s.canStop("postureDetect") || posture.optInt("activeStep") > 0
     val outcome = s.device.arr("opOutcomes").objects().lastOrNull { it.str("key") == "postureDetect" }
-    LaunchedEffect(selected, running, outcome?.optLong("id")) {
-        if (selected >= 0) {
+    LaunchedEffect(direction, running, outcome?.optLong("id")) {
+        if (direction != null) {
             val failed = outcome != null && outcome.optLong("id") > priorOutcome &&
                 outcome.str("status") in setOf("failed", "cancelled")
             if (running) started = true
             else if (started || failed) {
-                peak?.let { results = results + (mobilityKeys[selected] to it) }
-                selected = -1
+                peak?.let { results = results + (direction.key to it) }
+                selected = null
             }
         }
     }
     androidx.lifecycle.compose.LifecycleResumeEffect(s.session, s.deviceId) {
         onPauseOrDispose {
-            selected = -1
+            selected = null
             closeTask("postureDetect")
         }
     }
 
-    // Live gauge + Flutter-style head motion illustration stage
     val previewStep = remember(results) {
-        (mobilityKeys.indexOfFirst { it !in results }.takeIf { it >= 0 } ?: 0) + 1
+        (MobilityDirection.entries.firstOrNull { it.key !in results } ?: MobilityDirection.Forward).step
     }
     kit.Panel {
         Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (selected >= 0) {
+            if (direction != null) {
                 kit.Label(
-                    mobilityLabel(selected),
+                    direction.label,
                     Modifier.background(colors.primarySoft, CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
                     size = 13,
                     color = colors.primary,
                     bold = true,
                 )
                 Spacer(Modifier.height(12.dp))
-                TaskIllustration(task = "postureDetect", step = selected + 1, active = true, height = 148.dp)
+                TaskIllustration(task = "postureDetect", step = direction.step, active = true, height = 148.dp)
                 Spacer(Modifier.height(12.dp))
                 HealthGauge(
                     value = mobilityDegrees(angle),
@@ -225,9 +211,16 @@ internal fun mobilityCount(record: JSONObject): String {
                 )
                 Spacer(Modifier.height(12.dp))
                 kit.Action(tr("结束检测", "Finish direction"), Modifier.fillMaxWidth(), primary = true) {
+                    if (selected != direction) return@Action
+                    // A report may have reached the ViewModel since the last rendered frame.
+                    val latest = vm.state.value
+                    if (latest.session != s.session || latest.deviceId != s.deviceId) return@Action
+                    val last = latest.device.obj("posture")
+                    val finalPeak = direction.peak(last) ?: direction.angle(last)
+                    val result = finalPeak?.let { max(peak ?: 0.0, it) } ?: peak
                     write("postureDetect", 0)
-                    peak?.let { results = results + (mobilityKeys[selected] to it) }
-                    selected = -1
+                    result?.let { results = results + (direction.key to it) }
+                    selected = null
                 }
             } else {
                 TaskIllustration(task = "postureDetect", step = previewStep, active = false, height = 144.dp)
@@ -249,27 +242,27 @@ internal fun mobilityCount(record: JSONObject): String {
     }
 
     Section(tr("检测方向", "Directions"))
-    mobilityKeys.indices.chunked(2).forEach { pair ->
+    MobilityDirection.entries.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            pair.forEach { i ->
-                val key = mobilityKeys[i]
-                val value = results[key]
-                val active = selected == i
-                val canStart = !saving && selected < 0 && s.accepts("postureDetect", i + 1) && s.worn
+            pair.forEach { item ->
+                val value = results[item.key]
+                val active = direction == item
+                val canStart = !saving && direction == null && s.accepts("postureDetect", item.step) && s.worn
                 Column(
                     Modifier.weight(1f)
                         .clip(RoundedCornerShape(18.dp))
                         .background(if (active || value != null) colors.primarySoft else colors.card)
                         .clickable(enabled = canStart) {
+                            if (selected != null || saving) return@clickable
                             peak = null
                             started = false
                             priorOutcome = outcome?.optLong("id") ?: 0L
-                            selected = i
-                            write("postureDetect", i + 1)
+                            selected = item
+                            write("postureDetect", item.step)
                         }
                         .padding(14.dp),
                 ) {
-                    kit.Label(mobilityLabel(i), size = 14, color = colors.text, bold = true)
+                    kit.Label(item.label, size = 14, color = colors.text, bold = true)
                     Spacer(Modifier.height(6.dp))
                     kit.Label(
                         if (active) tr("检测中…", "Measuring…") else mobilityDegrees(value),
@@ -285,10 +278,10 @@ internal fun mobilityCount(record: JSONObject): String {
     kit.Action(
         tr("保存记录", "Save record"),
         Modifier.fillMaxWidth(),
-        enabled = !saving && selected < 0 && results.isNotEmpty() && s.saved != null && !s.preview,
+        enabled = !saving && direction == null && results.isNotEmpty() && s.saved != null && !s.preview,
         primary = true,
     ) {
-        if (saving) return@Action
+        if (saving || selected != null) return@Action
         saving = true
         val record = json("address" to s.selected, "time" to System.currentTimeMillis())
         results.forEach { (k, v) -> record.put(k, v) }
@@ -319,15 +312,15 @@ internal fun mobilityCount(record: JSONObject): String {
                     kit.Label(mobilityDate(record), Modifier.weight(1f), 15, bold = true)
                     kit.Label(mobilityCount(record), size = 12, color = colors.primary, bold = true)
                 }
-                mobilityKeys.indices.chunked(3).forEach { row ->
+                MobilityDirection.entries.chunked(3).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { idx ->
-                            val v = record.optDouble(mobilityKeys[idx]).takeIf { record.has(mobilityKeys[idx]) && it.isFinite() }
+                        row.forEach { item ->
+                            val v = record.optDouble(item.key).takeIf { it.isFinite() }
                             Column(
                                 Modifier.weight(1f).background(colors.surface, RoundedCornerShape(12.dp)).padding(10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                kit.Label(mobilityLabel(idx), size = 11, color = colors.muted, maxLines = 1)
+                                kit.Label(item.label, size = 11, color = colors.muted, maxLines = 1)
                                 kit.Label(mobilityDegrees(v), Modifier.padding(top = 2.dp), 15, colors.text, bold = true)
                             }
                         }

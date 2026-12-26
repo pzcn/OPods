@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import org.json.JSONException
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -39,12 +40,20 @@ internal object PowerLog {
         }
     }
 
+    // A bad sample should only drop that row. A corrupt model can be relearned
+    // from new samples rather than preventing all subsequent writes.
+    private fun decode(raw: String?): JSONObject? = try {
+        raw?.let { JSONObject(it) }
+    } catch (_: JSONException) {
+        null
+    }
+
     fun append(context: Context, session: PowerSession, sample: JSONObject) {
         val device = session.address.uppercase()
         val diagnostics = session.diagnostics()
         submit(context) { db ->
             val state = db.rawQuery("SELECT state FROM models WHERE device=?", arrayOf(device)).use {
-                if (it.moveToFirst()) JSONObject(it.getString(0)) else null
+                if (it.moveToFirst()) decode(it.getString(0)) else null
             }
             val request = JSONObject().put("v", 1).put("op", "endurance")
                 .put("model", state).put("input", modelInput(sample))
@@ -71,23 +80,20 @@ internal object PowerLog {
         }
     }
 
-    fun history(context: Context, address: String, done: (String?) -> Unit) {
+    fun history(context: Context, address: String, done: (HealthHistory?) -> Unit) {
         submit(context, { done(null) }) { db ->
             val after = System.currentTimeMillis() - WEEK_MS
             val rows = db.rawQuery(
                 "SELECT sample FROM readings WHERE device=? AND time>=? ORDER BY time,rowid",
                 arrayOf(address.uppercase(), after.toString()),
             ).use { cursor ->
-                buildString {
-                    append('[')
+                buildList {
                     while (cursor.moveToNext()) {
-                        if (length > 1) append(',')
-                        append(cursor.getString(0))
+                        decode(cursor.getString(0))?.let { add(it) }
                     }
-                    append(']')
                 }
             }
-            main.post { done(rows) }
+            main.post { done(HealthHistory(power = rows)) }
         }
     }
 

@@ -3,6 +3,53 @@ package dev.pedroz.opods
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Only fields needed by the offline UI. Compare before reading SharedPreferences. */
+internal data class SavedDeviceInfo(
+    val product: String,
+    val model: String,
+    val color: Int?,
+    val verified: Boolean,
+    val keys: ControlKeys?,
+    val casePercent: Int?,
+) {
+    companion object {
+        fun from(snapshot: JSONObject) = SavedDeviceInfo(
+            snapshot.str("product"), snapshot.str("model"),
+            snapshot.number("color")?.takeIf { it in 0..255 },
+            snapshot.optBoolean("verified"), ControlKeys.from(snapshot),
+            snapshot.optJSONArray("parts")?.optJSONObject(2)?.number("percent")?.takeIf { it in 1..100 },
+        )
+    }
+
+    /** Return the full changed record, never insert a device on a delayed response. */
+    fun update(devices: JSONArray, address: String): JSONObject? {
+        val item = (0 until devices.length()).firstNotNullOfOrNull { i ->
+            devices.optJSONObject(i)?.takeIf { it.str("address").equals(address, true) }
+        } ?: return null
+        var changed = false
+        fun set(field: String, value: Any) {
+            if (item.opt(field) == value) return
+            item.put(field, value)
+            changed = true
+        }
+        if (product.isNotBlank()) {
+            if (item.str("product") != product) {
+                item.remove("color")
+                if (item.str("product").isNotBlank()) {
+                    item.remove("controlKeys")
+                    item.remove("lastCasePercent")
+                }
+                set("product", product)
+            }
+            if (model.isNotBlank()) set("name", model)
+            if (color != null) set("color", color)
+            if (keys?.update(devices, address) == true) changed = true
+        }
+        if (casePercent != null) set("lastCasePercent", casePercent)
+        return item.takeIf { changed }
+    }
+}
+
 /** Names for the offline control page. Never replay a control value or a peer command. */
 internal data class ControlKeys(
     private val product: String,
