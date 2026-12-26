@@ -39,23 +39,6 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
-@Composable internal fun Screen.DefaultWhiteNoise(tracks: List<JSONObject>, selected: String) {
-    kit.Choice(
-        title = tr("默认白噪音", "Default white noise"),
-        items = tracks.map { it.str("name") },
-        descriptions = tracks.map {
-            when {
-                it.optBoolean("custom") -> tr("本地音频", "Local audio")
-                it.optBoolean("downloaded") -> tr("已下载", "Downloaded")
-                else -> tr("云端音源 · 未下载", "Cloud · not downloaded")
-            }
-        },
-        index = tracks.indexOfFirst { it.str("id") == selected },
-        style = ChoiceStyle.List,
-        icon = R.drawable.ic_control_lotus,
-    ) { command("whiteNoiseSelect", "trackId" to tracks[it].str("id")) }
-}
-
 private data class WhiteScenePalette(val bg: Color, val mid: Color, val bright: Color)
 
 @Composable private fun scenePalette(scene: String): WhiteScenePalette {
@@ -73,12 +56,6 @@ private data class WhiteScenePalette(val bg: Color, val mid: Color, val bright: 
         else WhiteScenePalette(Color(0xFFE2EDF8), Color(0xFF356AA1), Color(0xFF245180))
         else -> WhiteScenePalette(colors.primarySoft, colors.primary, colors.primary)
     }
-}
-
-private fun formatWhiteNoiseSize(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-    bytes >= 1024L -> "${(bytes / 1024L).coerceAtLeast(1)} KB"
-    else -> ""
 }
 
 internal fun formatWhiteNoiseCountdown(ms: Long): String {
@@ -293,7 +270,9 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
         kit.Panel { EmptyHealth(R.drawable.ic_control_lotus, tr("正在读取…", "Loading…")) }
         return
     }
-    val defaultId = data.str("selectedTrackId")
+    val selectedId = data.str("selectedTrackId")
+    val defaultIndex = tracks.indexOfFirst { it.str("id") == selectedId }.coerceAtLeast(0)
+    val defaultId = tracks.getOrNull(defaultIndex)?.str("id").orEmpty()
     val activeTrackId = data.str("activeTrackId")
     val pendingPlayId = data.str("pendingPlayId")
     val downloadingId = data.str("downloadingId")
@@ -303,7 +282,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
     val binding = s.focusGestureBindingLabel()
     val dark = colors.surface.luminance() < .35f
 
-    var viewedId by rememberSaveable { mutableStateOf("") }
+    var viewedId by rememberSaveable(defaultId) { mutableStateOf("") }
     LaunchedEffect(activeTrackId, pendingPlayId) {
         val live = pendingPlayId.ifBlank { activeTrackId }
         if (live.isNotBlank()) viewedId = live
@@ -312,7 +291,6 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
         .ifBlank { activeTrackId }
         .ifBlank { viewedId.takeIf { id -> tracks.any { it.str("id") == id } }.orEmpty() }
         .ifBlank { defaultId }
-        .ifBlank { tracks.firstOrNull()?.str("id").orEmpty() }
     val featured = tracks.firstOrNull { it.str("id") == stageId } ?: tracks.firstOrNull()
     val stageScene = featured?.str("scene").orEmpty().ifBlank { "seashore" }
     val stagePalette = scenePalette(stageScene)
@@ -332,7 +310,6 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
     }
     val remainingMs = if (playing && timerEndsAt > nowMs) timerEndsAt - nowMs else 0L
 
-    var menuTrack by remember { mutableStateOf<JSONObject?>(null) }
     var delete by remember { mutableStateOf<JSONObject?>(null) }
     val context = LocalContext.current
 
@@ -345,9 +322,8 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
         } else {
             if (!canPlayPhoneNoise(context)) return
             viewedId = id
-            val selectDefault = !supportsFocus
-            if (cached) command("whiteNoisePlay", "trackId" to id, "selectDefault" to selectDefault)
-            else command("whiteNoiseDownload", "trackId" to id, "autoPlay" to true, "selectDefault" to selectDefault)
+            if (cached) command("whiteNoisePlay", "trackId" to id, "selectDefault" to false)
+            else command("whiteNoiseDownload", "trackId" to id, "autoPlay" to true, "selectDefault" to false)
         }
     }
 
@@ -455,7 +431,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                     if (err.isNotBlank()) {
                         kit.Label(err, Modifier.padding(top = 3.dp), 13, if (dark) Color(0xFFFFADA8) else Color(0xFFAA2929))
                     } else if (isDownloadingForPlay) {
-                        kit.Label(tr("轻点取消下载", "Tap to cancel download"), Modifier.padding(top = 3.dp), 12, colors.muted)
+                        kit.Label(tr("轻点取消播放", "Tap to cancel playback"), Modifier.padding(top = 3.dp), 12, colors.muted)
                     }
                 }
                 Spacer(Modifier.height(2.dp))
@@ -568,6 +544,20 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
             )
         }
     } else {
+        kit.Panel {
+            kit.Choice(
+                title = tr("默认白噪音", "Default white noise"),
+                items = tracks.map { it.str("name") },
+                index = defaultIndex,
+                style = ChoiceStyle.CompactMenu,
+                icon = R.drawable.ic_control_lotus,
+                // The initial default, or a failed download, may not be cached yet.
+                allowReselect = !tracks[defaultIndex].optBoolean("downloaded"),
+            ) {
+                viewedId = ""
+                command("whiteNoiseSelect", "trackId" to tracks[it].str("id"))
+            }
+        }
         val density = LocalDensity.current
         val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
         val columns = if (width < 320.dp || density.fontScale > 1.3f) 1 else 2
@@ -583,12 +573,11 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                     val isDefault = defaultId == id
                     val cached = track.optBoolean("downloaded")
                     val custom = track.optBoolean("custom")
-                    val sizeText = formatWhiteNoiseSize(track.optLong("sizeBytes"))
 
                     val borderTint by animateColorAsState(
                         when {
                             isPlaying || isPendingPlay -> palette.mid
-                            supportsFocus && isDefault -> colors.primary.copy(.42f)
+                            isDefault -> colors.primary.copy(.42f)
                             else -> Color.Transparent
                         },
                         tween(200),
@@ -600,13 +589,19 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                         label = "TrackCardFill",
                     )
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().heightIn(min = 112.dp)
+                        Modifier.weight(1f).fillMaxHeight().heightIn(min = 100.dp)
                             .clip(RoundedCornerShape(20.dp))
                             .background(cardTint)
                             .border(if (isPlaying || isPendingPlay) 1.5.dp else 1.dp, borderTint, RoundedCornerShape(20.dp))
-                            .clickable(enabled = !isDownloading || isPendingPlay) { toggleTrack(track) }
-                            .padding(start = 14.dp, top = 6.dp, end = 6.dp, bottom = 14.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
+                            .combinedClickable(
+                                enabled = !isDownloading || isPendingPlay,
+                                role = Role.Button,
+                                onLongClickLabel = if (custom) tr("删除本地音频", "Delete imported audio") else null,
+                                onLongClick = if (custom) ({ delete = track }) else null,
+                                onClick = { toggleTrack(track) },
+                            )
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -619,48 +614,29 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                                 if (isPlaying) PlayingBars(palette.mid)
                                 else SceneGlyph(scene, palette.mid, 20.dp)
                             }
-                            Spacer(Modifier.weight(1f))
-                            val dotTint = colors.muted
-                            Box(
-                                Modifier.size(48.dp).clip(CircleShape)
-                                    .clickable(role = Role.Button) { menuTrack = track }
-                                    .semantics { contentDescription = tr("更多操作", "More") + " " + track.str("name") },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Canvas(Modifier.size(14.dp)) {
-                                    val r = 1.4.dp.toPx()
-                                    val cy = size.height / 2f
-                                    for (xf in listOf(.2f, .5f, .8f)) {
-                                        drawCircle(dotTint, r, Offset(size.width * xf, cy))
-                                    }
-                                }
+                            if (isDefault) {
+                                Spacer(Modifier.weight(1f))
+                                kit.Label(tr("默认", "Default"),
+                                    Modifier.background(colors.primarySoft, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
+                                    size = 11, color = colors.primary, bold = true)
                             }
                         }
-                        Column(Modifier.padding(top = 6.dp, end = 8.dp)) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
-                                itemVerticalAlignment = Alignment.CenterVertically) {
-                                kit.Label(track.str("name"), size = 15, color = colors.text, bold = true, maxLines = 2)
-                                if (supportsFocus && isDefault) {
-                                    kit.Label(tr("默认", "Default"),
-                                        Modifier.background(colors.primarySoft, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
-                                        size = 11, color = colors.primary, bold = true)
-                                }
-                            }
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            kit.Label(track.str("name"), size = 15, color = colors.text, bold = true, maxLines = 2)
                             val sub = when {
                                 isDownloading -> tr("下载中…", "Downloading…")
                                 isPlaying -> tr("正在播放", "Playing")
-                                custom -> listOf(tr("本地导入", "Local"), sizeText).filter { it.isNotEmpty() }.joinToString(" · ")
-                                cached -> listOf(tr("已下载", "Offline"), sizeText).filter { it.isNotEmpty() }.joinToString(" · ")
-                                else -> tr("云端", "Cloud")
+                                custom -> tr("本地导入", "Imported")
+                                !cached -> tr("未下载", "Not downloaded")
+                                else -> null
                             }
-                            kit.Label(
-                                sub,
-                                Modifier.padding(top = 2.dp),
-                                12,
-                                if (isPlaying || isDownloading) palette.mid else colors.muted,
-                                bold = isPlaying,
-                                maxLines = 2,
-                            )
+                            if (sub != null) kit.Label(sub, size = 12,
+                                color = if (isPlaying || isDownloading) palette.mid else colors.muted, bold = isPlaying)
                         }
                     }
                 }
@@ -669,9 +645,8 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
         }
     }
 
-    // Earbud gesture linkage & default white noise selector (only when gestures support white noise)
     if (supportsFocus) {
-        Section(tr("耳机手势联动", "Earbud gesture"))
+        Section(tr("白噪音手势", "White noise gestures"))
         kit.Panel {
             val canConfigure = s.keys.any { it.startsWith("gesture.") }
             val gestureSummary = when {
@@ -685,10 +660,6 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                 summary = gestureSummary,
                 icon = R.drawable.ic_card_gestures,
             ) { command("whiteNoiseGesture", "enabled" to it) }
-            if (tracks.isNotEmpty()) {
-                kit.Divider(66)
-                DefaultWhiteNoise(tracks, defaultId)
-            }
             if (canConfigure) {
                 kit.Divider(66)
                 kit.Link(
@@ -700,55 +671,12 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
         }
     }
 
-    menuTrack?.let { track ->
-        val id = track.str("id")
-        val cached = track.optBoolean("downloaded")
-        val custom = track.optBoolean("custom")
-        val isDefault = defaultId == id
-        val isDownloading = downloadingId == id
-        val sizeText = formatWhiteNoiseSize(track.optLong("sizeBytes"))
-        val subtitle = buildList {
-            add(if (custom) tr("本地音频", "Local audio") else if (cached) tr("已缓存至本地", "Cached offline") else tr("云端音源", "Cloud audio"))
-            if (sizeText.isNotEmpty()) add(sizeText)
-            if (supportsFocus && isDefault) add(tr("当前默认白噪音", "Current default"))
-        }.joinToString(" · ")
-        kit.Sheet(track.str("name"), { menuTrack = null }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                kit.Label(subtitle, Modifier.padding(horizontal = 4.dp, vertical = 2.dp), size = 13, color = colors.muted)
-                if (!cached && !isDownloading) {
-                    kit.Action(tr("下载到本地", "Download"), Modifier.fillMaxWidth()) {
-                        command("whiteNoiseDownload", "trackId" to id, "autoPlay" to false)
-                        menuTrack = null
-                    }
-                }
-                if (supportsFocus && !isDefault) {
-                    kit.Action(tr("设为默认白噪音", "Set as default white noise"), Modifier.fillMaxWidth(), primary = true) {
-                        command("whiteNoiseSelect", "trackId" to id)
-                        menuTrack = null
-                    }
-                }
-                if (cached) {
-                    kit.CommandRow(
-                        if (custom) tr("删除本地音频", "Delete local audio") else tr("清除音频缓存", "Delete cached audio"),
-                        destructive = true, icon = R.drawable.ic_detail_delete,
-                    ) {
-                        menuTrack = null
-                        delete = track
-                    }
-                }
-                kit.Action(tr("取消", "Cancel"), Modifier.fillMaxWidth()) { menuTrack = null }
-            }
-        }
-    }
-
     delete?.let { track ->
-        val custom = track.optBoolean("custom")
         Confirm(
-            if (custom) tr("删除本地白噪音？", "Delete custom audio?") else tr("清除音频缓存？", "Delete cached audio?"),
-            if (custom) tr("将从 OPods 移除「${track.str("name")}」。", "Remove \"${track.str("name")}\" from OPods.")
-            else tr("将清除「${track.str("name")}」的本地缓存，需要时可重新下载。", "Delete local cache for \"${track.str("name")}\". You can re-download it anytime."),
+            tr("删除本地白噪音？", "Delete imported audio?"),
+            tr("将从 OPods 移除「${track.str("name")}」。", "Remove \"${track.str("name")}\" from OPods."),
             { delete = null },
-            destructiveLabel = if (custom) tr("删除", "Delete") else tr("清除", "Clear"),
+            destructiveLabel = tr("删除", "Delete"),
         ) {
             command("whiteNoiseDelete", "trackId" to track.str("id"))
         }

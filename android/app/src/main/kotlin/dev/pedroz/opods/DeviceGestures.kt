@@ -91,29 +91,7 @@ import kotlinx.coroutines.delay
             }
         }
     }
-    val showFocus = s.online && s.supportsFocusGesture
-    if (showFocus) {
-        val scope = s.deviceId.uppercase()
-        LaunchedEffect(s.session, scope) { command("whiteNoiseState") }
-        val white = s.frame.obj("whiteNoise")
-        val tracks = if (white.str("deviceKey") == scope) white.arr("tracks").objects() else emptyList()
-        val defaultId = white.str("selectedTrackId")
-        val binding = s.focusGestureBindingLabel()
-        Section(tr("耳机专注", "Zen Mode Air"))
-        kit.Panel {
-            if (tracks.isNotEmpty()) {
-                DefaultWhiteNoise(tracks, defaultId)
-                kit.Divider(66)
-            }
-            kit.Link(
-                Page.White.title,
-                if (binding != null) tr("已绑定：$binding", "Bound to $binding")
-                else tr("管理白噪音与手势联动", "Manage white noise & gesture trigger"),
-                icon = R.drawable.ic_card_sound,
-            ) { go(Page.White) }
-        }
-    }
-    if (cycles.isEmpty() && groups.isEmpty() && !showCamera && !showFocus) {
+    if (cycles.isEmpty() && groups.isEmpty() && !showCamera) {
         Hint(tr("暂无可用的手势设置", "No gesture settings available"))
     }
 }

@@ -98,7 +98,7 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
     val stopping = onEarbuds || action == WhiteNoiseAction.Stop
     val enabled = !editPreview && action != null && (!onEarbuds || s.accepts("offlineZen", 0))
     val label = when {
-        noise?.cancellingDownload == true -> tr("取消下载白噪音", "Cancel white noise download")
+        noise?.cancellingDownload == true -> tr("取消播放白噪音", "Cancel white noise playback")
         onEarbuds -> tr("停止耳机专注", "Stop Zen Mode Air")
         stopping -> tr("停止白噪音", "Stop white noise")
         action == WhiteNoiseAction.Download -> tr("下载并播放白噪音", "Download and play white noise")

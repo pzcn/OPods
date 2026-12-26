@@ -117,10 +117,11 @@ private object QuietHaptics : HapticFeedback {
 
 @Composable internal fun PodsKit.Choice(
     title: String, items: List<String>, index: Int, enabled: Boolean = true, icon: Int? = null,
-    style: ChoiceStyle = ChoiceStyle.Menu, descriptions: List<String> = emptyList(), select: (Int) -> Unit,
+    style: ChoiceStyle = ChoiceStyle.Menu, descriptions: List<String> = emptyList(),
+    allowReselect: Boolean = false, select: (Int) -> Unit,
 ) = ControlFeedback { haptics ->
     ChoiceRow(title, items, index, enabled, icon, style, descriptions) {
-        if (enabled && it in items.indices && it != index) {
+        if (enabled && it in items.indices && (it != index || allowReselect)) {
             haptics.tick()
             select(it)
         }

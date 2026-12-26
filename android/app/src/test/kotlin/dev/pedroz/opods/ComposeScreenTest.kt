@@ -2010,7 +2010,7 @@ class ComposeScreenTest {
         )),
     )
 
-    @Test fun whiteNoiseHidesDefaultPickerWithoutFocusGesture() {
+    @Test fun whiteNoiseKeepsDefaultInSoundsEvenWithoutFocusGesture() {
         val calls = mutableListOf<Pair<String, org.json.JSONObject>>()
         val frame = demoFrame()
         val controls = frame.getJSONObject("device").getJSONObject("controls")
@@ -2036,17 +2036,22 @@ class ComposeScreenTest {
         ui.onNodeWithContentDescription("控制").performClick()
         ui.onNodeWithText("白噪音").performScrollTo().performClick()
         ui.onNodeWithText("音源").assertExists()
-        ui.onNodeWithText("耳机手势联动").assertDoesNotExist()
+        ui.onNodeWithText("白噪音手势").assertDoesNotExist()
         ui.onNodeWithText("耳机专注").assertDoesNotExist()
         ui.onNodeWithText("手机播放").assertDoesNotExist()
-        ui.onNodeWithText("默认白噪音").assertDoesNotExist()
-        ui.onNodeWithText("默认").assertDoesNotExist()
+        ui.onNodeWithText("默认白噪音").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("默认").assertExists()
+        ui.onNodeWithText("未下载").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("已下载", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("MB", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("云端", substring = true).assertDoesNotExist()
+        ui.onNodeWithContentDescription("更多操作", substring = true).assertDoesNotExist()
         capture("white-basic")
         ui.onNodeWithText("夏日海边").performScrollTo().performClick()
         ui.runOnIdle {
             val play = calls.last { it.first == "whiteNoisePlay" }.second
             assertEquals("24", play.getString("trackId"))
-            assertEquals(true, play.getBoolean("selectDefault"))
+            assertEquals(false, play.getBoolean("selectDefault"))
         }
     }
 
@@ -2073,13 +2078,65 @@ class ComposeScreenTest {
         ui.onNodeWithText("确认").performClick()
         ui.runOnIdle { assertEquals(73, calls.single { it.first == "whiteNoiseTimer" }.second.getInt("minutes")) }
         ui.onNodeWithText("默认白噪音").performScrollTo().performClick()
-        ui.onNodeWithText("云端音源 · 未下载").assertExists()
-        capture("sound-picker")
-        ui.onNodeWithText("云端音源 · 未下载").performClick()
+        ui.mainClock.advanceTimeBy(480)
+        ui.onNodeWithText("取消").assertDoesNotExist()
+        ui.onNodeWithText("云端音源 · 未下载").assertDoesNotExist()
+        ui.onAllNodesWithText("未下载").assertCountEquals(1)
+        val menu = ui.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("冥想"))).onLast()
+        capture("sound-picker", node = menu)
+        ui.onAllNodesWithText("冥想").onLast().performClick()
         ui.runOnIdle {
             assertEquals("25", calls.single { it.first == "whiteNoiseSelect" }.second.getString("trackId"))
             assertEquals(0, calls.count { it.first == "whiteNoisePlay" })
         }
+    }
+
+    @Config(qualifiers = "w340dp-h640dp-xhdpi")
+    @Test fun whiteNoiseMd3eCanRetryTheUncachedDefault() = checkDefaultPopup(Md3eKit)
+
+    @Test fun whiteNoiseMiuixCanRetryTheUncachedDefault() = checkDefaultPopup(MiuixKit)
+
+    private fun checkDefaultPopup(renderer: PodsKit) {
+        val calls = mutableListOf<Pair<String, org.json.JSONObject>>()
+        vm.environment(json(ONBOARDING_COMPLETE to true, "theme" to "dark", "floatingBar" to false))
+        vm.accept(demoFrame().put("whiteNoise", sampleWhiteNoise(selected = "25")))
+        ui.setContent { OPodsApp(vm, { method, args, done -> calls += method to args; done(true) }, renderer) }
+        ui.onNodeWithText("控制").performClick()
+        ui.onNodeWithText("白噪音").performScrollTo().performClick()
+        val row = ui.onNodeWithText("默认白噪音")
+        row.performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(480)
+        if (renderer === Md3eKit) checkMenuPosition(row)
+        ui.onNodeWithText("取消").assertDoesNotExist()
+        ui.onNodeWithText("已下载", substring = true).assertDoesNotExist()
+        ui.onAllNodesWithText("未下载").assertCountEquals(1)
+        val menu = ui.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("冥想"))).onLast()
+        val bounds = menu.fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("Expected a compact menu, got $bounds",
+            bounds.height <= 304f * ui.density.density && bounds.width < 280f * ui.density.density)
+        capture(if (renderer === Md3eKit) "sound-menu-md3e" else "sound-menu-miuix", node = menu)
+        ui.onAllNodesWithText("冥想").onLast().performClick()
+        ui.runOnIdle {
+            assertEquals("25", calls.single { it.first == "whiteNoiseSelect" }.second.getString("trackId"))
+            assertEquals(0, calls.count { it.first == "whiteNoisePlay" || it.first == "whiteNoiseDownload" })
+        }
+    }
+
+    @Test fun whiteNoiseDeletesOnlyImportedSoundsAfterLongPressAndConfirmation() {
+        val calls = mutableListOf<Pair<String, org.json.JSONObject>>()
+        val noise = sampleWhiteNoise()
+        noise.getJSONArray("tracks").put(json("id" to "custom_1", "name" to "林间小雨",
+            "custom" to true, "downloaded" to true, "sizeBytes" to 3000000L))
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(demoFrame().put("whiteNoise", noise))
+        ui.setContent { OPodsApp(vm, { method, args, done -> calls += method to args; done(true) }, MiuixKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("白噪音").performScrollTo().performClick()
+        ui.onNodeWithText("林间小雨").performScrollTo().performTouchInput { longClick() }
+        ui.onNodeWithText("删除本地白噪音？").assertExists()
+        ui.runOnIdle { assertEquals(0, calls.count { it.first == "whiteNoiseDelete" || it.first == "whiteNoisePlay" }) }
+        ui.onNodeWithText("删除").performClick()
+        ui.runOnIdle { assertEquals("custom_1", calls.single { it.first == "whiteNoiseDelete" }.second.getString("trackId")) }
     }
 
     @Test fun voiceCommandsUseOneEarbudSwitchOnClip2() {
@@ -2233,8 +2290,10 @@ class ComposeScreenTest {
         ui.onNodeWithText("专注中").assertExists()
         ui.onNodeWithText("默认").assertExists()
         capture("white-focus-top")
-        ui.onNodeWithText("耳机手势联动").performScrollTo().assertExists()
+        ui.onNodeWithText("白噪音手势").performScrollTo().assertExists()
         ui.onNodeWithText("默认白噪音").performScrollTo().assertExists()
+        val picker = ui.onNodeWithText("默认白噪音").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(picker.top < ui.onNodeWithText("冰岛").fetchSemanticsNode().boundsInRoot.top)
         capture("white-focus")
         ui.onNodeWithText("冰岛").performScrollTo().performClick()
         ui.runOnIdle {
@@ -2243,8 +2302,12 @@ class ComposeScreenTest {
             assertEquals(false, play.getBoolean("selectDefault"))
         }
         ui.onNodeWithText("配置耳机手势").performScrollTo().performClick()
-        ui.onNodeWithText("默认白噪音").performScrollTo().assertExists()
-        ui.onNodeWithText("已绑定：左耳 · 三击").performScrollTo().assertExists()
+        ui.mainClock.advanceTimeBy(480)
+        ui.onNodeWithText("默认白噪音").assertDoesNotExist()
+        ui.onNodeWithText("已绑定：左耳 · 三击").assertDoesNotExist()
+        ui.onNodeWithText("管理白噪音与手势联动").assertDoesNotExist()
+        ui.onNodeWithText("白噪音").assertDoesNotExist()
+        ui.onAllNodesWithText("三击").onFirst().performScrollTo().assertIsDisplayed()
         capture("gestures-focus")
     }
 

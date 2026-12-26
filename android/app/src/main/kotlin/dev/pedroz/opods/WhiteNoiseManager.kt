@@ -23,25 +23,46 @@ import java.util.concurrent.Executors
 
 // A new request for the same track after reconnect must not revive the old one.
 internal class WhiteNoiseQueue {
-    class Request(val track: String, val autoPlay: Boolean, val selectDefault: Boolean = true)
-    @Volatile var current: Request? = null
-        private set
+    class Request(val track: String, var autoPlay: Boolean, var selectDefault: Boolean)
+    @Volatile private var playback: Request? = null
+    @Volatile private var cache: Request? = null
+    val current get() = playback ?: cache
 
-    fun begin(track: String, autoPlay: Boolean, selectDefault: Boolean = true): Request {
-        return Request(track, autoPlay, selectDefault).also { current = it }
+    fun select(track: String) {
+        // A previously requested preview may finish after a new explicit choice.
+        playback?.selectDefault = false
+        if (cache?.track != track) cache = null
+    }
+
+    // A default and a preview can share a transfer. Only new transfers need a worker.
+    fun begin(track: String, autoPlay: Boolean, selectDefault: Boolean = true): Request? {
+        val existing = cache?.takeIf { it.track == track } ?: playback?.takeIf { it.track == track }
+        val request = existing ?: Request(track, autoPlay, selectDefault)
+        if (autoPlay) {
+            request.autoPlay = true
+            request.selectDefault = selectDefault
+            playback = request
+        } else {
+            cache = request
+        }
+        return if (existing == null) request else null
     }
 
     fun cancelPlayback() {
-        if (current?.autoPlay == true) current = null
+        playback?.autoPlay = false
+        playback = null
     }
 
-    fun clear() {
-        current = null
+    fun clear(track: String? = null) {
+        if (track == null || playback?.track == track) playback = null
+        if (track == null || cache?.track == track) cache = null
     }
+
+    fun active(request: Request) = playback === request || cache === request
 
     fun finish(request: Request): Boolean {
-        if (current !== request) return false
-        current = null
+        if (!active(request)) return false
+        clear(request.track)
         return true
     }
 }
@@ -306,21 +327,17 @@ internal object WhiteNoiseManager {
                     .put("audioUrl", item.optString("audioUrl"))
                     .put("imgUrl", item.optString("imgUrl"))
                     .put("custom", false)
-                    .put("downloaded", downloaded)
-                    .put("sizeBytes", if (downloaded) file.length() else 0L),
+                    .put("downloaded", downloaded),
             )
         }
-        val dir = cacheDir(context)
         for (item in readCustomTracks(context)) {
-            val file = File(dir, item.optString("fileName"))
             tracks.put(
                 JSONObject()
                     .put("id", item.optString("id"))
                     .put("name", item.optString("name"))
                     .put("scene", "custom")
                     .put("custom", true)
-                    .put("downloaded", true)
-                    .put("sizeBytes", file.length()),
+                    .put("downloaded", true),
             )
         }
         return JSONObject()
@@ -437,7 +454,6 @@ internal object WhiteNoiseManager {
         val app = context.applicationContext
         appContext = app
         if (autoPlay && playbackBlocked(app)) return
-        if (!autoPlay && downloads.current != null) return
         val item = readOfficialCatalog(app).firstOrNull { it.optString("id") == trackId } ?: return
         val audioUrl = item.optString("audioUrl").trim()
         if (!isApprovedUrl(audioUrl)) return
@@ -446,9 +462,10 @@ internal object WhiteNoiseManager {
         val request = downloads.begin(trackId, autoPlay, selectDefault)
         lastError = null
         publish(app, deviceKey)
+        if (request == null) return
 
         worker.execute {
-            if (downloads.current !== request) return@execute
+            if (!downloads.active(request)) return@execute
             var ok = false
             val target = officialFile(app, trackId)
             val tmp = File(target.parentFile, "${target.name}.${UUID.randomUUID()}.tmp")
@@ -464,7 +481,7 @@ internal object WhiteNoiseManager {
                         FileOutputStream(tmp).use { output ->
                             val buf = ByteArray(16 * 1024)
                             var total = 0L
-                            while (downloads.current === request) {
+                            while (downloads.active(request)) {
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 total += n
@@ -503,7 +520,7 @@ internal object WhiteNoiseManager {
     fun deleteTrack(context: Context, trackId: String, deviceKey: String? = null) {
         val app = context.applicationContext
         appContext = app
-        if (downloads.current?.track == trackId) downloads.clear()
+        downloads.clear(trackId)
         if (activeTrackId == trackId) stop(notify = false)
         val customs = readCustomTracks(app)
         val idx = customs.indexOfFirst { it.optString("id") == trackId }
@@ -589,10 +606,16 @@ internal object WhiteNoiseManager {
 
     fun setSelectedTrack(context: Context, deviceKey: String?, trackId: String) {
         val app = context.applicationContext
-        appContext = app
         val key = normalizeDeviceKey(deviceKey ?: activeDeviceKey)
+        if (key != activeDeviceKey || trackId.isBlank()) return
+        val cached = localFileFor(app, trackId) != null
+        if (!cached && readOfficialCatalog(app).none { it.optString("id") == trackId }) return
+        appContext = app
+        downloads.select(trackId)
         prefs(app).edit().putString("selected_$key", trackId).apply()
-        publish(app, key)
+        lastError = null
+        if (cached) publish(app, key)
+        else downloadTrack(app, trackId, key, autoPlay = false, selectDefault = false)
     }
 
     fun setGestureEnabled(context: Context, deviceKey: String?, enabled: Boolean) {

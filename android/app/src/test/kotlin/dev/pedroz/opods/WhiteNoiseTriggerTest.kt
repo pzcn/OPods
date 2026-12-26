@@ -1,6 +1,7 @@
 package dev.pedroz.opods
 
 import android.app.Application
+import android.content.Context
 import android.media.AudioManager
 import android.os.Looper
 import org.junit.Assert.assertEquals
@@ -19,6 +20,38 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class WhiteNoiseTriggerTest {
+    @Test fun cachedAndImportedDefaultsDoNotDownloadOrInterruptPlayback() {
+        val app = RuntimeEnvironment.getApplication()
+        val buds = "AA:BB:CC:DD:EE:05"
+        val dir = app.filesDir.resolve("white_noise").apply { mkdirs() }
+        val active = dir.resolve("official_24.mp3").apply { writeBytes(ByteArray(2048)) }
+        dir.resolve("official_23.mp3").writeBytes(ByteArray(2048))
+        dir.resolve("local.mp3").writeBytes(ByteArray(2048))
+        app.getSharedPreferences(WhiteNoiseManager.PREFS, Context.MODE_PRIVATE).edit()
+            .putString("customTracks", """[{"id":"custom_1","fileName":"local.mp3","name":"Test"}]""").apply()
+        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(active.absolutePath), ShadowMediaPlayer.MediaInfo(60_000, 0))
+        try {
+            WhiteNoiseManager.attach(app, buds)
+            WhiteNoiseManager.play(app, "24", buds)
+            shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+            for (id in listOf("23", "custom_1")) {
+                WhiteNoiseManager.setSelectedTrack(app, buds, id)
+                val state = WhiteNoiseManager.snapshot(app, buds)
+                assertEquals(id, state.getString("selectedTrackId"))
+                assertTrue(state.isNull("downloadingId"))
+                assertTrue(state.isNull("pendingPlayId"))
+                assertTrue(state.getBoolean("playing"))
+                assertEquals("24", state.getString("activeTrackId"))
+            }
+            WhiteNoiseManager.setSelectedTrack(app, "OTHER", "23")
+            WhiteNoiseManager.setSelectedTrack(app, buds, "")
+            WhiteNoiseManager.setSelectedTrack(app, buds, "missing")
+            assertEquals("custom_1", WhiteNoiseManager.snapshot(app, buds).getString("selectedTrackId"))
+        } finally {
+            WhiteNoiseManager.resetSession()
+        }
+    }
+
     @Test fun earbudsAndCallsInterruptThePhonePlayerWithoutChangingItsDefault() {
         val app = RuntimeEnvironment.getApplication()
         val audio = app.getSystemService(AudioManager::class.java)

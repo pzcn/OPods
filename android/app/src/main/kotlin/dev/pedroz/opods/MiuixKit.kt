@@ -580,7 +580,7 @@ internal object MiuixKit : PodsKit {
             return
         }
         val backdrop = LocalGlassBackdrop.current
-        val choose: (Int) -> Unit = { if (enabled && it != index && it in items.indices) select(it) }
+        val choose: (Int) -> Unit = { if (enabled && it in items.indices) select(it) }
         when {
             // A dialog gives long names and secondary descriptions their own lines.
             // A missing selection stays unselected instead of silently choosing row zero.

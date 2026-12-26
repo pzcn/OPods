@@ -779,7 +779,7 @@ internal object Md3eKit : PodsKit {
                             } else null,
                             onClick = {
                                 open = false
-                                if (enabled && idx != index) select(idx)
+                                if (enabled) select(idx)
                             },
                         )
                     }
