@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import org.robolectric.annotation.GraphicsMode
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -89,7 +90,7 @@ class ComposeScreenTest {
 
     @Test fun welcomeToDemoAndSettings() {
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
-        ui.onNodeWithText("OPods").assertIsDisplayed()
+        ui.onNodeWithText("OPods").assertIsDisplayed().assertWidthIsEqualTo(222.dp)
         ui.onNodeWithText("简体中文").assertDoesNotExist()
         ui.onNodeWithText("从备份恢复").assertDoesNotExist()
         capture("welcome")
@@ -1465,9 +1466,10 @@ class ComposeScreenTest {
         vm.accept(demoFrame())
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
         openAbout()
-        ui.onNodeWithText("OPods").assertIsDisplayed()
+        ui.onNodeWithText("OPods").assertIsDisplayed().assertWidthIsEqualTo(222.dp)
         ui.onNodeWithText("0.11.0-dev").assertIsDisplayed().assertHasClickAction()
-        ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed().assertHasClickAction()
+        ui.onNodeWithText("GPL-3.0", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("OPPO 与一加耳机伴侣").assertDoesNotExist()
         ui.onNodeWithText("项目主页").assertExists()
         ui.onNodeWithText("HeyMelody for Windows").assertExists()
         ui.onNodeWithText("InstallerX Revived").assertDoesNotExist()
@@ -1475,6 +1477,11 @@ class ComposeScreenTest {
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev", "theme" to "dark"))
         ui.mainClock.advanceTimeBy(300)
         capture("about-dark")
+        ui.onRoot().performTouchInput { swipeUp(startY = height * .82f, endY = height * .10f) }
+        ui.mainClock.advanceTimeBy(500)
+        capture("about-dark-collapsed")
+        val collapsed = ui.onRoot().captureToImage().asAndroidBitmap()
+        assertEquals(android.graphics.Color.BLACK, collapsed.getPixel(4, collapsed.height / 2))
         ui.onNodeWithContentDescription("返回").performClick()
         ui.mainClock.advanceTimeBy(500)
         ui.onNodeWithText("外观").assertExists()
@@ -1625,7 +1632,7 @@ class ComposeScreenTest {
     @Test fun md3eExitingFixedDockIgnoresTap() = checkExitingFixedDock(Md3eKit)
 
     private fun checkExitingFixedDock(renderer: PodsKit) {
-        vm.environment(json(ONBOARDING_COMPLETE to true, "floatingBar" to false))
+        vm.environment(json(ONBOARDING_COMPLETE to true, "floatingBar" to false, "appVersion" to "0.11.0-dev"))
         vm.accept(demoFrame())
         ui.setContent { OPodsApp(vm, dispatch, renderer) }
         ui.onNodeWithText("设置").performClick()
@@ -1641,11 +1648,11 @@ class ComposeScreenTest {
         } finally {
             ui.mainClock.autoAdvance = true
         }
-        ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed()
+        ui.onNodeWithText("0.11.0-dev").assertIsDisplayed()
     }
 
     @Test fun predictiveCommitConsumesRepeatedBackThenImmediatelyAllowsNextPop() {
-        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev"))
         vm.accept(demoFrame())
         lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
         ui.setContent {
@@ -1669,7 +1676,7 @@ class ComposeScreenTest {
             }
             ui.mainClock.advanceTimeBy(304)
             ui.onNodeWithText("备份与恢复").assertExists()
-            ui.onNodeWithText("GPL-3.0 ↗").assertDoesNotExist()
+            ui.onNodeWithText("0.11.0-dev").assertDoesNotExist()
             ui.runOnUiThread { dispatcher.onBackPressed() }
             ui.mainClock.advanceTimeBy(600)
         } finally {
@@ -1687,14 +1694,14 @@ class ComposeScreenTest {
             OPodsApp(vm, dispatch, MiuixKit)
         }
         openAbout()
-        val restingX = ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed().fetchSemanticsNode().positionInRoot.x
+        val restingX = ui.onNodeWithText("0.11.0-dev").assertIsDisplayed().fetchSemanticsNode().positionInRoot.x
         val gesture = androidx.activity.BackEventCompat(0f, 400f, 0.7f, androidx.activity.BackEventCompat.EDGE_LEFT)
         ui.runOnIdle {
             dispatcher.dispatchOnBackStarted(gesture)
             dispatcher.dispatchOnBackProgressed(gesture)
         }
         ui.mainClock.advanceTimeBy(32)
-        val startX = ui.onNodeWithText("GPL-3.0 ↗").fetchSemanticsNode().positionInRoot.x
+        val startX = ui.onNodeWithText("0.11.0-dev").fetchSemanticsNode().positionInRoot.x
         org.junit.Assert.assertTrue("Outgoing page should already be shifted right (x=$startX)", startX > restingX + 50f)
 
         ui.mainClock.autoAdvance = false
@@ -1705,7 +1712,7 @@ class ComposeScreenTest {
             for (frame in 0 until 45) {
                 ui.mainClock.advanceTimeByFrame()
                 ui.waitForIdle()
-                val nodes = ui.onAllNodesWithText("GPL-3.0 ↗", useUnmergedTree = true).fetchSemanticsNodes()
+                val nodes = ui.onAllNodesWithText("0.11.0-dev", useUnmergedTree = true).fetchSemanticsNodes()
                 if (nodes.isEmpty()) {
                     disposed = true
                     break
@@ -1731,13 +1738,13 @@ class ComposeScreenTest {
             ui.mainClock.advanceTimeBy(120)
             ui.waitForIdle()
             capture("push-after-predictive-back-mid", settle = false)
-            val gplX = ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed().fetchSemanticsNode().positionInRoot.x
-            org.junit.Assert.assertTrue("Incoming secondary page should be mid-slide (x=$gplX)", gplX > restingX + 1f)
+            val versionX = ui.onNodeWithText("0.11.0-dev").assertIsDisplayed().fetchSemanticsNode().positionInRoot.x
+            org.junit.Assert.assertTrue("Incoming secondary page should be mid-slide (x=$versionX)", versionX > restingX + 1f)
         } finally {
             ui.mainClock.autoAdvance = true
         }
         ui.mainClock.advanceTimeBy(500)
-        ui.onNodeWithText("GPL-3.0 ↗").assertIsDisplayed()
+        ui.onNodeWithText("0.11.0-dev").assertIsDisplayed()
     }
 
     @Test fun md3ePredictiveBackKeepsPositionAboveFixedDock() =
@@ -1903,20 +1910,16 @@ class ComposeScreenTest {
             initialCardY - collapsedCardY > 400f,
         )
         capture("about-collapsed")
+        val collapsed = ui.onRoot().captureToImage().asAndroidBitmap()
+        assertEquals(android.graphics.Color.WHITE, collapsed.getPixel(4, collapsed.height / 2))
     }
 
-    @Test fun aboutVersionAndLicenseHaveIndependentTapTargets() {
-        val urls = mutableListOf<String>()
+    @Test fun aboutVersionStillUnlocksDebugAndLicensesRemainInProjectLinks() {
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.44-preview"))
         vm.accept(demoFrame())
-        ui.setContent { OPodsApp(vm, { method, args, done ->
-            if (method == "openGitHub") urls += args.getString("url")
-            done(true)
-        }, MiuixKit) }
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
         openAbout()
         ui.onNodeWithText("OPods").performTouchInput { click() }
-        ui.onNodeWithText("GPL-3.0 ↗").performTouchInput { click() }
-        ui.runOnIdle { assertEquals(listOf("https://github.com/pzcn/OPods/blob/main/LICENSE"), urls) }
         val version = ui.onNodeWithText("0.11.44-preview")
         repeat(6) { version.performTouchInput { click() } }
         ui.onNodeWithText("首次使用引导").assertDoesNotExist()
@@ -1940,7 +1943,7 @@ class ComposeScreenTest {
         vm.accept(demoFrame())
         ui.setContent { OPodsApp(vm, dispatch, renderer) }
         openAbout()
-        ui.onNodeWithText("GPL-3.0 ↗").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithText("0.11.44-1234567").performScrollTo().assertIsDisplayed().assertIsEnabled()
         capture("$capturePrefix-short")
         ui.onNodeWithText("HeyMelody for Windows").performScrollTo().assertIsDisplayed()
         ui.mainClock.advanceTimeBy(300)

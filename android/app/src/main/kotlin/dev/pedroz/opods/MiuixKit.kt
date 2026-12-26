@@ -262,6 +262,7 @@ internal object MiuixKit : PodsKit {
         back: (() -> Unit)?,
         actions: @Composable RowScope.() -> Unit,
         compactTitleAlpha: (() -> Float)?,
+        compactBarColor: Color?,
         overScroll: Boolean,
         body: @Composable (PaddingValues, Modifier) -> Unit,
     ) {
@@ -315,7 +316,7 @@ internal object MiuixKit : PodsKit {
                             val alpha = compactTitleAlpha?.invoke() ?: 1f
                             SmallTopAppBar(
                                 title = title,
-                                color = MiuixTheme.colorScheme.surface.copy(alpha = alpha),
+                                color = (compactBarColor ?: MiuixTheme.colorScheme.surface).copy(alpha = alpha),
                                 titleColor = MiuixTheme.colorScheme.onSurface.copy(alpha = alpha),
                                 navigationIcon = navIcon,
                                 actions = actions,

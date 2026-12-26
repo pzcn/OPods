@@ -456,10 +456,11 @@ internal fun rememberAmbientTime(enabled: Boolean = true, speed: Float = 1f): Fl
 @Composable internal fun MistLayer(
     style: Int,
     speed: Float = 1f,
+    active: Boolean = true,
     bands: (Float) -> List<Double> = { emptyList() },
 ) {
     val context = LocalContext.current
-    val time by rememberAmbientTime(speed = speed)
+    val time by rememberAmbientTime(enabled = active, speed = speed)
     val primary = colors.primary
     val dark = colors.surface.luminance() < 0.35f
     val mist = remember { if (Build.VERSION.SDK_INT >= 33) createMist(context) else null }

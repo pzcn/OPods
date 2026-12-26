@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -51,6 +52,7 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
 @Composable
 private fun Screen.AboutContent(scroll: ScrollState) {
     val c = colors
+    val plain = if (c.surface.luminance() < .35f) Color.Black else Color.White
     val haptic = LocalHapticFeedback.current
     var heroHeight by remember { mutableIntStateOf(0) }
     var overScrollOffset by remember { mutableFloatStateOf(0f) }
@@ -59,7 +61,10 @@ private fun Screen.AboutContent(scroll: ScrollState) {
     val scrollSpan = (heroHeight + gapPx).coerceAtLeast(1)
     val scrollProgress by remember(scroll, scrollSpan) {
         derivedStateOf {
-            if (heroHeight <= 0) 0f else (scroll.value.toFloat() / scrollSpan).coerceIn(0f, 1f)
+            // The project section reaches the toolbar after one header, even if the
+            // credits can scroll farther. Short content may hit its limit earlier.
+            val distance = minOf(scrollSpan, scroll.maxValue)
+            if (heroHeight <= 0 || distance <= 0) 0f else (scroll.value.toFloat() / distance).coerceIn(0f, 1f)
         }
     }
     val showTopTitle by remember(scroll, scrollSpan) {
@@ -91,6 +96,7 @@ private fun Screen.AboutContent(scroll: ScrollState) {
         back = back,
         actions = {},
         compactTitleAlpha = { topTitleAlpha },
+        compactBarColor = plain,
         overScroll = false,
     ) { innerPadding, scrollModifier ->
         val topPad = innerPadding.calculateTopPadding()
@@ -101,6 +107,7 @@ private fun Screen.AboutContent(scroll: ScrollState) {
             val viewportHeight = maxHeight
             val viewportPx = with(density) { viewportHeight.roundToPx() }
             val topPx = with(density) { topPad.roundToPx() }
+            val brand = BrandSize.forHeight(viewportHeight - topPad - bottomPad)
             val roomy = viewportHeight >= 560.dp && density.fontScale <= 1.3f
             val heroTop = if (roomy) 56.dp else 18.dp
             val heroBottom = if (roomy) 88.dp else 16.dp
@@ -108,8 +115,15 @@ private fun Screen.AboutContent(scroll: ScrollState) {
             val contentMinHeight = if (canPin) (viewportHeight - topPad - bottomPad).coerceAtLeast(0.dp) else 0.dp
 
             val signatureBackdrop = rememberLayerBackdrop(backgroundColor = c.surface)
-            Box(Modifier.fillMaxSize().layerBackdrop(signatureBackdrop)) {
-                AboutBackground(topPad + heroTop)
+            val mistVisible by remember(scroll, scrollSpan) { derivedStateOf { scrollProgress < 1f } }
+            Box(
+                Modifier.fillMaxSize().layerBackdrop(signatureBackdrop).drawWithContent {
+                    val progress = scrollProgress
+                    if (progress < 1f) drawContent()
+                    if (progress > 0f) drawRect(plain, alpha = progress)
+                },
+            ) {
+                AboutBackground(topPad + heroTop + brand.icon + brand.gap, active = mistVisible)
             }
 
             val miuixScrollMod = if (kit === MiuixKit) {
@@ -131,6 +145,7 @@ private fun Screen.AboutContent(scroll: ScrollState) {
                     // Keep the hero pinned behind the scrolling cards on normal screens; on short screens scroll naturally.
                     AboutHeader(
                         version = version,
+                        brand = brand,
                         backdrop = signatureBackdrop,
                         topSpace = heroTop,
                         bottomSpace = heroBottom,
@@ -143,7 +158,6 @@ private fun Screen.AboutContent(scroll: ScrollState) {
                         // A short viewport scrolls the links normally. Only a pinned header fades.
                         progress = { if (canPin) scrollProgress else 0f },
                         onVersion = ::tapVersion,
-                        onLicense = { open("pzcn/OPods/blob/main/LICENSE") },
                     )
                     // Reserve at least one viewport below the hero so the cards always glide cleanly up to the top bar.
                     Box(Modifier.fillMaxWidth().zIndex(1f).heightIn(min = contentMinHeight)) {
@@ -163,7 +177,7 @@ private fun Screen.AboutContent(scroll: ScrollState) {
                                     ) { open("pzcn/OPods/issues") }
                                     kit.Link(
                                         Page.Licenses.title,
-                                        tr("GPL-3.0 · 第三方开源组件许可", "GPL-3.0 · Open source licenses"),
+                                        tr("项目与第三方组件许可", "Project and third-party licenses"),
                                         icon = R.drawable.ic_dash_guide,
                                     ) { go(Page.Licenses) }
                                 }
@@ -199,13 +213,13 @@ private fun Screen.AboutContent(scroll: ScrollState) {
 @Composable
 private fun Screen.AboutHeader(
     version: String,
+    brand: BrandSize,
     backdrop: Backdrop,
     topSpace: Dp,
     bottomSpace: Dp,
     modifier: Modifier,
     progress: () -> Float,
     onVersion: () -> Unit,
-    onLicense: () -> Unit,
 ) {
     val c = colors
     Column(
@@ -215,7 +229,6 @@ private fun Screen.AboutHeader(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(88.dp)
                 .graphicsLayer {
                     val p = ((progress() - 0.35f) / 0.15f).coerceIn(0f, 1f)
                     alpha = 1f - p
@@ -223,17 +236,17 @@ private fun Screen.AboutHeader(
                     scaleY = 1f - p * 0.05f
                 },
         ) {
-            BrandIcon(86.dp)
+            BrandIcon(brand.icon)
         }
 
         val signatureVisible by remember(progress) { derivedStateOf { progress() < .35f } }
         GlassWordmark(
-            width = 166.dp,
+            width = brand.wordmark,
             durationMillis = 1550,
             backdrop = backdrop,
             visible = signatureVisible,
             modifier = Modifier
-                .padding(top = 10.dp, bottom = 2.dp)
+                .padding(top = brand.gap, bottom = 2.dp)
                 .graphicsLayer {
                     val p = ((progress() - 0.20f) / 0.15f).coerceIn(0f, 1f)
                     alpha = 1f - p
@@ -242,47 +255,26 @@ private fun Screen.AboutHeader(
                 },
         )
 
-        Column(
+        val interactive by remember(progress) { derivedStateOf { progress() < .20f } }
+        BasicText(
+            text = version,
+            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.muted, textAlign = TextAlign.Center),
             modifier = Modifier
-                .fillMaxWidth()
                 .graphicsLayer {
                     val p = ((progress() - 0.05f) / 0.15f).coerceIn(0f, 1f)
                     alpha = 1f - p
                     scaleX = 1f - p * 0.05f
                     scaleY = 1f - p * 0.05f
-                },
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            val interactive by remember(progress) { derivedStateOf { progress() < .20f } }
-            FlowRow(
-                horizontalArrangement = Arrangement.Center,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                BasicText(
-                    text = version,
-                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.muted, textAlign = TextAlign.Center),
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = interactive, onClick = onVersion)
-                        .padding(horizontal = 10.dp, vertical = 12.dp),
-                )
-                BasicText(
-                    text = "GPL-3.0 ↗",
-                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.primary),
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = interactive, onClick = onLicense)
-                        .padding(horizontal = 10.dp, vertical = 12.dp),
-                )
-            }
-            BasicText(
-                text = tr("OPPO 与一加耳机伴侣", "Companion for OPPO and OnePlus earbuds"),
-                style = TextStyle(fontSize = 13.sp, color = c.muted.copy(alpha = .82f), textAlign = TextAlign.Center),
-            )
-        }
+                }
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = interactive, onClick = onVersion)
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+        )
     }
 }
 
 @Composable
-private fun AboutBackground(brandTop: Dp) {
+private fun AboutBackground(wordmarkTop: Dp, active: Boolean) {
     val primary = colors.primary
     val dark = colors.surface.luminance() < .35f
     // Carry the two mist colours through the spaces between cards.
@@ -301,10 +293,10 @@ private fun AboutBackground(brandTop: Dp) {
     // Anchor the centre of the welcome mist just below the wordmark, independent of
     // the height of the scrollable credits or a wrapped version line.
     Box(
-        Modifier.fillMaxWidth().padding(top = (brandTop - 34.dp).coerceAtLeast(0.dp))
+        Modifier.fillMaxWidth().padding(top = (wordmarkTop - 132.dp).coerceAtLeast(0.dp))
             .wrapContentHeight(Alignment.Top, unbounded = true).height(440.dp)
             .graphicsLayer(),
     ) {
-        MistLayer(style = 0, speed = .28f)
+        MistLayer(style = 0, speed = .28f, active = active)
     }
 }

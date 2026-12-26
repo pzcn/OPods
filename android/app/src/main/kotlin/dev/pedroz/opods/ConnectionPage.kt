@@ -431,7 +431,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
             ) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     val available = maxHeight
-                    val compact = available < 230.dp
+                    val brand = BrandSize.forHeight(available)
                     Column(
                         Modifier.graphicsLayer {
                             alpha = (1f - welcomeExit * 1.25f).coerceIn(0f, 1f)
@@ -442,11 +442,11 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         if (available >= 170.dp) {
-                            BrandIcon(if (compact) 60.dp else 96.dp)
-                            Spacer(Modifier.height(if (compact) 8.dp else 18.dp))
+                            BrandIcon(brand.icon)
+                            Spacer(Modifier.height(brand.gap))
                         }
                         GlassWordmark(
-                            width = if (compact) 174.dp else 222.dp,
+                            width = brand.wordmark,
                             durationMillis = 2000,
                             backdrop = signatureBackdrop,
                             visible = welcomeExit < .8f,

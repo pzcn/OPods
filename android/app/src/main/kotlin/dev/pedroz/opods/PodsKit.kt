@@ -76,6 +76,7 @@ internal interface PodsKit {
         back: (() -> Unit)?,
         actions: @Composable RowScope.() -> Unit,
         compactTitleAlpha: (() -> Float)? = null,
+        compactBarColor: Color? = null,
         overScroll: Boolean = true,
         body: @Composable (PaddingValues, Modifier) -> Unit,
     )

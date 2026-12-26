@@ -330,6 +330,7 @@ internal object Md3eKit : PodsKit {
         back: (() -> Unit)?,
         actions: @Composable RowScope.() -> Unit,
         compactTitleAlpha: (() -> Float)?,
+        compactBarColor: Color?,
         overScroll: Boolean,
         body: @Composable (PaddingValues, Modifier) -> Unit,
     ) {
@@ -389,8 +390,8 @@ internal object Md3eKit : PodsKit {
                             navigationIcon = navIcon,
                             actions = actions,
                             colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = surface.copy(alpha = alpha),
-                                scrolledContainerColor = scrolled.copy(alpha = alpha),
+                                containerColor = (compactBarColor ?: surface).copy(alpha = alpha),
+                                scrolledContainerColor = (compactBarColor ?: scrolled).copy(alpha = alpha),
                             ),
                             scrollBehavior = scrollBehavior,
                         )

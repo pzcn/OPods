@@ -44,6 +44,15 @@ import top.yukonga.miuix.kmp.glass.GlassIconButton
     Image(painterResource(icon), null, Modifier.size(size), colorFilter = ColorFilter.tint(tint))
 }
 
+internal enum class BrandSize(val icon: Dp, val gap: Dp, val wordmark: Dp) {
+    Regular(96.dp, 18.dp, 222.dp),
+    Compact(60.dp, 8.dp, 174.dp);
+
+    companion object {
+        fun forHeight(available: Dp) = if (available < 230.dp) Compact else Regular
+    }
+}
+
 @Composable internal fun Screen.BrandIcon(side: Dp) {
     val resources = LocalResources.current
     val selected = env.str("appIcon", "default")
