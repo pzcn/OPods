@@ -29,6 +29,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
@@ -104,7 +107,10 @@ private fun Screen.AboutContent(scroll: ScrollState) {
             val canPin = roomy && (heroHeight == 0 || heroHeight + topPx <= viewportPx)
             val contentMinHeight = if (canPin) (viewportHeight - topPad - bottomPad).coerceAtLeast(0.dp) else 0.dp
 
-            AboutBackground(topPad + heroTop)
+            val signatureBackdrop = rememberLayerBackdrop(backgroundColor = c.surface)
+            Box(Modifier.fillMaxSize().layerBackdrop(signatureBackdrop)) {
+                AboutBackground(topPad + heroTop)
+            }
 
             val miuixScrollMod = if (kit === MiuixKit) {
                 Modifier
@@ -125,6 +131,7 @@ private fun Screen.AboutContent(scroll: ScrollState) {
                     // Keep the hero pinned behind the scrolling cards on normal screens; on short screens scroll naturally.
                     AboutHeader(
                         version = version,
+                        backdrop = signatureBackdrop,
                         topSpace = heroTop,
                         bottomSpace = heroBottom,
                         modifier = Modifier.fillMaxWidth().zIndex(0f).onSizeChanged { heroHeight = it.height }
@@ -192,6 +199,7 @@ private fun Screen.AboutContent(scroll: ScrollState) {
 @Composable
 private fun Screen.AboutHeader(
     version: String,
+    backdrop: Backdrop,
     topSpace: Dp,
     bottomSpace: Dp,
     modifier: Modifier,
@@ -222,6 +230,7 @@ private fun Screen.AboutHeader(
         GlassWordmark(
             width = 166.dp,
             durationMillis = 1550,
+            backdrop = backdrop,
             visible = signatureVisible,
             modifier = Modifier
                 .padding(top = 10.dp, bottom = 2.dp)

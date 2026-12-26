@@ -433,26 +433,33 @@ internal class TurntableFrames(private val data: ByteArray) {
     }
 }
 
+/** Read in the draw phase. Pause off screen and continue from the same phase on return. */
+@Composable
+internal fun rememberAmbientTime(enabled: Boolean = true, speed: Float = 1f): FloatState {
+    val owner = LocalLifecycleOwner.current
+    val time = remember { mutableFloatStateOf(0f) }
+    val leaving = LocalPageLeaving.current
+    LaunchedEffect(owner, leaving, enabled, speed) {
+        if (!enabled || leaving || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val initial = time.floatValue
+            val start = withFrameMillis { it }
+            while (true) {
+                withFrameMillis { time.floatValue = initial + (it - start) * speed / 1000f }
+                kotlinx.coroutines.delay(26)
+            }
+        }
+    }
+    return time
+}
+
 @Composable internal fun MistLayer(
     style: Int,
     speed: Float = 1f,
     bands: (Float) -> List<Double> = { emptyList() },
 ) {
     val context = LocalContext.current
-    val owner = LocalLifecycleOwner.current
-    var time by remember { mutableFloatStateOf(0f) }
-    val leaving = LocalPageLeaving.current
-    LaunchedEffect(owner, leaving, speed) {
-        if (leaving || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val initial = time
-            val start = withFrameMillis { it }
-            while (true) {
-                withFrameMillis { time = initial + (it - start) * speed / 1000f }
-                kotlinx.coroutines.delay(26)
-            }
-        }
-    }
+    val time by rememberAmbientTime(speed = speed)
     val primary = colors.primary
     val dark = colors.surface.luminance() < 0.35f
     val mist = remember { if (Build.VERSION.SDK_INT >= 33) createMist(context) else null }

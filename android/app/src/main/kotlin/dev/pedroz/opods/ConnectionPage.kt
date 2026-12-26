@@ -310,6 +310,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val scroll = rememberScrollState()
+        val signatureBackdrop = if (reveal < 1f) rememberLayerBackdrop(backgroundColor = colors.surface) else null
 
         Column(
             Modifier.fillMaxSize()
@@ -323,12 +324,16 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
             val radius = 24.dp * dock
             Box(
                 Modifier.width(stageW).height(stageH)
-                    .clip(RoundedCornerShape(radius))
-                    .background(if (shownMode == 0 && dock > 0f) colors.card else colors.surface),
+                    .clip(RoundedCornerShape(radius)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (shownMode != 0) {
-                    Mist(mistEnv, true)
+                val ground = if (shownMode == 0 && dock > 0f) colors.card else colors.surface
+                Box(
+                    Modifier.matchParentSize()
+                        .then(if (signatureBackdrop != null) Modifier.layerBackdrop(signatureBackdrop) else Modifier)
+                        .background(ground),
+                ) {
+                    if (shownMode != 0) Mist(mistEnv, true)
                 }
                 if (markReveal > 0f) {
                     val markScale = 1f - .16f * dock
@@ -443,6 +448,8 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                         GlassWordmark(
                             width = if (compact) 174.dp else 222.dp,
                             durationMillis = 2000,
+                            backdrop = signatureBackdrop,
+                            visible = welcomeExit < .8f,
                             animate = !reduced && !returning,
                         )
                         if (available >= 106.dp) {
