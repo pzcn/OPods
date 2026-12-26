@@ -10,7 +10,6 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -27,35 +26,33 @@ class TaskMotionTest {
     @get:Rule val ui = createComposeRule()
 
     @Test fun pendingCommandsDoNotAdvertisePlayback() {
-        fun state(actual: Int, pending: Int? = null, side: String = "", leftWorn: Boolean = false): PodsState {
+        fun state(actual: Int, pending: Int? = null, leftWorn: Boolean = false): PodsState {
             val device = json(
                 "verified" to true, "controls" to json("ring" to json("value" to actual)),
                 "pendingOps" to listOfNotNull(pending?.let { json("key" to "ring", "value" to it) }),
                 "parts" to listOf(json("wear" to if (leftWorn) 2 else 1), json("wear" to 1)),
             )
             return PodsState(frame = json("phase" to "connected", "address" to "AA", "id" to 1L,
-                "ringSide" to side, "device" to device))
+                "device" to device))
         }
         val starting = state(0, pending = 1)
         assertTrue(starting.canStop("ring"))
-        assertEquals(FinderSignal.Idle, starting.finderSignal)
-        assertEquals(FinderSignal.Both, state(1).finderSignal)
-        assertEquals(FinderSignal.Idle, state(1, pending = 0).finderSignal)
-        assertEquals(FinderSignal.Left, state(0, side = "left").finderSignal)
-        assertEquals(FinderSignal.Idle, state(0, side = "left", leftWorn = true).finderSignal)
-        assertEquals(FinderSignal.Right, state(0, side = "right", leftWorn = true).finderSignal)
+        assertFalse(starting.finderRinging)
+        assertTrue(state(1).finderRinging)
+        assertFalse(state(1, pending = 0).finderRinging)
+        assertFalse(state(1, leftWorn = true).finderRinging)
     }
 
-    @Test fun wavesStayOnTheRingingSideAndDisappearOnStop() {
-        val signal = mutableStateOf(FinderSignal.Idle)
+    @Test fun wavesAppearOnBothSidesAndDisappearOnStop() {
+        val ringing = mutableStateOf(false)
         ui.setContent {
             MiuixKit.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "", false)) {
-                FinderIllustration(signal.value, leftWorn = false, rightWorn = false, height = 194.dp)
+                FinderIllustration(ringing.value, leftWorn = false, rightWorn = false, height = 194.dp)
             }
         }
         // Only the sound waves reach the outer fifth on each side of the 320 x 194 illustration.
-        fun capture(next: FinderSignal): Bitmap {
-            ui.runOnIdle { signal.value = next }
+        fun capture(next: Boolean): Bitmap {
+            ui.runOnIdle { ringing.value = next }
             ui.mainClock.advanceTimeBy(180)
             return ui.onRoot().captureToImage().asAndroidBitmap()
         }
@@ -63,14 +60,11 @@ class TaskMotionTest {
             val w = width / 5
             return Bitmap.createBitmap(this, if (left) 0 else width - w, 0, w, height)
         }
-        val idle = capture(FinderSignal.Idle)
-        val right = capture(FinderSignal.Right)
-        assertTrue(idle.wing(true).sameAs(right.wing(true)))
-        assertFalse(idle.wing(false).sameAs(right.wing(false)))
-        val left = capture(FinderSignal.Left)
-        assertFalse(idle.wing(true).sameAs(left.wing(true)))
-        assertTrue(idle.wing(false).sameAs(left.wing(false)))
-        assertTrue(idle.sameAs(capture(FinderSignal.Idle)))
+        val idle = capture(false)
+        val both = capture(true)
+        assertFalse(idle.wing(true).sameAs(both.wing(true)))
+        assertFalse(idle.wing(false).sameAs(both.wing(false)))
+        assertTrue(idle.sameAs(capture(false)))
     }
 
     @Test fun mobilityHoldsTheTargetUntilResetAndOnlyPreviewsReturnOnTheirOwn() {

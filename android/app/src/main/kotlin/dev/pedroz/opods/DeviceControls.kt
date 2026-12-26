@@ -1,19 +1,12 @@
 package dev.pedroz.opods
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 internal fun codec(n: Int?) = when (n) {
@@ -295,138 +288,39 @@ internal fun controlIcon(key: String) = when (key) {
 }
 
 @Composable internal fun Screen.FinderDialog(dismiss: () -> Unit) {
-    val hardwareActive = s.canStop("ring")
-    val ringSide = s.ringSide
-    val danger = colors.error
-    val canRoute = s.preview || android.os.Build.VERSION.SDK_INT >= 28
+    val active = s.canStop("ring")
     LaunchedEffect(s.session) {
-        if (canRoute && !s.preview && !hardwareActive && ringSide.isEmpty()) command("refreshWear")
+        if (!s.preview && !active) command("refreshWear")
     }
-    val wearBanner = when {
-        !canRoute -> tr("当前系统仅支持双耳响铃，请先摘下耳机", "Only dual ringing is supported. Remove both earbuds first.")
-        s.leftWorn && s.rightWorn -> tr("佩戴中不可查找，请先摘下耳机", "Cannot ring while worn. Remove earbuds first.")
-        s.leftWorn && s.canRingSide("right") -> tr("左耳佩戴中不可查找，可单独查找右耳", "Left earbud is worn and cannot ring. You can still ring the right earbud.")
-        s.rightWorn && s.canRingSide("left") -> tr("右耳佩戴中不可查找，可单独查找左耳", "Right earbud is worn and cannot ring. You can still ring the left earbud.")
-        s.leftWorn -> tr("左耳佩戴中不可查找", "Left earbud is worn and cannot ring.")
-        s.rightWorn -> tr("右耳佩戴中不可查找", "Right earbud is worn and cannot ring.")
-        else -> null
-    }
-    fun cancelFinder() {
-        if (ringSide.isNotEmpty()) command("stopRingSide")
-        dismiss()
-    }
-    kit.Dialog(controlName("ring"), null, ::cancelFinder) {
+    kit.Dialog(controlName("ring"), null, dismiss) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             FinderIllustration(
-                signal = s.finderSignal,
+                ringing = s.finderRinging,
                 leftWorn = s.leftWorn,
                 rightWorn = s.rightWorn,
-                height = if (wearBanner != null || LocalDensity.current.fontScale > 1.15f) 96.dp else 136.dp,
+                height = if (LocalDensity.current.fontScale > 1.15f) 96.dp else 136.dp,
             )
             Spacer(Modifier.height(12.dp))
-            if (wearBanner != null) {
-                kit.Label(
-                    wearBanner,
-                    Modifier.fillMaxWidth()
-                        .background(danger.copy(.11f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    size = 13,
-                    color = danger,
-                    bold = true,
-                )
-                Spacer(Modifier.height(12.dp))
-            }
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf(
-                    Triple("left", tr("左耳", "Left"), R.drawable.ic_live_left to s.leftWorn),
-                    Triple("right", tr("右耳", "Right"), R.drawable.ic_live_right to s.rightWorn),
-                ).forEach { (side, name, meta) ->
-                    val (budIcon, worn) = meta
-                    val ringing = ringSide == side
-                    val enabled = ringing || (canRoute && s.canRingSide(side))
-                    val bg by animateColorAsState(
-                        when {
-                            ringing -> colors.primarySoft
-                            else -> colors.text.copy(.045f)
-                        },
-                        tween(180),
-                        label = "FinderSideBg",
-                    )
-                    val border by animateColorAsState(
-                        if (ringing) colors.primary else Color.Transparent,
-                        tween(180),
-                        label = "FinderSideBorder",
-                    )
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight()
-                            .alpha(if (enabled) 1f else .55f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(bg)
-                            .border(1.5.dp, border, RoundedCornerShape(18.dp))
-                            .clickable(enabled = enabled, role = Role.Button) {
-                                if (ringing) {
-                                    command("stopRingSide")
-                                } else {
-                                    request("ringSide", json("side" to side)) { started ->
-                                        when (started) {
-                                            "checkWear" -> message(tr("尚未确认佩戴状态，请稍后再试",
-                                                "Wear status is unconfirmed. Try again shortly."))
-                                            false -> message(tr("无法单耳响铃，请检查耳机状态和蓝牙音频输出",
-                                                "Cannot ring this earbud. Check its status and Bluetooth audio output."))
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(vertical = 12.dp, horizontal = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
-                            Modifier.size(44.dp).background(
-                                if (ringing) colors.primary else if (worn) danger.copy(.14f) else colors.primarySoft,
-                                CircleShape,
-                            ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Glyph(budIcon, if (ringing) colors.onPrimary else if (worn) danger else colors.primary, 22.dp)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        kit.Label(name, size = 15, color = colors.text, bold = true)
-                        Spacer(Modifier.height(3.dp))
-                        kit.Label(
-                            when {
-                                ringing -> tr("停止响铃", "Stop ringing")
-                                worn -> tr("佩戴中", "Worn")
-                                !enabled -> tr("暂不可用", "Unavailable")
-                                else -> tr("点击响铃", "Tap to ring")
-                            },
-                            size = 12,
-                            color = when {
-                                ringing -> colors.primary
-                                worn -> danger
-                                else -> colors.muted
-                            },
-                            bold = ringing || worn,
-                        )
-                    }
-                }
-            }
+            kit.Label(
+                when {
+                    s.anyWorn -> tr("请先摘下两只耳机", "Remove both earbuds first.")
+                    !s.ringReady -> tr("请确认两只耳机都在盒外且未佩戴", "Make sure both earbuds are out of your ears and the case.")
+                    else -> tr("响铃时请勿佩戴耳机", "Keep both earbuds out of your ears while ringing.")
+                },
+                size = 14,
+                color = if (s.anyWorn) colors.error else colors.muted,
+            )
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                kit.Action(tr("取消", "Cancel"), Modifier.weight(1f), click = ::cancelFinder)
-                val canBoth = hardwareActive || (s.ringReady && s.accepts("ring", 1))
+                kit.Action(tr("取消", "Cancel"), Modifier.weight(1f), click = dismiss)
                 kit.Action(
-                    if (hardwareActive) tr("停止响铃", "Stop ringing") else tr("双耳响铃", "Ring both"),
+                    if (active) tr("停止响铃", "Stop ringing") else tr("双耳响铃", "Ring both"),
                     Modifier.weight(1f),
-                    enabled = canBoth,
+                    enabled = active || (s.ringReady && s.accepts("ring", 1)),
                     primary = true,
                 ) {
-                    if (hardwareActive) {
-                        write("ring", 0)
-                    } else {
-                        if (ringSide.isNotEmpty()) command("stopRingSide")
-                        write("ring", 1)
-                        dismiss()
-                    }
+                    write("ring", if (active) 0 else 1)
+                    dismiss()
                 }
             }
         }
@@ -435,12 +329,10 @@ internal fun controlIcon(key: String) = when (key) {
 
 @Composable internal fun Screen.Task(k: String, icon: Int? = null) {
     var asking by remember(s.session, k) { mutableStateOf(false) }
-    val ringSide = if (k == "ring") s.ringSide else ""
     androidx.lifecycle.compose.LifecycleResumeEffect(s.session, s.deviceId, k) {
         onPauseOrDispose {
-            if (k == "postureCalibrate") asking = false
+            if (k == "postureCalibrate" || k == "ring") asking = false
             closeTask(k)
-            if (k == "ring") command("stopRingSide")
         }
     }
     val active = s.canStop(k)
@@ -448,25 +340,15 @@ internal fun controlIcon(key: String) = when (key) {
         LaunchedEffect(active, s.anyWorn) {
             if (active && s.anyWorn) write("ring", 0)
         }
-        LaunchedEffect(ringSide, s.canRingSide(ringSide)) {
-            if (ringSide.isNotEmpty() && !s.canRingSide(ringSide)) command("stopRingSide")
-        }
     }
     val title = controlName(k)
-    val stop = tr("停止", "Stop")
     val info = when {
-        k == "ring" && ringSide == "left" -> tr("左耳响铃中 · 点击停止", "Left ringing · Tap to stop")
-        k == "ring" && ringSide == "right" -> tr("右耳响铃中 · 点击停止", "Right ringing · Tap to stop")
-        active -> stop
+        active -> tr("停止", "Stop")
         k == "ring" || s.worn -> null
         else -> tr("请佩戴双耳", "Wear both earbuds")
     }
-    kit.Link(title, info, active || ringSide.isNotEmpty() || s.canEdit(k), icon = icon) {
-        when {
-            k == "ring" && ringSide.isNotEmpty() -> command("stopRingSide")
-            active -> write(k, 0)
-            else -> asking = true
-        }
+    kit.Link(title, info, active || s.canEdit(k), icon = icon) {
+        if (active) write(k, 0) else asking = true
     }
     if (asking && k == "ring") {
         FinderDialog { asking = false }
@@ -506,10 +388,9 @@ internal fun controlIcon(key: String) = when (key) {
             }
         }
     }
-    if (k == "ring" && !asking && s.finderSignal == FinderSignal.Both) {
-        // Both-ear playback dismisses the dialog. Keep its stop row in place above the signal.
+    if (k == "ring" && !asking && s.finderRinging) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-            FinderIllustration(FinderSignal.Both, leftWorn = false, rightWorn = false, height = 100.dp)
+            FinderIllustration(ringing = true, leftWorn = false, rightWorn = false, height = 100.dp)
         }
     }
     if (k != "ring" && k != "postureCalibrate" && active) {

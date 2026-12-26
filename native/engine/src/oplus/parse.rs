@@ -280,8 +280,7 @@ impl Oplus {
             self.state.drop_seq += 1;
             self.state.result = "dropped".into();
         }
-        self.wear_report |= mask;
-        // Dual-ear tasks still require both readings in the very same report.
+        // Both readings must come from the same report to refresh the safety check.
         if mask == 3 {
             self.wear_seen = Some(now);
         }

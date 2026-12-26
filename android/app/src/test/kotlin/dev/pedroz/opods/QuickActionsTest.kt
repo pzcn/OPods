@@ -48,7 +48,9 @@ class QuickActionsTest {
         assertEquals(5, QuickActions.widgetCommand(snapshot, click)?.getInt("value"))
         assertNull(QuickActions.widgetCommand(snapshot, "cycle"))
         assertNull(QuickActions.widgetCommand(snapshot, action.token))
-        assertNull(QuickActions.widgetCommand(snapshot, click, "left"))
+        control("ring", 1, 0, 1)
+        assertNull(QuickActions.widgetCommand(snapshot, click))
+        control("ring", 0, 0, 1)
         snapshot.put("busy", "anc")
         assertNull(QuickActions.widgetCommand(snapshot, click))
         snapshot.remove("busy")
@@ -58,18 +60,14 @@ class QuickActionsTest {
         assertNull(QuickActions.widgetCommand(snapshot, click))
     }
 
-    @Test fun singleBudStopIsBoundToTheActiveSideAndOverridesNormalControls() {
+    @Test fun obsoleteSingleBudButtonsCannotStopCurrentFindersOrChangeControls() {
         control("anc", 1, 1, 5)
-        val previous = actions().single()
-        val stop = QuickActions.resolve(snapshot, emptyList(), "right").single()
-        assertEquals("stopRingSide", stop.key)
-        assertEquals("stopRingSide", QuickActions.command(snapshot, order, stop.token, "right")?.str("op"))
-        assertNull(QuickActions.command(snapshot, order, stop.token, "left"))
-        assertNull(command(stop))
-        assertNull(QuickActions.command(snapshot, order, previous.token, "right"))
+        val oldTokens = listOf("quick.stopRingSide.1.0", "quick.stopRingSide.2.0")
+        for (token in oldTokens) assertNull(QuickActions.command(snapshot, order, token))
+        control("ring", 1, 0, 1)
         snapshot.put("findPhone", true)
-        assertEquals(setOf("silence", "stopRingSide"),
-            QuickActions.resolve(snapshot, emptyList(), "left").map { it.key }.toSet())
+        assertEquals(setOf("silence", "ring"), actions().map { it.key }.toSet())
+        for (token in oldTokens) assertNull(QuickActions.command(snapshot, order, token))
     }
 
     @Test fun aPendingFinderStartCanAlreadyBeStoppedButCannotBeStartedFromNotification() {

@@ -92,12 +92,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     if (key in busy && !canStop(key)) return tr("处理中…", "Updating…")
     if (!controlReady(key) && !canStop(key)) return tr("同步中…", "Syncing…")
     return when (id) {
-        "finder" -> when {
-            ringSide == "left" -> tr("左耳响铃中", "Left ringing")
-            ringSide == "right" -> tr("右耳响铃中", "Right ringing")
-            active -> tr("正在响铃", "Ringing")
-            else -> null
-        }
+        "finder" -> if (active) tr("正在响铃", "Ringing") else null
         "sound" -> effective("eq")?.let { optionName("eq", it) } ?: tr("选择音效", "Choose preset")
         "spatial" -> effective(key)?.let { optionName(key, it) } ?: "—"
         else -> if (options(key).isEmpty()) tr("只读", "Read only") else null
@@ -207,7 +202,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         else -> id
     }
     val enabled = s.controlReady(control) || id == "posture" && s.saved != null ||
-        id == "finder" && (s.canStop(control) || s.ringSide.isNotEmpty())
+        id == "finder" && s.canStop(control)
     val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(200), label = "Device readiness")
     val card = modifier.graphicsLayer { alpha = opacity }
     when (id) {
@@ -224,7 +219,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     val picker = id == "sound" || id == "spatial"
     val finder = id == "finder"
     val active = when {
-        finder -> s.canStop(control) || s.ringSide.isNotEmpty()
+        finder -> s.canStop(control)
         id == "sound" -> s.effective("eq") != null
         else -> (s.effective(control) ?: 0) > 0
     }
@@ -257,14 +252,10 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
             onPauseOrDispose {
                 confirm = null
                 closeTask(control)
-                command("stopRingSide")
             }
         }
         LaunchedEffect(s.canStop("ring"), s.anyWorn) {
             if (s.canStop("ring") && s.anyWorn) write("ring", 0)
-        }
-        LaunchedEffect(s.ringSide, s.canRingSide(s.ringSide)) {
-            if (s.ringSide.isNotEmpty() && !s.canRingSide(s.ringSide)) command("stopRingSide")
         }
     }
     if (confirm != null && finder) {
@@ -289,7 +280,6 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         !enabled || editPreview -> null
         picker && choices.isEmpty() -> { { go(Page.EQ) } }
         picker && s.canEdit(control) -> { { showChoices = true } }
-        finder && s.ringSide.isNotEmpty() -> { { command("stopRingSide") } }
         finder && active -> { { write(control, 0) } }
         finder && s.accepts(control, 1) -> { { requestValue(1) } }
         canToggle -> { { requestValue(next) } }

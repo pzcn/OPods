@@ -90,7 +90,6 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
     val rightWorn = partWorn(1)
     val worn = leftWorn && rightWorn
     val anyWorn = leftWorn || rightWorn
-    val ringSide = if (online) frame.str("ringSide") else ""
     val hasFocusTrigger get() = online && device.optJSONObject("focusTrigger") != null
     fun focusGestureBindingLabel(): String? {
         for (k in keys.sorted()) {
@@ -121,11 +120,6 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
         return !part.optBoolean("charging") && (wear == 1 || wear == 5)
     }
     val ringReady = removed(0) && removed(1)
-    fun canRingSide(side: String) = accepts("ring", 1) && when (side) {
-        "left" -> removed(0)
-        "right" -> removed(1)
-        else -> false
-    }
     val artwork get() = env.obj("artwork").obj(ArtworkResolver.cacheKey(product, color))
     fun value(key: String) = controls.optJSONObject(key)?.number("value")
     fun effective(key: String) = pending.lastOrNull { it.str("key") == key }?.number("value") ?: value(key)

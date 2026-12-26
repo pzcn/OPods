@@ -38,7 +38,12 @@ class NotificationMotionTest {
             done(true)
         }
         ui.setContent {
-            val frame = json("id" to 1L, "phase" to "preview", "ringSide" to if (ringing.value) "left" else "")
+            val frame = json("id" to 1L, "phase" to "preview")
+            if (ringing.value) {
+                val ring = json("value" to 1, "options" to listOf(0, 1))
+                frame.put("device", json("ready" to true, "verified" to true, "controlsReady" to true,
+                    "controls" to json("ring" to ring)))
+            }
             val screen = Screen(PodsState(env, frame), vm, dispatch, {}, {}, {})
             renderer.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "", false, GlassMode.Off)) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {

@@ -123,7 +123,6 @@ pub struct Oplus {
     fatal: Option<&'static str>,
     stop: Option<(u64, &'static str)>,
     wear_seen: Option<u64>,
-    wear_report: u8,
     fast_part: [bool; 3],
     readings: Vec<PowerReading>,
     wait_for_push: Option<u64>,
@@ -183,7 +182,6 @@ impl Oplus {
             fatal: None,
             stop: None,
             wear_seen: None,
-            wear_report: 0,
             fast_part: [false; 3],
             readings: vec![],
             wait_for_push: None,
@@ -1633,7 +1631,7 @@ impl Driver for Oplus {
                 }
             }
             Event::RefreshWear => {
-                // A local finder needs a recent reading, never an implicit task start.
+                // Opening the finder only refreshes wear state. Starting requires confirmation.
                 if self.state.ready
                     && self.state.verified
                     && self.bit(4)
@@ -1833,7 +1831,6 @@ impl Driver for Oplus {
         self.pump(now, &mut out);
         self.sync_op_state();
         out.power = std::mem::take(&mut self.readings);
-        out.wear_report = std::mem::take(&mut self.wear_report);
         out.error = self.fatal;
         out.wake_ms = [
             self.waiting.as_ref().map(|w| w.deadline),

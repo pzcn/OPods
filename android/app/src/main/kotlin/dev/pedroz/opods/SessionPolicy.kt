@@ -16,28 +16,6 @@ internal object SessionPolicy {
         status == "connected" && address != null && outputs.any { it.equals(address, true) }
 }
 
-/** Only real wear reports can renew the evidence for starting a local finder tone. */
-internal class WearReports {
-    private val seen = LongArray(2) { -1L }
-
-    fun record(mask: Int, receivedAt: Long) {
-        for (i in seen.indices) {
-            if (mask and (1 shl i) != 0) seen[i] = receivedAt
-        }
-    }
-
-    fun fresh(side: String, now: Long): Boolean {
-        val timestamp = when (side) {
-            "left" -> seen[0]
-            "right" -> seen[1]
-            else -> return false
-        }
-        return timestamp >= 0L && now - timestamp in 0L until 30_000L
-    }
-
-    fun reset() = seen.fill(-1L)
-}
-
 /** One foreground visit. Manual selection lasts until the user leaves the lobby. */
 internal class LobbySelection(val automatic: Boolean) {
     private var manual: String? = null

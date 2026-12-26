@@ -95,7 +95,7 @@ object Cards {
         LiveIcon.RING -> R.drawable.ic_live_ring
     }
 
-    private fun readings() = if (connected) LiveReadings.read(Live.snapshot, Live.ringSide) else null
+    private fun readings() = if (connected) LiveReadings.read(Live.snapshot) else null
 
     internal fun monitor(
         c: Context, chip: LiveChip? = null, cfg: NotifConfig = config(c), current: LiveReadings? = readings(),
@@ -122,7 +122,7 @@ object Cards {
             if (content.body != content.summary || content.body.length > 22) {
                 n.setStyle(Notification.BigTextStyle().bigText(content.body))
             }
-            for (action in QuickActions.resolve(Live.snapshot, cfg.actions, Live.ringSide)) {
+            for (action in QuickActions.resolve(Live.snapshot, cfg.actions)) {
                 n.addAction(Notification.Action.Builder(null, action.label, pending(c, action.token)).build())
             }
         }
@@ -198,7 +198,7 @@ object Cards {
     fun cancelAlert(c: Context) = manager(c).cancel(LOW)
 
     fun surfaces(c: Context, forceWidget: Boolean = false) {
-        val actions = if (connected) QuickActions.available(Live.snapshot, Live.ringSide) else emptyMap()
+        val actions = if (connected) QuickActions.available(Live.snapshot) else emptyMap()
         EarbudTile.refreshAll(actions)
         val anc = actions["anc"]
         val mode = anc?.source

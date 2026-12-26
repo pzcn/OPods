@@ -431,89 +431,64 @@ class ComposeScreenTest {
     }
 
     @Test fun customFinderCardConfirmsAndStopsWhenLeaving() {
-        val sideCalls = mutableListOf<String>()
         vm.environment(json(ONBOARDING_COMPLETE to true, "dashboards" to json("preview:x3" to listOf("finder", "fit"))))
         vm.accept(demoFrame())
-        ui.setContent {
-            OPodsApp(vm, { method, args, done ->
-                if (method == "ringSide") {
-                    val side = args.getString("side")
-                    sideCalls += side
-                    vm.accept(json("id" to vm.state.value.session, "ringSide" to side))
-                } else if (method == "stopRingSide") {
-                    sideCalls += "stop"
-                    vm.accept(json("id" to vm.state.value.session, "ringSide" to org.json.JSONObject.NULL))
-                }
-                done(true)
-            }, MiuixKit)
-        }
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
         ui.onNodeWithText("降噪控制").assertDoesNotExist()
         ui.onNodeWithText("贴合度检测").assertDoesNotExist()
-        ui.onNodeWithText("佩戴中，请先摘下").assertDoesNotExist()
-        // While both earbuds are worn, ringing must stay blocked and warn user.
         ui.onNodeWithText("查找耳机").performClick()
-        ui.onNodeWithText("佩戴中不可查找，请先摘下耳机").assertExists()
+        ui.onNodeWithText("请先摘下两只耳机").assertExists()
         ui.onNodeWithText("双耳响铃").assertIsNotEnabled()
         capture("finder-worn")
         ui.onNodeWithText("取消").performClick()
         ui.runOnIdle { assertEquals(emptyList<Pair<String, Int>>(), writes) }
-        // Remove right earbud only: left stays blocked, right can ring separately.
-        val rightRemoved = demoFrame().also { frame ->
+
+        fun updateWear(left: Int?, right: Int?, charging: Boolean = false) {
+            val frame = demoFrame()
             val parts = frame.getJSONObject("device").getJSONArray("parts")
-            parts.getJSONObject(0).put("wear", 2).put("charging", false)
-            parts.getJSONObject(1).put("wear", 1).put("charging", false)
+            parts.getJSONObject(0).put("wear", left).put("charging", charging)
+            parts.getJSONObject(1).put("wear", right).put("charging", false)
+            ui.runOnIdle { vm.accept(frame) }
         }
-        ui.runOnIdle { vm.accept(rightRemoved) }
+        updateWear(2, 1)
         ui.onNodeWithText("查找耳机").performClick()
-        ui.onNodeWithText("左耳佩戴中不可查找，可单独查找右耳").assertExists()
+        ui.onNodeWithText("请先摘下两只耳机").assertExists()
         ui.onNodeWithText("双耳响铃").assertIsNotEnabled()
-        ui.onNodeWithText("右耳").performClick()
-        ui.runOnIdle { assertEquals(listOf("right"), sideCalls) }
-        ui.onNodeWithText("取消").performClick()
-        ui.runOnIdle { assertEquals(listOf("right", "stop"), sideCalls) }
-        val unavailable = demoFrame().also { frame ->
-            val parts = frame.getJSONObject("device").getJSONArray("parts")
-            parts.getJSONObject(0).put("wear", 0)
-            parts.getJSONObject(1).remove("wear")
-        }
-        ui.runOnIdle { vm.accept(unavailable) }
-        ui.onNodeWithText("查找耳机").performClick()
-        ui.onNodeWithText("左耳").assertIsNotEnabled()
-        ui.onNodeWithText("右耳").assertIsNotEnabled()
+        updateWear(1, null)
         ui.onNodeWithText("双耳响铃").assertIsNotEnabled()
-        ui.onNodeWithText("取消").performClick()
-        // Remove both earbuds: no "已摘下" notice, both left/right and dual ring work.
-        val unworn = demoFrame().also { frame ->
-            val parts = frame.getJSONObject("device").getJSONArray("parts")
-            for (i in 0..1) parts.getJSONObject(i).put("wear", 1).put("charging", false)
-        }
-        ui.runOnIdle {
-            vm.accept(unworn)
-            vm.accept(json("id" to unworn.optLong("id"), "ringSide" to org.json.JSONObject.NULL))
-        }
-        ui.onNodeWithText("查找耳机").performClick()
-        ui.onNodeWithText("双耳已摘下").assertDoesNotExist()
-        ui.onNodeWithText("佩戴中不可查找").assertDoesNotExist()
+        updateWear(1, 1, charging = true)
+        ui.onNodeWithText("双耳响铃").assertIsNotEnabled()
+        updateWear(1, 1)
+        ui.onNodeWithText("点击响铃").assertDoesNotExist()
+        ui.onNodeWithText("响铃时请勿佩戴耳机").assertExists()
         capture("finder-unworn")
-        ui.onNodeWithText("双耳响铃").performClick()
+        ui.onNodeWithText("双耳响铃").assertIsEnabled().performClick()
         ui.runOnIdle { assertEquals(listOf("ring" to 1), writes) }
         ui.onNodeWithContentDescription("设置").performClick()
         ui.runOnIdle { assertEquals(listOf("ring" to 1, "ring" to 0), writes) }
     }
 
-    @Test fun controlRowsHideNoisySubtitlesAndStereoFinderIsolatesChannels() {
-        val leftPcm = EarbudFinderAudio.buildPcm("left")
-        val rightPcm = EarbudFinderAudio.buildPcm("right")
-        var leftSignal = 0
-        var rightSignal = 0
-        for (i in 0 until leftPcm.size step 2) {
-            if (leftPcm[i].toInt() != 0) leftSignal++
-            assertEquals("Left finder must keep right channel silent", 0, leftPcm[i + 1].toInt())
-            assertEquals("Right finder must keep left channel silent", 0, rightPcm[i].toInt())
-            if (rightPcm[i + 1].toInt() != 0) rightSignal++
+    @Test fun md3eFinderOnlyRingsBothAndStopsOnTap() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        fun frame(value: Int) = demoFrame().also {
+            val device = it.getJSONObject("device")
+            for (i in 0..1) device.getJSONArray("parts").getJSONObject(i).put("wear", 1).put("charging", false)
+            device.getJSONObject("controls").getJSONObject("ring").put("value", value)
         }
-        org.junit.Assert.assertTrue(leftSignal > 1000)
-        org.junit.Assert.assertTrue(rightSignal > 1000)
+        vm.accept(frame(0))
+        ui.setContent { OPodsApp(vm, dispatch, Md3eKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onRoot().performTouchInput { swipeUp() }
+        ui.onNodeWithText("查找耳机").performScrollTo().performClick()
+        ui.onNodeWithText("点击响铃").assertDoesNotExist()
+        capture("finder-md3e")
+        ui.onNodeWithText("双耳响铃").performClick()
+        ui.runOnIdle { vm.accept(frame(1)) }
+        ui.onNodeWithText("查找耳机").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf("ring" to 1, "ring" to 0), writes) }
+    }
+
+    @Test fun controlRowsHideNoisySubtitles() {
 
         val frame = demoFrame()
         val controls = frame.getJSONObject("device").getJSONObject("controls")
@@ -2605,7 +2580,10 @@ class ComposeScreenTest {
         swipe()
         ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
         ui.onNodeWithText("低延迟模式").assertIsDisplayed()
-        ui.runOnIdle { org.junit.Assert.assertFalse("stopRingSide" in calls) }
+        ui.runOnIdle {
+            org.junit.Assert.assertFalse("refreshWear" in calls)
+            org.junit.Assert.assertFalse(writes.any { it.first == "ring" })
+        }
         swipe()
         ui.runOnIdle { dispatcher.onBackPressed() }
         ui.mainClock.advanceTimeBy(500)

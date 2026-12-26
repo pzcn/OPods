@@ -43,30 +43,30 @@ class CardSurfacesTest {
 
     private val app: Application get() = RuntimeEnvironment.getApplication()
     private val anc = json("value" to 1, "options" to JSONArray(listOf(1, 5, 2)))
+    private val ring = json("value" to 0, "options" to listOf(0, 1))
 
     @Before fun connect() {
         Live.status = "connected"
         Live.session = 42L
         Live.snapshot = json("ready" to true, "verified" to true, "controlsReady" to true,
-            "model" to "Enco X3", "controls" to json("anc" to anc))
+            "model" to "Enco X3", "controls" to json("anc" to anc, "ring" to ring))
     }
 
     @After fun disconnect() {
-        Live.updateRingSide(null)
         Live.status = "idle"
         Live.session = 0L
         Live.snapshot = JSONObject()
     }
 
-    @Test fun notificationPublishesTheLocalFinderAndRestoresControlsWhenItStops() {
+    @Test fun notificationPublishesEarbudFinderAndRestoresControlsWhenItStops() {
         val original = Cards.monitor(app).actions.single().actionIntent
-        Live.updateRingSide("right")
+        ring.put("value", 1)
         val notification = Cards.monitor(app)
         val stop = shadowOf(notification.actions.single().actionIntent).savedIntent
-        assertEquals("quick.stopRingSide.2.0", stop.action)
+        assertEquals("quick.ring.1.0", stop.action)
         assertEquals(42L, stop.getLongExtra("id", -1))
         assertEquals("耳机响铃中", notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-        Live.updateRingSide(null)
+        ring.put("value", 0)
         assertEquals(original, Cards.monitor(app).actions.single().actionIntent)
         Live.session++
         assertNotEquals(original, Cards.monitor(app).actions.single().actionIntent)
@@ -94,7 +94,7 @@ class CardSurfacesTest {
         anc.put("value", 5)
         Cards.surfaces(app)
         assertTrue(label().startsWith(CardLogic.noise(5)))
-        Live.updateRingSide("left")
+        ring.put("value", 1)
         Cards.surfaces(app)
         assertEquals("", label())
     }

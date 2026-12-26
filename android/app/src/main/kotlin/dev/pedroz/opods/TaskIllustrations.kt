@@ -211,19 +211,12 @@ private fun DrawScope.drawCurvedArrow(rect: Rect, startRad: Float, sweepRad: Flo
     }
 }
 
-internal enum class FinderSignal { Idle, Left, Right, Both }
+// A pending start can be stopped, but only confirmed playback gets sound waves.
+internal val PodsState.finderRinging: Boolean
+    get() = value("ring") == 1 && effective("ring") == 1 && !anyWorn
 
-// canStop also accepts pending starts. Only confirmed playback gets sound waves.
-internal val PodsState.finderSignal: FinderSignal
-    get() = when {
-        value("ring") == 1 && effective("ring") == 1 && !anyWorn -> FinderSignal.Both
-        ringSide == "left" && !leftWorn -> FinderSignal.Left
-        ringSide == "right" && !rightWorn -> FinderSignal.Right
-        else -> FinderSignal.Idle
-    }
-
-@Composable internal fun FinderIllustration(signal: FinderSignal, leftWorn: Boolean, rightWorn: Boolean, height: Dp) {
-    val pulse = if (signal != FinderSignal.Idle) animatedPhase(3200, "Finder") else null
+@Composable internal fun FinderIllustration(ringing: Boolean, leftWorn: Boolean, rightWorn: Boolean, height: Dp) {
+    val pulse = if (ringing) animatedPhase(3200, "Finder") else null
     val lift = if ((leftWorn || rightWorn) && ValueAnimator.areAnimatorsEnabled()) {
         val progress = remember(leftWorn, rightWorn) { Animatable(0f) }
         LaunchedEffect(progress) { progress.animateTo(1f, tween(850, easing = LinearEasing)) }
@@ -232,13 +225,13 @@ internal val PodsState.finderSignal: FinderSignal
     TaskCanvas(height) { accent, ink ->
         val phase = pulse?.value ?: .25f
         val travel = lift?.value?.let { sin(it * PI.toFloat()).coerceAtLeast(0f) } ?: 0f
-        drawFinder(phase, signal, leftWorn, rightWorn, travel, accent, ink)
+        drawFinder(phase, ringing, leftWorn, rightWorn, travel, accent, ink)
     }
 }
 
 private fun DrawScope.drawFinder(
     phase: Float,
-    signal: FinderSignal,
+    ringing: Boolean,
     leftWorn: Boolean,
     rightWorn: Boolean,
     travel: Float,
@@ -248,34 +241,32 @@ private fun DrawScope.drawFinder(
     val cycle = phase * (PI * 2.0).toFloat()
     for (side in floatArrayOf(-1f, 1f)) {
         val worn = if (side < 0f) leftWorn else rightWorn
-        val sideActive = signal == FinderSignal.Both || signal == (if (side < 0f) FinderSignal.Left else FinderSignal.Right)
-        val dimmed = worn || (signal != FinderSignal.Idle && !sideActive)
-        val budColor = if (dimmed) ink.copy(alpha = 0.34f) else accent
+        val budColor = if (worn) ink.copy(alpha = 0.34f) else accent
         withTransform({ scale(scaleX = side, scaleY = 1f, pivot = Offset.Zero) }) {
-            val lift = if (worn && signal == FinderSignal.Idle) travel else 0f
+            val lift = if (worn && !ringing) travel else 0f
             drawBud(
                 at = Offset(44f + 16f * lift, -12f - 6f * lift),
                 side = 1f,
                 color = budColor,
                 scaleFactor = 2.55f,
-                tiltRad = -0.24f + if (sideActive) 0.05f * sin(cycle * 8f) else 0f,
-                outlineOnly = dimmed,
+                tiltRad = -0.24f + if (ringing) 0.05f * sin(cycle * 8f) else 0f,
+                outlineOnly = worn,
             )
-            val glow = if (sideActive) 0.5f + 0.5f * sin(cycle * 2f) else 0f
+            val glow = if (ringing) 0.5f + 0.5f * sin(cycle * 2f) else 0f
             val ovalW = 59f + glow * 13f
             drawOval(
-                color = budColor.copy(alpha = if (dimmed) 0.05f else 0.10f + glow * 0.09f),
+                color = budColor.copy(alpha = if (worn) 0.05f else 0.10f + glow * 0.09f),
                 topLeft = Offset(50f - ovalW / 2f, 55f - 4.5f),
                 size = Size(ovalW, 9f),
             )
-            if (worn && signal == FinderSignal.Idle) {
+            if (worn && !ringing) {
                 val end = Offset(120f + 8f * lift, -12f)
                 drawLine(ink, Offset(95f, -12f), end, 3.5f, StrokeCap.Round)
                 for (dy in floatArrayOf(-9f, 9f)) {
                     drawLine(ink, end, end + Offset(-9f, dy), 3.5f, StrokeCap.Round)
                 }
             }
-            if (sideActive) {
+            if (ringing) {
                 repeat(3) { i ->
                     val t = (phase * 4f + i / 3f) % 1f
                     val alpha = sin(t * PI.toFloat()) * 0.96f

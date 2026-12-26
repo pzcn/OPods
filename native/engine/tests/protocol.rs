@@ -1669,14 +1669,13 @@ fn finder_sees_intermediate_charging_reports_in_a_single_fast_pair_read() {
 }
 
 #[test]
-fn wear_evidence_is_per_bud_per_batch_even_when_the_snapshot_is_unchanged() {
+fn separate_or_invalid_wear_reports_cannot_authorize_ringing() {
     let mut d = task_driver("ring");
     let left = encode(0x204, 255, &[2, 1, 1, 5]);
     let right = encode(0x204, 255, &[2, 1, 2, 5]);
     let both = [left.as_slice(), right.as_slice()].concat();
-    for (bytes, mask) in [(&left, 1), (&right, 2), (&both, 3)] {
+    for bytes in [&left, &right, &both] {
         let report = d.update(Event::Received(bytes), 35_000);
-        assert_eq!(report.wear_report, mask);
         assert!(report.snapshot.is_none());
     }
     for payload in [
@@ -1686,15 +1685,10 @@ fn wear_evidence_is_per_bud_per_batch_even_when_the_snapshot_is_unchanged() {
         &[2, 2, 1, 5, 4, 5],   // invalid part
         &[1, 2, 1, 64, 2, 68], // battery
     ] {
-        let report = d.update(Event::Received(&encode(0x204, 255, payload)), 35_001);
-        assert_eq!(report.wear_report, 0);
+        d.update(Event::Received(&encode(0x204, 255, payload)), 35_001);
     }
-    assert_eq!(
-        d.update(Event::FastPair(&[3, 3, 0, 3, 70, 75, 60]), 35_002)
-            .wear_report,
-        0
-    );
-    // Two separate single-bud pushes cannot satisfy the stricter dual-ear check.
+    d.update(Event::FastPair(&[3, 3, 0, 3, 70, 75, 60]), 35_002);
+    // Ask for a complete wear report before sending any ring command.
     assert_eq!(only_frame(&d.update(change("ring", 1), 35_003)).cmd, 0x109);
 }
 
@@ -1705,18 +1699,19 @@ fn refresh_wear_only_reads_once_and_never_starts_a_task() {
     assert_eq!(read.cmd, 0x109);
     assert!(read.data.is_empty());
     assert!(d.update(Event::RefreshWear, 35_001).frames.is_empty());
-    let wrong = encode(0x8109, read.seq - 1, &[0, 2, 1, 5, 2, 5]);
-    assert_eq!(d.update(Event::Received(&wrong), 35_002).wear_report, 0);
+    let wrong = encode(0x8109, read.seq - 1, &[0, 2, 1, 7, 2, 7]);
+    assert!(d.update(Event::Received(&wrong), 35_002).snapshot.is_none());
+    assert_eq!(d.current().parts[0].wear, Some(5));
     let reply = encode(0x8109, read.seq, &[0, 2, 1, 5, 2, 5]);
     let done = d.update(Event::Received(&reply), 35_003);
-    assert_eq!(done.wear_report, 3);
     assert!(done.frames.is_empty() && done.snapshot.is_none());
     assert!(d.current().pending_ops.is_empty() && d.current().active_task.is_none());
     assert_eq!(d.current().value("ring"), Some(0));
     let next = only_frame(&d.update(Event::RefreshWear, 35_004));
-    let partial = encode(0x8109, next.seq, &[0, 1, 2, 5]);
+    let partial = encode(0x8109, next.seq, &[0, 1, 2, 7]);
     let report = d.update(Event::Received(&partial), 35_005);
-    assert_eq!(report.wear_report, 2);
+    assert_eq!(report.snapshot.unwrap().parts[1].wear, Some(7));
+    assert_eq!(d.current().parts[0].wear, Some(5));
     assert!(report.frames.is_empty());
 }
 

@@ -385,9 +385,6 @@ pub struct PowerReading {
     pub fresh: [bool; 3],
     pub source: &'static str,
 }
-fn is_zero(value: &u8) -> bool {
-    *value == 0
-}
 
 #[derive(Default, Serialize)]
 pub struct Batch {
@@ -398,9 +395,6 @@ pub struct Batch {
     pub camera_shutter: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub power: Vec<PowerReading>,
-    /// Valid wear reports in this batch, even if unchanged. Bit 0 left, bit 1 right.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub wear_report: u8,
     /// Wake up only for a deadline or a scheduled fallback read.
     pub wake_ms: Option<u64>,
     pub frames: Vec<Vec<u8>>,

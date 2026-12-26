@@ -470,18 +470,18 @@ fn whitelist_overlay_adds_new_cloud_model_and_reloads_live_session() {
 }
 
 #[test]
-fn unchanged_wear_reports_reach_the_host_without_a_snapshot() {
+fn refreshing_unchanged_wear_does_not_publish_a_new_snapshot() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let call = |op: &str, now| {
         let request = serde_json::json!({"v": 1, "op": op});
         serde_json::from_str::<Value>(&exchange(401, &request.to_string(), &[], now).unwrap())
             .unwrap()
     };
-    assert_eq!(call("preview", 1)["wear_report"], 3);
+    assert!(call("preview", 1)["snapshot"]["parts"].is_array());
     let refresh = call("refreshWear", 2);
-    assert_eq!(refresh["wear_report"], 3);
+    assert!(refresh.get("error").is_none());
     assert!(refresh.get("snapshot").is_none());
-    assert!(call("tick", 3).get("wear_report").is_none());
+    assert!(call("tick", 3).get("snapshot").is_none());
     call("close", 4);
 }
 

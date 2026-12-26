@@ -19,25 +19,6 @@ class SessionPolicyTest {
         assertTrue(SessionPolicy.allowChange("AA", null, "postureDetect", 0))
     }
 
-    @Test fun localFinderRequiresRecentReportsFromTheRequestedEarInThisSession() {
-        val reports = WearReports()
-        assertFalse(reports.fresh("left", 0))
-        reports.record(1, 100)
-        assertTrue(reports.fresh("left", 30_099))
-        assertFalse(reports.fresh("right", 110))
-        reports.record(0, 30_000)
-        reports.record(2, 30_001)
-        assertFalse(reports.fresh("left", 30_100))
-        assertTrue(reports.fresh("right", 30_100))
-        reports.record(3, 31_000)
-        assertFalse(reports.fresh("left", 30_999))
-        assertTrue(reports.fresh("left", 31_000))
-        assertFalse(reports.fresh("both", 31_000))
-        reports.reset()
-        assertFalse(reports.fresh("right", 31_001))
-        assertFalse(reports.fresh("left", 31_001))
-    }
-
     @Test fun queuedManualRequestCannotOverrideANewerSelectionRemovalOrPreview() {
         assertTrue(SessionPolicy.currentSelection("aa", "AA", false))
         assertFalse(SessionPolicy.currentSelection("AA", "BB", false))

@@ -111,7 +111,7 @@ private val actionReflow = BoundsTransform { _, _ -> tween(210) }
     val haptic = LocalHapticFeedback.current
     // The preferences use logical IDs. A device may implement "game" as "gaming",
     // and resolve() limits the live notification to three slots.
-    val available = QuickActions.available(s.device, s.ringSide)
+    val available = QuickActions.available(s.device)
     val ringing = QuickActions.ringing(available)
     val visibleKeys = if (s.ready) localOrder.filter(available::containsKey).take(3) else localOrder.take(3)
     val previewLabels: List<Pair<String, String>> = when {
@@ -878,7 +878,7 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
         codec(if (actual) state.value("codec") else 8).takeUnless { it == "—" }
     } else null
 
-    val ringingBuds = state.canStop("ring") || state.ringSide.isNotEmpty()
+    val ringingBuds = state.canStop("ring")
     val finder = when {
         scene == null && state.device.optBoolean("findPhone") -> if (ringingBuds) {
             tr("双端响铃中", "Phone and earbuds ringing")
@@ -947,7 +947,7 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
     val actionButtons: List<Pair<String, String>> = when {
         finder != null && scene != null -> listOf("stop" to tr("停止响铃", "Stop ringing"))
         scene == null && (state.ready || finder != null) ->
-            QuickActions.resolve(state.device, order, state.ringSide).map { it.key to it.label }
+            QuickActions.resolve(state.device, order).map { it.key to it.label }
         else -> order.take(3).map { key ->
             key to when (key) {
                 "anc" -> if (anc == 1) noiseName(7) else if (anc == 2) tr("通透关", "Ambient off") else noiseName(2)

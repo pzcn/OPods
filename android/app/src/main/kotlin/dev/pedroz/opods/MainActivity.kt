@@ -343,41 +343,11 @@ class MainActivity : ComponentActivity() {
                     }
                     return
                 }
-                "ringSide" -> {
-                    val side = j.optString("side")
-                    val id = j.optLong("id", -1)
-                    val current = state.state.value
-                    if (id != Live.session || id != current.session || !current.canRingSide(side) ||
-                        !Live.canRingSide(side)) {
-                        result.success(false)
-                    } else if (Live.preview) {
-                        Live.updateRingSide(side)
-                        result.success(true)
-                    } else if (Live.service?.freshWear(side) != true) {
-                        Live.service?.command(json("op" to "refreshWear"))
-                        result.success("checkWear")
-                    } else {
-                        result.success(EarbudFinderAudio.start(this, side))
-                    }
-                    return
-                }
                 "refreshWear" -> {
-                    val service = Live.service
-                    if (service != null && j.optLong("id", -1) == Live.session &&
-                        (!service.freshWear("left") || !service.freshWear("right"))) {
-                        service.command(json("op" to "refreshWear"))
+                    if (j.optLong("id", -1) == Live.session) {
+                        Live.service?.command(json("op" to "refreshWear"))
                     }
                     result.success(null)
-                    return
-                }
-                "stopRingSide" -> {
-                    if (j.optLong("id", -1) != Live.session) {
-                        result.success(false)
-                        return
-                    }
-                    EarbudFinderAudio.stop(notify = true)
-                    if (Live.preview) Live.updateRingSide(null)
-                    result.success(true)
                     return
                 }
                 "whiteNoiseState" -> {

@@ -18,23 +18,19 @@ class PodsStateTest {
     private fun session(extra: JSONObject = JSONObject()) = PodsState(env, frame(extra = extra))
     private fun pending(key: String, value: Int) = json("pendingOps" to listOf(json("key" to key, "value" to value)))
 
-    @Test fun singleBudFinderRequiresConfirmedRemovalAndIdleControls() {
-        fun buds(wear: Int?, charging: Boolean = false) = json("parts" to listOf(
-            json("wear" to 2), json("wear" to wear, "charging" to charging)))
+    @Test fun finderRequiresBothEarbudsRemovedAndNeitherCharging() {
+        fun bud(wear: Int?, charging: Boolean = false) = json("wear" to wear, "charging" to charging)
+        fun ready(vararg buds: JSONObject) = session(json("parts" to buds.toList())).ringReady
+        assertFalse(ready())
+        assertFalse(ready(bud(1)))
+        assertTrue(ready(bud(1), bud(5)))
+        assertTrue(ready(bud(5), bud(1)))
         for (wear in listOf(null, 0, 2, 3, 4, 6, 7)) {
-            assertFalse(session(buds(wear)).canRingSide("right"))
+            assertFalse(ready(bud(wear), bud(1)))
+            assertFalse(ready(bud(5), bud(wear)))
         }
-        for (wear in listOf(1, 5)) {
-            val s = session(buds(wear))
-            assertTrue(s.canRingSide("right"))
-            assertFalse(s.canRingSide("left"))
-            assertFalse(s.canRingSide("other"))
-            assertFalse(s.ringReady)
-            assertFalse(session(buds(wear, true)).canRingSide("right"))
-            assertFalse(session(buds(wear).merged(pending("ring", 1))).canRingSide("right"))
-            assertFalse(session(buds(wear).put("controlsReady", false)).canRingSide("right"))
-        }
-        assertFalse(session().canRingSide("right"))
+        assertFalse(ready(bud(1, charging = true), bud(5)))
+        assertFalse(ready(bud(1), bud(5, charging = true)))
     }
 
     @Test fun offlineRecordsNeverImplyLiveValues() {

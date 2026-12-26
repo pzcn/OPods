@@ -69,8 +69,6 @@ class MonitorService : Service() {
     private var silent = false
     private var presenceTarget: String? = null
     private var syncedDevice: SavedDeviceInfo? = null
-    private val wearReports = WearReports()
-    internal fun freshWear(side: String) = wearReports.fresh(side, SystemClock.elapsedRealtime())
     private var lastFocusTriggerSeq = 0
     private lateinit var privilege: PrivilegeController
     private var cameraLink: CameraLink? = null
@@ -186,10 +184,7 @@ class MonitorService : Service() {
                     cameraLink?.screenChanged(intent.action != Intent.ACTION_SCREEN_OFF)
                     refreshCapsule()
                 }
-                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
-                    WhiteNoiseManager.stop()
-                    EarbudFinderAudio.stop()
-                }
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> WhiteNoiseManager.stop()
                 BluetoothDevice.ACTION_UUID -> {
                     val dev = if (Build.VERSION.SDK_INT >= 33) {
                         intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
@@ -262,13 +257,11 @@ class MonitorService : Service() {
             if (Live.service === this && active && Live.status == "connected" &&
                 intent.getLongExtra("id", -1) == Live.session) {
                 val input = if (action.startsWith("widget.")) {
-                    QuickActions.widgetCommand(Live.snapshot, action, Live.ringSide)
+                    QuickActions.widgetCommand(Live.snapshot, action)
                 } else {
-                    QuickActions.command(Live.snapshot, Cards.config(this).actions, action, Live.ringSide)
+                    QuickActions.command(Live.snapshot, Cards.config(this).actions, action)
                 }
-                if (input != null) {
-                    if (input.str("op") == "stopRingSide") EarbudFinderAudio.stop() else command(input)
-                }
+                if (input != null) command(input)
             } else if (!active) stopSelfResult(startId)
             return START_NOT_STICKY
         }
@@ -343,7 +336,6 @@ class MonitorService : Service() {
     private fun releaseLink() {
         cameraLink?.close()
         cameraLink = null
-        wearReports.reset()
         lastFocusTriggerSeq = 0
         callStopRequested = false
         WhiteNoiseManager.resetSession()
@@ -525,8 +517,6 @@ class MonitorService : Service() {
         val previousPostureAlert = Live.snapshot.optJSONObject("posture")?.optLong("alertSeq", 0L) ?: 0L
         val batch = Live.send(input, data)
         if (batch.has("error")) return failed()
-        // An unchanged wear report need not carry a new device snapshot.
-        if (batch.has("wear_report")) wearReports.record(batch.optInt("wear_report"), receivedAt)
         loop.removeCallbacks(wake)
         if (!batch.isNull("wake_ms")) loop.postDelayed(wake, batch.getLong("wake_ms"))
         val packets = batch.optJSONArray("frames")
@@ -584,7 +574,6 @@ class MonitorService : Service() {
                     }
                 }
             }
-            EarbudFinderAudio.onDeviceUpdate()
             if (Live.status == "connected" && (Live.snapshot.obj("controls").has("offlineZen") ||
                     previous.obj("controls").has("offlineZen"))) {
                 syncZenPlayback(zenCallActive())
@@ -662,7 +651,7 @@ class MonitorService : Service() {
         }
         capsule = display.update(
             now, Live.status, Live.snapshot, options,
-            prefs().getInt("lowThreshold", 15).coerceIn(10, 30), liveHidden == null, Live.ringSide,
+            prefs().getInt("lowThreshold", 15).coerceIn(10, 30), liveHidden == null,
         )
         display.nextUpdateAt?.let { loop.postDelayed(capsuleDeadline, (it - now).coerceAtLeast(1L)) }
     }
@@ -684,14 +673,6 @@ class MonitorService : Service() {
             lastPublished = SystemClock.elapsedRealtime()
             lowAlert = Cards.notify(this, lowAlert, capsule)
         }
-    }
-
-    internal fun refreshActions() {
-        if (!active || Live.status != "connected") return
-        updateCapsule(SystemClock.elapsedRealtime())
-        Cards.surfaces(this)
-        loop.removeCallbacks(redraw)
-        redraw.run()
     }
 
     private fun haltSignals() {
