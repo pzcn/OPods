@@ -38,6 +38,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -730,14 +731,18 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
     val chipGlyph = if (feedback == null) current.glyph else LiveGlyphKind.Buds
     val chipText = feedback ?: current.chipText
     val toggleLabel = if (expanded) tr("收起预览", "Collapse preview") else tr("展开预览", "Expand preview")
+    val togglePreview = {
+        expanded = !expanded
+        feedback = null
+    }
 
-    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 14.dp)) {
         // Dark status bar with animated Live Updates pill chip.
         Box(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color(0xFF12151A))
-                .clickable(role = Role.Button) { expanded = !expanded; feedback = null }
+                .clickable(role = Role.Button, onClick = togglePreview)
                 .semantics { contentDescription = toggleLabel }
                 .padding(horizontal = 14.dp, vertical = 11.dp),
         ) {
@@ -797,34 +802,41 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
             }
         }
 
-        // Demo caption + Expand + Next/Replay controls.
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            kit.Label(
-                if (feedback == null) tr("演示 · ${current.label}", "Demo · ${current.label}")
-                else tr("演示 · 操作反馈", "Demo · Controls"),
-                Modifier.padding(end = 8.dp),
-                size = 13,
-                color = colors.muted,
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                kit.Action(if (expanded) tr("收起", "Hide") else tr("展开", "Expand")) {
-                    expanded = !expanded
-                    feedback = null
-                }
-                if (scenes.size > 1) kit.Action(if (last) tr("重播", "Replay") else tr("下一个", "Next")) {
-                    feedback = null
-                    index = if (last) 0 else safeIndex + 1
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Keep the action widths stable as the demo cycles through longer captions.
+            val iconsOnly = maxWidth < 250.dp * LocalDensity.current.fontScale
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                kit.Label(
+                    if (feedback == null) tr("演示 · ${current.label}", "Demo · ${current.label}")
+                    else tr("演示 · 操作反馈", "Demo · Controls"),
+                    Modifier.weight(1f).padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    size = 13,
+                    color = colors.muted,
+                    maxLines = 2,
+                )
+                val angle by animateFloatAsState(if (expanded) 270f else 90f, tween(180), label = "Preview arrow")
+                PreviewAction(
+                    if (expanded) tr("收起", "Hide") else tr("展开", "Expand"),
+                    R.drawable.ic_card_go,
+                    iconsOnly,
+                    rotation = angle,
+                    click = togglePreview,
+                )
+                if (scenes.size > 1) {
+                    PreviewAction(
+                        if (last) tr("重播", "Replay") else tr("下一个", "Next"),
+                        if (last) R.drawable.ic_dash_refresh else R.drawable.ic_card_go,
+                        iconsOnly,
+                    ) {
+                        feedback = null
+                        index = if (last) 0 else safeIndex + 1
+                    }
                 }
             }
         }
 
         AnimatedVisibility(expanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 NotificationCardPreview(
                     env = env,
                     state = state,
@@ -838,6 +850,25 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
                     color = colors.muted,
                 )
             }
+        }
+    }
+}
+
+@Composable private fun PreviewAction(
+    title: String, icon: Int, iconOnly: Boolean, rotation: Float = 0f, click: () -> Unit,
+) {
+    Row(
+        Modifier.clip(CircleShape)
+            .clickable(role = Role.Button, onClick = click)
+            .semantics { if (iconOnly) contentDescription = title }
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (!iconOnly) kit.Label(title, size = 13, color = colors.primary, bold = true, maxLines = 1)
+        Box(Modifier.graphicsLayer { rotationZ = rotation }) {
+            Glyph(icon, colors.primary, if (iconOnly) 20.dp else 14.dp)
         }
     }
 }

@@ -1438,6 +1438,57 @@ class ComposeScreenTest {
         capture("quick-actions")
     }
 
+    @Test fun previewActionsStayInlineAndCycleWithoutChangingSettings() =
+        checkLivePreviewActions(MiuixKit, english = false)
+
+    @Config(qualifiers = "w320dp-h720dp-xhdpi")
+    @Test fun previewActionsFitLargeEnglishTextOnNarrowMd3eScreens() =
+        checkLivePreviewActions(Md3eKit, english = true)
+
+    private fun checkLivePreviewActions(renderer: PodsKit, english: Boolean) {
+        if (english) NativeLanguage.resolve("en", "en")
+        try {
+            val options = json("step" to 0, "connect" to true, "caseBattery" to false, "wear" to false,
+                "anc" to false, "game" to false, "low" to false, "chargeStart" to false,
+                "findBuds" to false, "findPhone" to false)
+            vm.environment(json(ONBOARDING_COMPLETE to true, "liveSupported" to true, "live" to true,
+                "promotable" to true, "liveOptions" to options, "textScaleEnabled" to true,
+                "textScale" to if (english) 1.5 else 1.0, "theme" to if (english) "dark" else "light"))
+            vm.accept(demoFrame())
+            val edits = mutableListOf<String>()
+            ui.setContent {
+                OPodsApp(vm, { method, _, done ->
+                    if (method == "notification") edits += method
+                    done(true)
+                }, renderer)
+            }
+            ui.onNodeWithContentDescription(Page.Settings.title).performClick()
+            ui.onNodeWithText(Page.LiveSettings.title).performScrollTo().performClick()
+            fun action(zh: String, en: String) =
+                if (english) ui.onNodeWithContentDescription(en) else ui.onNodeWithText(zh)
+            val expand = action("展开", "Expand")
+            val next = action("下一个", "Next")
+            val a = expand.assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+            val b = next.assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+            assertEquals(a.center.y, b.center.y, 1f)
+            check(a.right <= b.left)
+            val prefix = if (english) "preview-md3e" else "preview-miuix"
+            capture(prefix, settle = false)
+            expand.performClick()
+            next.performClick()
+            val replay = action("重播", "Replay")
+            replay.assertIsDisplayed()
+            capture("$prefix-replay")
+            replay.performClick()
+            next.assertIsDisplayed()
+            action("收起", "Hide").performClick()
+            expand.assertIsDisplayed()
+            ui.runOnIdle { assertEquals(emptyList<String>(), edits) }
+        } finally {
+            NativeLanguage.resolve("zh", "zh")
+        }
+    }
+
     @Test fun notificationContentAndDurationWriteOnlyTheirOwnFields() {
         val edits = mutableListOf<org.json.JSONObject>()
         vm.environment(json(ONBOARDING_COMPLETE to true, "notifBuds" to true, "liveSupported" to true,
