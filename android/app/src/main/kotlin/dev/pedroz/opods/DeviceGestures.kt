@@ -49,7 +49,7 @@ import kotlinx.coroutines.delay
             20 !in s.device.arr("capabilities").ints() ->
                 tr("仅控制耳机内置的拍照开关", "Controls the built-in earbud switch only")
             access.status == AccessStatus.READY ->
-                tr("解锁手机并打开相机，双击或双捏耳机拍照", "Unlock your phone, open Camera and double-tap or double-press an earbud.")
+                tr("打开相机后，双击或者双捏耳机拍照。", "Open the camera, then double-tap or double-squeeze an earbud to take a photo.")
             else -> tr("可开启耳机手势。如需 OPods 模拟快门，请在高级设置中授权",
                 "You can enable the gesture now. Authorize OPods in Advanced settings to send the shutter key.")
         }
