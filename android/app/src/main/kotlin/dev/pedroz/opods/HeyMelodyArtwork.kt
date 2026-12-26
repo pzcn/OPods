@@ -348,21 +348,21 @@ internal object HeyMelodyArtwork {
         val attempts = mutableListOf<Attempt>()
         val metaReply = post(CONTROL_URL, body, requestHeaders(key, body), MAX_METADATA)
         if (metaReply.bytes == null) {
-            attempts += Attempt("欢律云端", CONTROL_URL, metaReply.status)
+            attempts += Attempt("云端图源", CONTROL_URL, metaReply.status)
             return FetchResult(retryable = metaReply.retryable, attempts = attempts)
         }
         val parsed = parseControlResponse(productId, String(metaReply.bytes, Charsets.UTF_8))
         val meta = when (parsed) {
             is MetaParse.Found -> {
-                attempts += Attempt("欢律云端", CONTROL_URL, metaReply.status)
+                attempts += Attempt("云端图源", CONTROL_URL, metaReply.status)
                 parsed.meta
             }
             MetaParse.Empty -> {
-                attempts += Attempt("欢律云端", CONTROL_URL, "${metaReply.status} · 未收录")
+                attempts += Attempt("云端图源", CONTROL_URL, "${metaReply.status} · 未收录")
                 return FetchResult(empty = true, attempts = attempts)
             }
             is MetaParse.Invalid -> {
-                attempts += Attempt("欢律云端", CONTROL_URL, "${metaReply.status} · ${parsed.reason}")
+                attempts += Attempt("云端图源", CONTROL_URL, "${metaReply.status} · ${parsed.reason}")
                 return FetchResult(attempts = attempts)
             }
         }
@@ -370,24 +370,24 @@ internal object HeyMelodyArtwork {
         val cleanUrl = meta.url.substringBefore('?')
         val zipReply = get(meta.url, MAX_ARCHIVE)
         if (zipReply.bytes == null) {
-            attempts += Attempt("欢律资源包", cleanUrl, zipReply.status)
+            attempts += Attempt("图片资源包", cleanUrl, zipReply.status)
             return FetchResult(retryable = zipReply.retryable, attempts = attempts)
         }
         val actualHash = sha256Hex(zipReply.bytes)
         if (!MessageDigest.isEqual(actualHash.toByteArray(Charsets.US_ASCII), meta.sha256.toByteArray(Charsets.US_ASCII))) {
-            attempts += Attempt("欢律资源包", cleanUrl, "${zipReply.status} · 摘要校验失败")
+            attempts += Attempt("图片资源包", cleanUrl, "${zipReply.status} · 摘要校验失败")
             return FetchResult(retryable = true, attempts = attempts)
         }
         val extracted = extractStaticImage(zipReply.bytes)
         if (extracted == null) {
-            attempts += Attempt("欢律资源包", cleanUrl, "${zipReply.status} · 不含有效静图")
+            attempts += Attempt("图片资源包", cleanUrl, "${zipReply.status} · 不含有效静图")
             return FetchResult(attempts = attempts)
         }
         if (!decode(extracted.bytes)) {
-            attempts += Attempt("欢律资源包", cleanUrl, "${zipReply.status} · 图片解码失败")
+            attempts += Attempt("图片资源包", cleanUrl, "${zipReply.status} · 图片解码失败")
             return FetchResult(attempts = attempts)
         }
-        attempts += Attempt("欢律资源包", cleanUrl, "${zipReply.status} · ${extracted.role}")
+        attempts += Attempt("图片资源包", cleanUrl, "${zipReply.status} · ${extracted.role}")
         return FetchResult(
             bytes = extracted.bytes,
             sha256 = meta.sha256,

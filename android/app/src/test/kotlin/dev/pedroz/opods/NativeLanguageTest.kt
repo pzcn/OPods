@@ -67,14 +67,14 @@ class NativeLanguageTest {
     @Test fun cachedArtworkTranslatesOnlyKnownLabelsAndDiagnostics() {
         val entry = JSONObject("""{"colorName":"曜石黑","choices":[{"name":"配色 2"},{"name":"My custom color"}],
             "localError":"读取图片地址表 失败 · IOException",
-            "attempts":[{"kind":"欢律云端","result":"HTTP 200 · 业务码 24","url":"https://example.com/白色"}]}""")
+            "attempts":[{"kind":"云端图源","result":"HTTP 200 · 业务码 24","url":"https://example.com/白色"}]}""")
         ArtworkText.translate(entry)
         assertEquals("Obsidian Black", entry.getString("colorName"))
         assertEquals("Color 2", entry.getJSONArray("choices").getJSONObject(0).getString("name"))
         assertEquals("My custom color", entry.getJSONArray("choices").getJSONObject(1).getString("name"))
         assertEquals("Failed to read the artwork index · IOException", entry.getString("localError"))
         val attempt = entry.getJSONArray("attempts").getJSONObject(0)
-        assertEquals("HeyMelody cloud", attempt.getString("kind"))
+        assertEquals("Cloud artwork", attempt.getString("kind"))
         assertEquals("HTTP 200 · Service code 24", attempt.getString("result"))
         assertEquals("https://example.com/白色", attempt.getString("url"))
     }

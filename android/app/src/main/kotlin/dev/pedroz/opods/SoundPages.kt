@@ -704,7 +704,7 @@ private fun formatWhiteNoiseCountdown(ms: Long): String {
         val isDownloading = downloadingId == id
         val sizeText = formatWhiteNoiseSize(track.optLong("sizeBytes"))
         val subtitle = buildList {
-            add(if (custom) tr("本地音频", "Local audio") else if (cached) tr("已缓存至本地", "Cached offline") else tr("欢律云端音源", "HeyMelody cloud"))
+            add(if (custom) tr("本地音频", "Local audio") else if (cached) tr("已缓存至本地", "Cached offline") else tr("云端音源", "Cloud audio"))
             if (sizeText.isNotEmpty()) add(sizeText)
             if (supportsFocus && isDefault) add(tr("当前默认白噪音", "Current default"))
         }.joinToString(" · ")

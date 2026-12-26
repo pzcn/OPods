@@ -34,8 +34,7 @@ private fun symmetryNotes(values: Map<String, Int>): List<String> = MobilityPair
 @Composable internal fun Screen.MobilityGuide(values: Map<String, Int>, history: Boolean = false) {
     var open by remember(values) { mutableStateOf(false) }
     val notes = symmetryNotes(values)
-    val summary = if (history || notes.isEmpty()) tr("欢律参考区间与分龄研究均值", "HeyMelody ranges and study averages by age")
-        else notes.joinToString("\n")
+    val summary = if (!history && notes.isNotEmpty()) notes.joinToString("\n") else null
     kit.Link(tr("成人活动度参考", "Adult range of motion"), summary, icon = R.drawable.ic_health_ruler) { open = true }
     if (open) {
         val browser = LocalUriHandler.current
@@ -50,8 +49,8 @@ private fun symmetryNotes(values: Map<String, Int>): List<String> = MobilityPair
                 SegmentedTabs(MobilityAge.entries.map { it.years }, index) { index = it }
                 ComparisonTable(values, age)
                 kit.Label(
-                    tr("欢律的参考区间不分年龄。研究均值来自 400 名无颈部不适的成年人，每组 100 人，使用颈部量角仪测量。耳机测量方式不同，结果仅供参考。",
-                        "HeyMelody uses the same ranges for all ages. Study averages come from 400 adults without neck symptoms, 100 per group, measured with a CROM instrument. Earbuds measure differently. These figures are for reference only."),
+                    tr("切换年龄组时，只有组均值会变化。2014 年的研究用颈部量角仪测量了 400 名无颈部不适的成年人，每组 100 人。耳机测量方式不同，结果仅供参考。",
+                        "Only the mean changes when you switch age groups. A 2014 study used a CROM instrument to measure 400 adults without neck symptoms, 100 per group. Earbuds measure differently, so use these figures as a guide."),
                     size = 13, color = colors.muted,
                 )
                 if (notes.isNotEmpty()) {
@@ -59,13 +58,17 @@ private fun symmetryNotes(values: Map<String, Int>): List<String> = MobilityPair
                     kit.Label(tr("左右对称性", "Left and right"), size = 15, bold = true)
                     notes.forEach { kit.Label(it, size = 14) }
                     kit.Label(
-                        tr("欢律用两侧角度差除以较小的一侧。转头相差不超过 15%、侧屈不超过 10% 时，显示对称性良好。",
-                            "HeyMelody divides the difference by the smaller angle. It considers the sides similar up to 15% for rotation and 10% for side bending."),
+                        tr("以较小一侧的角度为基准，左右转头相差不超过 15%、左右侧屈相差不超过 10% 时，显示对称性良好。",
+                            "The sides are rated similar if the difference is at most 15% of the smaller angle for rotation or 10% for side bending."),
                         size = 13, color = colors.muted,
                     )
                 }
                 kit.Label(mobilityAdvice(values), size = 14, color = colors.text)
-                kit.Link(tr("查看研究", "View study"), "Swinkels & Swinkels-Meewisse · 2014") {
+                kit.Link(
+                    tr("查看研究", "View study"),
+                    "Swinkels & Swinkels-Meewisse",
+                    icon = R.drawable.ic_dash_guide,
+                ) {
                     try {
                         browser.openUri("https://pubmed.ncbi.nlm.nih.gov/24573069/")
                     } catch (_: IllegalArgumentException) {
@@ -107,7 +110,7 @@ internal fun mobilityAdvice(values: Map<String, Int>): String {
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        line(tr("方向", "Motion"), tr("本次", "Yours"), tr("欢律参考", "Range"), tr("组均值", "Mean"), header = true)
+        line(tr("方向", "Motion"), tr("本次", "Yours"), tr("参考区间", "Range"), tr("组均值", "Mean"), header = true)
         kit.Divider(0)
         assessmentOrder.forEach { item ->
             line(item.label, values[item.key]?.let { "$it°" } ?: "—", item.interval, "${age.mean(item)}°")

@@ -185,8 +185,8 @@ private fun Screen.AboutContent(scroll: ScrollState) {
                                         icon = R.drawable.ic_dash_theme,
                                     ) { open("compose-miuix-ui/miuix") }
                                     kit.Link(
-                                        "HeyMelody for Windows",
-                                        "swift-lee/heymelody-windows",
+                                        "swift-lee",
+                                        tr("Windows 耳机管理工具", "Earbud manager for Windows"),
                                         icon = R.drawable.ic_card_laptop,
                                     ) { open("swift-lee/heymelody-windows") }
                                 }

@@ -1516,7 +1516,8 @@ class ComposeScreenTest {
         ui.onNodeWithText("GPL-3.0", substring = true).assertDoesNotExist()
         ui.onNodeWithText("OPPO 与一加耳机伴侣").assertDoesNotExist()
         ui.onNodeWithText("项目主页").assertExists()
-        ui.onNodeWithText("HeyMelody for Windows").assertExists()
+        ui.onNodeWithText("swift-lee").assertHasClickAction()
+        ui.onNodeWithText("Windows 耳机管理工具").assertExists()
         ui.onNodeWithText("InstallerX Revived").assertDoesNotExist()
         capture("about-light")
         vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.0-dev", "theme" to "dark"))
@@ -1634,9 +1635,9 @@ class ComposeScreenTest {
         val settingsY = top("关于")
         ui.onNodeWithText("关于").performClick()
         ui.onRoot().performTouchInput { swipeUp() }
-        val creditsY = top("HeyMelody for Windows")
+        val creditsY = top("swift-lee")
         restoration.emulateSavedInstanceStateRestore()
-        assertEquals("Restored About", creditsY, top("HeyMelody for Windows"), 2f)
+        assertEquals("Restored About", creditsY, top("swift-lee"), 2f)
         ui.onNodeWithContentDescription("返回").performClick()
         assertEquals("Restored Settings", settingsY, top("关于"), 2f)
     }
@@ -1962,7 +1963,8 @@ class ComposeScreenTest {
     }
 
     @Test fun aboutVersionStillUnlocksDebugAndLicensesRemainInProjectLinks() {
-        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.44-preview"))
+        val catalog = json("source" to "heymelody", "version" to 2610130001L, "modelCount" to 137)
+        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "0.11.44-preview", "whitelist" to catalog))
         vm.accept(demoFrame())
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
         openAbout()
@@ -1972,6 +1974,8 @@ class ComposeScreenTest {
         ui.onNodeWithText("首次使用引导").assertDoesNotExist()
         version.performTouchInput { click() }
         ui.onNodeWithText("首次使用引导").assertIsDisplayed()
+        ui.onNodeWithText("云端型号库").assertExists()
+        ui.onNodeWithText("版本 2610130001").assertExists()
         ui.onNodeWithContentDescription("返回").performClick()
         version.assertIsDisplayed()
         ui.onNodeWithText("开源许可").performClick()
@@ -1992,7 +1996,7 @@ class ComposeScreenTest {
         openAbout()
         ui.onNodeWithText("0.11.44-1234567").performScrollTo().assertIsDisplayed().assertIsEnabled()
         capture("$capturePrefix-short")
-        ui.onNodeWithText("HeyMelody for Windows").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("swift-lee").performScrollTo().assertIsDisplayed()
         ui.mainClock.advanceTimeBy(300)
         capture("$capturePrefix-scrolled")
         // A transparent title still has semantics. Check the rendered glyphs.

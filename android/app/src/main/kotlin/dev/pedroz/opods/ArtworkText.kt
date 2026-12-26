@@ -29,7 +29,7 @@ internal object ArtworkText {
     )
 
     private val messages = mapOf(
-        "欢律云端" to "HeyMelody cloud", "欢律资源包" to "HeyMelody assets",
+        "云端图源" to "Cloud artwork", "图片资源包" to "Artwork package",
         "官方图源" to "Official artwork", "自定义图片" to "Custom image",
         "官网配色图" to "Official color image", "官网配色列表" to "Official color list",
         "自定义清单" to "Custom manifest", "图片内容无效" to "Invalid image",

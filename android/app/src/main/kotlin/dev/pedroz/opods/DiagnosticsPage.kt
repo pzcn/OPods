@@ -58,7 +58,13 @@ private fun probeDisclaimer() = tr(
         val db = env.obj("whitelist")
         Section(tr("型号库", "Device catalog"))
         kit.Panel {
-            kit.Info(db.str("source"), db.str("fileName"), db.optInt("modelCount").toString())
+            val source = when (db.str("source")) {
+                "heymelody" -> tr("云端型号库", "Cloud catalog")
+                "builtin" -> tr("内置型号库", "Built-in catalog")
+                else -> tr("当前型号库", "Current catalog")
+            }
+            val version = db.optLong("version").takeIf { it > 0 }?.let { tr("版本 $it", "Version $it") }
+            kit.Info(source, version, db.optInt("modelCount").toString())
             kit.Toggle(tr("自动同步", "Sync automatically"), db.optBoolean("auto", true)) { command("whitelistConfig", "auto" to it) }
             kit.CommandRow(tr("立即同步", "Sync now")) { command("whitelistSync") }
             kit.CommandRow(tr("恢复内置型号库", "Restore built-in catalog"), destructive = true) { command("whitelistReset") }

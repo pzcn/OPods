@@ -486,7 +486,7 @@ private fun motionIssue(code: Int): String = when (code) {
 
     val showReference = direction == null && reviewReading == null && results.isNotEmpty() && (!guided || next == null)
     Section(when {
-        showReference -> tr("检测结果 · 欢律参考", "Results · HeyMelody ranges")
+        showReference -> tr("检测结果", "Results")
         !guided -> tr("选择检测方向", "Choose a movement")
         else -> tr("检测方向", "Directions")
     })

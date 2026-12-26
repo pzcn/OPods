@@ -365,8 +365,9 @@ internal object WhiteNoiseManager {
                     error = reply.status
                 } else {
                     val root = JSONObject(String(bytes, Charsets.UTF_8))
-                    if (root.optInt("code", -1) != 0) {
-                        error = root.optString("msg", "同步失败")
+                    val code = root.optInt("code", -1)
+                    if (code != 0) {
+                        error = tr("音源同步失败", "Could not sync audio") + if (code == -1) "" else " ($code)"
                     } else {
                         val data = root.optJSONArray("data")
                         val parsed = JSONArray()
@@ -393,13 +394,13 @@ internal object WhiteNoiseManager {
                         if (parsed.length() > 0) {
                             catalog = parsed.toString()
                         } else {
-                            error = "未找到可用音源"
+                            error = tr("未找到可用音源", "No audio available")
                         }
                     }
                 }
             } catch (e: Exception) {
                 Log.w("OPods", "White noise catalog sync failed", e)
-                error = "无法连接欢律资源库"
+                error = tr("无法连接音源库", "Could not connect to the audio library")
             } finally {
                 main.post {
                     if (token !== sessionToken) return@post
