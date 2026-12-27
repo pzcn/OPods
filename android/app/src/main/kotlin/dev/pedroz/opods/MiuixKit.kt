@@ -164,7 +164,7 @@ internal object MiuixKit : PodsKit {
         select: (Int) -> Unit,
         bannerText: String?,
         dockVisible: Boolean,
-        dockPeekProgress: (() -> Float)?,
+        dockPeekProgress: DockPeek?,
         body: @Composable (PaddingValues) -> Unit,
     ) {
         val glassMode = LocalGlassMode.current

@@ -1,6 +1,5 @@
 package dev.pedroz.opods
 
-import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.PredictiveBackHandler
@@ -31,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -171,8 +171,14 @@ private class PagePosition(
 
 private data class PeekSnapshot(
     val fromPage: Page, val page: Page, val depth: Int, val position: PagePosition,
-    val modelReturn: LobbyModelReturn? = null,
-)
+    val direction: Float, val modelReturn: LobbyModelReturn?,
+) {
+    val motion = when {
+        modelReturn != null -> BackMotion.Model
+        direction == 0f -> BackMotion.Center
+        else -> BackMotion.Slide
+    }
+}
 
 // Keep saveable state for tabs and the stack, including pages not currently composed.
 // A page opened from the device lobby can also exist as a separate root tab.
@@ -214,7 +220,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
         stack = listOf(p.name)
     }
     fun back() {
-        if (returnToSystem) activity?.finish()
+        if (returnToSystem) activity.finish()
         else if (stack.size > 1) stack = stack.dropLast(1)
         else if (page != Page.Home) root(Page.Home)
     }
@@ -264,7 +270,8 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     val canBack = !returnToSystem && (stack.size > 1 || main && page != Page.Home)
     val backScope = rememberCoroutineScope()
     val backProgress = remember { Animatable(0f) }
-    var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val material = kit === Md3eKit
+    var rebound by remember { mutableStateOf<Job?>(null) }
     var backCommitting by remember { mutableStateOf(false) }
     var settledStack by remember { mutableStateOf<List<String>?>(null, referentialEqualityPolicy()) }
     val positions = rememberPagePositions(stack, tabs)
@@ -284,7 +291,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             backProgress.snapTo(0f)
         }
     }
-    fun capturePeek(): PeekSnapshot? {
+    fun capturePeek(edge: Int): PeekSnapshot? {
         val prev = previousPage ?: return null
         val position = positions[prev to previousDepth] ?: return null
         val modelReturn = if (page == Page.Lobby && prev == Page.Home) {
@@ -292,34 +299,40 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             val saved = s.saved ?: return null
             LobbyModelReturn(s.deviceId.lowercase(), s.lobbyThumbnail(saved))
         } else null
-        return PeekSnapshot(page, prev, previousDepth, position.snapshot(), modelReturn)
+        return PeekSnapshot(page, prev, previousDepth, position.snapshot(), backDirection(edge, material), modelReturn)
     }
     // Consume repeated presses while the gesture owns the stack, including the last
     // frames before the destination takes over its back handler.
     BackHandler(enabled = backCommitting) { }
     PredictiveBackHandler(enabled = canBack && !backCommitting) { events ->
         val origin = stack
+        rebound?.cancel()
+        val speed = BackGestureSpeed()
+        val animate = android.animation.ValueAnimator.areAnimatorsEnabled()
         var moved = false
         try {
             events.collect { event ->
-                backEdge = event.swipeEdge
+                if (!animate || stack !== origin) return@collect
+                speed.add(event)
                 val p = event.progress.coerceIn(0f, 1f)
                 if (p > 0.001f) {
-                    if (!moved) peeking = capturePeek()
+                    if (!moved) peeking = capturePeek(event.swipeEdge)
                     moved = true
                 }
                 // Leave room to finish the motion after release even at maximum gesture progress.
-                backProgress.snapTo(p * if (peeking?.modelReturn != null) .8f else .48f)
+                val motion = peeking?.motion ?: return@collect
+                backProgress.snapTo(p * motion.previewLimit)
             }
             val snap = peeking
-            if (moved && snap != null && backProgress.value > 0.005f) {
+            if (moved && snap != null && stack === origin && backProgress.value > 0.005f) {
                 backCommitting = true
+                val duration = snap.motion.settleMillis(backProgress.value, speed.release())
+                val easing = if (snap.motion == BackMotion.Center) MaterialBackEasing else MiuixNavEasing
                 // Run commit & settle cleanup on backScope so flipping enabled = false
                 // (from backCommitting or canBack becoming false) never cancels the settle wait.
                 backScope.launch {
                     try {
-                        val duration = if (snap.modelReturn != null) (320 - 140 * backProgress.value).toInt() else 210
-                        backProgress.animateTo(1f, tween(duration, easing = MiuixNavEasing))
+                        backProgress.animateTo(1f, tween(duration, easing = easing))
                         if (stack === origin) {
                             back()
                             val committed = stack
@@ -348,8 +361,8 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             }
         } catch (_: CancellationException) {
             if (!backCommitting) {
-                backScope.launch {
-                    backProgress.animateTo(0f, spring(0.86f, 480f))
+                rebound = backScope.launch {
+                    backProgress.animateTo(0f, spring(1f, 520f))
                     if (!backCommitting) peeking = null
                 }
             }
@@ -367,16 +380,22 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             else -> tabs.indexOf(Page.valueOf(stack.first())).coerceAtLeast(0)
         }
     }
-    val dockPeek: (() -> Float)? = remember(main, peeking) {
+    val dockPeek = remember(main, peeking) {
         val peek = peeking
         if (!main && peek != null && peek.depth == 1 && peek.page in tabs) {
-            { backProgress.value }
+            DockPeek(if (peek.motion == BackMotion.Slide) peek.direction else 0f) {
+                when (peek.motion) {
+                    BackMotion.Slide -> backProgress.value
+                    BackMotion.Center -> ((backProgress.value - .32f) / .68f).coerceIn(0f, 1f)
+                    BackMotion.Model -> ((backProgress.value - .25f) / .75f).coerceIn(0f, 1f)
+                }
+            }
         } else null
     }
     val navDepthProgress by navTransition.animateFloat(
         // A committed gesture has already moved the page to its final position.
         transitionSpec = {
-            if (settledStack === stack) snap()
+            if (material || settledStack === stack) snap()
             else tween(if (targetState.second < initialState.second) 320 else 340, easing = MiuixNavEasing)
         },
         label = "NavDepthProgress",
@@ -541,26 +560,24 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 val returning = snap?.modelReturn?.takeIf { it.device == s.deviceId.lowercase() }
                 CompositionLocalProvider(LocalSharedScope provides this, LocalModelReturn provides returning) {
                     Box(Modifier.fillMaxSize()) {
-                        // Miuix / HyperOS underlying previous page with exact saved scroll & top-bar state
+                        // Keep the preview's scroll and top bar independent of the live destination.
                         if (snap != null) {
-                            val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clearAndSetSemantics {}
-                                    .graphicsLayer {
-                                        val bp = backProgress.value
-                                        if (returning != null) alpha = ((bp - .25f) / .65f).coerceIn(0f, 1f)
-                                        else translationX = -sign * size.width * 0.25f * (1f - bp)
-                                    }
-                                    .drawWithContent {
-                                        drawContent()
-                                        val scrimAlpha = (0.26f * (1f - backProgress.value)).coerceIn(0f, 0.26f)
-                                        if (returning == null && scrimAlpha > 0.002f) {
-                                            drawRect(Color.Black.copy(alpha = scrimAlpha))
-                                        }
-                                    },
-                            ) {
+                            val underlay = Modifier.fillMaxSize().clearAndSetSemantics {}
+                            val preview = when {
+                                returning != null -> underlay.graphicsLayer {
+                                    alpha = ((backProgress.value - .25f) / .65f).coerceIn(0f, 1f)
+                                }
+                                snap.motion == BackMotion.Center -> underlay.centerBack(incoming = true) { backProgress.value }
+                                else -> underlay.graphicsLayer {
+                                    val parallax = minOf(size.width * .25f, 112.dp.toPx())
+                                    translationX = -snap.direction * parallax * (1f - backProgress.value)
+                                }.drawWithContent {
+                                    drawContent()
+                                    val scrimAlpha = (0.26f * (1f - backProgress.value)).coerceIn(0f, 0.26f)
+                                    if (scrimAlpha > 0.002f) drawRect(Color.Black.copy(alpha = scrimAlpha))
+                                }
+                            }
+                            Box(preview) {
                                 CompositionLocalProvider(LocalPageLeaving provides true, LocalLobbyThumbnail provides returning?.thumbnail) {
                                     DestinationContent(
                                         remember(screen) { screen.backPreview() },
@@ -602,6 +619,15 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                         slideInHorizontally(tween(320, easing = MiuixNavEasing)) { direction * it } togetherWith
                                             slideOutHorizontally(tween(320, easing = MiuixNavEasing)) { -direction * it }
                                     }
+                                    material -> {
+                                        // Use the same depth cue for toolbar clicks and buttons without progress.
+                                        val popping = after < before
+                                        val enter = scaleIn(tween(250, easing = MaterialBackEasing),
+                                            initialScale = if (popping) 1.10f else .90f) + fadeIn(tween(160, 78))
+                                        val exit = scaleOut(tween(180, easing = MaterialBackEasing),
+                                            targetScale = if (popping) .90f else 1.10f) + fadeOut(tween(115))
+                                        enter togetherWith exit
+                                    }
                                     after < before ->
                                         slideInHorizontally(tween(320, easing = MiuixNavEasing)) { -it / 4 } togetherWith
                                             slideOutHorizontally(tween(320, easing = MiuixNavEasing)) { it }
@@ -628,7 +654,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             val isModalPair = fromPage == Page.Board || toPage == Page.Board ||
                                 fromPage == Page.Welcome || toPage == Page.Welcome ||
                                 (fromPage == Page.Lobby && toPage == Page.Home) || (fromPage == Page.Home && toPage == Page.Lobby)
-                            val isDepthSlide = navTransition.isRunning && snap == null && settledStack !== stack &&
+                            val isDepthSlide = !material && navTransition.isRunning && snap == null && settledStack !== stack &&
                                 fromDepth != toDepth && !isModalPair
                             val lowDepth = minOf(fromDepth, toDepth)
                             val depthSpan = (maxOf(fromDepth, toDepth) - lowDepth).coerceAtLeast(1)
@@ -636,21 +662,30 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             val isTopSlidingPage = isDepthSlide && depth == maxOf(fromDepth, toDepth)
                             val isUnderlyingPage = isDepthSlide && depth == lowDepth
 
-                            // Apply swipe translation ONLY to the outgoing page `fromPage`.
-                            // During exit disposal `fromPage` remains strictly offscreen at +width while `toPage` enters at x = 0.
+                            // Keep the outgoing surface in its final pose until disposal.
                             val itemMod = when {
                                 returning != null && destination == Page.Lobby -> Modifier.fillMaxSize()
                                     .graphicsLayer { alpha = (1f - backProgress.value / .4f).coerceIn(0f, 1f) }
                                     .background(colors.surface)
+                                snap?.motion == BackMotion.Center && destination == snap.fromPage ->
+                                    Modifier.fillMaxSize().centerBack(incoming = false) { backProgress.value }
+                                        .background(colors.surface)
                                 snap != null && destination == snap.fromPage -> {
-                                    val sign = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                                    val sign = snap.direction
                                     Modifier
                                         .fillMaxSize()
                                         .graphicsLayer {
                                             val bp = backProgress.value
-                                            val radius = (bp.coerceIn(0f, 0.48f) / 0.48f * 26f).dp
-                                            translationX = sign * bp * size.width
-                                            alpha = if (bp >= 0.999f) 0f else 1f
+                                            val limit = BackMotion.Slide.previewLimit
+                                            val radius = (bp.coerceIn(0f, limit) / limit * 26f).dp
+                                            // A tablet shouldn't fling a whole landscape window across the display.
+                                            val travel = minOf(size.width, MaxSlideTravel.toPx())
+                                            translationX = sign * bp * travel
+                                            alpha = when {
+                                                bp >= .999f -> 0f
+                                                travel < size.width -> ((1f - bp) / (1f - limit)).coerceIn(0f, 1f)
+                                                else -> 1f
+                                            }
                                             clip = true
                                             shape = RoundedCornerShape(radius)
                                             shadowElevation = 20.dp.toPx() * (1f - bp)

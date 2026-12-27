@@ -1,6 +1,7 @@
 package dev.pedroz.opods
 
 import android.app.Application
+import androidx.activity.BackEventCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -3086,6 +3087,59 @@ class ComposeScreenTest {
     }
 
     @Test fun predictiveBackPreservesScrolledPreviousPage() = checkScrolledBackPreview(floating = true)
+
+    @Test fun predictiveButtonPreviewHasNoSideAndCancelsInPlace() =
+        checkBackMotion(MiuixKit, BackEventCompat.EDGE_NONE)
+
+    @Test fun predictiveMaterialPreviewZoomsRatherThanSliding() =
+        checkBackMotion(Md3eKit, BackEventCompat.EDGE_RIGHT)
+
+    @Test @Config(qualifiers = "w840dp-h720dp-xhdpi")
+    fun predictiveWidePreviewLimitsTravelAndCommitsOnce() =
+        checkBackMotion(MiuixKit, BackEventCompat.EDGE_RIGHT)
+
+    private fun checkBackMotion(renderer: PodsKit, edge: Int) {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "appVersion" to "test-version"))
+        vm.accept(demoFrame())
+        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        ui.setContent {
+            dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            OPodsApp(vm, dispatch, renderer)
+        }
+        openAbout()
+        fun version() = ui.onNodeWithText("test-version").fetchSemanticsNode().boundsInRoot
+        val before = version()
+        val width = ui.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val slide = renderer === MiuixKit && edge == BackEventCompat.EDGE_RIGHT
+        fun preview() {
+            val x = if (edge == BackEventCompat.EDGE_NONE) Float.NaN else width
+            val event = BackEventCompat(x, 400f, if (slide) .92f else .34f, edge)
+            ui.runOnIdle {
+                dispatcher.dispatchOnBackStarted(event)
+                dispatcher.dispatchOnBackProgressed(event)
+            }
+            ui.mainClock.advanceTimeBy(64)
+        }
+        preview()
+        val mid = version()
+        if (slide) {
+            val travel = before.center.x - mid.center.x
+            org.junit.Assert.assertTrue("Wide window travel $travel / $width", travel in (width * .2f)..(width * .4f))
+        } else {
+            val scale = mid.width / before.width
+            org.junit.Assert.assertTrue("Preview scale $scale", scale in 0.90f..0.99f)
+            assertEquals(width / 2 + (before.center.x - width / 2) * scale, mid.center.x, 2f)
+        }
+        capture("back-${if (slide) "wide" else if (renderer === Md3eKit) "material" else "button"}", settle = false)
+        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        ui.mainClock.advanceTimeBy(650)
+        assertEquals(before, version())
+        preview()
+        ui.runOnIdle { dispatcher.onBackPressed() }
+        ui.mainClock.advanceTimeBy(450)
+        ui.onNodeWithText("test-version").assertDoesNotExist()
+        ui.onNodeWithText("关于").assertIsDisplayed()
+    }
 
     @Test fun predictiveBackKeepsPositionAboveFixedDock() = checkScrolledBackPreview(floating = false)
 

@@ -1,6 +1,6 @@
 package dev.pedroz.opods
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -14,10 +14,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -28,8 +32,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -47,6 +53,40 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
 private enum class OnboardingStep { Welcome, Appearance, Access, Guide }
 
+// Do not let a second pointer skip setup or open a permission prompt from the preview.
+internal fun Modifier.blockStepInput(block: Boolean): Modifier = if (!block) this else pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+    }
+}
+
+// Seek the same transition as a button press. The logical state stays unchanged until commit.
+@Composable private fun Screen.onboardingTransition(value: Int, onBack: () -> Unit): Transition<Int> {
+    val previous = value - 1
+    val state = remember { SeekableTransitionState(value) }
+    val transition = rememberTransition(state, "OnboardingStage")
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(value)
+    val enabled = value > 0 && !readOnly && !LocalPageLeaving.current
+    LaunchedEffect(value) { state.animateTo(value) }
+    PredictiveBackHandler(enabled = enabled) { events ->
+        val animate = android.animation.ValueAnimator.areAnimatorsEnabled()
+        try {
+            events.collect { event ->
+                if (animate && previous >= 0 && latest == value) {
+                    state.seekTo(event.progress.coerceIn(0f, 1f) * .56f, previous)
+                }
+            }
+            if (previous >= 0 && latest == value) onBack()
+        } catch (_: CancellationException) {
+            if (latest == value && state.targetState == previous) {
+                scope.launch { state.animateTo(value, tween(160, easing = EaseOutCubic)) }
+            }
+        }
+    }
+    return transition
+}
+
 private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOutSlowInEasing): Float {
     if (end <= start) return if (t >= end) 1f else 0f
     return easing.transform(((t - start) / (end - start)).coerceIn(0f, 1f))
@@ -54,7 +94,6 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
 
 @Composable private fun Screen.Welcome() {
     var step by rememberSaveable { mutableStateOf(OnboardingStep.Welcome) }
-    var forward by remember { mutableStateOf(true) }
     var returning by remember { mutableStateOf(false) }
     var skipping by remember { mutableStateOf(false) }
     var fromT by remember { mutableFloatStateOf(0f) }
@@ -66,12 +105,12 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     var audioFallback by rememberSaveable { mutableStateOf(false) }
     // After recreation there is no running animation to finish docking the controls.
     val film = remember { Animatable(if (step == OnboardingStep.Welcome) 0f else 1f) }
+    val rewind = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
 
     fun startShowcase() {
         step = OnboardingStep.Appearance
-        forward = true
         returning = false
         skipping = false
         scope.launch {
@@ -106,7 +145,6 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
             selectedEffect = mode
             audioFallback = fallback
             applyEffect(mode)
-            forward = true
             step = OnboardingStep.Access
         }
         val mode = selectedEffect ?: 2
@@ -138,27 +176,30 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
             OnboardingStep.Welcome -> Unit
             OnboardingStep.Appearance -> {
                 awaitingAccess = null
-                forward = false
                 skipping = false
                 step = OnboardingStep.Welcome
                 scope.launch {
+                    val remaining = 1f - rewind.value
+                    fromT = film.value
+                    if (remaining < 1f) {
+                        film.snapTo(fromT * remaining)
+                        rewind.snapTo(0f)
+                    }
                     if (reduced) {
                         returning = false
                         film.snapTo(0f)
                     } else {
-                        fromT = film.value
                         returning = true
-                        film.animateTo(0f, tween(if (fromT >= .74f) 420 else 340, easing = FastOutSlowInEasing))
+                        val duration = if (fromT >= .74f) 420 else 340
+                        film.animateTo(0f, tween((duration * remaining).toInt(), easing = FastOutSlowInEasing))
                         returning = false
                     }
                 }
             }
-            OnboardingStep.Access -> { forward = false; step = OnboardingStep.Appearance }
-            OnboardingStep.Guide -> { forward = false; step = OnboardingStep.Access }
+            OnboardingStep.Access -> step = OnboardingStep.Appearance
+            OnboardingStep.Guide -> step = OnboardingStep.Access
         }
     }
-
-    BackHandler(enabled = step != OnboardingStep.Welcome) { goBack() }
 
     val pageKey = when (step) {
         OnboardingStep.Welcome, OnboardingStep.Appearance -> 0
@@ -166,12 +207,23 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         OnboardingStep.Guide -> 2
     }
 
-    AnimatedContent(
-        targetState = pageKey,
-        modifier = Modifier.fillMaxSize().background(colors.surface),
+    // Appearance and Welcome share the same hero. Scrub its return without rewinding
+    // the running demo itself, so cancellation preserves both the selection and the clock.
+    PredictiveBackHandler(enabled = step == OnboardingStep.Appearance && !readOnly && !LocalPageLeaving.current) { events ->
+        try {
+            events.collect { if (!reduced) rewind.snapTo(it.progress.coerceIn(0f, 1f) * .84f) }
+            if (step == OnboardingStep.Appearance) goBack()
+        } catch (_: CancellationException) {
+            scope.launch { rewind.animateTo(0f, tween(160, easing = EaseOutCubic)) }
+        }
+    }
+    val stages = onboardingTransition(pageKey, ::goBack)
+    stages.AnimatedContent(
+        modifier = Modifier.fillMaxSize().background(colors.surface)
+            .blockStepInput(stages.targetState != pageKey || rewind.value > 0f),
         transitionSpec = {
             if (reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-            else if (forward) {
+            else if (targetState > initialState) {
                 (slideInHorizontally(tween(340, easing = EaseOutCubic)) { it / 6 } + fadeIn(tween(280))) togetherWith
                     (slideOutHorizontally(tween(280, easing = EaseInCubic)) { -it / 8 } + fadeOut(tween(220)))
             } else {
@@ -179,16 +231,15 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     (slideOutHorizontally(tween(280, easing = EaseInCubic)) { it / 8 } + fadeOut(tween(220)))
             }
         },
-        label = "OnboardingStage",
     ) { stage ->
         when (stage) {
             0 -> OnboardingShowcase(
                 step = step,
-                t = film.value,
+                t = film.value * (1f - rewind.value),
                 reduced = reduced,
-                returning = returning,
-                skipping = skipping,
-                fromT = fromT,
+                returning = returning || rewind.value > 0f,
+                skipping = skipping && rewind.value == 0f,
+                fromT = if (rewind.value > 0f) film.value else fromT,
                 selectedEffect = selectedEffect,
                 awaitingAccess = awaitingAccess != null,
                 onStart = ::startShowcase,
@@ -206,7 +257,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                 onBack = ::goBack,
                 onSkip = ::finishOnboarding,
                 cta = tr("继续", "Continue"),
-                onCta = { forward = true; step = OnboardingStep.Guide },
+                onCta = { step = OnboardingStep.Guide },
             ) {
                 if (audioFallback && !env.optBoolean("audioAllowed")) {
                     Hint(tr("未获录音权限，已使用「自由流动」。可返回重新选择「随声波动」。",
@@ -221,6 +272,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
             }
             else -> QuickGuideScreen(
                 standalone = false,
+                active = step == OnboardingStep.Guide,
                 onDone = ::finishOnboarding,
                 onBack = ::goBack,
             )
@@ -513,7 +565,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                 Modifier.align(Alignment.TopCenter).fillMaxWidth()
                     .background(if (ready) colors.surface else Color.Transparent)
                     .statusBarsPadding().height(56.dp).padding(horizontal = 8.dp)
-                    .graphicsLayer { alpha = if (reduced) 1f else skipIn },
+                    .graphicsLayer { alpha = if (returning) settings else if (reduced) 1f else skipIn },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.alpha(settings)) {
@@ -689,7 +741,24 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
     var removing by remember(saved.map { it.str("address") }.toSet()) { mutableStateOf<String?>(null) }
     var pairing by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable(saved.isEmpty()) { mutableStateOf(false) }
-    BackHandler(enabled = editing && removing == null) { editing = false }
+    val edit = remember { Animatable(if (editing) 1f else 0f) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(editing) {
+        if (editing) edit.animateTo(1f, tween(270, easing = EaseOutCubic))
+        else edit.animateTo(0f, tween((220 * edit.value).roundToInt().coerceAtLeast(95), easing = EaseOutCubic))
+    }
+    PredictiveBackHandler(enabled = editing && removing == null && !readOnly && !LocalPageLeaving.current) { events ->
+        val start = edit.value
+        val animate = android.animation.ValueAnimator.areAnimatorsEnabled()
+        try {
+            events.collect { event ->
+                if (animate && editing) edit.snapTo(start * (1f - .8f * event.progress.coerceIn(0f, 1f)))
+            }
+            if (removing == null) editing = false
+        } catch (_: CancellationException) {
+            if (editing) scope.launch { edit.animateTo(1f, tween(160, easing = EaseOutCubic)) }
+        }
+    }
     val headerBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
         rememberLayerBackdrop(backgroundColor = colors.surface)
     } else null
@@ -736,16 +805,18 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
         }
     } else {
         kit.Label(tr("我的耳机", "My earbuds"), Modifier.padding(start = 4.dp, top = 4.dp), 19, colors.text, bold = true)
-        SavedEarbuds(saved, connected, editing) { removing = it }
+        SavedEarbuds(saved, connected, editing, edit.value) { removing = it }
     }
-    AnimatedVisibility(
-        visible = !editing,
-        enter = fadeIn(tween(150, delayMillis = 90)) + scaleIn(tween(230), initialScale = .92f),
-        exit = fadeOut(tween(90)) + scaleOut(tween(120), targetScale = .92f),
-    ) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+    if (edit.value < 1f) {
+        val canAdd = !editing && edit.value == 0f
+        val add = Modifier.fillMaxWidth().padding(vertical = 8.dp).graphicsLayer {
+            alpha = 1f - edit.value
+            scaleX = 1f - .08f * edit.value
+            scaleY = scaleX
+        }
+        Box(if (canAdd) add else add.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
             Row(
-                Modifier.clip(CircleShape).background(colors.primary).clickable(enabled = !editing, role = Role.Button) {
+                Modifier.clip(CircleShape).background(colors.primary).clickable(enabled = canAdd, role = Role.Button) {
                     pairing = !pairing
                     if (pairing) command(if (allowed) "status" else "authorize")
                 }.heightIn(min = 48.dp).padding(horizontal = 22.dp, vertical = 11.dp),
@@ -794,17 +865,20 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
     }
 }
 
+// Drive both pieces of the row from the same fraction. Independent child transitions
+// can retain their last measured height after a partially reversed seek.
+private fun Modifier.editExpansion(progress: Float) = clipToBounds().layout { measurable, constraints ->
+    val child = measurable.measure(constraints)
+    layout(child.width, (child.height * progress).roundToInt()) { child.placeRelative(0, 0) }
+}.alpha(progress)
+
 // Keep a single shared image per address, even when editing is reversed halfway through.
 @Composable private fun Screen.SavedEarbuds(
-    saved: List<JSONObject>, connected: List<String>, editing: Boolean, remove: (String) -> Unit,
+    saved: List<JSONObject>, connected: List<String>, editing: Boolean, progress: Float,
+    remove: (String) -> Unit,
 ) {
-    val transition = updateTransition(editing, label = "Earbud list")
-    val progress by transition.animateFloat(
-        transitionSpec = { tween(if (targetState) 270 else 220, easing = EaseOutCubic) },
-        label = "Separate earbud cards",
-    ) { if (it) 1f else 0f }
     val radius = kit.panelRadius
-    val settled = !transition.isRunning && transition.currentState == editing
+    val settled = progress == if (editing) 1f else 0f
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp * progress)) {
         saved.forEachIndexed { index, item ->
             val address = item.str("address")
@@ -813,15 +887,11 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
                 val bottom = if (index == saved.lastIndex) radius else radius * progress
                 kit.Panel(shape = RoundedCornerShape(top, top, bottom, bottom)) {
                     if (index > 0 && progress < 1f) Box(Modifier.alpha(1f - progress)) { kit.Divider(100) }
-                    SavedEarbud(item, connected, editing, progress, canOpen = !editing && settled)
-                    AnimatedVisibility(
-                        visible = editing,
-                        enter = expandVertically(tween(270, easing = EaseOutCubic), expandFrom = Alignment.Top) +
-                            fadeIn(tween(160, delayMillis = 85)),
-                        exit = fadeOut(tween(100)) + shrinkVertically(tween(220, easing = EaseOutCubic), shrinkTowards = Alignment.Top),
-                    ) {
+                    SavedEarbud(item, connected, progress, canOpen = !editing && settled)
+                    if (progress > 0f) {
                         val interactive = editing && settled
-                        Column(if (interactive) Modifier else Modifier.clearAndSetSemantics {}) {
+                        val actions = Modifier.editExpansion(progress)
+                        Column(if (interactive) actions else actions.clearAndSetSemantics {}) {
                             kit.Divider()
                             EarbudActions(item, env.optBoolean("allowed"), interactive) { remove(address) }
                         }
@@ -833,7 +903,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
 }
 
 @Composable private fun Screen.SavedEarbud(
-    item: JSONObject, connected: List<String>, editing: Boolean, progress: Float, canOpen: Boolean,
+    item: JSONObject, connected: List<String>, progress: Float, canOpen: Boolean,
 ) {
     val addr = item.str("address")
     val live = s.online && !s.preview && s.address.equals(addr, true)
@@ -868,11 +938,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
                 Box(Modifier.size(7.dp).background(tint, CircleShape))
                 kit.Label(summary, Modifier.padding(start = 6.dp), 13, tint)
             }
-            AnimatedVisibility(
-                visible = editing,
-                enter = expandVertically(tween(200), expandFrom = Alignment.Top, clip = false) + fadeIn(tween(155, 45)),
-                exit = shrinkVertically(tween(160), shrinkTowards = Alignment.Top, clip = false) + fadeOut(tween(85)),
-            ) { kit.Label(addr, Modifier.padding(top = 2.dp), 12, colors.muted) }
+            if (progress > 0f) kit.Label(addr, Modifier.editExpansion(progress).padding(top = 2.dp), 12, colors.muted)
         }
         if (progress < 1f) Box(Modifier.width(16.dp * (1f - progress)).alpha(1f - progress)) {
             Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)

@@ -174,7 +174,11 @@ private fun secondaryAccent(primary: Color): Color {
         }
     }
     HeroProduct(Modifier.fillMaxSize()
-        .onGloballyPositioned { heroBounds = Rect(it.positionInRoot(), it.size.toSize()) }
+        .onGloballyPositioned {
+            val bounds = Rect(it.positionInRoot(), it.size.toSize())
+            heroBounds = bounds
+            if (inspecting && !readOnly) inspector.updateOrigin(bounds)
+        }
         .graphicsLayer {
             alpha = if (inspecting) 0f else opacity
         }, paused = inspecting) { yaw, paths, snapshot ->

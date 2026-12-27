@@ -213,7 +213,7 @@ internal object Md3eKit : PodsKit {
         select: (Int) -> Unit,
         bannerText: String?,
         dockVisible: Boolean,
-        dockPeekProgress: (() -> Float)?,
+        dockPeekProgress: DockPeek?,
         body: @Composable (PaddingValues) -> Unit,
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -791,6 +791,7 @@ internal object Md3eKit : PodsKit {
                     popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(choiceAnchor),
                 ) {
                     DropdownMenuGroup(
+                        modifier = Modifier.overlayBackPreview(open),
                         shapes = MenuDefaults.groupShapes(RoundedCornerShape(20.dp)),
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentPadding = PaddingValues(0.dp),
@@ -803,6 +804,7 @@ internal object Md3eKit : PodsKit {
         }
         if (useDialog && open) {
             AlertDialog(
+                modifier = Modifier.overlayBackPreview(),
                 onDismissRequest = { open = false },
                 shape = RoundedCornerShape(28.dp),
                 title = windowContent { Text(title, fontWeight = FontWeight.SemiBold) },
@@ -987,6 +989,7 @@ internal object Md3eKit : PodsKit {
         title: String, message: String, dismiss: () -> Unit, destructiveLabel: String?, confirm: () -> Unit,
     ) {
         AlertDialog(
+            modifier = Modifier.overlayBackPreview(),
             onDismissRequest = dismiss,
             title = windowContent { Text(title) },
             text = windowContent { Text(message, Modifier.verticalScroll(rememberScrollState())) },
@@ -1027,6 +1030,7 @@ internal object Md3eKit : PodsKit {
             }
         }
         BasicAlertDialog(
+            modifier = Modifier.overlayBackPreview(),
             onDismissRequest = dismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
             content = body,

@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -27,15 +29,17 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+internal class DockPeek(val direction: Float, val progress: () -> Float)
+
 /** Both kits follow the same back gesture and stop accepting taps while the dock exits. */
 @Composable internal fun AnimatedDock(
-    dockVisible: Boolean, dockPeekProgress: (() -> Float)?, floating: Boolean,
+    dockVisible: Boolean, dockPeekProgress: DockPeek?, floating: Boolean,
     verticalPadding: Dp, selected: Int, select: (Int) -> Unit, content: @Composable ((Int) -> Unit) -> Unit,
 ) {
     val dockAnim = remember { Animatable(if (dockVisible) 1f else 0f) }
     LaunchedEffect(dockVisible, dockPeekProgress) {
         if (dockPeekProgress != null) {
-            snapshotFlow { dockPeekProgress().coerceIn(0f, 1f) }.collect { dockAnim.snapTo(it) }
+            snapshotFlow { dockPeekProgress.progress().coerceIn(0f, 1f) }.collect { dockAnim.snapTo(it) }
         } else {
             val target = if (dockVisible) 1f else 0f
             if (dockAnim.value != target) {
@@ -48,9 +52,23 @@ import kotlinx.coroutines.launch
     val interactive = dockVisible && dockPeekProgress == null && dockEntered
     if (!dockVisible && dockPeekProgress == null && !dockOnScreen) return
     val dockMod = Modifier.fillMaxWidth()
+        .drawWithContent {
+            // Scaffold draws the dock above both pages. Reveal it only behind the moving edge.
+            val peek = dockPeekProgress
+            if (peek == null || peek.direction == 0f) {
+                drawContent()
+            } else {
+                val p = peek.progress().coerceIn(0f, 1f)
+                val limit = BackMotion.Slide.previewLimit
+                val travel = minOf(size.width, MaxSlideTravel.toPx())
+                val reveal = travel * p + (size.width - travel) * ((p - limit) / (1f - limit)).coerceAtLeast(0f)
+                val left = if (peek.direction > 0) 0f else size.width - reveal
+                clipRect(left = left, right = left + reveal) { this@drawWithContent.drawContent() }
+            }
+        }
         .then(if (floating) Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = verticalPadding) else Modifier)
         .graphicsLayer {
-            val p = (dockPeekProgress?.invoke() ?: dockAnim.value).coerceIn(0f, 1f)
+            val p = (dockPeekProgress?.progress?.invoke() ?: dockAnim.value).coerceIn(0f, 1f)
             alpha = p
             translationY = (1f - p) * if (floating) 32.dp.toPx() else size.height
             scaleX = if (floating) 0.92f + 0.08f * p else 1f

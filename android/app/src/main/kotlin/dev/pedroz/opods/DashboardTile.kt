@@ -358,7 +358,8 @@ private object CardMenuPosition : PopupPositionProvider {
             enter = fadeIn(tween(160)) + scaleIn(tween(230), initialScale = .87f),
             exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .92f)) {
             val shape = RoundedCornerShape(20.dp)
-            Column(Modifier.padding(8.dp).widthIn(min = 128.dp, max = 236.dp).width(IntrinsicSize.Max).heightIn(max = 308.dp)
+            Column(Modifier.padding(8.dp).overlayBackPreview(open)
+                .widthIn(min = 128.dp, max = 236.dp).width(IntrinsicSize.Max).heightIn(max = 308.dp)
                 .shadow(10.dp, shape, ambientColor = Color.Black.copy(.14f), spotColor = Color.Black.copy(.16f))
                 .background(colors.card, shape)
                 .border(.6.dp, colors.divider, shape)

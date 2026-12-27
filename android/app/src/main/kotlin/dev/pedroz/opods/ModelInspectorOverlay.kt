@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,7 +62,6 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
 import kotlin.math.PI
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -82,6 +83,8 @@ internal class ModelInspectState {
     var initialSnapshot by mutableStateOf<Bitmap?>(null)
         private set
     private var onDismissed: (() -> Unit)? = null
+    var releaseSpeed = 0f
+        private set
     val progress = Animatable(0f)
     // Cancelling a back gesture must not cancel the animation that finishes dismissal.
     val backProgress = Animatable(0f)
@@ -93,12 +96,19 @@ internal class ModelInspectState {
         initialYaw = yaw
         initialPaths = paths.takeIf { it.isNotEmpty() }
         initialSnapshot = snapshot?.takeUnless { it.isRecycled }
+        releaseSpeed = 0f
         active = true
         open = true
     }
 
-    fun dismiss(after: (() -> Unit)? = null) {
+    // Folding or resizing can move the dashboard while its model is hidden.
+    fun updateOrigin(bounds: Rect) {
+        if (active && !bounds.isEmpty) origin = bounds
+    }
+
+    fun dismiss(speed: Float = 0f, after: (() -> Unit)? = null) {
         if (!open) return
+        releaseSpeed = speed
         onDismissed = after
         open = false
     }
@@ -115,6 +125,13 @@ internal class ModelInspectState {
 
 internal val LocalModelInspect = staticCompositionLocalOf<ModelInspectState?> { null }
 
+// Seek the same short arc while dragging, cancelling and settling. The user's yaw stays intact.
+internal fun modelReturnYaw(yaw: Double, home: Double, expansion: Float): Double =
+    if (expansion >= 1f) yaw else yaw - Math.IEEEremainder(yaw - home, 2 * PI) * (1f - expansion)
+
+internal fun modelCloseMillis(expansion: Float, speed: Float): Int =
+    (290f * expansion / (1f + speed * .1f)).roundToInt().coerceIn(100, 290)
+
 @Composable
 internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
     if (!state.active) return
@@ -124,23 +141,34 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
     val density = LocalDensity.current
     val c = colors
     val dark = c.surface.luminance() < .35f
+    var resetJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(state.open) {
         if (state.open) {
             state.progress.animateTo(1f, tween(380, easing = EaseOutCubic))
         } else {
-            state.progress.animateTo(0f, tween(290, easing = EaseInOutCubic))
+            resetJob?.cancel()
+            state.backProgress.stop()
+            val duration = modelCloseMillis(state.expansion, state.releaseSpeed)
+            val easing = if (state.backProgress.value > 0f) EaseOutCubic else EaseInOutCubic
+            state.progress.animateTo(0f, tween(duration, easing = easing))
             state.backProgress.snapTo(0f)
             state.finishClose()
         }
     }
 
-    PredictiveBackHandler(enabled = state.open) { events ->
+    // Consume repeated back events until the closing model has landed on the dashboard.
+    PredictiveBackHandler(enabled = state.active) { events ->
+        val speed = BackGestureSpeed()
+        val animate = android.animation.ValueAnimator.areAnimatorsEnabled()
         try {
             events.collect { event ->
-                state.backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                if (state.open && animate) {
+                    speed.add(event)
+                    state.backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                }
             }
-            state.dismiss()
+            state.dismiss(speed.release())
         } catch (_: CancellationException) {
             if (state.open) scope.launch { state.backProgress.animateTo(0f, spring(0.8f, 450f)) }
         }
@@ -155,7 +183,6 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
     var spinning by remember { mutableStateOf(false) }
     var spinSpeed by remember { mutableDoubleStateOf(1.0 / 5.6) }
 
-    var resetJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(attempt) {
         if (attempt == 0 && paths != null) return@LaunchedEffect
         paths = null
@@ -182,7 +209,9 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
         val start = last
         while (rotated < turn) {
             val now = withFrameNanos { it }
-            rotated += spinStep((now - start) * 1e-9, (now - last) * 1e-9, spinSpeed)
+            if (state.backProgress.value <= 0f) {
+                rotated += spinStep((now - start) * 1e-9, (now - last) * 1e-9, spinSpeed)
+            }
             yaw = startYaw + rotated.coerceAtMost(turn)
             last = now
         }
@@ -224,18 +253,16 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
     ) {
         val fullW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val fullH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        val edgePx = with(density) { 84.dp.toPx() }
-        val side = max(1f, min(min(fullW, fullH) * 0.86f, max(fullW, fullH) - 2f * edgePx))
+        val edgePx = with(density) { 84.dp.toPx() } + WindowInsets.navigationBars.getBottom(density)
+        // Allow room for the toolbar on nearly square inner displays. Preserve a usable
+        // model on short landscape windows, where the controls can overlap empty corners.
+        val shortEdge = min(fullW, fullH)
+        val side = min(shortEdge * .86f, (fullH - 2f * edgePx) / 1.14f)
+            .coerceAtLeast(shortEdge * .64f).coerceAtLeast(1f)
         val origin = state.origin
         val displayPitch = FilamentModel.HOME_PITCH + (pitch - FilamentModel.HOME_PITCH) * t
-        val turn = 2 * PI
         // Only the renderer consumes the turn angle. Do not recompose the toolbar on every vsync.
-        val displayYaw = {
-            if (state.open) yaw else {
-                val homeYaw = state.initialYaw + ((yaw - state.initialYaw) / turn).roundToInt() * turn
-                homeYaw + (yaw - homeYaw) * t
-            }
-        }
+        val displayYaw = { modelReturnYaw(yaw, state.initialYaw, t) }
 
         // Keep one square texture. Layout would clamp a zoomed width to the viewport
         // while still applying its full offset, moving the model out of the center.

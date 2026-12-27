@@ -1,7 +1,7 @@
 package dev.pedroz.opods
 
 import android.animation.ValueAnimator
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOutCubic
 import androidx.compose.animation.core.EaseOutCubic
@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private data class GuideSlide(val title: String, val body: String)
@@ -53,6 +54,7 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
     standalone: Boolean,
     onDone: () -> Unit,
     onBack: (() -> Unit)? = null,
+    active: Boolean = true,
 ) {
     val slides = listOf(
         GuideSlide(
@@ -82,23 +84,50 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
     val reduced = !ValueAnimator.areAnimatorsEnabled()
     val current = pagerState.currentPage
     val last = current == slides.lastIndex
+    var previewing by remember { mutableStateOf(false) }
 
-    fun goTo(target: Int) {
+    fun goTo(target: Int, duration: Int = 360) {
         scope.launch {
-            if (reduced) pagerState.scrollToPage(target)
-            else pagerState.animateScrollToPage(target, animationSpec = tween(360, easing = EaseInOutCubic))
+            try {
+                if (reduced) pagerState.scrollToPage(target)
+                else pagerState.animateScrollToPage(target, animationSpec = tween(duration, easing = EaseInOutCubic))
+            } finally {
+                previewing = false
+            }
         }
     }
 
     val handleBack: (() -> Unit)? = when {
-        standalone -> onDone
         current > 0 -> { { goTo(current - 1) } }
+        standalone -> onDone
         else -> onBack
     }
-    BackHandler(enabled = !standalone && current > 0) { goTo(current - 1) }
+    // An offset below half a page keeps the pager on its current step and keeps the
+    // nested back handler enabled, even when previewing the first slide.
+    PredictiveBackHandler(enabled = active && !readOnly && !LocalPageLeaving.current && current > 0) { events ->
+        val origin = pagerState.currentPage
+        val speed = BackGestureSpeed()
+        try {
+            events.collect { event ->
+                speed.add(event)
+                if (!reduced && origin > 0) {
+                    previewing = true
+                    pagerState.scrollToPage(origin, -.48f * event.progress.coerceIn(0f, 1f))
+                }
+            }
+            if (origin > 0 && pagerState.currentPage == origin) {
+                val duration = if (previewing) {
+                    BackMotion.Slide.settleMillis(-pagerState.currentPageOffsetFraction, speed.release())
+                } else 360
+                goTo(origin - 1, duration)
+            }
+        } catch (_: CancellationException) {
+            if (previewing) goTo(origin, 155)
+        }
+    }
 
     Box(
-        Modifier.fillMaxSize().background(colors.surface).statusBarsPadding(),
+        Modifier.fillMaxSize().background(colors.surface).statusBarsPadding().blockStepInput(previewing),
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
@@ -134,12 +163,13 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
 
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = !previewing,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { pageIndex ->
                 val anim = remember(pageIndex) { Animatable(if (reduced) 1f else 0f) }
                 LaunchedEffect(current == pageIndex, reduced) {
                     if (current == pageIndex) {
-                        if (reduced) {
+                        if (reduced || previewing) {
                             anim.snapTo(1f)
                         } else {
                             anim.snapTo(0f)
@@ -147,7 +177,7 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
                         }
                     }
                 }
-                GuideSlidePage(pageIndex, slides[pageIndex], anim.value)
+                GuideSlidePage(pageIndex, slides[pageIndex], if (previewing && pageIndex < current) 1f else anim.value)
             }
 
             val pageLabel = tr("第 ${current + 1} 页，共 ${slides.size} 页", "Page ${current + 1} of ${slides.size}")

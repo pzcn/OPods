@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -68,8 +69,10 @@ internal val LocalModelReturn = compositionLocalOf<LobbyModelReturn?> { null }
                 alpha = 0f
             } else {
                 val bounds = lerp(start, end, progress().coerceIn(0f, 1f))
-                scaleX = bounds.width / size.width
-                scaleY = bounds.height / size.height
+                alpha = 1f
+                val scale = bounds.size.minDimension / size.minDimension
+                scaleX = scale
+                scaleY = scale
                 translationX = bounds.center.x - origin.x - size.width / 2f
                 translationY = bounds.center.y - origin.y - size.height / 2f
             }
@@ -85,7 +88,9 @@ internal fun Modifier.earbudHero(key: String, dashboard: Boolean = false): Modif
     val returning = LocalModelReturn.current
     if (returning != null && returning.device == key) {
         this@composed.onGloballyPositioned {
-            val bounds = Rect(it.positionInRoot(), it.size.toSize())
+            // A deeply scrolled row can be far outside the viewport. In that case use
+            // the page fade instead of flying a thumbnail in from offscreen.
+            val bounds = if (it.boundsInWindow().isEmpty) null else Rect(it.positionInRoot(), it.size.toSize())
             if (dashboard) returning.dashboard = bounds else returning.row = bounds
         }.graphicsLayer { alpha = if (returning.measured) 0f else 1f }
     } else if (key.isBlank() || shared == null || animated == null) this
