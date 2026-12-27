@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private var resumed = false
     private var firstResume = true
     private var pendingShortcut: String? = null
+    private var taskIconId: String? = null
     private val lobby by lazy {
         DeviceLobby(this) { target ->
             DeviceStore.setSelectedAddress(this, target)
@@ -236,6 +237,18 @@ class MainActivity : ComponentActivity() {
         dispatch("status", JSONObject()) {}
     }
 
+    private fun syncLauncherIcon(id: String) {
+        SystemShortcuts.sync(this, id)
+        if (taskIconId == id) return
+        try {
+            setTaskDescription(LauncherIcons.taskDescription(this, id))
+            taskIconId = id
+        } catch (e: RuntimeException) {
+            // Keep the manifest icon if the launcher rejects a custom task description.
+            android.util.Log.w("OPods", "Could not update the Recents icon", e)
+        }
+    }
+
     // Keep Activity-bound requests (permissions, pickers, companion pairing) out of the ViewModel.
     private fun dispatch(method: String, j: JSONObject, done: (Any?) -> Unit) {
         val result = ActionResult { value, error ->
@@ -278,7 +291,7 @@ class MainActivity : ComponentActivity() {
                 "setAppIcon" -> {
                     val id = j.getString("icon")
                     val selected = LauncherIcons.select(this, id)
-                    if (selected) SystemShortcuts.sync(this, id)
+                    if (selected) syncLauncherIcon(id)
                     result.success(selected)
                     return
                 }
@@ -731,8 +744,8 @@ class MainActivity : ComponentActivity() {
             }
             val env = updatedSettings(state.state.value.env, method) ?: environment()
             if (method == "notification") Live.service?.render()
+            if (method == "status" || method == "backupApplied") syncLauncherIcon(env.str("appIcon"))
             if (method == "status") {
-                SystemShortcuts.sync(this, env.str("appIcon"))
                 env.put("shortcut", pendingShortcut)
                 pendingShortcut = null
                 Live.publish()

@@ -1,12 +1,16 @@
 package dev.pedroz.opods
 
+import android.app.ActivityManager
+import android.app.ActivityManager.TaskDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.Icon
 import android.os.Build
+import androidx.core.graphics.drawable.toBitmap
 
 /** The enabled launcher component is the source of truth, including after a process restart. */
 internal object LauncherIcons {
@@ -116,6 +120,24 @@ internal object LauncherIcons {
             }
         }
         return true
+    }
+
+    @Suppress("DEPRECATION")
+    fun taskDescription(context: Context, id: String): TaskDescription {
+        val resource = (choices.firstOrNull { it.id == id } ?: choices.first()).resource
+        // HyperOS Recents can lose the mark. Send both layers with the system mask already applied.
+        val flatten = Build.VERSION.SDK_INT < 28 || listOf(Build.MANUFACTURER, Build.BRAND).any {
+            it.equals("Xiaomi", true) || it.equals("Redmi", true) || it.equals("POCO", true)
+        }
+        if (flatten) {
+            val size = context.getSystemService(ActivityManager::class.java).launcherLargeIconSize.coerceIn(48, 256)
+            val bitmap = requireNotNull(context.getDrawable(resource)).toBitmap(size, size)
+            return if (Build.VERSION.SDK_INT >= 37) {
+                TaskDescription.Builder().setIcon(Icon.createWithBitmap(bitmap)).build()
+            } else TaskDescription(null, bitmap)
+        }
+        return if (Build.VERSION.SDK_INT >= 33) TaskDescription.Builder().setIcon(resource).build()
+            else TaskDescription(null, resource)
     }
 
     /** Draw the visible 72dp square of the 108dp adaptive icon. Compose applies the mask. */

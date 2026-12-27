@@ -25,7 +25,7 @@
         </intent>
     </queries>
     <application android:label="${opodsLabel}" android:name=".App"
-        android:icon="@drawable/ic_opods" android:allowBackup="false"
+        android:icon="@mipmap/launcher_default" android:allowBackup="false"
         android:enableOnBackInvokedCallback="true">
         <provider android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"

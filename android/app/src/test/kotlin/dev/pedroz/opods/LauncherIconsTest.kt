@@ -88,6 +88,8 @@ class LauncherIconsTest {
     @Test fun aliasesMatchTheCatalogWithOneDefaultAndAnAlwaysEnabledMainActivity() {
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File(main, "AndroidManifest.xml"))
+        val app = doc.getElementsByTagName("application").item(0) as Element
+        assertEquals("@mipmap/launcher_default", app.getAttribute("android:icon"))
         val activity = doc.getElementsByTagName("activity").item(0) as Element
         assertEquals(".MainActivity", activity.getAttribute("android:name"))
         assertTrue(activity.getAttribute("android:enabled") != "false")

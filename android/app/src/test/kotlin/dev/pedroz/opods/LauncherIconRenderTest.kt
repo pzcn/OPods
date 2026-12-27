@@ -14,11 +14,30 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowBuild
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LauncherIconRenderTest {
+    @Suppress("DEPRECATION")
+    @Test fun hyperOsRecentsKeepsTheRingAndDotAndFollowsTheSelectedIcon() {
+        ShadowBuild.setManufacturer("Xiaomi")
+        val app = RuntimeEnvironment.getApplication()
+        fun pixels(id: String): IntArray {
+            val bitmap = requireNotNull(LauncherIcons.taskDescription(app, id).icon)
+            return IntArray(bitmap.width * bitmap.height).also {
+                bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            }
+        }
+        val sky = pixels("default")
+        assertTrue(sky.contains(Color.rgb(0, 122, 255)))
+        assertTrue(sky.contains(Color.rgb(238, 246, 255)))
+        assertTrue(sky.contains(Color.rgb(158, 212, 255)))
+        assertTrue(pixels("porcelain").contains(Color.rgb(250, 251, 251)))
+        assertTrue(sky.contentEquals(pixels("default")))
+    }
+
     @Test fun adaptiveIconsAreDistinctAndOpaqueAtLauncherSize() {
         val app = RuntimeEnvironment.getApplication()
         val seen = mutableSetOf<Int>()
