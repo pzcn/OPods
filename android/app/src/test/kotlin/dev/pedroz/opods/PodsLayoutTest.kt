@@ -29,6 +29,17 @@ class PodsLayoutTest {
         assertTrue(podsLayout(834.dp, 1130.dp, listDetail = true).split)
     }
 
+    @Test fun squareUsesTheSameCenterLineBeforeAndAfterTheFoldReport() {
+        val middle = PodsHinge(true, 369.dp, 369.dp)
+        for (listDetail in listOf(false, true)) {
+            val first = podsLayout(738.dp, 754.dp, listDetail = listDetail)
+            val reported = podsLayout(738.dp, 754.dp, middle, listDetail)
+            assertEquals(363.dp, first.leadingWidth)
+            assertEquals(375.dp, first.leadingWidth + first.gutter)
+            assertEquals(first.copy(separating = true), reported)
+        }
+    }
+
     @Test fun physicalHingeOverridesAspectRatioAndLeavesRoomOnBothSides() {
         val book = podsLayout(1024.dp, 720.dp, PodsHinge(true, 480.dp, 498.dp))
         assertTrue(book.separating && book.split && !book.rail)

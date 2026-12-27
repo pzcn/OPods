@@ -234,6 +234,60 @@ class DashboardEditorWidthTest {
     }
 
     @Config(qualifiers = "w840dp-h900dp-xhdpi")
+    @Test fun verticalCreaseAppearingAndDisappearingKeepsBothPanesAndScrollInPlace() {
+        val crease = PodsHinge(true, 420.dp, 420.dp)
+        val hinge = mutableStateOf<PodsHinge?>(null)
+        val scroll = ScrollState(240)
+        ui.setContent {
+            MiuixKit.Theme(Appearance(false, Color(0xff006d61), "", false, GlassMode.Off)) {
+                val active = rememberBookCrease(840.dp, 900.dp, hinge.value)
+                CompositionLocalProvider(LocalPodsLayout provides podsLayout(840.dp, 900.dp, active)) {
+                    DashboardFeed(scroll, 20.dp, overview = {
+                        Box(Modifier.fillMaxWidth().height(300.dp).testTag("overview"))
+                    }) {
+                        Box(Modifier.fillMaxWidth().height(1500.dp).testTag("stack"))
+                    }
+                }
+            }
+        }
+        fun geometry(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().let { it.positionInRoot to it.size }
+        val overview = geometry("overview")
+        val cards = geometry("stack")
+        for (next in listOf(crease, null, crease)) {
+            ui.runOnIdle { hinge.value = next }
+            assertEquals(overview, geometry("overview"))
+            assertEquals(cards, geometry("stack"))
+            ui.runOnIdle { assertEquals(240, scroll.value) }
+        }
+    }
+
+    @Test fun missingFoldReportRetainsOnlyTheVerticalCreaseWithinTheSameWindow() {
+        val crease = PodsHinge(true, 397.dp, 397.dp)
+        val hinge = mutableStateOf<PodsHinge?>(crease)
+        val width = mutableStateOf(800.dp)
+        var active: PodsHinge? = null
+        ui.setContent { active = rememberBookCrease(width.value, 900.dp, hinge.value) }
+        ui.runOnIdle { hinge.value = null }
+        ui.runOnIdle {
+            assertEquals(crease, active)
+            width.value = 390.dp
+        }
+        ui.runOnIdle {
+            assertEquals(null, active)
+            width.value = 800.dp
+        }
+        for (other in listOf(PodsHinge(false, 450.dp, 450.dp), PodsHinge(true, 390.dp, 410.dp))) {
+            ui.runOnIdle { hinge.value = crease }
+            ui.runOnIdle { hinge.value = other }
+            ui.runOnIdle {
+                assertEquals(other, active)
+                hinge.value = null
+            }
+            ui.runOnIdle { assertEquals(null, active) }
+        }
+    }
+
+    @Config(qualifiers = "w840dp-h900dp-xhdpi")
     @Test fun foldRepositionsTheSameModelAndScrollsOnlyTheCardsBeyondTheHinge() {
         val panes = mutableStateOf(PodsLayout(tablet = true))
         val scroll = ScrollState(0)
