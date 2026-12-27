@@ -62,7 +62,7 @@ internal object ShizukuAudio {
     // Bluetooth service lookup only when the framework has not supplied one.
     @Suppress("DEPRECATION")
     @Synchronized
-    private fun localAdapter(): BluetoothAdapter? {
+    internal fun localAdapter(): BluetoothAdapter? {
         try {
             BluetoothAdapter.getDefaultAdapter()?.let { return it }
         } catch (denied: SecurityException) {

@@ -72,7 +72,12 @@ internal class ArtworkLoader(
     private val cloud: ((String, Int) -> HeyMelodyArtwork.FetchResult)? = null,
 ) {
     data class Reply(val status: String, val bytes: ByteArray? = null, val retryable: Boolean = false)
-    data class Result(val info: JSONObject, val bytes: ByteArray?, val retryable: Boolean)
+    data class Result(
+        val info: JSONObject,
+        val bytes: ByteArray?,
+        val retryable: Boolean,
+        val parts: Map<String, ByteArray> = emptyMap(),
+    )
 
     fun load(
         product: String,
@@ -248,7 +253,7 @@ internal class ArtworkLoader(
                 cloudRes.sha256?.let { info.put("sha256", it) }
                 cloudRes.role?.let { info.put("role", it) }
                 info.put("status", "ready")
-                return Result(info, cloudRes.bytes, false)
+                return Result(info, cloudRes.bytes, false, if (color != null) cloudRes.parts else emptyMap())
             }
         }
 

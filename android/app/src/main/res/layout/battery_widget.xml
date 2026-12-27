@@ -1,10 +1,58 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/open"
-    android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical"
-    android:orientation="vertical" android:padding="14dp" android:background="@drawable/widget_bg">
-    <TextView android:id="@+id/model" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textColor="#B4EADC" android:text="OPods" android:textSize="13sp" android:maxLines="1"/>
-    <TextView android:id="@+id/power" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textColor="#FFFFFF" android:text="@string/widget_open" android:textSize="15sp" android:layout_marginTop="4dp"/>
-    <TextView android:id="@+id/adjust" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textColor="#A3E6D2" android:paddingTop="5dp" android:textSize="13sp"/>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/open" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingVertical="10dp"
+    android:gravity="center" android:background="@drawable/widget_bg">
+    <LinearLayout android:id="@+id/widgetHeader" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:gravity="center_vertical">
+        <ImageView android:id="@+id/widgetDot" android:layout_width="7dp" android:layout_height="7dp"
+            android:layout_marginEnd="6dp" android:background="@drawable/widget_offline"/>
+        <TextView android:id="@+id/model" style="@style/WidgetCaption" android:layout_width="0dp"
+            android:layout_height="22dp" android:layout_weight="1" android:text="OPods"
+            android:gravity="start|center_vertical" android:textStyle="bold" android:autoSizeMaxTextSize="17sp"/>
+        <TextView android:id="@+id/widgetNote" style="@style/WidgetCaption" android:layout_width="wrap_content"
+            android:layout_marginStart="6dp" android:maxWidth="116dp" android:textColor="@color/widget_muted"
+            android:autoSizeMaxTextSize="12sp" android:visibility="gone"/>
+        <LinearLayout android:id="@+id/adjust" style="@style/WidgetAction" android:layout_height="34dp"
+            android:layout_width="wrap_content" android:layout_weight="0" android:layout_marginStart="6dp"
+            android:paddingHorizontal="8dp" android:visibility="gone">
+            <ImageView android:id="@+id/widgetIcon0" style="@style/WidgetActionIcon"/>
+            <TextView android:id="@+id/widgetAction0" style="@style/WidgetActionText" android:maxWidth="65dp"/>
+        </LinearLayout>
+    </LinearLayout>
+    <TextView android:id="@+id/widgetSub" style="@style/WidgetCaption" android:visibility="gone"
+        android:textColor="@color/widget_muted" android:autoSizeMaxTextSize="12sp"/>
+    <ImageView android:id="@+id/widgetSmallArt" style="@style/WidgetGauge" android:visibility="gone"/>
+    <LinearLayout android:id="@+id/widgetLevels" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:gravity="center" android:paddingTop="4dp">
+        <ImageView android:id="@+id/widgetArt" android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1.5" android:scaleType="fitCenter" android:importantForAccessibility="no"/>
+        <LinearLayout android:id="@+id/widgetLeft" style="@style/WidgetPart">
+            <ImageView android:id="@+id/levelLeft" style="@style/WidgetGauge" android:src="@drawable/ic_live_left" android:tint="@null"/>
+            <TextView android:id="@+id/levelLeftLabel" style="@style/WidgetCaption" android:text="—"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/widgetRight" style="@style/WidgetPart">
+            <ImageView android:id="@+id/levelRight" style="@style/WidgetGauge" android:src="@drawable/ic_live_right" android:tint="@null"/>
+            <TextView android:id="@+id/levelRightLabel" style="@style/WidgetCaption" android:text="—"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/widgetCase" style="@style/WidgetPart">
+            <ImageView android:id="@+id/levelCase" style="@style/WidgetGauge" android:src="@drawable/ic_live_case" android:tint="@null"/>
+            <TextView android:id="@+id/levelCaseLabel" style="@style/WidgetCaption" android:text="—"/>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widgetControls" android:layout_width="match_parent"
+        android:layout_height="44dp" android:layout_marginTop="8dp" android:visibility="gone">
+        <LinearLayout android:id="@+id/widgetButton1" style="@style/WidgetAction">
+            <ImageView android:id="@+id/widgetIcon1" style="@style/WidgetActionIcon"/>
+            <TextView android:id="@+id/widgetAction1" style="@style/WidgetActionText"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/widgetButton2" style="@style/WidgetAction" android:layout_marginStart="6dp">
+            <ImageView android:id="@+id/widgetIcon2" style="@style/WidgetActionIcon"/>
+            <TextView android:id="@+id/widgetAction2" style="@style/WidgetActionText"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/widgetButton3" style="@style/WidgetAction" android:layout_marginStart="6dp">
+            <ImageView android:id="@+id/widgetIcon3" style="@style/WidgetActionIcon"/>
+            <TextView android:id="@+id/widgetAction3" style="@style/WidgetActionText"/>
+        </LinearLayout>
+    </LinearLayout>
+    <TextView android:id="@+id/widgetStrip" style="@style/WidgetCaption" android:visibility="gone"/>
 </LinearLayout>

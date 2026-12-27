@@ -3,6 +3,7 @@ package dev.pedroz.opods
 import android.app.Activity
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -204,11 +205,19 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     var shortcut by rememberSaveable { mutableStateOf("") }
     var shortcutDevice by rememberSaveable { mutableStateOf("") }
     var shortcutSession by rememberSaveable { mutableLongStateOf(0L) }
+    var systemEntry by rememberSaveable { mutableStateOf<String?>(null) }
+    val activity = LocalActivity.current
     val expired = shortcutDevice != s.deviceId || shortcutSession != s.session
     val page = Page.valueOf(stack.last())
-    fun root(p: Page) { auto = p == Page.Lobby && page == Page.Welcome; stack = listOf(p.name) }
+    val returnToSystem = systemEntry == page.name && activity != null
+    fun root(p: Page) {
+        systemEntry = null
+        auto = p == Page.Lobby && page == Page.Welcome
+        stack = listOf(p.name)
+    }
     fun back() {
-        if (stack.size > 1) stack = stack.dropLast(1)
+        if (returnToSystem) activity?.finish()
+        else if (stack.size > 1) stack = stack.dropLast(1)
         else if (page != Page.Home) root(Page.Home)
     }
     // The dashboard itself is disposed while a detail page is on top. Keep only this
@@ -226,9 +235,17 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             if (current.env.optBoolean(ONBOARDING_COMPLETE)) {
                 shortcutDevice = current.deviceId
                 shortcutSession = current.session
-                shortcut = current.shortcut(target).orEmpty()
-                root(if (shortcut.isEmpty()) Page.Lobby else Page.Home)
+                val destination = BluetoothPanel.destination(target, current)
+                shortcut = destination?.let(current::shortcut).orEmpty()
+                root(when {
+                    destination == "control" -> Page.Control
+                    shortcut.isEmpty() -> Page.Lobby
+                    else -> Page.Home
+                })
                 if (shortcut.isNotEmpty()) stack = stack + Page.Quick.name
+                if (destination != null && destination != target && stack.last() != Page.Lobby.name) {
+                    systemEntry = stack.last()
+                }
             }
         }
     }
@@ -245,7 +262,8 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     val tabs = listOf(Page.Home, Page.Control, Page.Settings)
     val main = stack.size == 1 && page in tabs
     val floatingBar = s.env.optBoolean("floatingBar", true)
-    val canBack = stack.size > 1 || main && page != Page.Home
+    // Give the system back gesture to Settings at the original Bluetooth entry page.
+    val canBack = !returnToSystem && (stack.size > 1 || main && page != Page.Home)
     val backScope = rememberCoroutineScope()
     val backProgress = remember { Animatable(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }

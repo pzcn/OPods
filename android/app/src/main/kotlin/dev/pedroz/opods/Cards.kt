@@ -1,14 +1,10 @@
 package dev.pedroz.opods
 
 import android.app.*
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.widget.RemoteViews
 import org.json.JSONArray
 
 object Cards {
@@ -23,10 +19,6 @@ object Cards {
     private fun manager(c: Context) = c.getSystemService(NotificationManager::class.java)!!
     private val connected get() = Live.status == "connected"
     private val model get() = NativeLanguage.model(Live.snapshot.optString("model")).ifBlank { "OPods" }
-    private data class WidgetState(
-        val session: Long, val title: String, val power: String, val adjustment: String, val action: String?,
-    )
-    private var lastWidget: WidgetState? = null
     private fun partObj(index: Int) = if (connected) {
         Live.snapshot.optJSONArray("parts")?.optJSONObject(index)
     } else null
@@ -80,7 +72,7 @@ object Cards {
     fun open(c: Context): PendingIntent = PendingIntent.getActivity(c, 0,
         Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), FLAGS)
 
-    private fun pending(c: Context, key: String): PendingIntent {
+    internal fun pending(c: Context, key: String): PendingIntent {
         val intent = Intent(c, MonitorService::class.java).setAction(key)
             .putExtra("id", Live.session)
         return PendingIntent.getService(c, Live.session.hashCode() * 31 + key.hashCode(), intent, FLAGS)
@@ -221,30 +213,6 @@ object Cards {
     fun surfaces(c: Context, forceWidget: Boolean = false) {
         val actions = if (connected) QuickActions.available(Live.snapshot) else emptyMap()
         EarbudTile.refreshAll(actions)
-        val anc = actions["anc"]
-        val mode = anc?.source
-        val ancPending = anc?.pending == true
-        val adjustment = when {
-            mode == null -> ""
-            ancPending -> CardLogic.noise(mode) + tr(" · 切换中…", " · Switching…")
-            else -> CardLogic.noise(mode) + tr(" · 点按切换", " · Tap to switch")
-        }
-        val next = WidgetState(Live.session, if (connected) model else "OPods", status(c), adjustment,
-            if (ancPending) null else anc?.widgetToken)
-        // Most protocol events never change the widget. A new session still needs fresh intents.
-        if (!forceWidget && lastWidget == next) return
-        val widget = RemoteViews(c.packageName, R.layout.battery_widget)
-        widget.setTextViewText(R.id.model, next.title)
-        widget.setTextViewText(R.id.power, next.power)
-        val launch = open(c)
-        widget.setOnClickPendingIntent(R.id.open, launch)
-        widget.setTextViewText(R.id.adjust, next.adjustment)
-        widget.setOnClickPendingIntent(R.id.adjust, next.action?.let { pending(c, it) } ?: launch)
-        AppWidgetManager.getInstance(c).updateAppWidget(ComponentName(c, BatteryWidget::class.java), widget)
-        lastWidget = next
+        BatteryWidget.publish(c.applicationContext, actions, forceWidget)
     }
-}
-
-class BatteryWidget : AppWidgetProvider() {
-    override fun onUpdate(c: Context, manager: AppWidgetManager, ids: IntArray) = Cards.surfaces(c, forceWidget = true)
 }

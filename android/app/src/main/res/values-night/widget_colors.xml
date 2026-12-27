@@ -1,0 +1,10 @@
+<resources>
+    <color name="widget_surface">#202831</color>
+    <color name="widget_tint">#181F28</color>
+    <color name="widget_ink">#F4F7FD</color>
+    <color name="widget_muted">#AFBBCB</color>
+    <color name="widget_accent">#84BDFF</color>
+    <color name="widget_soft">#203E63</color>
+    <color name="widget_on_accent">#102E53</color>
+    <color name="widget_track">#343E4A</color>
+</resources>

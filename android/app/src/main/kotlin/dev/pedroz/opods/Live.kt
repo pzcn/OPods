@@ -82,6 +82,7 @@ object Live {
 
     fun bumpListeningRevision() {
         listeningRevision++
+        WidgetHistory.listeningChanged()
         sink?.invoke(JSONObject().put("id", session).put("listeningRevision", listeningRevision)
             .put("listeningLive", listeningLive ?: JSONObject.NULL))
     }

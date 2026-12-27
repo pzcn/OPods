@@ -45,8 +45,8 @@ internal object NotificationArtwork {
 
     // All request and bitmap state lives on the service's main thread. A miss
     // is cached too; a completed download or a changed device invalidates it.
-    fun current(c: Context): Bitmap? {
-        val wanted = active() ?: return null
+    fun current(c: Context, savedKey: String? = null): Bitmap? {
+        val wanted = if (savedKey != null) Request(0L, savedKey) else active() ?: return null
         if (request == wanted) return bitmap
         request = wanted
         bitmap = null
@@ -57,19 +57,20 @@ internal object NotificationArtwork {
             }.getOrNull() ?: return@execute
             main.post {
                 // A forced refresh can replace the image at the same key.
-                if (request !== wanted || wanted != active()) {
+                if (request !== wanted || (savedKey == null && wanted != active())) {
                     if (request === wanted) request = null
                     result.recycle()
                     return@post
                 }
                 bitmap = result
-                Live.service?.render()
+                if (savedKey == null) Live.service?.render() else Cards.surfaces(app)
             }
         }
         return null
     }
 
     fun invalidate(key: String?) {
+        Live.service?.refreshBluetoothArtwork(key)
         val prior = request ?: return
         if (key != null && key != prior.key) return
         request = null
@@ -77,13 +78,13 @@ internal object NotificationArtwork {
         if (prior == active()) Live.service?.render()
     }
 
-    private fun thumbnail(file: File): Bitmap? {
+    internal fun thumbnail(file: File): Bitmap? {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, opts)
+        file.inputStream().use { BitmapFactory.decodeStream(it, null, opts) }
         if (opts.outWidth !in 1..4096 || opts.outHeight !in 1..4096) return null
         opts.inJustDecodeBounds = false
         opts.inSampleSize = Integer.highestOneBit((maxOf(opts.outWidth, opts.outHeight) / SIZE).coerceAtLeast(1))
-        val image = BitmapFactory.decodeFile(file.path, opts) ?: return null
+        val image = file.inputStream().use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
         if (image.width == image.height && image.width <= SIZE) return image
         // Fit the complete case within a transparent square, including wide models.
         val edge = maxOf(image.width, image.height)

@@ -71,6 +71,14 @@ internal fun Screen.PrivacyPage() {
     PolicySection(
         tr("特权模式", "Privileged access"),
         tr(
+            "开启「同步耳机信息到系统」后，OPods 通过 Shizuku 在本机蓝牙服务中标记分体耳机，同步左右耳和充电盒的电量、充电状态、设备图、品牌、型号和固件版本，并回读核对。缩略图仅供具备蓝牙特权的系统组件读取。同步不会上传这些信息。关闭后停止更新，系统可能保留已写入的信息。",
+            "When you enable Sync earbuds with Android, OPods uses Shizuku to mark the paired earbuds as a set and share battery levels, charging status, artwork, brand, model and firmware with Android’s Bluetooth service. OPods checks the values locally. Only components with privileged Bluetooth access can read the thumbnails. Sync does not upload this data. Android may keep the last values after you turn sync off.",
+        ),
+        tr(
+            "开启「系统耳机控制」后，OPods 会在本机蓝牙服务中登记控制入口，供系统设置读取耳机状态并发送你选择的指令。OPods 在本机记录已登记的设备地址，用于关闭功能时撤回入口。若授权失效，将在授权恢复后重试。",
+            "With Earbud controls in Settings enabled, OPods registers a local Bluetooth service entry so Android Settings can display earbud status and send your commands. OPods stores the registered device addresses locally to remove its entries when you turn the feature off. If access expires, removal resumes when access returns.",
+        ),
+        tr(
             "OPods 优先通过已授权的 Shizuku 读取当前耳机的蓝牙音频参数，其次使用这副耳机的后台伴随授权。只有你点「应用」或开启「重连时自动应用」后，OPods 才会请求更改编码参数。偏好按耳机地址保存在本机，不随备份导出。",
             "OPods reads Bluetooth audio settings for the selected earbuds through an authorized Shizuku session or, if unavailable, their companion association. OPods requests changes only when you tap Apply or enable Apply on reconnect. Preferences are stored locally by Bluetooth address and excluded from exports.",
         ),

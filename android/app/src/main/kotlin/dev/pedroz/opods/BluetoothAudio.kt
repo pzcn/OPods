@@ -24,6 +24,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -151,7 +152,10 @@ private class AudioLink(
             // The active readers still work without broadcasts.
         }
         privilege.perform(PrivilegeAction.REFRESH)
-        scope.launch { privilege.state.drop(1).collect { schedule() } }
+        scope.launch {
+            privilege.state.distinctUntilChangedBy { Triple(it.method, it.status, it.busy) }
+                .drop(1).collect { schedule() }
+        }
     }
 
     override fun selected(target: String) = address.equals(target, true) && selected()

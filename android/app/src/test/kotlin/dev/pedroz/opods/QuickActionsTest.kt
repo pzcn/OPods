@@ -19,6 +19,8 @@ class QuickActionsTest {
     }
 
     private fun actions() = QuickActions.resolve(snapshot, order)
+    private fun widget() = QuickActions.widgetActions(snapshot, QuickActions.available(snapshot))
+
     @Test fun transferringTonesDisablesStaleNotificationAndWidgetCommands() {
         control("anc", 1, 1, 5, 2)
         val original = actions().single()
@@ -69,6 +71,73 @@ class QuickActionsTest {
         assertNull(QuickActions.widgetCommand(snapshot, click))
         control("anc", 1, 1, 7, 2)
         assertNull(QuickActions.widgetCommand(snapshot, click))
+    }
+
+    @Test fun widgetUsesAllFourSupportedActionsWithActualDeviceKeysAndFreshTargets() {
+        control("wind", 1, 0, 1)
+        control("surround", 0, 0, 1)
+        control("gaming", 0, 0, 1)
+        control("anc", 1, 1, 5)
+        val first = widget()
+        assertEquals(listOf("anc", "gaming", "surround", "wind"), first.map { it.key })
+        assertEquals(listOf(5, 1, 1, 0), first.map { it.target })
+        first.forEach {
+            val request = requireNotNull(QuickActions.widgetCommand(snapshot, it.widgetToken))
+            assertEquals("change", request.getString("op"))
+            assertEquals(it.key, request.getString("key"))
+            assertEquals(it.target, request.getInt("value"))
+            assertNull(QuickActions.widgetCommand(snapshot, it.token))
+        }
+        control("game", 0, 0, 1)
+        control("spatial", 1, 0, 1, 2)
+        control("wind", 0, 0, 1)
+        first.drop(1).forEach { assertNull(QuickActions.widgetCommand(snapshot, it.widgetToken)) }
+        assertEquals(listOf("anc", "game", "spatial", "wind"), widget().map { it.key })
+        val spatial = widget()[2]
+        assertEquals(2, QuickActions.widgetCommand(snapshot, spatial.widgetToken)?.getInt("value"))
+        control("spatial", 1, 0, 1)
+        assertNull(QuickActions.widgetCommand(snapshot, spatial.widgetToken))
+    }
+
+    @Test fun widgetNeverEnablesConflictingAudioOrReplaysPendingActions() {
+        control("wind", 0, 0, 1)
+        for (key in listOf("spatial", "surround")) {
+            control(key, 0, 0, 1)
+            val enable = widget().first().widgetToken
+            for (other in listOf("hires", "gameAudio")) {
+                control(other, 1, 0, 1)
+                assertEquals("wind", widget().single().key)
+                assertNull(QuickActions.widgetCommand(snapshot, enable))
+                control(other, 0, 0, 1)
+                snapshot.put("pendingOps", JSONArray().put(json("key" to other, "value" to 1)))
+                assertNull(QuickActions.widgetCommand(snapshot, enable))
+                snapshot.remove("pendingOps")
+            }
+            snapshot.put("busy", key)
+            assertTrue(widget().first().pending)
+            assertNull(QuickActions.widgetCommand(snapshot, enable))
+            assertNotNull(QuickActions.widgetCommand(snapshot, widget().last().widgetToken))
+            snapshot.remove("busy")
+            assertNotNull(QuickActions.widgetCommand(snapshot, enable))
+            controls.remove(key)
+        }
+    }
+
+    @Test fun widgetCannotIssueFinderCommandsOrWriteWhenControlsAreUnavailable() {
+        control("game", 0, 0, 1)
+        val click = widget().single().widgetToken
+        for (flag in listOf("verified", "ready", "controlsReady")) {
+            snapshot.put(flag, false)
+            assertTrue(widget().isEmpty())
+            assertNull(QuickActions.widgetCommand(snapshot, click))
+            snapshot.put(flag, true)
+        }
+        control("ring", 1, 0, 1)
+        snapshot.put("findPhone", true)
+        assertTrue(widget().isEmpty())
+        assertNull(QuickActions.widgetCommand(snapshot, click))
+        assertEquals(2, actions().size)
+        actions().forEach { assertNull(QuickActions.widgetCommand(snapshot, it.widgetToken)) }
     }
 
     @Test fun obsoleteSingleBudButtonsCannotStopCurrentFindersOrChangeControls() {

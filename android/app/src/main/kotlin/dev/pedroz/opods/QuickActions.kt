@@ -145,9 +145,27 @@ internal object QuickActions {
     fun noiseAction(snapshot: JSONObject): QuickAction? =
         available(snapshot)["anc"]?.takeUnless { it.pending }
 
+    // Only these four shortcuts can be sent from the launcher. It cannot ask the
+    // user to disable another feature, so wait for conflicting writes to settle.
+    fun widgetActions(snapshot: JSONObject, available: Map<String, QuickAction>): List<QuickAction> {
+        if (available.isEmpty() || ringing(available)) return emptyList()
+        val controls = snapshot.optJSONObject("controls")
+        return supported.mapNotNull { id ->
+            val action = available[id] ?: return@mapNotNull null
+            if (action.pending || action.target == 0) return@mapNotNull action
+            val conflicts = controlConflicts(snapshot, action.key)
+            if (conflicts.isEmpty()) return@mapNotNull action
+            val pending = pendingKeys(snapshot)
+            action.takeUnless {
+                conflicts.any { it in pending || (controls?.optJSONObject(it)?.optInt("value") ?: 0) > 0 }
+            }
+        }
+    }
+
     fun widgetCommand(snapshot: JSONObject, token: String): JSONObject? {
-        val action = noiseAction(snapshot)?.takeIf { it.widgetToken == token } ?: return null
-        return json("op" to "change", "key" to "anc", "value" to action.target)
+        val action = widgetActions(snapshot, available(snapshot))
+            .firstOrNull { !it.pending && it.widgetToken == token } ?: return null
+        return json("op" to "change", "key" to action.key, "value" to action.target)
     }
 
     fun command(snapshot: JSONObject, order: List<String>, token: String): JSONObject? {

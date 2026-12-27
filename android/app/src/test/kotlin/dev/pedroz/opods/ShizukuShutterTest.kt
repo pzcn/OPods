@@ -37,6 +37,8 @@ class ShizukuShutterTest {
             var bound = false
             var serverVersion = 13
             var exchanges = 0
+            var batteryCalls = 0
+            var nativeCalls = 0
             var onAudio: (IAudioLease) -> Unit = {}
             var listener: Shizuku.OnRequestPermissionResultListener? = null
             var dead: Shizuku.OnBinderDeadListener? = null
@@ -80,6 +82,17 @@ class ShizukuShutterTest {
                                 putString("codec", request?.getString("codec"))
                             }
                         }
+                        override fun syncBattery(address: String, levels: IntArray, details: Bundle, deadline: Long, lease: IAudioLease): Int {
+                            batteryCalls++
+                            if (!lease.valid(true) || address != "AC:34:56:78:90:BE") return -1
+                            return levels.indices.sumOf { if (levels[it] > 0) 1 shl it else 0 } or
+                                BluetoothField.decode(details).keys.sumOf { it.bit }
+                        }
+                        override fun syncNativeControls(address: String, panelUri: String?, deadline: Long, lease: IAudioLease): Int {
+                            if (!lease.valid(true) || address != "AC:34:56:78:90:BE") return -1
+                            nativeCalls++
+                            return 1
+                        }
                         override fun destroy() = Unit
                     })
             }
@@ -98,7 +111,58 @@ class ShizukuShutterTest {
         Server.bound = false
         Server.serverVersion = 13
         Server.exchanges = 0
+        Server.batteryCalls = 0
+        Server.nativeCalls = 0
         Server.onAudio = {}
+    }
+
+    @Test fun nativeControlsRequireAnExistingGrantAndALiveLeaseEvenOnRemoval() = runBlocking {
+        val channel = ShizukuShutter("dev.pedroz.opods", false) {}
+        val mac = "ac:34:56:78:90:be"
+        val uri = BluetoothPanel.uri(RuntimeEnvironment.getApplication(), mac)
+        assertEquals(-1, channel.syncNativeControls(mac, uri) { true })
+        Server.granted = true
+        assertEquals(AccessStatus.READY, channel.authorize())
+        Server.serverVersion = 12
+        assertEquals(-3, channel.syncNativeControls(mac, uri) { true })
+        Server.serverVersion = 13
+        assertEquals(-1, channel.syncNativeControls(mac, "content://other/") { true })
+        assertEquals(-1, channel.syncNativeControls(mac, null) { false })
+        assertEquals(1, channel.syncNativeControls(mac, uri) { true })
+        assertEquals(1, channel.syncNativeControls(mac, null) { true })
+        Server.granted = false
+        assertEquals(-1, channel.syncNativeControls(mac, null) { true })
+        channel.close()
+        assertEquals(2, Server.nativeCalls)
+        assertEquals(0, Server.presses)
+        assertEquals(0, Server.requests)
+    }
+
+    @Test fun batteryUsesOnlyCurrentLeaseAndExistingVersion13Grant() = runBlocking {
+        val channel = ShizukuShutter("dev.pedroz.opods", false) {}
+        val mac = "ac:34:56:78:90:be"
+        val levels = intArrayOf(80, -1, 30)
+        assertEquals(-1, channel.syncBattery(mac, levels) { true })
+        Server.granted = true
+        assertEquals(AccessStatus.READY, channel.authorize())
+        Server.serverVersion = 12
+        assertEquals(-3, channel.syncBattery(mac, levels) { true })
+        Server.serverVersion = 13
+        assertEquals(-1, channel.syncBattery("02:00:00:00:00:00", levels) { true })
+        assertEquals(-1, channel.syncBattery(mac, intArrayOf(80, 100, 101)) { true })
+        assertEquals(-1, channel.syncBattery(mac, levels) { false })
+        assertEquals(0, Server.batteryCalls)
+        val details = mapOf(BluetoothField.LEFT_CHARGING to "false", BluetoothField.FIRMWARE to "1.2")
+        assertEquals(5 or BluetoothField.LEFT_CHARGING.bit or BluetoothField.FIRMWARE.bit,
+            channel.syncBattery(mac, levels, details) { true })
+        Server.granted = false
+        assertEquals(-1, channel.syncBattery(mac, levels) { true })
+        channel.close()
+        assertEquals(-1, channel.syncBattery(mac, levels) { true })
+        assertEquals(1, Server.batteryCalls)
+        assertEquals(0, Server.requests)
+        assertEquals(0, Server.presses)
+        assertEquals(0, Server.exchanges)
     }
 
     @Test fun audioUsesOnlyAnExistingShizukuGrantAndRejectsInvalidAddresses() = runBlocking {

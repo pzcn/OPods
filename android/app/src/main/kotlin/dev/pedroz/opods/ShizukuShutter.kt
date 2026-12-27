@@ -29,6 +29,16 @@ class ShutterUserService @JvmOverloads constructor(private val context: Context?
         return ShizukuAudio.exchange(context, address, request, deadline, lease)
     }
 
+    override fun syncBattery(address: String, levels: IntArray, details: Bundle, deadline: Long, lease: IAudioLease): Int {
+        if (Build.VERSION.SDK_INT < 33 || context == null) return -3
+        return ShizukuBattery.exchange(context, address, levels, BluetoothField.decode(details), deadline, lease)
+    }
+
+    override fun syncNativeControls(address: String, panelUri: String?, deadline: Long, lease: IAudioLease): Int {
+        if (Build.VERSION.SDK_INT < 36 || context == null) return -3
+        return ShizukuBattery.syncNativeControls(context, address, panelUri, deadline, lease)
+    }
+
     override fun foregroundPackage(): String? {
         val process = try {
             ProcessBuilder("/system/bin/sh", "-c", FOCUS_QUERY).start()
@@ -67,7 +77,8 @@ internal class ShizukuShutter(
     private val changed: () -> Unit,
 ) : ShutterTransport {
     private val args = Shizuku.UserServiceArgs(ComponentName(packageName, ShutterUserService::class.java.name))
-        .processNameSuffix("shutter").daemon(false).version(BuildConfig.VERSION_CODE)
+        // Preview builds can share a versionCode across AIDL revisions.
+        .processNameSuffix("shutter").daemon(false).version(BuildConfig.VERSION_CODE * 10 + 4)
     private val connected = CompletableDeferred<Boolean>()
     private val permission = CompletableDeferred<Boolean>()
     private var binding = false
@@ -134,24 +145,54 @@ internal class ShizukuShutter(
     }
 
     suspend fun audioCodec(address: String, request: Bundle?, canSubmit: () -> Boolean = { true }): Bundle? {
-        if (Build.VERSION.SDK_INT < 33) return null
+        return bluetoothCall<Bundle?>(address, null, { request != null && canSubmit() }) { remote, mac, deadline, lease ->
+            remote.audioCodec(mac, request, deadline, lease)
+        }
+    }
+
+    suspend fun syncBattery(
+        address: String, levels: IntArray, details: Map<BluetoothField, String> = emptyMap(), canSubmit: () -> Boolean,
+    ): Int {
+        if (Build.VERSION.SDK_INT < 33) return -3
+        val sample = levels.copyOf()
+        if (!ShizukuBattery.valid(sample)) return -1
+        return bluetoothCall(address, -3, canSubmit) { remote, mac, deadline, lease ->
+            if (!lease.valid(true)) -1 else remote.syncBattery(mac, sample, details.encodeDetails(), deadline, lease)
+        } ?: -1
+    }
+
+    suspend fun syncNativeControls(address: String, panelUri: String?, canSubmit: () -> Boolean): Int {
+        if (panelUri != null && !BluetoothPanel.owns(panelUri)) return -1
+        return bluetoothCall(address, -3, canSubmit) { remote, mac, deadline, lease ->
+            if (!lease.valid(true)) -1 else remote.syncNativeControls(mac, panelUri, deadline, lease)
+        } ?: -1
+    }
+
+    private suspend fun <T> bluetoothCall(
+        address: String, unsupported: T, canSubmit: () -> Boolean,
+        exchange: (IShutterService, String, Long, IAudioLease) -> T,
+    ): T? {
+        if (Build.VERSION.SDK_INT < 33) return unsupported
         val active = service ?: return null
         val mac = ShizukuAudio.target(address) ?: return null
         val deadline = SystemClock.elapsedRealtime() + ShizukuAudio.TIMEOUT_MS
         // A blocked Binder transaction cannot be interrupted. Let cancellation
         // revoke this operation even if the remote side is still binding A2DP.
         return withTimeoutOrNull(ShizukuAudio.TIMEOUT_MS) {
-            suspendCancellableCoroutine<Bundle?> { continuation ->
+            suspendCancellableCoroutine<T?> { continuation ->
                 val lease = object : IAudioLease.Stub() {
                     override fun valid(submitting: Boolean): Boolean =
                         continuation.isActive && service === active && current() == AccessStatus.READY &&
-                            (!submitting || request != null && canSubmit()) &&
+                            (!submitting || canSubmit()) &&
                             SystemClock.elapsedRealtime() < deadline && continuation.isActive
                 }
                 audioWorker.execute {
                     val reply = try {
-                        if (!lease.valid(false) || Shizuku.getVersion() < 13) null
-                        else active.audioCodec(mac, request, deadline, lease)?.takeIf { lease.valid(false) }
+                        when {
+                            !lease.valid(false) -> null
+                            Shizuku.getVersion() < 13 -> unsupported
+                            else -> exchange(active, mac, deadline, lease).takeIf { lease.valid(false) }
+                        }
                     } catch (_: Exception) {
                         null
                     } catch (_: LinkageError) {

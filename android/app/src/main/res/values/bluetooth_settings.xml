@@ -1,0 +1,4 @@
+<resources>
+    <bool name="bluetooth_settings_panel">false</bool>
+    <bool name="native_earbud_controls">false</bool>
+</resources>

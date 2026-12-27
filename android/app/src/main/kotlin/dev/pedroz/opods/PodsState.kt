@@ -48,14 +48,14 @@ private val conflicts = mapOf(
     "hearingAid" to listOf("gameAudio"),
 )
 
-internal fun PodsState.activeConflicts(key: String): List<String> {
-    val candidates = when {
-        key == "voiceCommand" && device.optBoolean("voiceConversationMutex") -> listOf("conversation")
-        key == "conversation" && device.optBoolean("voiceConversationMutex") -> listOf("voiceCommand")
-        else -> conflicts[key].orEmpty()
-    }
-    return candidates.filter { (effective(it) ?: 0) > 0 }
+internal fun controlConflicts(device: JSONObject, key: String): List<String> = when {
+    key == "voiceCommand" && device.optBoolean("voiceConversationMutex") -> listOf("conversation")
+    key == "conversation" && device.optBoolean("voiceConversationMutex") -> listOf("voiceCommand")
+    else -> conflicts[key].orEmpty()
 }
+
+internal fun PodsState.activeConflicts(key: String): List<String> =
+    controlConflicts(device, key).filter { (effective(it) ?: 0) > 0 }
 
 /** Only a matching active session supplies control values. Offline entries contain names only. */
 internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSONObject = JSONObject()) {

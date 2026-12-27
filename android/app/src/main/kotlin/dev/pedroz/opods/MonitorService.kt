@@ -75,6 +75,25 @@ class MonitorService : Service() {
     private var cameraLink: CameraLink? = null
     private var gameLink: GameAudioLink? = null
 
+    private var bluetoothArtworkRevision = 0
+
+    internal fun refreshBluetoothArtwork(key: String?) {
+        if (Live.service !== this || !::privilege.isInitialized || !privilege.state.value.batterySync) return
+        if (key != null && key != NotificationArtwork.key(Live.snapshot)) return
+        bluetoothArtworkRevision++
+        privilege.updateBattery()
+    }
+
+    // Read only the current control link, never the remembered case or widget history.
+    internal fun systemBatteryReport(): SystemBatteryReport? {
+        if (!active || !opened || Live.service !== this || Live.status != "connected" ||
+            !endpoint?.address.equals(Live.address, true)) return null
+        val report = SystemBatteryReport.from(Live.session, Live.address, Live.snapshot) ?: return null
+        val uri = BluetoothPanel.uri(this, report.address)
+        return report.copy(artworkRevision = bluetoothArtworkRevision,
+            details = report.details + (BluetoothField.SETTINGS to uri))
+    }
+
     internal fun syncGameAudio() {
         val address = Live.address ?: return
         if (Live.service !== this || Live.status != "connected" || Live.preview || !opened ||
@@ -360,6 +379,7 @@ class MonitorService : Service() {
     }
 
     private fun releaseLink() {
+        if (Live.service === this) privilege.updateBattery(detached = true)
         gameLink?.close()
         gameLink = null
         cameraLink?.close()
@@ -635,7 +655,10 @@ class MonitorService : Service() {
         if (batch.optBoolean("clean_contacts") && Live.status == "connected") {
             Live.address?.let { Cards.notifyCleaning(this, it) }
         }
-        if (batch.has("snapshot")) syncGameAudio()
+        if (batch.has("snapshot")) {
+            if (privilege.state.value.batterySync) privilege.updateBattery()
+            syncGameAudio()
+        }
         if (batch.has("snapshot") || batch.has("camera_query") || batch.has("camera_shutter")) {
             syncCamera(batch, receivedAt)
         }

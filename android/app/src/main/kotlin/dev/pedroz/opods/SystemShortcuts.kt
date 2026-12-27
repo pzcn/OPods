@@ -35,6 +35,7 @@ internal object SystemShortcuts {
     @Suppress("DEPRECATION")
     fun read(intent: Intent): String? {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+        if (intent.action == BluetoothPanel.OPEN) return BluetoothPanel.readRoute(intent.dataString)
         if (intent.action != OPEN && intent.action != TileService.ACTION_QS_TILE_PREFERENCES) return null
         return runCatching {
             val component = intent.getParcelableExtra<ComponentName>(Intent.EXTRA_COMPONENT_NAME)

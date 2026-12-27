@@ -5,10 +5,14 @@ import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.json.JSONObject
 
 class ArtworkStoreTest {
+    @get:Rule val temp = TemporaryFolder()
+
     private fun loadRepoCatalog(): JSONObject {
         val file = generateSequence(File("").absoluteFile) { it.parentFile }
             .map { it.resolve("catalog/artwork.json") }.first { it.isFile }
@@ -469,6 +473,77 @@ class ArtworkStoreTest {
             ),
         )
         assertNull(HeyMelodyArtwork.extractStaticImage(badConfigPath))
+    }
+
+    @Test fun controlPackageSuppliesThreeSeparatePartsAlongsideThePrimaryImage() {
+        val left = valid + byteArrayOf(1)
+        val right = valid + byteArrayOf(2)
+        val box = valid + byteArrayOf(3)
+        val zip = buildZip(listOf(
+            "config.json" to """{
+                "detailImageRes":{"path":"main.png"}, "boxImageRes":{"path":"box.png"},
+                "leftImageRes":{"day":{"path":"left"}}, "rightImageRes":{"path":"right.png"}
+            }""".toByteArray(),
+            "right.png" to right, "box.png" to box, "left.png" to left, "main.png" to valid,
+        ))
+        val sha = HeyMelodyArtwork.sha256Hex(zip)
+        val url = "https://iot-earbuds-cn.heytapimage.com/earphone/android_all_06E010_1.zip"
+        val response = """{"code":0,"data":{"productId":"06E010","color":"1","cartoonUrl":"$url","sha256":"$sha"}}"""
+        var downloads = 0
+        fun fetch(color: Int) = HeyMelodyArtwork.fetchControlImage(
+            "06E010", color, decode = { true },
+            post = { _, _, _, _ -> HeyMelodyArtwork.HttpReply("200", response.toByteArray()) },
+            get = { _, _ -> downloads++; HeyMelodyArtwork.HttpReply("200", zip) },
+        )
+        assertNull(fetch(0).bytes)
+        val loader = ArtworkLoader(JSONObject(), { true }, cloud = { _, color -> fetch(color) })
+        val result = loader.load("06E010", 1, "")
+        assertEquals(1, downloads)
+        assertArrayEquals(valid, result.bytes)
+        assertArrayEquals(left, result.parts["left"])
+        assertArrayEquals(right, result.parts["right"])
+        assertArrayEquals(box, result.parts["case"])
+
+        val root = temp.newFolder("artwork")
+        val key = "06E010_1"
+        val main = root.resolve("${key}_123.img").apply { writeBytes(valid) }
+        ArtworkParts.save(main, result.parts)
+        val info = result.info.put("path", main.path)
+        fun find(name: String) = ArtworkParts.find(root, info, key, name)
+        for ((name, bytes) in result.parts) assertArrayEquals(bytes, find(name)!!.readBytes())
+        assertNull(find("../main"))
+        assertNull(ArtworkParts.find(root, info, "06E010_12", "left"))
+        info.put("defaultImage", true)
+        assertNull(find("left"))
+        info.put("defaultImage", false)
+        val renewed = root.resolve("${key}_456.img").apply { writeBytes(valid) }
+        info.put("path", renewed.path)
+        assertNull(find("right"))
+        assertNull(find("case"))
+        info.put("role", "boxImageRes")
+        assertEquals(renewed, find("case"))
+        ArtworkParts.remove(main)
+        assertEquals(setOf(main, renewed), root.listFiles()!!.toSet())
+    }
+
+    @Test fun invalidOrAliasedOptionalPartsDoNotAffectThePrimaryImage() {
+        val zip = buildZip(listOf(
+            "config.json" to """{
+                "detailImageRes":{"path":"main.png"}, "boxImageRes":{"path":"main.png"},
+                "leftImageRes":{"path":"../main.png"}, "rightImageRes":{"path":"bad.png"}
+            }""".toByteArray(),
+            "main.png" to valid, "bad.png" to (valid + byteArrayOf(1)),
+        ))
+        val url = "https://iot-earbuds-cn.heytapimage.com/earphone/android_all_06E010_1.zip"
+        val sha = HeyMelodyArtwork.sha256Hex(zip)
+        val response = """{"code":0,"data":{"productId":"06E010","cartoonUrl":"$url","sha256":"$sha"}}"""
+        val result = HeyMelodyArtwork.fetchControlImage(
+            "06E010", 1, decode = { it.contentEquals(valid) },
+            post = { _, _, _, _ -> HeyMelodyArtwork.HttpReply("200", response.toByteArray()) },
+            get = { _, _ -> HeyMelodyArtwork.HttpReply("200", zip) },
+        )
+        assertArrayEquals(valid, result.bytes)
+        assertTrue(result.parts.isEmpty())
     }
 
     @Test fun heyMelodyFetchAndLoaderIntegrationPreferCloudWithCleanFallback() {

@@ -36,6 +36,7 @@ internal object HeyMelodyArtwork {
     private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
     private val IMAGE_EXTENSIONS = listOf(".png", ".webp", ".jpg", ".jpeg")
     private val STATIC_ROLES = listOf("detailImageRes", "boxImageRes", "capsuleImageRes")
+    private val PART_ROLES = mapOf("leftImageRes" to "left", "rightImageRes" to "right", "boxImageRes" to "case")
 
     data class HttpReply(
         val status: String,
@@ -56,6 +57,7 @@ internal object HeyMelodyArtwork {
         val empty: Boolean = false,
         val retryable: Boolean = false,
         val attempts: List<Attempt> = emptyList(),
+        val parts: Map<String, ByteArray> = emptyMap(),
     )
 
     sealed class MetaParse {
@@ -90,7 +92,7 @@ internal object HeyMelodyArtwork {
         }.getOrDefault(false)
     }
 
-    fun parseControlResponse(productId: String, rawJson: String): MetaParse {
+    fun parseControlResponse(productId: String, rawJson: String, color: Int = -1): MetaParse {
         val root = runCatching { JSONObject(rawJson) }.getOrNull()
             ?: return MetaParse.Invalid("响应格式错误")
         val code = root.optInt("code", -1)
@@ -121,8 +123,13 @@ internal object HeyMelodyArtwork {
         if (matched.isEmpty()) {
             return MetaParse.Invalid("响应型号不匹配")
         }
-        val row = matched.firstOrNull { it.optString("cartoonUrl").isNotBlank() }
-            ?: return MetaParse.Empty
+        val images = matched.filter { it.optString("cartoonUrl").isNotBlank() }
+        if (images.isEmpty()) return MetaParse.Empty
+        val row = if (color in 0..255) {
+            images.firstOrNull { it.optInt("color", -1) == color }
+                ?: images.singleOrNull { !it.has("color") }
+                ?: return MetaParse.Invalid("响应配色不匹配")
+        } else images.first()
         return parseDownload(row, "cartoonUrl")
     }
 
@@ -241,8 +248,11 @@ internal object HeyMelodyArtwork {
         return emptyList()
     }
 
+    private fun controlImages(zipBytes: ByteArray): List<ExtractedImage> =
+        extractResources(zipBytes, (STATIC_ROLES + PART_ROLES.keys).distinct(), MAX_IMAGE).orEmpty()
+
     fun extractStaticImage(zipBytes: ByteArray): ExtractedImage? =
-        extractResources(zipBytes, STATIC_ROLES, MAX_IMAGE)?.firstOrNull()
+        controlImages(zipBytes).firstOrNull { it.role in STATIC_ROLES }
 
     private fun extractResources(zipBytes: ByteArray, roles: List<String>, limit: Int): List<ExtractedImage>? {
         val entriesByLower = mutableMapOf<String, String>()
@@ -283,23 +293,30 @@ internal object HeyMelodyArtwork {
 
         val targets = linkedMapOf<String, String>()
         for (role in roles) {
+            // The capsule is only a fallback for the main image. Preserve explicitly
+            // declared part images alongside the main image in the same ZIP pass.
+            if (role == "capsuleImageRes" && targets.isNotEmpty()) continue
             val extensions = when (role) {
                 "model3D" -> listOf(".vfxms", ".glb")
                 "modelWebp" -> listOf(".webp")
                 else -> IMAGE_EXTENSIONS
             }
             for (raw in collectConfigPaths(cfg.opt(role))) {
-                val path = normalizeConfigPath(raw)?.lowercase(Locale.US) ?: return null
+                val path = normalizeConfigPath(raw)?.lowercase(Locale.US)
+                if (path == null) {
+                    if (role in PART_ROLES && targets.isNotEmpty()) break
+                    return null
+                }
                 val entry = when {
                     extensions.any { path.endsWith(it) } -> entriesByLower[path]
                     '.' !in path.substringAfterLast('/') ->
                         extensions.firstNotNullOfOrNull { entriesByLower[path + it] }
                     else -> null
                 } ?: continue
-                targets[entry] = role
+                // A part that aliases the whole product must not replace its role.
+                targets.putIfAbsent(entry, role)
                 break
             }
-            if (role in STATIC_ROLES && targets.isNotEmpty()) break
         }
         if (targets.isEmpty()) return null
         // Read only declared members, preserving the GLB -> WebP order regardless of ZIP ordering.
@@ -321,6 +338,8 @@ internal object HeyMelodyArtwork {
                 }
             }
         }.getOrElse { return null }
+        val primary = targets.values.firstOrNull { it in STATIC_ROLES }
+        if (primary != null && primary !in results) return null
         return roles.mapNotNull { results[it] }
     }
 
@@ -351,7 +370,7 @@ internal object HeyMelodyArtwork {
             attempts += Attempt("云端图源", CONTROL_URL, metaReply.status)
             return FetchResult(retryable = metaReply.retryable, attempts = attempts)
         }
-        val parsed = parseControlResponse(productId, String(metaReply.bytes, Charsets.UTF_8))
+        val parsed = parseControlResponse(productId, String(metaReply.bytes, Charsets.UTF_8), color)
         val meta = when (parsed) {
             is MetaParse.Found -> {
                 attempts += Attempt("云端图源", CONTROL_URL, metaReply.status)
@@ -378,7 +397,8 @@ internal object HeyMelodyArtwork {
             attempts += Attempt("图片资源包", cleanUrl, "${zipReply.status} · 摘要校验失败")
             return FetchResult(retryable = true, attempts = attempts)
         }
-        val extracted = extractStaticImage(zipReply.bytes)
+        val images = controlImages(zipReply.bytes)
+        val extracted = images.firstOrNull { it.role in STATIC_ROLES }
         if (extracted == null) {
             attempts += Attempt("图片资源包", cleanUrl, "${zipReply.status} · 不含有效静图")
             return FetchResult(attempts = attempts)
@@ -388,11 +408,21 @@ internal object HeyMelodyArtwork {
             return FetchResult(attempts = attempts)
         }
         attempts += Attempt("图片资源包", cleanUrl, "${zipReply.status} · ${extracted.role}")
+        val parts = buildMap {
+            if (color in 0..255) for (image in images) {
+                val part = PART_ROLES[image.role] ?: continue
+                // A box-only package already stores the case as the primary image.
+                if (image !== extracted && !image.bytes.contentEquals(extracted.bytes) && decode(image.bytes)) {
+                    put(part, image.bytes)
+                }
+            }
+        }
         return FetchResult(
             bytes = extracted.bytes,
             sha256 = meta.sha256,
             role = extracted.role,
             attempts = attempts,
+            parts = parts,
         )
     }
 

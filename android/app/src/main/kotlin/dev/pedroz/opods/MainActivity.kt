@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
     private val lobby by lazy {
         DeviceLobby(this) { target ->
             DeviceStore.setSelectedAddress(this, target)
-            startMonitor(target, silent = true, onLaunch = true)
+            if (!startMonitor(target, silent = true, onLaunch = true)) Cards.surfaces(this, forceWidget = true)
         }
     }
     private var routeCheckToken = 0L
@@ -225,7 +225,10 @@ class MainActivity : ComponentActivity() {
         if (previous != null && Live.address.equals(address, ignoreCase = true)) return
         // A successful start hands off inside MonitorService. When an unpaired
         // target cannot start, the previous pair must lose its system controls.
-        if (!startMonitor(address)) previous?.end("idle")
+        if (!startMonitor(address)) {
+            // A failed start with no running service has no later render callback.
+            previous?.end("idle") ?: Cards.surfaces(this, forceWidget = true)
+        }
     }
 
     private fun finishCompanion() {
@@ -291,6 +294,8 @@ class MainActivity : ComponentActivity() {
                     return
                 }
                 "backupApplied" -> {
+                    // The language refresh can render the widget before the next service event.
+                    WidgetHistory.clear()
                     NativeLanguage.refresh(this, force = true)
                     WhiteNoiseManager.refreshPreferences(this)
                     val address = Live.address
@@ -300,6 +305,8 @@ class MainActivity : ComponentActivity() {
                     Live.service?.syncFastPair()
                     Live.music?.sync()
                     CompanionBridge.syncPresence(this)
+                    // Restoring can replace history even when the selected address is unchanged.
+                    Cards.surfaces(this, forceWidget = true)
                 }
                 "language" -> {
                     val value = j.getString("value")
@@ -520,6 +527,9 @@ class MainActivity : ComponentActivity() {
                     ListeningHealthLog.remove(this, address)
                     WhiteNoiseManager.removeDevice(this, address)
                     lobby.remove(address)
+                    // The service's last render preceded removal and selection of a fallback.
+                    WidgetHistory.clear()
+                    Cards.surfaces(this, forceWidget = true)
                 }
                 "companionAssociate" -> {
                     val address = j.getString("address")

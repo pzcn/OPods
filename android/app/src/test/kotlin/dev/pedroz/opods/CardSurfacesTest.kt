@@ -53,6 +53,8 @@ class CardSurfacesTest {
     }
 
     @After fun disconnect() {
+        WidgetHistory.clear()
+        Live.address = null
         Live.status = "idle"
         Live.session = 0L
         Live.snapshot = JSONObject()
@@ -74,11 +76,19 @@ class CardSurfacesTest {
     }
 
     @Test fun widgetSkipsDuplicateUpdatesButRefreshesForNewHostsAndSessions() {
+        Live.address = "AA"
+        DeviceStore.upsertDevice(app, "AA", "Enco X3")
         val platform = AppWidgetManager.getInstance(app)
         val manager = Shadow.extract<WidgetManager>(platform)
-        fun label() = manager.views.apply(app, FrameLayout(app)).findViewById<TextView>(R.id.adjust).text.toString()
+        fun label(): String {
+            val data = BatteryWidget.snapshot(app, QuickActions.available(Live.snapshot), false)
+            val view = WidgetLayout(app, data).views(WidgetSize.Wide).apply(app, FrameLayout(app))
+            return if (view.findViewById<android.view.View>(R.id.adjust).visibility != android.view.View.VISIBLE) ""
+                else view.findViewById<TextView>(R.id.widgetAction0).text.toString()
+        }
         BatteryWidget().onUpdate(app, platform, intArrayOf(1))
-        assertTrue(label().contains("点按切换"))
+        assertEquals("Enco X3", manager.views.apply(app, FrameLayout(app)).findViewById<TextView>(R.id.model).text)
+        assertEquals(CardLogic.noise(1), label())
         Live.snapshot.put("unrelated", 1)
         Cards.surfaces(app)
         assertEquals(1, manager.updates)
@@ -93,7 +103,7 @@ class CardSurfacesTest {
         Live.snapshot.remove("busy")
         anc.put("value", 5)
         Cards.surfaces(app)
-        assertTrue(label().startsWith(CardLogic.noise(5)))
+        assertEquals("降噪", label())
         ring.put("value", 1)
         Cards.surfaces(app)
         assertEquals("", label())

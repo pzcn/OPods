@@ -132,6 +132,11 @@ object ArtworkStore {
         NotificationArtwork.file(dir(c), readMeta(c), key)
     }
 
+    internal fun bluetoothPartFile(c: Context, key: String, part: String): File? = synchronized(lock) {
+        val entry = readMeta(c).optJSONObject(key) ?: return null
+        ArtworkParts.find(dir(c), entry, key, part)
+    }
+
     fun snapshot(c: Context): JSONObject = synchronized(lock) {
         val meta = readMeta(c)
         val keys = meta.keys()
@@ -446,6 +451,7 @@ object ArtworkStore {
             // A new path also invalidates the Compose image cache on a forced refresh.
             val file = File.createTempFile(key + "_", ".img", dir(c))
             file.writeBytes(result.bytes)
+            ArtworkParts.save(file, result.parts)
             info.put("path", file.absolutePath)
         } else if (status != "choose" && previous != null && old != null && !ArtworkResolver.isFallbackForColor(key, old)) {
             info.put("path", previous).put("keptCache", true)
@@ -460,6 +466,45 @@ object ArtworkStore {
         }
         if (previous != null && info.optString("path") != previous &&
             meta.keys().asSequence().none { meta.optJSONObject(it)?.optString("path") == previous }
-        ) File(previous).delete()
+        ) {
+            val file = File(previous)
+            if (file.parentFile == dir(c) && file.extension == "img") {
+                ArtworkParts.remove(file)
+                file.delete()
+            }
+        }
     }
+}
+
+/** Part files share the primary image's random revision. Switching meta.json switches
+ * the entire set, even if the new package only contains a subset of the old parts. */
+internal object ArtworkParts {
+    private val names = setOf("left", "right", "case")
+    private val keyPattern = Regex("[0-9A-F]{4,12}_(0|[1-9][0-9]{0,2})")
+    private fun File.part(name: String) = resolveSibling("${this.name}.$name")
+
+    fun validKey(key: String) = keyPattern.matches(key) && key.substringAfter('_').toInt() <= 255
+
+    fun find(root: File, entry: JSONObject, key: String, part: String): File? {
+        if (part !in names || !validKey(key)) return null
+        if (entry.optString("source") != "heymelody" || !entry.optBoolean("verifiedColor") ||
+            ArtworkResolver.isFallbackForColor(key, entry)) return null
+        val image = File(entry.optString("path"))
+        if (image.parentFile != root || image.extension != "img" ||
+            (image.name != "$key.img" && !image.name.startsWith("${key}_")) ||
+            !image.isFile || image.length() == 0L) return null
+        val file = if (part == "case" && entry.optString("role") == "boxImageRes") image else image.part(part)
+        return file.takeIf { it.isFile && it.length() > 0 && it.canonicalFile == root.canonicalFile.resolve(it.name) }
+    }
+
+    fun save(image: File, parts: Map<String, ByteArray>) {
+        for ((name, bytes) in parts) {
+            if (name !in names) continue
+            val part = image.part(name)
+            // Optional artwork must never prevent the main picture from being cached.
+            runCatching { part.writeBytes(bytes) }.onFailure { part.delete() }
+        }
+    }
+
+    fun remove(image: File) = names.forEach { image.part(it).delete() }
 }

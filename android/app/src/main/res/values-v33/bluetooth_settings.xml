@@ -1,0 +1,3 @@
+<resources>
+    <bool name="bluetooth_settings_panel">true</bool>
+</resources>
