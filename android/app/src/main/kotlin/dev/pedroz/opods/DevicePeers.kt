@@ -3,6 +3,7 @@ package dev.pedroz.opods
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -43,9 +44,18 @@ private fun PodsState.canForget(index: Int, peer: JSONObject) =
             Box(Modifier.weight(1f)) { Section(tr("已配对设备", "Paired devices")) }
             if (canRemove) {
                 val enabled = editing || s.ready && s.task == null
-                kit.Action(if (editing) tr("完成", "Done") else tr("编辑", "Edit"),
-                    enabled = enabled, primary = editing) {
-                    editing = !editing
+                val tint = if (enabled) colors.primary else colors.muted
+                Row(
+                    Modifier.clip(CircleShape)
+                        .clickable(enabled = enabled, role = Role.Button) { editing = !editing }
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .padding(start = 10.dp, end = 14.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Glyph(if (editing) R.drawable.ic_card_check else R.drawable.ic_dash_edit, tint, 15.dp)
+                    kit.Label(if (editing) tr("完成", "Done") else tr("编辑", "Edit"),
+                        size = 13, color = tint, bold = true)
                 }
             }
         }
@@ -107,14 +117,27 @@ private fun PodsState.canForget(index: Int, peer: JSONObject) =
                     connected -> tr("断开", "Disconnect")
                     else -> tr("连接", "Connect")
                 }
-                kit.Action(title, enabled = enabled) { applyChange(change, target) }
+                // Keep a full touch target around a compact, row-sized action.
+                Box(
+                    Modifier.clip(CircleShape)
+                        .semantics { contentDescription = "$title $name" }
+                        .clickable(enabled = enabled, role = Role.Button) { applyChange(change, target) }
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val accent = enabled && !connected
+                    val fill = if (accent) colors.primarySoft else colors.muted.copy(.12f)
+                    val text = if (!enabled) colors.muted else if (connected) colors.text else colors.primary
+                    kit.Label(title, Modifier.background(fill, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
+                        size = 13, color = text, bold = true)
+                }
             }
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         // Leave enough room for the peer name even when the translated action grows.
-        val labelBudget = if (NativeLanguage.english) 190.dp else 150.dp
-        val below = showConnection && !editing && maxWidth < 94.dp + labelBudget * LocalDensity.current.fontScale
+        val labelBudget = if (NativeLanguage.english) 166.dp else 126.dp
+        val below = showConnection && !editing && maxWidth < 82.dp + labelBudget * LocalDensity.current.fontScale
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             DeviceIcon(peer.peerIcon(), tint)
@@ -130,7 +153,7 @@ private fun PodsState.canForget(index: Int, peer: JSONObject) =
                     if (playing) Glyph(R.drawable.ic_detail_eq, tint, 14.dp)
                     kit.Label(status, size = 13, color = tint)
                 }
-                if (below) Box(Modifier.align(Alignment.End).padding(top = 6.dp)) { actions() }
+                if (below) Box(Modifier.align(Alignment.End)) { actions() }
             }
             if (!below && (showConnection || s.canForget(index, peer))) actions()
         }

@@ -48,7 +48,7 @@ internal enum class Page(val zh: String, val en: String) {
     Unlock("功能解锁", "Feature unlock"), Features("隐藏功能", "Hidden features"), Device("耳机信息", "Earbud information"), Board("编辑仪表盘", "Edit dashboard"),
     Noise("降噪控制", "Noise control"), Gestures("耳机手势", "Gestures"), EQ("均衡器与音效", "Equalizer"),
     EqEditor("编辑均衡器", "Edit EQ"), LicenseText("开源许可", "License"),
-    Game("游戏模式", "Game mode"), BluetoothAudio("蓝牙音频", "Bluetooth audio"),
+    Game("游戏模式", "Game mode"), Tones("耳机提示音", "Earbud tones"), BluetoothAudio("蓝牙音频", "Bluetooth audio"),
     Peers("多设备连接", "Multipoint"), Power("电量与续航", "Battery history"), Listening("听音健康", "Listening health"),
     PowerDay("电量变化", "Battery levels"),
     BatteryRecords("耳机电池记录", "Earbud battery records"),
@@ -749,7 +749,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
         Page.BackupCloud -> BackupCloudPage()
         Page.BackupServer -> BackupServerPage()
         Page.Quick -> if (expired) Hint(tr("耳机连接已变化", "Earbuds changed")) else Controls(page, shortcut)
-        Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Game, Page.Peers, Page.BluetoothAudio -> Controls(page, shortcut)
+        Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Game, Page.Tones, Page.Peers, Page.BluetoothAudio -> Controls(page, shortcut)
         Page.Unlock, Page.Features, Page.Debug -> DebugPage(page)
         Page.Golden -> GoldenPage()
         Page.White -> WhitePage()

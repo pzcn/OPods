@@ -1,7 +1,10 @@
 package dev.pedroz.opods
 
 import android.app.Application
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -2518,12 +2521,142 @@ class ComposeScreenTest {
         }
     }
 
+    @Test fun promptToneLibraryLight() = checkToneLibrary(MiuixKit, false)
+
+    @Test @Config(qualifiers = "w332dp-h704dp-xhdpi")
+    fun promptToneLibraryDark() = checkToneLibrary(Md3eKit, true)
+
+    private fun checkToneLibrary(renderer: PodsKit, dark: Boolean) {
+        val frame = demoFrame().put("phase", "connected").put("address", "AA")
+        val device = frame.getJSONObject("device").put("color", 3).put("promptVolumePercent", true)
+        device.getJSONObject("controls").put("toneTheme", json("value" to 1, "options" to emptyList<Int>()))
+        vm.accept(frame)
+        val current = mutableStateOf(vm.state.value)
+        val asset = OfficialTones.Asset("https://iot-earbuds-cn.heytapimage.com/earbuds/12.bin", 123, "a".repeat(64))
+        val themes = listOf("送你的诗", "我眼中的小海豚", "喵言喵语提示音", "布韵晴-粤语女声", "布漫妮-元气女神", "布兜兜-妙趣童声")
+        val tag = if (dark) "dark" else "light"
+        val requests = mutableListOf<String>()
+        ui.setContent {
+            renderer.Theme(Appearance(dark, Color(DEFAULT_SEED_COLOR), "vivid", false)) {
+                val screen = Screen(current.value, vm, dispatch, {}, {}, {})
+                renderer.rememberPageBarState().Provide {
+                    renderer.PageFrame(Page.Tones.title, HeaderStyle.Compact, {}, {}) { padding, modifier ->
+                        Column(Modifier.fillMaxSize().background(colors.surface).then(modifier).verticalScroll(rememberScrollState()).padding(padding)
+                            .padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            screen.PromptTonesPage { product, color, language ->
+                                requests.add("$product/$color/$language")
+                                themes.mapIndexed { index, title ->
+                                    OfficialTones.Tone(product, color, language, index + 2, title, asset, asset)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ui.waitUntil(5_000) { ui.onAllNodesWithText(themes.first()).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("40%").assertIsDisplayed()
+        ui.onNodeWithText("默认").assertIsSelected()
+        ui.onNodeWithContentDescription("试听 送你的诗").assertIsDisplayed()
+        ui.onNodeWithText("应用到耳机").assertDoesNotExist()
+        capture("tones-$tag")
+        ui.onNodeWithText(themes[1]).performClick().assertIsSelected()
+        ui.onNodeWithText("应用到耳机").assertIsEnabled()
+        capture("tones-picked-$tag")
+        ui.runOnIdle {
+            assertEquals(listOf("067410/3/zh-CN"), requests)
+            assertEquals(emptyList<Pair<String, Int>>(), writes)
+            val pending = org.json.JSONObject(frame.toString())
+            pending.getJSONObject("device").put("pendingOps", org.json.JSONArray().put(json("key" to "prompt", "value" to 5)))
+            current.value = PodsState(frame = pending)
+        }
+        ui.onNodeWithText("应用到耳机").assertIsNotEnabled()
+        ui.runOnIdle {
+            val writing = org.json.JSONObject(frame.toString())
+            writing.getJSONObject("device").put("toneInstall", json("id" to 3, "status" to "writing", "percent" to 42))
+            vm.accept(writing)
+            current.value = vm.state.value
+        }
+        ui.onNodeWithText("正在传输 · 42%").assertIsDisplayed()
+        ui.onNodeWithText("提示音音量").assertDoesNotExist()
+        ui.onNodeWithText("应用到耳机").assertDoesNotExist()
+        ui.onNodeWithContentDescription("试听 送你的诗").assertIsNotEnabled()
+        capture("tones-transfer-$tag")
+        ui.runOnIdle {
+            vm.accept(json("phase" to "idle", "id" to 0L))
+            current.value = vm.state.value
+        }
+        ui.onNodeWithText(themes[1]).assertDoesNotExist()
+        ui.onNodeWithText("耳机已断开").assertIsDisplayed()
+    }
+
+    @Test fun promptToneOnlyEarbudsCanRestoreTheirOwnTheme() {
+        val frame = demoFrame()
+        frame.getJSONObject("device").apply {
+            put("toneName", "小海豚")
+            getJSONObject("controls").apply {
+                remove("prompt")
+                put("toneTheme", json("value" to 16, "options" to listOf(1)))
+            }
+        }
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, Md3eKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("多设备连接").performScrollTo()
+        ui.onNodeWithText("耳机提示音").performScrollTo().performClick()
+        ui.onNodeWithText("提示音音量").assertDoesNotExist()
+        ui.onNodeWithText("默认").performScrollTo().performClick()
+        ui.onNodeWithText("恢复默认").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf("toneTheme" to 1), writes) }
+    }
+
+    @Test fun peersPageCompactControls() = checkPeerControls(MiuixKit, false)
+
+    @Test @Config(qualifiers = "w332dp-h704dp-xhdpi")
+    fun peersPageLargeText() = checkPeerControls(Md3eKit, true)
+
+    private fun checkPeerControls(renderer: PodsKit, dark: Boolean) {
+        val frame = demoFrame(clip = true)
+        frame.getJSONObject("device").apply {
+            put("peers", org.json.JSONArray().put(json("local" to true, "connected" to true, "name" to "Magic V5"))
+                .put(json("name" to "Laptop", "deviceType" to 2, "connected" to true, "playing" to true))
+                .put(json("name" to "Tablet", "deviceType" to 1, "connected" to false)))
+            getJSONObject("controls").apply {
+                put("peer.1", json("value" to 1, "options" to listOf(0, 1)))
+                put("peer.2", json("value" to 0, "options" to listOf(0, 1)))
+                put("forget.2", json("value" to 0, "options" to listOf(1)))
+                put("priority", json("value" to -1, "options" to listOf(-1, 0, 1, 2)))
+            }
+        }
+        vm.environment(json(ONBOARDING_COMPLETE to true, "theme" to if (dark) "dark" else "light",
+            "textScale" to if (dark) 1.25 else 1.0))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, renderer) }
+        ui.onNodeWithText("多设备连接").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("断开 Laptop").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        ui.onNodeWithContentDescription("连接 Tablet").assertExists().assertHeightIsAtLeast(48.dp)
+        capture(if (dark) "peers-dark" else "peers-light")
+        ui.onNodeWithText("编辑").performClick()
+        ui.onNodeWithContentDescription("断开 Laptop").assertDoesNotExist()
+        ui.onNodeWithContentDescription("移除 Tablet").assertExists()
+        ui.onNodeWithText("完成").performClick()
+        ui.onNodeWithContentDescription("连接 Tablet").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf("peer.2" to 1), writes) }
+    }
+
     @Test fun verticalScrollOnLiquidSliderDoesNotJumpOrCommit() {
         vm.environment(json(ONBOARDING_COMPLETE to true, "liquidGlass" to "ultra"))
         vm.accept(demoFrame())
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
         ui.onNodeWithContentDescription("控制").performClick()
-        val slider = ui.onNodeWithContentDescription("耳机提示音").performScrollTo()
+        ui.onNodeWithContentDescription("提示音音量").assertDoesNotExist()
+        ui.onNodeWithText("多设备连接").performScrollTo()
+        ui.onNodeWithText("耳机提示音").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText("提示音主题").assertDoesNotExist()
+        val slider = ui.onNodeWithContentDescription("提示音音量").performScrollTo()
+        capture("tones-volume")
         // Touching the far right of the slider and scrolling vertically must not jump to 10 or commit.
         slider.performTouchInput {
             down(centerRight)
@@ -2532,6 +2665,8 @@ class ComposeScreenTest {
         ui.onNodeWithText("10").assertDoesNotExist()
         slider.performTouchInput { up() }
         ui.runOnIdle { assertEquals(emptyList<Pair<String, Int>>(), writes) }
+        slider.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(9f) }
+        ui.runOnIdle { assertEquals(listOf("prompt" to 10), writes) }
     }
 
     @Test fun unlockPageShowsSemanticMiuixBadges() {

@@ -1,6 +1,10 @@
 package dev.pedroz.opods
 
 import android.app.Application
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -31,12 +35,14 @@ class ToneThemePickerTest {
     @Test fun selectingAThemeDoesNotInstallItUntilApply() {
         ui.setContent {
             Md3eKit.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "vivid", false)) {
-                ToneChoices("提示音主题", 1, "默认", canEdit = true, restore = false, load = { listOf(tone) },
-                    close = {}, restoreDefault = { applied += 1 }, install = { applied += it.id })
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ToneContent(1, "默认", canEdit = true, restore = false, load = { listOf(tone) },
+                        restoreDefault = { applied += 1 }, install = { applied += it.id })
+                }
             }
         }
         waitFor(tone.title)
-        ui.onNodeWithText("应用到耳机").assertIsNotEnabled()
+        ui.onNodeWithText("应用到耳机").assertDoesNotExist()
         ui.onNodeWithText(tone.title).performClick().assertIsSelected()
         ui.onNodeWithContentDescription("试听 " + tone.title).assertDoesNotExist()
         assertEquals(emptyList<Int>(), applied)
@@ -47,9 +53,11 @@ class ToneThemePickerTest {
     @Test fun unavailableCatalogStillAllowsAdvertisedDefaultWithoutNetwork() {
         ui.setContent {
             MiuixKit.Theme(Appearance(true, Color(DEFAULT_SEED_COLOR), "vivid", false, GlassMode.Off)) {
-                ToneChoices("提示音主题", tone.id, tone.title, canEdit = true, restore = true,
-                    load = { throw java.io.IOException() }, close = {}, restoreDefault = { applied += 1 },
-                    install = { applied += it.id })
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ToneContent(tone.id, tone.title, canEdit = true, restore = true,
+                        load = { throw java.io.IOException() }, restoreDefault = { applied += 1 },
+                        install = { applied += it.id })
+                }
             }
         }
         waitFor("重试")

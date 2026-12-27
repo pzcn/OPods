@@ -79,6 +79,7 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
         Page.Peers -> Peers()
         Page.EQ -> Equalizer()
         Page.Game -> GameModePage()
+        Page.Tones -> PromptTonesPage()
         Page.BluetoothAudio -> BluetoothAudioPage()
         else -> ControlSections()
     }
@@ -94,7 +95,8 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
 }
 
 private val fitRows = listOf("wear", "adaptiveEar", "holdVolume", "tapLevel", "nod", "headAction", "voiceCommand", "answer", "voiceCall", "callMic",
-    "sleep", "prompt", "toneTheme", "fit")
+    "sleep", "fit")
+private val toneKeys = listOf("prompt", "toneTheme")
 private val connectionRows = listOf("ring", "phone", "lost", "swift")
 
 @Composable private fun Screen.ControlSections() {
@@ -143,18 +145,18 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
 
     val gestures = s.value("camera") != null || keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }
     val peers = "dual" in keys || "peers" in keys || s.device.arr("peers").length() > 0
-    val known = audioKeys + noiseKeys + soundRows + gameKeys + fitRows + connectionRows + listOf("eco", "dual", "priority",
+    val known = audioKeys + noiseKeys + soundRows + gameKeys + fitRows + toneKeys + connectionRows + listOf("eco", "dual", "priority",
         "camera", "offlineZen", "codec", "codecs", "earbudCodec", "fitLeft", "fitRight", "personalSaved", "peers", "bands", "curves", "hearing")
     // Keep new controls accessible even before they are assigned a dedicated position.
     val other = keys.filter { it !in known && !it.contains('.') && !it.startsWith("posture") && !it.startsWith("cycle") }
     val fit = fitRows.filter(keys::contains) + other.sorted()
-    if (gestures || fit.isNotEmpty()) {
+    val tones = toneKeys.any(keys::contains)
+    if (gestures || tones || fit.isNotEmpty()) {
         Section(tr("操控与佩戴", "Controls and fit"))
         kit.Panel {
             if (gestures) kit.Link(Page.Gestures.title, enabled = s.online, icon = R.drawable.ic_card_gestures) { go(Page.Gestures) }
-            fit.forEach {
-                if (it == "toneTheme") ToneTheme() else Setting(it, icon = controlIcon(it))
-            }
+            if (tones) PromptTonesLink()
+            fit.forEach { Setting(it, icon = controlIcon(it)) }
         }
     }
     val connection = connectionRows.filter(keys::contains)
@@ -163,34 +165,6 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         BluetoothAudioLink()
         if (peers) kit.Link(Page.Peers.title, enabled = s.online, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
         connection.forEach { Setting(it, icon = controlIcon(it)) }
-    }
-}
-
-@Composable private fun Screen.ToneTheme() {
-    val id = s.value("toneTheme") ?: return
-    val name = if (id == 1) tr("默认", "Default") else
-        s.device.str("toneName").ifBlank { tr("自定义", "Custom") }
-    val title = tr("提示音主题", "Prompt tone theme")
-    // Saved device details can be stale. Only the active earbud report can identify a package.
-    val product = s.device.str("product")
-    val color = s.device.number("color")
-    if (s.ready && !s.preview && product.isNotBlank() && color != null) {
-        key(s.session, s.deviceId, product, color, NativeLanguage.english) {
-            ToneThemePicker(title, id, name, product, color)
-        }
-        return
-    }
-    var dialog by remember(s.session, id) { mutableStateOf(false) }
-    kit.Info(title, value = name, icon = R.drawable.ic_card_sound)
-    if (id != 1 && 1 in s.options("toneTheme")) {
-        val reset = tr("恢复默认提示音", "Restore default tone")
-        kit.Link(reset, enabled = !readOnly && s.canEdit("toneTheme")) { dialog = true }
-        if (dialog) Confirm(reset,
-            tr("恢复后，如需再次使用当前主题，可能需要重新下载音色文件。",
-                "You may need to download the sound file again to use this theme."),
-            { dialog = false }) {
-            if (s.accepts("toneTheme", 1)) write("toneTheme", 1)
-        }
     }
 }
 

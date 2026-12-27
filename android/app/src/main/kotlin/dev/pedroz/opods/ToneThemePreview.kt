@@ -21,7 +21,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import java.io.File
 
-// Preview is owned by the dialog, independent of the service that transfers the earbud package.
+// Preview belongs to the page. Transferring the earbud package outlives the page.
 @Composable internal fun TonePreview(tone: OfficialTones.Tone, finished: (error: Boolean) -> Unit): Boolean {
     val app = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
