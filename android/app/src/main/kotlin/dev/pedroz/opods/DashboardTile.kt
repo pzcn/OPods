@@ -122,11 +122,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     val start = dashboardDayStartMillis() / 1000L
     val live = posture.optJSONArray("buckets")
     val segments = remember(history, live, start) {
-        // The live bucket supersedes its stored copy. Unclassified time is excluded, as in HealthTrend.
-        val now = System.currentTimeMillis() / 1000L
-        val today = (history?.buckets.orEmpty() + live?.objects().orEmpty()).associateBy { it.optLong("utc") }
-            .filterKeys { it in start..now }.values
-        listOf("normal", "mild", "bad").map { key -> today.sumOf { it.optInt(key) } }
+        dailyPosture(history?.buckets.orEmpty(), live, start, System.currentTimeMillis() / 1000L)
     }
     val total = segments.sum()
     val status = when {
@@ -206,7 +202,7 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(200), label = "Device readiness")
     val card = modifier.graphicsLayer { alpha = opacity }
     when (id) {
-        "dual" -> MultipointCard(card)
+        "dual" -> MultipointCard(card, editPreview)
         "posture" -> PostureCard(card, compact, enabled, editPreview)
         else -> QuickCard(card, id, control, compact, enabled, editPreview)
     }
@@ -392,8 +388,16 @@ private object CardMenuPosition : PopupPositionProvider {
             }
         }
     }
-    val feedback = graphicsLayer { scaleX = 1f - .026f * press.value; scaleY = scaleX }
-        .clip(shape).background(fill).drawBehind { drawRect(tint.copy(.075f * press.value)) }
+    // Modifier.clip would add a second layer to every tile, even at rest.
+    val feedback = graphicsLayer {
+        scaleX = 1f - .026f * press.value
+        scaleY = scaleX
+        this.shape = shape
+        clip = true
+    }.drawBehind {
+        if (fill.alpha > 0f) drawRect(fill)
+        if (press.value > 0f) drawRect(tint.copy(.075f * press.value))
+    }
     return if (click == null) feedback else feedback.clickable(
         interactionSource = source, indication = null, role = Role.Button,
         onClickLabel = label, onClick = click)
@@ -467,7 +471,7 @@ internal fun JSONObject.peerIcon(): Int {
     }
 }
 
-@Composable private fun Screen.MultipointCard(modifier: Modifier) {
+@Composable private fun Screen.MultipointCard(modifier: Modifier, editPreview: Boolean) {
     val peers = s.device.arr("peers")
     val entries = (0 until peers.length()).mapNotNull { i -> peers.optJSONObject(i)?.let { i to it } }
     val count = entries.count { it.second.optBoolean("connected") }
@@ -521,7 +525,7 @@ internal fun JSONObject.peerIcon(): Int {
                             val name = peer.str("name").trim().ifBlank { tr("设备", "Device") + " " + (i + 1) }
                             key(i, name) {
                                 val icon = remember(name, peer.optInt("deviceType"), peer.optBoolean("local")) { peer.peerIcon() }
-                                PeerNode(Modifier.weight(1f), icon, name, peer, i, priority(i, peer))
+                                PeerNode(Modifier.weight(1f), icon, name, peer, i, priority(i, peer), editPreview)
                             }
                         }
                     }
@@ -535,6 +539,7 @@ internal fun JSONObject.peerIcon(): Int {
 
 @Composable private fun Screen.PeerNode(
     modifier: Modifier, icon: Int, name: String, peer: JSONObject? = null, index: Int = -1, priority: Boolean = false,
+    editPreview: Boolean = false,
 ) {
     val local = peer?.optBoolean("local") == true
     val connected = peer?.optBoolean("connected") == true
@@ -592,7 +597,7 @@ internal fun JSONObject.peerIcon(): Int {
             if (playing) {
                 Box(Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp).size(24.dp)
                     .background(c.card, CircleShape), contentAlignment = Alignment.Center) {
-                    if (env.optBoolean("playbackEffects", true) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    if (!editPreview && env.optBoolean("playbackEffects", true) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
                         PlayingBars(c.primary)
                     } else Glyph(R.drawable.ic_detail_eq, c.primary, 16.dp)
                 }

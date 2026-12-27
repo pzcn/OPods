@@ -15,6 +15,46 @@ import org.json.JSONObject
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = App::class)
 class NativeLaunchTest {
+    @Test fun liveCatalogReusesOnlyDetachedStatusBetweenChanges() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        WhitelistStore.setAutoEnabled(app, false)
+        val initial = requireNotNull(WhitelistStore.publishedStatus)
+        assertFalse(initial.getBoolean("auto"))
+        assertFalse(initial.getBoolean("loading"))
+        requireNotNull(WhitelistStore.lastStatus()).put("loading", true)
+        assertFalse(initial.getBoolean("loading"))
+        assertSame(initial, WhitelistStore.publishedStatus)
+        WhitelistStore.setAutoEnabled(app, true)
+        assertTrue(requireNotNull(WhitelistStore.publishedStatus).getBoolean("auto"))
+        assertFalse(initial.getBoolean("auto"))
+    }
+
+    @Test fun deviceLookupsTrackSelectionChangesAndIgnoreUnsavedEdits() {
+        val app: Application = RuntimeEnvironment.getApplication()
+        val saved = JSONArray().put(JSONObject.NULL).put(json("address" to ""))
+            .put(json("address" to "AA", "lastCasePercent" to 63)).put(json("address" to "BB"))
+        app.prefs().edit().putString(DeviceStore.KEY_DEVICES, saved.toString()).apply()
+        DeviceStore.setSelectedAddress(app, "bb")
+        assertTrue(DeviceStore.hasDevice(app, "aa"))
+        assertEquals("BB", DeviceStore.selectedAddress(app))
+        val edits = DeviceStore.savedDevices(app)
+        edits.getJSONObject(2).put("lastCasePercent", 8)
+        edits.remove(3)
+        assertEquals("AA", DeviceStore.selectedAddress(app, edits))
+        assertEquals("BB", DeviceStore.selectedAddress(app))
+        assertEquals(63, DeviceStore.lastCaseBattery(app, "aa"))
+        DeviceStore.setSelectedAddress(app, "aa")
+        assertEquals("AA", DeviceStore.selectedAddress(app))
+        DeviceStore.setSelectedAddress(app, "bb")
+        app.prefs().edit().putString(DeviceStore.KEY_DEVICES, edits.toString()).apply()
+        assertFalse(DeviceStore.hasDevice(app, "BB"))
+        assertEquals("AA", DeviceStore.selectedAddress(app))
+        assertEquals(8, DeviceStore.lastCaseBattery(app, "aa"))
+        app.prefs().edit().remove(DeviceStore.KEY_DEVICES).apply()
+        assertNull(DeviceStore.selectedAddress(app))
+        assertNull(DeviceStore.lastCaseBattery(app, "aa"))
+    }
+
     @Test fun preferenceEditsKeepLiveDataAndNeverReplayLaunchEvents() {
         val app: Application = RuntimeEnvironment.getApplication()
         val devices = JSONArray().put(json("address" to "AA"))

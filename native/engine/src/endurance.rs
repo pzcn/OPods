@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 const MINUTE: u64 = 60_000;
 const MAX_GAP: u64 = 15 * MINUTE;
+const MAX_PLAYBACK_SPANS: usize = 12;
 
 #[derive(Deserialize)]
 pub struct Input {
@@ -21,8 +22,17 @@ pub struct Input {
 }
 
 #[derive(Default, Serialize)]
+pub struct FullMinutes {
+    pub normal: [Option<u32>; 2],
+    pub anc: [Option<u32>; 2],
+}
+
+#[derive(Default, Serialize)]
 pub struct Estimate {
     pub minutes: [Option<u32>; 2],
+    /// Playback from 100%, not the time left at the current level.
+    #[serde(rename = "fullMinutes")]
+    pub full_minutes: FullMinutes,
     pub rates: [Option<f64>; 2],
     pub steps: [Option<u8>; 2],
     pub samples: [u32; 2],
@@ -75,6 +85,17 @@ struct History {
     rate: Option<f64>,
     samples: u32,
     error: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    playback: Vec<PlaybackSpan>,
+}
+
+// A session may only cross two 10% boundaries. Their distance is still
+// useful, even when there are too few points to fit a slope in that session.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+struct PlaybackSpan {
+    ms: u64,
+    loss: u8,
+    intervals: u8,
 }
 
 struct Fit {
@@ -84,6 +105,40 @@ struct Fit {
 }
 
 impl History {
+    fn record(&mut self, span: PlaybackSpan) {
+        if self.playback.len() >= MAX_PLAYBACK_SPANS {
+            self.playback.remove(0);
+        }
+        self.playback.push(span);
+    }
+
+    fn full_minutes(&self, live: Option<PlaybackSpan>) -> Option<u32> {
+        // Repeated polls preview the same open segment, never commit it again.
+        // Prefer recent use so battery ageing and changing habits can carry through.
+        let (mut ms, mut loss, mut intervals) = (0_u64, 0_u32, 0_u32);
+        for span in live
+            .iter()
+            .chain(self.playback.iter().rev())
+            .take(MAX_PLAYBACK_SPANS)
+        {
+            ms = ms.checked_add(span.ms)?;
+            loss += u32::from(span.loss);
+            intervals += u32::from(span.intervals);
+            if loss >= 120 {
+                break;
+            }
+        }
+        if ms < 60 * MINUTE || loss < 30 || intervals < 3 {
+            return None;
+        }
+        // Weight by actual discharge. Avoid minute-level precision for coarse
+        // reports, and never scale the rounded remaining-time prediction.
+        let minutes = ms as f64 * 100. / (MINUTE as f64 * f64::from(loss));
+        (75.0..=6000.0)
+            .contains(&minutes)
+            .then(|| (minutes / 15.).round() as u32 * 15)
+    }
+
     // Preview this update during the session but commit it exactly once at the end.
     fn blend(&self, fit: &Fit) -> f64 {
         let weight = 0.5 * fit.hours.min(1.0);
@@ -112,6 +167,25 @@ struct Segment {
 }
 
 impl Segment {
+    fn playback_span(&self) -> Option<PlaybackSpan> {
+        if self.mode == Mode::Idle || self.drops.len() < 2 {
+            return None;
+        }
+        // Exclude the partial step at connection and the unfinished tail.
+        let &(start, high) = self.drops.first()?;
+        let &(end, low) = self.drops.last()?;
+        let ms = end.checked_sub(start)?;
+        let loss = high.checked_sub(low)?;
+        let intervals = u8::try_from(self.drops.len() - 1).ok()?;
+        let rate = f64::from(loss) * (60 * MINUTE) as f64 / ms as f64;
+        (ms >= 10 * MINUTE && loss >= 3 && intervals <= loss && (1.0..=80.0).contains(&rate))
+            .then_some(PlaybackSpan {
+                ms,
+                loss,
+                intervals,
+            })
+    }
+
     fn fit(&self) -> Option<Fit> {
         // The level on connection may be almost depleted. Only regress between
         // observed transitions, excluding polls which repeated the same level.
@@ -142,10 +216,23 @@ impl Segment {
 }
 
 impl Ear {
+    fn full_minutes(&self, mode: Mode) -> Option<u32> {
+        let live = self
+            .segment
+            .as_ref()
+            .filter(|segment| segment.mode == mode)
+            .and_then(Segment::playback_span);
+        self.history[mode as usize].full_minutes(live)
+    }
+
     fn finish(&mut self) {
         if let Some(segment) = self.segment.take() {
+            let history = &mut self.history[segment.mode as usize];
+            if let Some(span) = segment.playback_span() {
+                history.record(span);
+            }
             if let Some(fit) = segment.fit() {
-                self.history[segment.mode as usize].learn(&fit);
+                history.learn(&fit);
             }
         }
         self.displayed = None;
@@ -260,13 +347,13 @@ impl Model {
             let level = ear.reading(&input, i);
             ear.observe(&input, i, level);
             out.steps[i] = ear.step();
+            // Expose both learned profiles, without requiring a mode switch.
+            out.full_minutes.anc[i] = ear.full_minutes(Mode::Anc);
+            out.full_minutes.normal[i] = ear.full_minutes(Mode::Normal);
             let Some(mode) = target else { continue };
             let history = &ear.history[mode as usize];
-            let fit = ear
-                .segment
-                .as_ref()
-                .filter(|s| s.mode == mode)
-                .and_then(Segment::fit);
+            let segment = ear.segment.as_ref().filter(|s| s.mode == mode);
+            let fit = segment.and_then(Segment::fit);
             let rate = fit.map(|f| history.blend(&f)).or(history.rate);
             out.samples[i] = history.samples;
             out.errors[i] = history.error;
@@ -305,6 +392,135 @@ mod tests {
 
     fn near(value: Option<f64>, expected: f64) {
         assert!((value.unwrap() - expected).abs() < 1e-6);
+    }
+
+    #[test]
+    fn full_playback_uses_complete_steps_across_short_sessions() {
+        let mut model = Model::default();
+        for session in 1..=3 {
+            // Ignore wear before the first transition and after the last.
+            // Each connection contains just one complete 10% step per ear.
+            for minute in (0..=65).step_by(5) {
+                let p = model.observe(Input {
+                    session,
+                    levels: [30, 45].map(|period| {
+                        Some(match minute {
+                            0 => 80,
+                            m if m < period + 5 => 70,
+                            _ => 60,
+                        })
+                    }),
+                    ..reading(minute, 80)
+                });
+                assert_eq!(
+                    p.full_minutes.normal[0],
+                    (session == 3 && minute >= 35).then_some(300)
+                );
+                assert_eq!(
+                    p.full_minutes.normal[1],
+                    (session == 3 && minute >= 50).then_some(450)
+                );
+            }
+            let p = close(&mut model);
+            assert_eq!(p.full_minutes.normal[0], (session == 3).then_some(300));
+            model = serde_json::from_str(&serde_json::to_string(&model).unwrap()).unwrap();
+        }
+        let p = model.observe(Input {
+            mode: "idle".into(),
+            active: [false; 2],
+            ..reading(0, 100)
+        });
+        assert_eq!(p.full_minutes.normal, [Some(300), Some(450)]);
+        assert_eq!(model.ears[0].history[0].playback.len(), 3);
+        for target in ["anc", "idle", "unknown"] {
+            let p = model.observe(Input {
+                target: target.into(),
+                ..reading(0, 100)
+            });
+            assert_eq!(p.full_minutes.anc, [None; 2]);
+            assert_eq!(p.full_minutes.normal, [Some(300), Some(450)]);
+        }
+    }
+
+    #[test]
+    fn full_playback_rejects_gaps_idle_charging_and_sparse_evidence() {
+        let mut model = Model::default();
+        for session in 1..=6 {
+            for (minute, level) in [(0, 100), (10, 90), (45, 80), (55, 70)] {
+                model.observe(Input {
+                    session,
+                    ..reading(minute, level)
+                });
+            }
+            for minute in (60..=180).step_by(10) {
+                model.observe(Input {
+                    session,
+                    mode: "idle".into(),
+                    ..reading(minute, 100 - (minute - 60) as u8 / 2)
+                });
+            }
+            assert_eq!(close(&mut model).full_minutes.normal, [None; 2]);
+        }
+        for i in 0..=12 {
+            let p = model.observe(reading(i * 10, 100 - i as u8));
+            assert_eq!(p.full_minutes.normal, [None; 2]); // less than 30 percentage points
+        }
+        assert_eq!(model.ears[0].history[2].playback.len(), 0);
+    }
+
+    #[test]
+    fn full_playback_does_not_extrapolate_a_single_large_drop_or_a_short_burst() {
+        let mut history = History::default();
+        history.record(PlaybackSpan {
+            ms: 60 * MINUTE,
+            loss: 30,
+            intervals: 1,
+        });
+        assert_eq!(history.full_minutes(None), None);
+        let mut model = Model::default();
+        for i in 0..=4 {
+            assert_eq!(
+                model
+                    .observe(reading(i * 10, 100 - i as u8 * 10))
+                    .full_minutes
+                    .normal,
+                [None; 2]
+            );
+        }
+        for _ in 0..40 {
+            history.record(PlaybackSpan {
+                ms: 32 * MINUTE,
+                loss: 10,
+                intervals: 1,
+            });
+        }
+        assert_eq!(history.playback.len(), MAX_PLAYBACK_SPANS);
+        assert_eq!(history.full_minutes(None), Some(315));
+    }
+
+    #[test]
+    fn compares_anc_and_off_without_switching_or_mixing_modes() {
+        let mut model = Model::default();
+        for (session, mode, step) in [(1, "normal", 40), (2, "anc", 30)] {
+            for minute in (0..=4 * step).step_by(5) {
+                let estimate = model.observe(Input {
+                    mode: mode.into(),
+                    target: mode.into(),
+                    session,
+                    ..reading(minute, 100 - (minute / step) as u8 * 10)
+                });
+                if mode == "anc" {
+                    assert_eq!(estimate.full_minutes.normal, [Some(405); 2]);
+                    assert_eq!(
+                        estimate.full_minutes.anc,
+                        [(minute == 120).then_some(300); 2]
+                    );
+                }
+            }
+        }
+        let full = close(&mut model).full_minutes;
+        assert_eq!(full.normal, [Some(405); 2]);
+        assert_eq!(full.anc, [Some(300); 2]);
     }
 
     #[test]

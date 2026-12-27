@@ -10,8 +10,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -22,12 +21,21 @@ import org.json.JSONObject
 
 // Each column represents one hour. Leave missing hours empty, including after the last case reading.
 internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>> {
-    val window = batteryHistory(samples, 24, now)
+    val start = now - DAY_MILLIS
     val series = List(3) { MutableList<Int?>(24) { null } }
-    for (row in window.readings) {
-        val slot = ((row.time - window.start) / HOUR_MILLIS).toInt().coerceAtMost(23)
+    // PowerLog orders ties by rowid. Walk backwards so each slot is written at most once.
+    // The card doesn't need the detail chart's per-sample points, links or cursor index.
+    for (i in samples.indices.reversed()) {
+        val row = samples[i]
+        val time = row.optLong("time")
+        if (time !in start..now || row.str("mode") == "end") continue
+        val slot = ((time - start) / HOUR_MILLIS).toInt().coerceAtMost(23)
+        val fresh = row.optJSONArray("fresh") ?: continue
+        val levels = row.optJSONArray("levels") ?: continue
         for (side in series.indices) {
-            row[side]?.let { series[side][slot] = it.level }
+            if (series[side][slot] != null || !fresh.optBoolean(side)) continue
+            val level = levels.optInt(side, -1)
+            if (level in 0..100) series[side][slot] = level
         }
     }
     return series
@@ -35,11 +43,13 @@ internal fun batteryHours(samples: List<JSONObject>, now: Long): List<List<Int?>
 
 @Composable internal fun Screen.BatteryTrendCard(modifier: Modifier, editPreview: Boolean, combined: Boolean = false) {
     val history = if (editPreview) null else dashboardHistory("power")
-    var visible by remember { mutableStateOf(false) }
+    val tracking = !history?.power.isNullOrEmpty() && !readOnly && !LocalPageLeaving.current
+    var visible by remember(tracking) { mutableStateOf(false) }
     val now = rememberBatteryTime(history?.power.orEmpty(), visible)
     val series = remember(history, now) { history?.let { batteryHours(it.power, now) } }
     val open: (() -> Unit)? = if (editPreview) null else ({ go(Page.PowerDay) })
-    val card = modifier.onGloballyPositioned { visible = it.boundsInWindow().height > 0f }
+    val card = if (!tracking) modifier else modifier
+        .onVisibilityChanged(minFractionVisible = .01f) { visible = it }
     if (series == null || series.none { row -> row.any { it != null } }) {
         val message = when {
             editPreview -> tr("过去 24 小时", "Last 24 hours")

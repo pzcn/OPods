@@ -7,6 +7,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +28,35 @@ class FeatureDiscoveryTest {
 
     private fun FeatureDiscovery.enabled() =
         configuration().getJSONObject("probe").getJSONArray("enabled").toString()
+
+    @Test fun publishedReportStaysStableUntilASelectionOrScanChangesIt() {
+        val state = open()
+        val empty = state.publishedView()
+        assertSame(empty, state.publishedView())
+        state.begin(JSONObject())
+        assertTrue(state.publishedView().getBoolean("running"))
+        state.update(scan("voice" to "ok", "dual" to "experimental", running = true))
+        assertEquals("dual", state.publishedView().getString("current"))
+        val result = scan("voice" to "ok", "dual" to "experimental")
+        state.update(result)
+        val complete = state.publishedView()
+        assertNotSame(empty, complete)
+        repeat(100) {
+            state.update(result)
+            assertSame(complete, state.publishedView())
+        }
+        state.select("voice", true)
+        val enabled = state.publishedView()
+        assertNotSame(complete, enabled)
+        assertFalse(complete.has("product"))
+        assertEquals(0, complete.getJSONArray("enabled").length())
+        assertEquals("voice", enabled.getJSONArray("enabled").getString(0))
+        result.getJSONArray("items").getJSONObject(0).put("status", "timeout")
+        state.begin(json("keys" to listOf("voice")))
+        state.update(scan("voice" to "unsupported"))
+        assertEquals("ok", enabled.getJSONArray("items").getJSONObject(0).getString("status"))
+        assertEquals("unsupported", state.publishedView().getJSONArray("items").getJSONObject(0).getString("status"))
+    }
 
     @Test fun cacheIsIsolatedByAddressProductAndFirmware() {
         assertEquals(FeatureDiscovery.storageKey("AA:BB"), FeatureDiscovery.storageKey("aa:bb"))

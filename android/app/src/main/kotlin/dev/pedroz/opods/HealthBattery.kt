@@ -229,48 +229,48 @@ internal fun batteryHistory(window: BatteryWindow): BatteryHistory {
 }
 
 @Composable private fun Screen.BatterySummary() {
-    val estimate = s.frame.obj("endurance")
-    val active = (0..1).filter { estimate.arr("active").optBoolean(it) }
-    val charging = List(2) { s.parts.optJSONObject(it)?.optBoolean("charging") == true }
-    val minutes = List(2) { (estimate.arr("minutes").opt(it) as? Number)?.toInt() }
-    val remaining = active.takeIf { s.ready && !s.preview && it.all { i -> minutes[i] != null } }
-        ?.mapNotNull { minutes[it] }?.minOrNull()
-    val subject = when {
-        active.size == 2 -> tr("双耳", "Both earbuds")
-        0 in active -> tr("左耳", "Left")
-        else -> tr("右耳", "Right")
-    }
-    val heading = if (remaining == null) s.name + tr(" · 续航预测（实验性）", " · Battery estimate (experimental)")
-        else tr("${subject}预计可播放（实验性）", "$subject · Playback estimate (experimental)")
-    val title = when {
-        s.preview -> tr("模拟预览", "Demo")
-        remaining != null -> healthDuration(remaining * 60)
-        charging.all { it } -> tr("耳机充电中", "Charging earbuds")
-        active.isEmpty() && estimate.has("active") -> tr("佩戴耳机后预估续航", "Wear your earbuds to see an estimate")
-        else -> tr("正在学习耗电规律", "Learning battery usage")
-    }
+    if (!s.ready || s.preview) return
+    val compare = "anc" in s.keys
+    val mode = s.playbackProfile
+    Section(tr("满电听音时长", "Playback on a full charge"))
     kit.Panel {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            kit.Label(heading, size = 14, color = colors.muted)
-            kit.Label(title, Modifier.padding(top = 4.dp), size = if (remaining == null) 21 else 28, bold = true)
-            if (!s.preview && remaining == null && active.isNotEmpty()) {
-                kit.Label(tr("连续播放并记录多次电量下降后显示预估。", "Estimates appear after several battery drops during playback."),
-                    Modifier.padding(top = 8.dp), 13, colors.muted)
-            }
-            if (!s.preview) {
-                Spacer(Modifier.height(12.dp))
-                listOf(tr("左耳", "Left"), tr("右耳", "Right")).forEachIndexed { i, ear ->
-                    val level = s.parts.optJSONObject(i)?.number("percent")?.let { "$it%" } ?: "—"
-                    val rate = estimate.arr("rates").optDouble(i).takeIf { it.isFinite() }?.let { "%.1f".format(it) }
-                    val detail = if (charging[i]) tr("充电中", "Charging") else minutes[i]?.let {
-                        healthDuration(it * 60) + if (rate == null) "" else tr(" · 每小时约 $rate%", " · ~$rate% per hour")
-                    } ?: "—"
-                    FlowRow(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween,
-                        itemVerticalAlignment = Alignment.CenterVertically) {
-                        kit.Label("$ear $level", Modifier.padding(end = 8.dp), size = 14)
-                        kit.Label(detail, size = 13, color = colors.muted)
-                    }
+        if (compare) {
+            PlaybackRow(tr("降噪或通透", "ANC or transparency"), s.fullPlayback("anc"), mode == "anc")
+            DeviceDivider()
+        }
+        PlaybackRow(
+            if (compare) tr("降噪关闭", "ANC off") else null,
+            s.fullPlayback("normal"), compare && mode == "normal",
+        )
+    }
+}
+
+@Composable private fun PlaybackRow(label: String?, full: FullPlayback?, current: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            if (label != null) {
+                Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    kit.Label(label, Modifier.weight(1f, fill = false), size = 15, bold = true)
+                    if (current) kit.Label(tr("当前", "Current"),
+                        Modifier.background(colors.primarySoft, CircleShape).padding(horizontal = 7.dp, vertical = 3.dp),
+                        size = 11, color = colors.primary, bold = true)
                 }
+            }
+            if (full != null) {
+                val ear = if (full.left == null || full.right == null) full.subject + " " else ""
+                kit.Label(ear + tr("约 ", "≈ ") + healthDuration(full.minutes * 60),
+                    size = if (label == null) 26 else 17, bold = true,
+                    color = if (current) colors.primary else colors.text)
+            } else kit.Label(tr("记录中", "Collecting data"), size = 14, color = colors.muted)
+        }
+        if (full?.left != null && full.right != null) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                kit.Label(tr("左耳 ", "Left ") + healthDuration(full.left * 60), size = 13, color = colors.muted)
+                kit.Label(tr("右耳 ", "Right ") + healthDuration(full.right * 60), size = 13, color = colors.muted)
             }
         }
     }

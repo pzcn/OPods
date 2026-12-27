@@ -17,14 +17,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-internal fun remaining(s: PodsState): String? {
-    if (!s.online) return null
-    val estimate = s.frame.obj("endurance")
-    val active = (0..1).filter { estimate.arr("active").optBoolean(it) }
-    val mins = active.map { (estimate.arr("minutes").opt(it) as? Number)?.toInt() ?: return null }.minOrNull() ?: return null
-    return tr("预计可播放 $mins 分钟", "Estimated playback · $mins min")
-}
-
 private data class DashboardPlan(
     val layout: List<String>, val available: List<String>, val defaults: List<String>,
     val placeholders: List<String>, val syncing: Boolean,

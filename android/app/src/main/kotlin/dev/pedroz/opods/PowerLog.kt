@@ -15,13 +15,20 @@ internal object PowerLog {
     private val main = Handler(Looper.getMainLooper())
     internal val database = HealthDatabase(::Store)
 
-    private class Store(context: Context) : SQLiteOpenHelper(context, "power.db", null, 1) {
+    private class Store(context: Context) : SQLiteOpenHelper(context, "power.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE readings(device TEXT, time INTEGER, sample TEXT)")
             db.execSQL("CREATE INDEX timeline ON readings(device, time)")
             db.execSQL("CREATE TABLE models(device TEXT PRIMARY KEY, state TEXT NOT NULL)")
+            indexExpiry(db)
         }
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) indexExpiry(db)
+        }
+
+        // Expiry runs across all earbuds on each write. The device-first timeline
+        // index cannot look up that range without scanning the entire week.
+        private fun indexExpiry(db: SQLiteDatabase) = db.execSQL("CREATE INDEX expiry ON readings(time)")
     }
 
     private fun submit(context: Context, onError: (() -> Unit)? = null, action: (SQLiteDatabase) -> Unit) {

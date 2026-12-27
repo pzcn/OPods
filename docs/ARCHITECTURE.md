@@ -48,7 +48,7 @@ flowchart TD
 | [wire.rs](../native/engine/src/wire.rs) | 编解码协议帧，处理分包与粘包 |
 | [catalog.rs](../native/engine/src/catalog.rs) | 合并内置配置、在线白名单和项目覆盖项，按产品 ID 核对型号和别名 |
 | [oplus/](../native/engine/src/oplus/) | 识别设备、安排查询、解析应答和主动上报，校验写入条件并跟踪确认结果 |
-| [endurance.rs](../native/engine/src/endurance.rs) | 按设备处理电量样本，更新实验性续航预测 |
+| [endurance.rs](../native/engine/src/endurance.rs) | 按左右耳及播放模式保留最近的有效掉电区间，估算满电听音时长。由 Android 按设备保存模型 |
 | [testkit.rs](../native/engine/src/testkit.rs) | 用内存中的模拟外设生成演示快照，供界面和协议测试使用 |
 | [bridge/src/lib.rs](../native/bridge/src/lib.rs) | 通过 JNI 同步接收会话编号、请求、字节和单调时钟，返回序列化的处理结果 |
 

@@ -27,16 +27,37 @@ object DeviceStore {
     fun savedDevices(c: Context): JSONArray =
         c.prefs().getString(KEY_DEVICES, null)?.let(::decodeDevices) ?: JSONArray()
 
-    fun hasDevice(c: Context, address: String): Boolean {
-        val list = savedDevices(c)
-        for (i in 0 until list.length()) {
-            val item = list.optJSONObject(i) ?: continue
-            if (item.optString("address").equals(address, ignoreCase = true)) return true
+    // Selection guards run on every command and on Bluetooth callbacks. Retain
+    // only immutable lookup values, never the JSONArray edited by the writers.
+    private data class Entry(val address: String, val casePercent: Int?)
+    private data class DeviceIndex(val raw: String, val entries: List<Entry>)
+    @Volatile private var index: DeviceIndex? = null
+
+    private fun entries(c: Context): List<Entry> {
+        val raw = c.prefs().getString(KEY_DEVICES, null) ?: return emptyList()
+        index?.let { if (it.raw == raw) return it.entries }
+        val list = decodeDevices(raw)
+        val entries = buildList {
+            for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                val address = item.str("address").takeIf { it.isNotBlank() } ?: continue
+                add(Entry(address, item.optInt("lastCasePercent", -1).takeIf { it in 1..100 }))
+            }
         }
-        return false
+        index = DeviceIndex(raw, entries)
+        return entries
     }
 
-    fun selectedAddress(c: Context, list: JSONArray = savedDevices(c)): String? {
+    fun hasDevice(c: Context, address: String) = entries(c).any { it.address.equals(address, true) }
+
+    fun selectedAddress(c: Context): String? {
+        val list = entries(c)
+        val selected = c.prefs().getString(KEY_SELECTED, null)
+        return (list.firstOrNull { it.address.equals(selected, true) } ?: list.firstOrNull())?.address
+    }
+
+    // Callers preparing a backup or a new environment may supply an uncommitted list.
+    fun selectedAddress(c: Context, list: JSONArray): String? {
         val selected = c.prefs().getString(KEY_SELECTED, null)
         var fallback: String? = null
         for (i in 0 until list.length()) {
@@ -75,27 +96,11 @@ object DeviceStore {
         return updated
     }
 
-    // A closed case is often absent from every live report. Cache just its last
-    // reading, including a miss, and never share a mutable JSONArray with writers.
-    private data class CaseReading(val raw: String, val address: String, val percent: Int?)
-    private var cachedCase: CaseReading? = null
-
-    fun lastCaseBattery(c: Context, address: String): Int? {
-        val raw = c.prefs().getString(KEY_DEVICES, null) ?: return null
-        cachedCase?.let {
-            if (it.raw == raw && it.address.equals(address, true)) return it.percent
-        }
-        val list = decodeDevices(raw)
-        val saved = (0 until list.length()).firstNotNullOfOrNull { i ->
-            list.optJSONObject(i)?.takeIf { it.str("address").equals(address, true) }
-        }
-        val percent = saved?.optInt("lastCasePercent", -1)?.takeIf { it in 1..100 }
-        cachedCase = CaseReading(raw, address, percent)
-        return percent
-    }
+    fun lastCaseBattery(c: Context, address: String): Int? =
+        entries(c).firstOrNull { it.address.equals(address, true) }?.casePercent
 
     fun removeDevice(c: Context, address: String) {
-        cachedCase = null
+        index = null
         val list = savedDevices(c)
         val next = JSONArray()
         for (i in 0 until list.length()) {

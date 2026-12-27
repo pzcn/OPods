@@ -70,6 +70,25 @@ class PowerSessionTest {
         assertFalse(expireMinutes(estimate, 900003))
     }
 
+    @Test fun missingAncReadingsNeverMixWithConfirmedPlayback() {
+        val controls = snap.getJSONObject("controls")
+        controls.remove("anc")
+        fun mode() = session.sample(snap, "playing", 1000L, 1000L, frame())!!.getString("mode")
+        snap.remove("capabilities")
+        assertEquals("unknown", mode())
+        snap.put("controlsReady", true)
+        assertEquals("normal", mode())
+        snap.put("capabilities", JSONArray("[4,8]"))
+        assertEquals("unknown", mode())
+        controls.put("anc", JSONObject())
+        snap.put("capabilities", JSONArray("[4]"))
+        assertEquals("unknown", mode())
+        controls.put("anc", JSONObject().put("value", 2))
+        assertEquals("anc", mode())
+        controls.put("anc", JSONObject().put("value", 1))
+        assertEquals("normal", mode())
+    }
+
     @Test fun noAncDeviceAndMissingEarPreserveIndependentSources() {
         snap.put("capabilities", JSONArray("[4]")).remove("controls")
         snap.getJSONArray("parts").put(1, JSONObject())

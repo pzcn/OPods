@@ -18,6 +18,22 @@ class PodsStateTest {
     private fun session(extra: JSONObject = JSONObject()) = PodsState(env, frame(extra = extra))
     private fun pending(key: String, value: Int) = json("pendingOps" to listOf(json("key" to key, "value" to value)))
 
+    @Test fun repeatedCatalogFramesKeepTheSameEnvironmentAndStillRefreshControls() {
+        val catalog = json("version" to 23L, "loading" to false)
+        val initial = session().update(frame().put("whitelist", catalog))
+        val changed = frame().put("whitelist", catalog)
+        changed.obj("device").obj("controls").obj("anc").put("value", 2)
+        val next = initial.update(changed)
+        assertSame(initial.env, next.env)
+        assertEquals(1, initial.value("anc"))
+        assertEquals(2, next.value("anc"))
+        val loading = next.update(frame().put("whitelist", catalog.shallowCopy().put("loading", true)))
+        assertNotSame(next.env, loading.env)
+        assertTrue(loading.env.obj("whitelist").getBoolean("loading"))
+        assertFalse(next.env.obj("whitelist").getBoolean("loading"))
+        assertSame(next.env.arr("savedDevices"), loading.env.arr("savedDevices"))
+    }
+
     @Test fun finderRequiresBothEarbudsRemovedAndNeitherCharging() {
         fun bud(wear: Int?, charging: Boolean = false) = json("wear" to wear, "charging" to charging)
         fun ready(vararg buds: JSONObject) = session(json("parts" to buds.toList())).ringReady
@@ -191,12 +207,25 @@ class PodsStateTest {
     @Test fun interruptedSessionRejectsLatePartialEventsAndClearsExpiredEstimate() {
         val s = session()
         assertSame(s, s.update(json("id" to 2, "powerRevision" to 5)))
-        val estimate = json("active" to listOf(true, true), "minutes" to listOf(28, 18))
+        val estimate = json("active" to listOf(false, false), "minutes" to listOf(28, 18),
+            "fullMinutes" to json("normal" to listOf(315, 300)))
         val active = s.update(json("id" to 1, "endurance" to estimate))
-        assertTrue(remaining(active)!!.contains("18"))
-        assertNull(remaining(active.update(json("id" to 1, "endurance" to JSONObject.NULL))))
-        assertNull(remaining(s))
+        assertEquals(300, active.fullPlayback()?.minutes)
+        assertNull(active.update(json("id" to 1, "endurance" to JSONObject.NULL)).fullPlayback())
+        assertNull(s.fullPlayback())
         assertTrue(active.update(json("connectedAddresses" to listOf("AA"))).ready)
+    }
+
+    @Test fun fullChargeDoesNotUseTheWrongProfileOrAssumeTheOtherEar() {
+        fun estimate(anc: Int, target: String, left: Int?, right: Int?) =
+            session(json("controls" to json("anc" to control(anc)))).update(json("id" to 1,
+                "endurance" to json("fullMinutes" to json(target to listOf(left, right)),
+                    "active" to listOf(true, true), "minutes" to listOf(60, 30)))).fullPlayback()
+        assertNull(estimate(5, "normal", 420, 390))
+        assertNull(estimate(1, "anc", 420, 390))
+        assertNull(estimate(5, "anc", null, null))
+        assertEquals(FullPlayback(360, null), estimate(5, "anc", 360, null))
+        assertEquals(FullPlayback(null, 330), estimate(2, "anc", 0, 330))
     }
 
     @Test fun eqOnlyTargetsExistingCurvesOrNewPresets() {

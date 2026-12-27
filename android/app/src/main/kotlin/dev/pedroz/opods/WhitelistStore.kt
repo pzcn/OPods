@@ -27,7 +27,15 @@ object WhitelistStore {
     @Volatile private var loaded = false
     @Volatile private var inFlight = false
     @Volatile private var lastError = ""
-    @Volatile private var cachedStatus: JSONObject? = null
+    // A new status is published only when the catalog or the sync state changes.
+    // The UI reads a detached snapshot. No worker edits an already published object.
+    @Volatile internal var publishedStatus: JSONObject? = null
+        private set
+    private var cachedStatus: JSONObject? = null
+        set(value) {
+            field = value
+            publishStatus()
+        }
     private var generation = 0L
 
     fun isAutoEnabled(c: Context): Boolean = c.prefs().getBoolean(PREF_AUTO, true)
@@ -141,9 +149,14 @@ object WhitelistStore {
         if (syncedAt > 0L) out.put("syncedAt", syncedAt)
         val checkedAt = meta.optLong("checkedAt", 0L)
         if (checkedAt > 0L) out.put("checkedAt", checkedAt)
-        out.put("loading", inFlight)
-        if (lastError.isNotEmpty()) out.put("error", lastError)
         return out
+    }
+
+    private fun publishStatus() {
+        // buildStatus contains only primitive fields. Each publication is a fresh object.
+        publishedStatus = cachedStatus?.shallowCopy()?.put("loading", inFlight)?.also {
+            if (lastError.isNotEmpty()) it.put("error", lastError)
+        }
     }
 
     private fun refreshCachedStatusLocked(c: Context, meta: JSONObject = readMeta(c)): JSONObject {
@@ -161,23 +174,12 @@ object WhitelistStore {
     fun status(c: Context): JSONObject {
         ensureLoaded(c)
         return synchronized(lock) {
-            val base = cachedStatus ?: refreshCachedStatusLocked(c.applicationContext)
-            JSONObject(base.toString())
-                .put("auto", isAutoEnabled(c))
-                .put("loading", inFlight)
-                .also {
-                    if (lastError.isNotEmpty()) it.put("error", lastError) else it.remove("error")
-                }
+            if (cachedStatus == null) refreshCachedStatusLocked(c.applicationContext)
+            checkNotNull(lastStatus()).put("auto", isAutoEnabled(c))
         }
     }
 
-    fun lastStatus(): JSONObject? = cachedStatus?.let {
-        JSONObject(it.toString())
-            .put("loading", inFlight)
-            .also { copy ->
-                if (lastError.isNotEmpty()) copy.put("error", lastError) else copy.remove("error")
-            }
-    }
+    fun lastStatus(): JSONObject? = publishedStatus?.shallowCopy()
 
     fun sync(c: Context, force: Boolean = false, onUpdated: () -> Unit = {}) {
         val app = c.applicationContext
@@ -198,7 +200,7 @@ object WhitelistStore {
             currentVersion = if (cacheLoaded) cachedStatus?.optLong("version", 0L) ?: 0L else 0L
             inFlight = true
             if (force) lastError = ""
-            cachedStatus = cachedStatus?.let { JSONObject(it.toString()).put("loading", true) }
+            publishStatus()
             generation
         }
         main.post { onUpdated() }
@@ -277,11 +279,7 @@ object WhitelistStore {
                 synchronized(lock) {
                     if (token == generation) {
                         inFlight = false
-                        cachedStatus = cachedStatus?.let {
-                            JSONObject(it.toString()).put("loading", false).also { s ->
-                                if (lastError.isNotEmpty()) s.put("error", lastError) else s.remove("error")
-                            }
-                        }
+                        publishStatus()
                     }
                 }
             }

@@ -107,6 +107,10 @@ internal class ModelTexture(
             }.onFailure { main.post { if (!closed) error(this) } }
         }
 
+        private val scheduleFrame = Runnable {
+            if (!closed) Choreographer.getInstance().postFrameCallback(callback)
+        }
+
         init {
             worker.post {
                 if (!closed) runCatching {
@@ -123,9 +127,7 @@ internal class ModelTexture(
         }
 
         private fun draw() {
-            if (!closed && scheduled.compareAndSet(false, true)) worker.post {
-                if (!closed) Choreographer.getInstance().postFrameCallback(callback)
-            }
+            if (!closed && scheduled.compareAndSet(false, true)) worker.post(scheduleFrame)
         }
 
         fun close() {

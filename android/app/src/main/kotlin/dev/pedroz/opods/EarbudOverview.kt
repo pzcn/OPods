@@ -390,7 +390,7 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
             }
             Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)
         }
-        kit.Link(Page.Power.title, remaining(s), icon = R.drawable.ic_control_trend) { go(Page.Power) }
+        kit.Link(Page.Power.title, s.fullPlayback()?.summary, icon = R.drawable.ic_control_trend) { go(Page.Power) }
         kit.Link(Page.Listening.title, icon = R.drawable.ic_card_wear) { go(Page.Listening) }
         if (s.device.optJSONObject("posture") != null || "posture" in s.keys || "postureMonitor" in s.keys)
             kit.Link(Page.Posture.title, icon = R.drawable.ic_card_posture) { go(Page.Posture) }

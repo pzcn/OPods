@@ -153,7 +153,7 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
     var pitch by remember { mutableDoubleStateOf(FilamentModel.HOME_PITCH) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var spinning by remember { mutableStateOf(false) }
-    var spinSpeed by remember { mutableDoubleStateOf(1.0 / 7.0) }
+    var spinSpeed by remember { mutableDoubleStateOf(1.0 / 5.6) }
 
     var resetJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(attempt) {
@@ -229,8 +229,13 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
         val origin = state.origin
         val displayPitch = FilamentModel.HOME_PITCH + (pitch - FilamentModel.HOME_PITCH) * t
         val turn = 2 * PI
-        val homeYaw = state.initialYaw + ((yaw - state.initialYaw) / turn).roundToInt() * turn
-        val displayYaw = if (state.open) yaw else homeYaw + (yaw - homeYaw) * t
+        // Only the renderer consumes the turn angle. Do not recompose the toolbar on every vsync.
+        val displayYaw = {
+            if (state.open) yaw else {
+                val homeYaw = state.initialYaw + ((yaw - state.initialYaw) / turn).roundToInt() * turn
+                homeYaw + (yaw - homeYaw) * t
+            }
+        }
 
         // Keep one square texture. Layout would clamp a zoomed width to the viewport
         // while still applying its full offset, moving the model out of the center.
@@ -289,19 +294,19 @@ internal fun Screen.ModelInspectorOverlay(state: ModelInspectState) {
                             ModelTexture(
                                 ctx,
                                 File(path),
-                                initialYaw = displayYaw,
+                                initialYaw = displayYaw(),
                                 initialPitch = displayPitch,
                                 onFirstFrame = { ready = true },
                                 onError = fail,
                             )
                         },
                         modifier = Modifier.fillMaxSize(),
-                        update = { it.pose(displayYaw, displayPitch) },
+                        update = { it.pose(displayYaw(), displayPitch) },
                     )
                 } else {
                     Turntable(
                         path = path,
-                        yaw = { displayYaw },
+                        yaw = displayYaw,
                         ready = { rate -> spinSpeed = rate; ready = true },
                         fail = fail,
                     )

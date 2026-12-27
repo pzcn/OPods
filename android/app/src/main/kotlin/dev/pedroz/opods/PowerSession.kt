@@ -3,6 +3,46 @@ package dev.pedroz.opods
 import org.json.JSONArray
 import org.json.JSONObject
 
+// An unread ANC mode must never count as ANC off.
+private fun playbackProfile(snapshot: JSONObject, anc: Int?): String = when (anc) {
+    1 -> "normal"
+    in 2..8, 10 -> "anc"
+    null -> {
+        val bits = snapshot.optJSONArray("capabilities")
+        when {
+            snapshot.optJSONObject("controls")?.has("anc") == true -> "unknown"
+            bits != null && bits.length() > 0 ->
+                if ((0 until bits.length()).any { bits.optInt(it) == 8 }) "unknown" else "normal"
+            snapshot.optBoolean("controlsReady") && snapshot.has("controls") -> "normal"
+            else -> "unknown"
+        }
+    }
+    else -> "unknown"
+}
+
+internal data class FullPlayback(val left: Int?, val right: Int?) {
+    val minutes = if (left != null && right != null) minOf(left, right) else requireNotNull(left ?: right)
+    val subject get() = when {
+        left == null -> tr("右耳", "Right")
+        right == null -> tr("左耳", "Left")
+        else -> tr("双耳", "Both earbuds")
+    }
+    val summary get() = tr("${subject}满电约 ", "$subject · Full charge ≈ ") + healthDuration(minutes * 60)
+}
+
+internal val PodsState.playbackProfile get() = playbackProfile(device, value("anc"))
+
+internal fun PodsState.fullPlayback(profile: String = playbackProfile): FullPlayback? {
+    if (!ready || preview) return null
+    val estimate = frame.optJSONObject("endurance") ?: return null
+    if (profile != "normal" && (profile != "anc" || "anc" !in keys)) return null
+    val full = estimate.optJSONObject("fullMinutes")?.optJSONArray(profile) ?: return null
+    val left = full.optInt(0).takeIf { it in 75..6000 }
+    val right = full.optInt(1).takeIf { it in 75..6000 }
+    if (left == null && right == null) return null
+    return FullPlayback(left, right)
+}
+
 // State boundaries preserve elapsed playing time without treating a switch,
 // audio callback or notification redraw as another battery measurement.
 private data class PowerState(
@@ -30,20 +70,14 @@ internal class PowerSession(val address: String, val id: Long) {
         snapshot: JSONObject, audio: String, elapsed: Long, time: Long,
         reading: JSONObject? = null,
     ): JSONObject? {
-        val context = LiveReadings.read(snapshot)
         val raw = reading?.optJSONArray("parts") ?: snapshot.optJSONArray("parts") ?: return null
+        val controls = snapshot.optJSONObject("controls")
+        fun value(key: String) = controls?.optJSONObject(key)?.optInt("value", -1)?.takeIf { it >= 0 }
+        val anc = value("anc")
         val parts = List(3) { LivePart.read(raw.optJSONObject(it)) }
         val source = reading?.optString("source")
         val fresh = List(3) { parts[it].percent != null && reading?.optJSONArray("fresh")?.optBoolean(it) == true }
-        val caps = snapshot.optJSONArray("capabilities")
-        fun supported(bit: Int) = caps == null || caps.length() == 0 ||
-            (0 until caps.length()).any { caps.optInt(it) == bit }
-        val target = when (context.anc) {
-            1 -> "normal"
-            in 2..8, 10 -> "anc"
-            null -> if (supported(8)) "unknown" else "normal"
-            else -> "unknown"
-        }
+        val target = playbackProfile(snapshot, anc)
         val peers = snapshot.optJSONArray("peers")
         val remote = peers != null && (0 until peers.length()).any {
             val p = peers.optJSONObject(it)
@@ -51,11 +85,13 @@ internal class PowerSession(val address: String, val id: Long) {
         }
         // Onboard playback has no Android audio stream. Only count the state
         // reported by the buds, never a pending switch or the stored filename.
-        val onboard = snapshot.optJSONObject("controls")?.optJSONObject("offlineZen")?.number("value") == 1
+        val onboard = value("offlineZen") == 1
         val playing = audio == "playing" || remote || onboard
+        val caps = snapshot.optJSONArray("capabilities")
+        val hasWear = caps == null || caps.length() == 0 || (0 until caps.length()).any { caps.optInt(it) == 4 }
         val active = List(2) {
             val ear = parts[it]
-            ear.worn || (!supported(4) && playing && !ear.docked && ear.percent != null)
+            ear.worn || (!hasWear && playing && !ear.docked && ear.percent != null)
         }
         val mode = when {
             audio == "end" -> "end"
@@ -66,7 +102,7 @@ internal class PowerSession(val address: String, val id: Long) {
             else -> "unknown"
         }
         val state = PowerState(parts.map { it.percent }, parts.map { it.charging }, parts.map { it.wear },
-            active, target, mode, context.anc, context.codec, context.spatial, context.game)
+            active, target, mode, anc, value("codec"), value("spatial"), value("game") ?: value("gaming"))
         if (reading == null && previous == state) return null
         previous = state
         for (i in 0..1) if (fresh[i]) {

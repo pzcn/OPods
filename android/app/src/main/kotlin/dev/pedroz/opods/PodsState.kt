@@ -30,7 +30,12 @@ internal fun JSONObject.number(k: String) = (opt(k) as? Number)?.toInt()
 internal fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
 internal fun JSONArray.strings() = List(length()) { optString(it) }
 internal fun JSONArray.ints() = List(length()) { optInt(it) }
-internal fun JSONObject.merged(other: JSONObject) = JSONObject(this, keys().asSequence().toList().toTypedArray()).apply {
+// Live frames replace child objects, so copying the top level keeps large arrays
+// shared without allocating a temporary list and a second array of field names.
+internal fun JSONObject.shallowCopy() = JSONObject().also { copy ->
+    for (key in keys()) copy.put(key, opt(key))
+}
+internal fun JSONObject.merged(other: JSONObject) = shallowCopy().apply {
     for (key in other.keys()) put(key, other.opt(key))
 }
 
@@ -184,7 +189,9 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
             settings = settings.merged(json("savedDevices" to devices))
         }
         event.optJSONObject("artwork")?.let { settings = settings.merged(json("artwork" to env.obj("artwork").merged(it))) }
-        event.optJSONObject("whitelist")?.let { settings = settings.merged(json("whitelist" to it)) }
+        event.optJSONObject("whitelist")?.let {
+            if (it !== settings.optJSONObject("whitelist")) settings = settings.shallowCopy().put("whitelist", it)
+        }
         return PodsState(settings, if (full) event else frame.merged(event))
     }
 }

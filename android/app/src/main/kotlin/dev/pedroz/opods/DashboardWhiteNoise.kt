@@ -10,18 +10,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
 
 internal enum class WhiteNoiseAction { Play, Download, Stop, StopEarbuds }
 
@@ -77,13 +72,12 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
         noise?.action == WhiteNoiseAction.Stop -> tr("当前音源", "Current sound")
         else -> tr("选择音源", "Choose a sound")
     }
-    var visible by remember { mutableStateOf(true) }
-    Box(modifier.onGloballyPositioned { visible = it.boundsInWindow().height > 0f }, propagateMinConstraints = true) {
+    Box(modifier, propagateMinConstraints = true) {
         CompactCard(cardIcon("white"), Page.White.title, subtitle, noise?.playing == true, compact = true,
             onClick = if (s.online && !editPreview) ({ go(Page.White) }) else null,
-            footer = { if (noise != null && !editPreview) NoiseStatus(noise, visible) },
+            footer = { if (noise != null && !editPreview) NoiseStatus(noise) },
         ) {
-            if (noise?.playing == true && visible && !editPreview &&
+            if (noise?.playing == true && !editPreview &&
                 env.optBoolean("playbackEffects", true) && ValueAnimator.areAnimatorsEnabled()) {
                 PlayingBars(colors.primary, Modifier.padding(end = 10.dp))
             }
@@ -132,22 +126,14 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
     }
 }
 
-@Composable private fun NoiseStatus(noise: DashboardNoise, visible: Boolean) {
+@Composable private fun NoiseStatus(noise: DashboardNoise) {
+    var label = Modifier.padding(top = 4.dp)
     val text = when {
         noise.action == WhiteNoiseAction.StopEarbuds -> tr("耳机播放中", "Playing on earbuds")
         noise.playing && noise.endsAt > 0L -> {
-            val lifecycle = LocalLifecycleOwner.current.lifecycle
-            var now by remember(noise.endsAt) { mutableLongStateOf(System.currentTimeMillis()) }
-            if (visible) LaunchedEffect(lifecycle, noise.endsAt) {
-                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                    while (true) {
-                        now = System.currentTimeMillis()
-                        if (now >= noise.endsAt) break
-                        delay(1000L)
-                    }
-                }
-            }
-            tr("剩余 ", "Remaining ") + formatWhiteNoiseCountdown(noise.endsAt - now)
+            var visible by remember { mutableStateOf(false) }
+            label = label.onVisibilityChanged(minFractionVisible = .01f) { visible = it }
+            tr("剩余 ", "Remaining ") + formatWhiteNoiseCountdown(whiteNoiseTimeLeft(noise.endsAt, visible))
         }
         noise.playing -> tr("播放中", "Playing")
         noise.downloading && noise.action != WhiteNoiseAction.Play -> tr("下载中…", "Downloading…")
@@ -157,5 +143,5 @@ internal fun PodsState.dashboardNoise(): DashboardNoise? {
         noise.error.isNotBlank() -> noise.error
         else -> return
     }
-    kit.Label(text, Modifier.padding(top = 4.dp), size = 12, color = colors.primary, maxLines = 2)
+    kit.Label(text, label, size = 12, color = colors.primary, maxLines = 2)
 }

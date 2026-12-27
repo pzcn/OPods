@@ -35,6 +35,7 @@ internal class FeatureDiscovery(
     private var running = false
     private var current = ""
     private var subset = emptySet<String>()
+    private var published: JSONObject? = null
 
     init {
         // One entry per device. Probe scan telemetry stays scoped to matching
@@ -87,7 +88,21 @@ internal class FeatureDiscovery(
             .put("scannedAt", scannedAt)
     }
 
+    // A completed scan can be repeated in hundreds of unrelated control frames.
+    // Only the live UI shares this view. Disk persistence adds fields to a fresh copy.
+    fun publishedView(): JSONObject {
+        if (running) return view()
+        return published ?: view().also { report ->
+            // DiscoveryItem is flat. Preserve the completed rows even if a caller
+            // modifies a prior probe response or requests a partial rescan.
+            val rows = report.getJSONArray("items")
+            for (i in 0 until rows.length()) rows.put(i, rows.getJSONObject(i).shallowCopy())
+            published = report
+        }
+    }
+
     private fun persist() {
+        published = null
         if (product.isNotBlank()) {
             save(view().put("product", product).put("firmware", firmware).toString())
         }
@@ -104,6 +119,7 @@ internal class FeatureDiscovery(
         subset = if (keys == null) emptySet() else
             List(keys.length()) { keys.getString(it) }.toSet().also { require(items.keys.containsAll(it)) }
         running = true
+        published = null
         if (subset.isEmpty()) items.clear()
         return JSONObject().put("op", "discover").put("keys", JSONArray(subset))
     }

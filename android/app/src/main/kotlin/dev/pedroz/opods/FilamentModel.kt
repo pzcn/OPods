@@ -66,10 +66,10 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
     private var sun: Int? = null
     private lateinit var center: FloatArray
     private var radius = 1.0
+    private var viewportWidth = 0
+    private var viewportHeight = 0
 
     private fun load(document: ModelDocument, width: Int, height: Int, refreshRate: Float) {
-        val w = width.coerceAtLeast(1)
-        val h = height.coerceAtLeast(1)
         val model = checkNotNull(loader.createAsset(document.renderBuffer()))
         asset = model
         resources.loadResources(model)
@@ -79,11 +79,10 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
         val extent = model.boundingBox.halfExtent
         radius = extent.max().toDouble()
         require(center.all { it.isFinite() } && radius.isFinite() && radius > 0)
-        camera.setProjection(32.0, w.toDouble() / h.toDouble(), radius * 0.1, radius * 14.0, Camera.Fov.VERTICAL)
+        resize(width, height)
         camera.setExposure(16f, 1f / 125f, 100f)
         view.camera = camera
         view.scene = scene
-        view.viewport = Viewport(0, 0, w, h)
         view.blendMode = View.BlendMode.TRANSLUCENT
         renderer.setDisplayInfo(
             Renderer.DisplayInfo().apply {
@@ -126,7 +125,9 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
     fun resize(width: Int, height: Int) {
         val w = width.coerceAtLeast(1)
         val h = height.coerceAtLeast(1)
-        if (view.viewport.width == w && view.viewport.height == h) return
+        if (viewportWidth == w && viewportHeight == h) return
+        viewportWidth = w
+        viewportHeight = h
         view.viewport = Viewport(0, 0, w, h)
         camera.setProjection(32.0, w.toDouble() / h.toDouble(), radius * 0.1, radius * 14.0, Camera.Fov.VERTICAL)
     }
@@ -158,8 +159,8 @@ internal class FilamentModel private constructor(private val engine: Engine) : A
             z + horizontal * cos(yaw), x, y, z, 0.0, 1.0, 0.0)
         if (!renderer.beginFrame(target, frameTimeNanos)) return false
         renderer.render(view)
-        val w = view.viewport.width
-        val h = view.viewport.height
+        val w = viewportWidth
+        val h = viewportHeight
         val capture = if (yaw == 0.0 && pitch == HOME_PITCH && w >= 320 && h >= 320) onHomeFrame else null
         if (capture != null) {
             onHomeFrame = null

@@ -35,6 +35,22 @@ private fun sample(time: Long, mode: String = "idle") =
     )).toString()
 
 class HealthBackupValidationTest {
+    @Test fun playbackSpansAreBoundedAndOlderModelsRemainRestorable() {
+        fun history(loss: Int = 10, intervals: Int = 1, duration: Long = 1_800_000, count: Int = 3): JSONObject {
+            val state = JSONObject(model(2))
+            val entry = state.getJSONArray("ears").getJSONObject(0).getJSONArray("history").getJSONObject(1)
+            entry.put("playback", JSONArray().apply {
+                repeat(count) { put(json("loss" to loss, "ms" to duration, "intervals" to intervals)) }
+            })
+            return emptyHistory().apply { addRow("models", state.toString()) }
+        }
+        HealthBackup.validate(emptyHistory().apply { addRow("models", model(2)) })
+        HealthBackup.validate(history())
+        for (bad in listOf(history(0), history(intervals = 11), history(duration = 10), history(count = 13))) {
+            assertThrows(Exception::class.java) { HealthBackup.validate(bad) }
+        }
+    }
+
     @Test fun malformedRowsAndConflictingPrimaryKeysAreRejected() {
         val now = System.currentTimeMillis()
         fun reject(block: JSONObject.() -> Unit) {
@@ -61,6 +77,28 @@ class HealthBackupValidationTest {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class HealthBackupTest {
+    @Test fun powerHistoryUpgradeKeepsRowsAndIndexesExpiryIndependentlyOfDevice() {
+        val app = RuntimeEnvironment.getApplication()
+        app.openOrCreateDatabase("power.db", Application.MODE_PRIVATE, null).use { db ->
+            db.execSQL("CREATE TABLE readings(device TEXT, time INTEGER, sample TEXT)")
+            db.execSQL("CREATE INDEX timeline ON readings(device, time)")
+            db.execSQL("CREATE TABLE models(device TEXT PRIMARY KEY, state TEXT NOT NULL)")
+            db.execSQL("INSERT INTO readings VALUES ('AA', 123, '{}')")
+            db.version = 1
+        }
+        HealthBackup.exclusive {
+            val db = PowerLog.database(app)
+            db.rawQuery("SELECT time FROM readings WHERE device='AA'", null).use {
+                check(it.moveToFirst())
+                assertEquals(123L, it.getLong(0))
+            }
+            db.rawQuery("EXPLAIN QUERY PLAN DELETE FROM readings WHERE time < 100", null).use {
+                check(it.moveToFirst())
+                check(it.getString(3).contains("expiry"))
+            }
+        }
+    }
+
     @Test fun exportSkipsLegacyEmptyMeasurementsWithoutChangingLocalHistory() {
         val app = RuntimeEnvironment.getApplication()
         val now = System.currentTimeMillis()

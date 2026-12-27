@@ -22,6 +22,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import org.json.JSONArray
 import org.json.JSONObject
 
 private fun midnight(): Long {
@@ -124,10 +125,43 @@ internal data class DailyListening(val low: Int, val moderate: Int, val high: In
     val highLabel get() = tr("较高音量 $highPercent%", "High volume $highPercent%")
 }
 
+// The cards only need totals. Read the newest live buckets first, then the stored
+// buckets without copying the report, constructing a merged map or building a chart.
+private fun latestBuckets(rows: List<JSONObject>, live: JSONArray?, seconds: LongRange, count: (JSONObject) -> Unit) {
+    val seen = HashSet<Long>()
+    fun add(row: JSONObject) {
+        val utc = row.optLong("utc")
+        if (utc in seconds && seen.add(utc)) count(row)
+    }
+    if (live != null) for (i in live.length() - 1 downTo 0) live.optJSONObject(i)?.let(::add)
+    for (i in rows.indices.reversed()) add(rows[i])
+}
+
 internal fun dailyListening(rows: List<JSONObject>, start: Long, zone: ZoneId): DailyListening {
     val date = Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
-    val hours = healthIntervals(rows, hearing = true, week = false, date, zone)
-    return DailyListening(hours.sumOf { it[0] }, hours.sumOf { it[1] }, hours.sumOf { it[2] })
+    // Local days can be shorter or longer than 24 hours.
+    val today = date.atStartOfDay(zone).toEpochSecond() until date.plusDays(1).atStartOfDay(zone).toEpochSecond()
+    var low = 0
+    var moderate = 0
+    var high = 0
+    latestBuckets(rows, null, today) {
+        low += it.optInt("safe")
+        moderate += it.optInt("moderate")
+        high += it.optInt("loud")
+    }
+    return DailyListening(low, moderate, high)
+}
+
+internal fun dailyPosture(rows: List<JSONObject>, live: JSONArray?, start: Long, now: Long): List<Int> {
+    var normal = 0
+    var mild = 0
+    var bad = 0
+    latestBuckets(rows, live, start..now) {
+        normal += it.optInt("normal")
+        mild += it.optInt("mild")
+        bad += it.optInt("bad")
+    }
+    return listOf(normal, mild, bad)
 }
 
 @Composable internal fun listeningToday(history: HealthHistory?): DailyListening? {

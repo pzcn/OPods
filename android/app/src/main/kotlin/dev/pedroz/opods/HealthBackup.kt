@@ -213,16 +213,17 @@ internal object HealthBackup {
                         for (j in 2..7) if (!row.isNull(j)) row.get(j).number(-180.0..180.0)
                     }
                     readings -> validateSample(payload(row.get(2), 2048), timestamp)
-                    models -> validateModel(payload(row.get(1), 16_384))
+                    // Four playback histories can add 48 flat span objects alongside 198 drops.
+                    models -> validateModel(payload(row.get(1), 16_384, maxContainers = 300))
                 }
             }
         }
     }
 
-    private fun payload(raw: Any, max: Int): JSONObject {
+    private fun payload(raw: Any, max: Int, maxContainers: Int = 240): JSONObject {
         require(raw is String && raw.length <= max)
         // Bound nesting before handing the embedded document to Android's recursive parser.
-        require(raw.count { it == '[' || it == '{' } <= 240)
+        require(raw.count { it == '[' || it == '{' } <= maxContainers)
         val parser = JSONTokener(raw)
         val value = parser.nextValue()
         require(value is JSONObject && parser.nextClean() == '\u0000')
@@ -271,7 +272,20 @@ internal object HealthBackup {
             val history = ear.array("history", 3)
             for (i in 0..2) {
                 val entry = history.getJSONObject(i)
-                require(entry.length() == 3 && entry.has("rate") && entry.has("error"))
+                require(entry.has("rate") && entry.has("error"))
+                if (entry.has("playback")) {
+                    require(i != 2 && entry.length() == 4)
+                    val spans = entry.getJSONArray("playback")
+                    require(spans.length() <= 12)
+                    for (j in 0 until spans.length()) {
+                        val span = spans.getJSONObject(j)
+                        require(span.length() == 3)
+                        val loss = span.get("loss").integer(3L..99L)
+                        span.get("intervals").integer(1L..loss)
+                        val ms = span.get("ms").integer(600_000L..loss * 3_600_000L)
+                        require(80L * ms >= loss * 3_600_000L)
+                    }
+                } else require(entry.length() == 3)
                 entry.get("samples").integer(0L..0xffff_ffffL)
                 if (!entry.isNull("rate")) entry.get("rate").number(1.0..80.0)
                 if (!entry.isNull("error")) entry.get("error").number(0.0..Double.MAX_VALUE)

@@ -255,6 +255,14 @@ fn five_minute_battery_samples_survive_model_round_trips() {
             let mut result: Value = serde_json::from_str(&response).unwrap();
             model = result["model"].take();
             assert!(result["estimate"]["minutes"][1].is_null());
+            let full = &result["estimate"]["fullMinutes"]["anc"];
+            assert!(result["estimate"]["fullMinutes"]["normal"][0].is_null());
+            assert!(full[1].is_null());
+            if minute == 120 {
+                assert!((full[0].as_i64().unwrap() - 300).abs() <= 15);
+            } else if minute < 90 {
+                assert!(full[0].is_null());
+            }
             if let Some(prediction) = result["estimate"]["minutes"][0].as_i64() {
                 first_seen.get_or_insert(minute);
                 if minute == 120 {

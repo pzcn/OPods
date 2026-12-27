@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.*
 import kotlinx.coroutines.delay
 import org.json.JSONArray
@@ -171,18 +173,20 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
 }
 
 @Composable internal fun PlayingBars(tint: Color, modifier: Modifier = Modifier) {
-    val anim = rememberInfiniteTransition(label = "WhitePlayingBars")
-    val p1 by anim.animateFloat(.32f, 1f, infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b1")
-    val p2 by anim.animateFloat(.88f, .28f, infiniteRepeatable(tween(430, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b2")
-    val p3 by anim.animateFloat(.45f, .95f, infiniteRepeatable(tween(610, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b3")
-    Canvas(modifier.size(18.dp)) {
+    // The dashboard and sound library keep their offscreen items composed.
+    var visible by remember { mutableStateOf(false) }
+    val anim = if (visible && !LocalPageLeaving.current) rememberInfiniteTransition(label = "WhitePlayingBars") else null
+    val p1 = anim?.animateFloat(.32f, 1f, infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b1")
+    val p2 = anim?.animateFloat(.88f, .28f, infiniteRepeatable(tween(430, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b2")
+    val p3 = anim?.animateFloat(.45f, .95f, infiniteRepeatable(tween(610, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b3")
+    Canvas(modifier.size(18.dp).onVisibilityChanged(minFractionVisible = .01f) { visible = it }) {
         val barW = 3.dp.toPx()
         val gap = 2.6.dp.toPx()
         val total = barW * 3 + gap * 2
         val startX = (size.width - total) / 2f
         val maxH = size.height * .76f
         val base = size.height * .88f
-        listOf(p1, p2, p3).forEachIndexed { idx, frac ->
+        fun bar(idx: Int, frac: Float) {
             val bh = maxH * frac
             val x = startX + idx * (barW + gap)
             drawRoundRect(
@@ -192,6 +196,9 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                 cornerRadius = CornerRadius(barW / 2f, barW / 2f),
             )
         }
+        bar(0, p1?.value ?: .32f)
+        bar(1, p2?.value ?: .88f)
+        bar(2, p3?.value ?: .45f)
     }
 }
 
@@ -202,9 +209,9 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
     mid: Color,
     bright: Color,
     dark: Boolean,
+    animation: InfiniteTransition?,
 ) {
-    val anim = rememberInfiniteTransition(label = "WhiteAmbientStage")
-    val phase by anim.animateFloat(
+    val phaseState = animation?.animateFloat(
         0f, 1f,
         infiniteRepeatable(tween(5400, easing = LinearEasing), RepeatMode.Restart),
         label = "AmbientPhase",
@@ -213,6 +220,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
     val animBg by animateColorAsState(bg, tween(420), label = "AmbientBg")
     val animMid by animateColorAsState(mid, tween(420), label = "AmbientMid")
     val animBright by animateColorAsState(bright, tween(420), label = "AmbientBright")
+    val waves = remember { Array(3) { Path() } }
     Box(
         Modifier.fillMaxSize().background(
             Brush.linearGradient(
@@ -221,6 +229,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
         ),
     )
     Canvas(Modifier.fillMaxSize()) {
+        val phase = phaseState?.value ?: 0f
         val cycle = phase * (PI * 2.0).toFloat()
         if (scene == "meditation") {
             val c = Offset(size.width / 2f, size.height * .46f)
@@ -267,7 +276,8 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
             }
         }
         repeat(3) { layer ->
-            val path = Path()
+            val path = waves[layer]
+            path.rewind()
             val baseY = size.height * (.66f + layer * .11f)
             val amp = (9f + layer * 4.5f).dp.toPx() * energy
             val freq = 2.0f + layer * .65f
@@ -289,6 +299,36 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
 
 @Composable internal fun Screen.WhitePage() = key(s.session, s.deviceId) { WhitePageContent() }
 
+// The player owns the stop deadline. Only a visible label needs a one-second clock.
+@Composable internal fun whiteNoiseTimeLeft(endsAt: Long, visible: Boolean): Long {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember(endsAt) { mutableLongStateOf(System.currentTimeMillis()) }
+    if (visible && !LocalPageLeaving.current) LaunchedEffect(lifecycle, endsAt) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                if (now >= endsAt) break
+                delay(1000L)
+            }
+        }
+    }
+    return (endsAt - now).coerceAtLeast(0L)
+}
+
+@Composable private fun WhiteNoiseTimerPill(
+    timer: Int, endsAt: Long, playing: Boolean, visible: Boolean, background: Color, accent: Color,
+) {
+    val remaining = if (playing && endsAt > 0L) whiteNoiseTimeLeft(endsAt, visible) else 0L
+    val label = when {
+        remaining > 0L -> tr("定时 ", "Timer ") + formatWhiteNoiseCountdown(remaining)
+        timer > 0 -> tr("${timer} 分钟定时", "${timer}m timer")
+        playing -> tr("持续播放", "Loop")
+        else -> return
+    }
+    kit.Label(label, Modifier.background(background, CircleShape).padding(horizontal = 10.dp, vertical = 5.dp),
+        size = 12, color = if (remaining > 0L) accent else colors.muted, bold = true)
+}
+
 @Composable private fun Screen.WhitePageContent() {
     if (!s.online) {
         kit.Panel {
@@ -299,7 +339,8 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
     val scope = s.deviceId.uppercase()
     LaunchedEffect(Unit) { command("whiteNoiseState") }
     val data = s.frame.optJSONObject("whiteNoise")?.takeIf { it.str("deviceKey") == scope }
-    val tracks = data?.arr("tracks")?.objects().orEmpty()
+    val catalog = data?.optJSONArray("tracks")
+    val tracks = remember(catalog) { catalog?.objects().orEmpty() }
     EarbudZen(tracks)
     if (data == null) {
         kit.Panel { EmptyHealth(R.drawable.ic_control_lotus, tr("正在读取…", "Loading…")) }
@@ -335,18 +376,6 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
     val timer = data.optInt("timerMinutes")
     val timerEndsAt = data.optLong("timerEndsAt")
 
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(timerEndsAt, playing) {
-        if (timerEndsAt > 0L && playing) {
-            while (true) {
-                nowMs = System.currentTimeMillis()
-                if (nowMs >= timerEndsAt) break
-                delay(1000L)
-            }
-        }
-    }
-    val remainingMs = if (playing && timerEndsAt > nowMs) timerEndsAt - nowMs else 0L
-
     var delete by remember { mutableStateOf<JSONObject?>(null) }
     val context = LocalContext.current
 
@@ -366,9 +395,13 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
 
     // Unified immersive ambient player card
     kit.Panel {
-        Box(Modifier.fillMaxWidth()) {
+        var visible by remember { mutableStateOf(false) }
+        val animation = if (visible && !LocalPageLeaving.current)
+            rememberInfiniteTransition(label = "WhiteAmbientStage") else null
+        Box(Modifier.fillMaxWidth().onVisibilityChanged(minFractionVisible = .01f) { visible = it }) {
             Box(Modifier.matchParentSize()) {
-                AmbientSceneBackdrop(stageScene, playing || isDownloadingForPlay, stagePalette.bg, stagePalette.mid, stagePalette.bright, dark)
+                AmbientSceneBackdrop(stageScene, playing || isDownloadingForPlay, stagePalette.bg, stagePalette.mid,
+                    stagePalette.bright, dark, animation)
             }
             Column(
                 Modifier.fillMaxWidth().heightIn(min = 218.dp).padding(horizontal = 18.dp, vertical = 14.dp),
@@ -405,21 +438,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                             bold = true,
                         )
                     }
-                    val timerPill = when {
-                        remainingMs > 0L -> tr("定时 ${formatWhiteNoiseCountdown(remainingMs)}", "Timer ${formatWhiteNoiseCountdown(remainingMs)}")
-                        timer > 0 -> tr("${timer} 分钟定时", "${timer}m timer")
-                        playing -> tr("持续播放", "Loop")
-                        else -> null
-                    }
-                    if (timerPill != null) {
-                        kit.Label(
-                            timerPill,
-                            Modifier.background(pillBg, CircleShape).padding(horizontal = 10.dp, vertical = 5.dp),
-                            size = 12,
-                            color = if (remainingMs > 0L) accentText else colors.muted,
-                            bold = true,
-                        )
-                    }
+                    WhiteNoiseTimerPill(timer, timerEndsAt, playing, visible, pillBg, accentText)
                 }
 
                 Column(Modifier.padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -428,12 +447,11 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                         tween(260),
                         label = "WhiteOrbFill",
                     )
-                    val orbSpin = rememberInfiniteTransition(label = "WhiteOrbSpin")
-                    val spinAngle by orbSpin.animateFloat(
+                    val spinAngle = if (isDownloadingForPlay) animation?.animateFloat(
                         0f, 360f,
                         infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
                         label = "OrbSpinAngle",
-                    )
+                    ) else null
                     Box(
                         Modifier.size(66.dp)
                             .shadow(if (playing) 16.dp else 8.dp, CircleShape, ambientColor = stagePalette.mid, spotColor = stagePalette.mid)
@@ -451,7 +469,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                             isDownloadingForPlay -> Canvas(Modifier.size(24.dp)) {
                                 drawArc(
                                     Color.White,
-                                    startAngle = spinAngle,
+                                    startAngle = spinAngle?.value ?: 0f,
                                     sweepAngle = 250f,
                                     useCenter = false,
                                     style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round),

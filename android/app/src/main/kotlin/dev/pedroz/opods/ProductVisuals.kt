@@ -98,7 +98,10 @@ internal object ProductBitmapCache {
         colorFilter = ColorFilter.tint(colors.primary))
 }
 
-/** Same ramp and friction as the original turntable. Angular speeds are in turns per second. */
+// Both renderers integrate the actual vsync timestamps, not a fixed per-frame increment.
+internal const val HOME_MESH_SPIN = 1.0 / 14.0
+
+/** Angular speeds are in turns per second. */
 internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     val t = (elapsed / .65).coerceIn(0.0, 1.0)
     return 2 * PI * speed * dt.coerceIn(0.0, .1) * (3 - 2 * t) * t * t
@@ -165,14 +168,14 @@ internal object HeroModelMemory {
     var visible by remember { mutableStateOf(true) }
     var width by remember { mutableFloatStateOf(1f) }
     var angle by remember(memKey) { mutableDoubleStateOf(cached?.angle ?: 0.0) }
-    var speed by remember(memKey) { mutableDoubleStateOf(cached?.speed ?: (1.0 / 18)) }
+    var speed by remember(memKey) { mutableDoubleStateOf(cached?.speed ?: HOME_MESH_SPIN) }
     var loaded by remember(path) { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var release by remember { mutableStateOf<Float?>(null) }
     val mesh = path?.endsWith(".mesh") == true
     var frozenFrame by remember(memKey) { mutableStateOf(cached?.frame) }
     var textureRef by remember(memKey) { mutableStateOf<ModelTexture?>(null) }
-    var turntableFrame by remember(memKey) { mutableStateOf<Bitmap?>(null) }
+    var turntableFrame by remember(memKey) { mutableStateOf<TurntableImage?>(null) }
     fun captureLiveFrame(): Bitmap? {
         val live = if (mesh) {
             val view = textureRef
@@ -180,7 +183,7 @@ internal object HeroModelMemory {
                 runCatching { view.bitmap }.getOrNull()
             } else null
         } else {
-            turntableFrame?.takeUnless { it.isRecycled }
+            turntableFrame?.snapshot()
         }
         val chosen = live ?: frozenFrame?.takeUnless { it.isRecycled }
         if (chosen != null) frozenFrame = chosen
@@ -272,7 +275,7 @@ internal object HeroModelMemory {
                                 File(path),
                                 initialYaw = angle,
                                 initialPitch = FilamentModel.HOME_PITCH,
-                                onFirstFrame = { loaded = true; frozenFrame = null },
+                                onFirstFrame = { speed = HOME_MESH_SPIN; loaded = true; frozenFrame = null },
                                 onError = fail,
                             ).also { textureRef = it }
                         },
@@ -292,12 +295,40 @@ internal object HeroModelMemory {
                     path,
                     { angle },
                     width.roundToInt(),
-                    ready = { rate -> speed = rate; loaded = true },
+                    ready = { rate -> speed = rate; loaded = true; frozenFrame = null },
                     onFrame = { turntableFrame = it },
                     fail = fail,
                 )
             }
         }
+    }
+}
+
+/** The transparent margins are implicit. Only shared transitions and saved stills need a full bitmap. */
+internal class TurntableImage(
+    private val pixels: Bitmap, private val bounds: android.graphics.RectF,
+    private val width: Int, private val height: Int,
+) {
+    private var still: Bitmap? = null
+
+    fun draw(canvas: android.graphics.Canvas, targetWidth: Float, targetHeight: Float, paint: android.graphics.Paint) {
+        val scale = min(targetWidth / width, targetHeight / height)
+        val save = canvas.save()
+        canvas.translate((targetWidth - width * scale) * .5f, (targetHeight - height * scale) * .5f)
+        canvas.scale(scale, scale)
+        canvas.drawBitmap(pixels, null, bounds, paint)
+        canvas.restoreToCount(save)
+    }
+
+    // A tap can be followed by disposal and a background still save of the very same frame.
+    @Synchronized fun snapshot(): Bitmap {
+        still?.let { return it }
+        if (pixels.width == width && pixels.height == height && bounds.width() == width.toFloat() &&
+            bounds.height() == height.toFloat()) return pixels
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(bitmap).drawBitmap(pixels, null, bounds, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        still = bitmap
+        return bitmap
     }
 }
 
@@ -312,9 +343,10 @@ internal class TurntableFrames(private val data: ByteArray) {
     val count get() = frames.size
     private var durationMs = 0L
     val spinRate: Double get() {
-        val smooth = 16.0 / count
-        val authored = if (durationMs > 0) 1000.0 / (durationMs * 1.4) else smooth
-        return min(smooth, authored).coerceIn(1.0 / 12, 1.0 / 3.5)
+        // Clip2 has 180 views. At 20 fps each view lasts three vsyncs at 60 Hz or six at 120 Hz.
+        val smooth = 20.0 / count
+        val authored = if (durationMs > 0) 1000.0 / (durationMs * 1.12) else smooth
+        return min(smooth, authored).coerceIn(1.0 / 9.6, 1.0 / 2.8)
     }
     init {
         require(data.size in 44..24*1024*1024 && tag(0) == "RIFF" && bytes.getInt(4) == data.size - 8)
@@ -345,31 +377,45 @@ internal class TurntableFrames(private val data: ByteArray) {
         require(count >= 2)
     }
 
-    fun decode(index: Int, displaySize: Int = 0): Bitmap {
+    fun index(yaw: Double) = Math.floorMod((yaw / (2 * PI) * count).roundToInt(), count)
+
+    fun sampleSize(displaySize: Int): Int {
+        var sample = 1
+        if (displaySize > 1) {
+            while (max(width, height) / (sample * 2) >= displaySize) sample *= 2
+        }
+        return sample
+    }
+
+    fun nextIndex(previous: Int, current: Int): Int? = when {
+        previous < 0 -> null
+        (previous + 1) % count == current -> (current + 1) % count
+        (current + 1) % count == previous -> (current + count - 1) % count
+        else -> null // Fast movement or a stopped gesture. Skip speculative work.
+    }
+
+    // Serialized by the turntable's single decoder coroutine. Keep just one encoded-frame buffer.
+    private val image by lazy { ByteBuffer.allocate(14 + frames.maxOf { it.second }).order(ByteOrder.LITTLE_ENDIAN) }
+    private val options by lazy { BitmapFactory.Options() }
+
+    fun decode(index: Int, sample: Int): TurntableImage {
         val (body, length) = frames[index]
         val frameX = 2 * u24(body)
         val frameY = 2 * u24(body + 3)
         val frameW = u24(body + 6) + 1
         val frameH = u24(body + 9) + 1
         val size = length - 16
-        val image = ByteBuffer.allocate(30 + size).order(ByteOrder.LITTLE_ENDIAN)
+        image.clear()
         image.put(data, 0, 30).put(data, body + 16, size)
-        image.putInt(4, image.capacity() - 8).put(20, (data[20].toInt() and 16).toByte())
+        image.putInt(4, 30 + size - 8).put(20, (data[20].toInt() and 16).toByte())
         data.copyInto(image.array(), 24, body + 6, body + 12)
         // The dashboard is much smaller than the inspector. Decode only the resolution
         // the card can show, keeping the WebP rectangle and canvas at the same scale.
-        var sample = 1
-        if (displaySize > 1) {
-            while (max(width, height) / (sample * 2) >= displaySize) sample *= 2
-        }
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        val frame = checkNotNull(BitmapFactory.decodeByteArray(image.array(), 0, image.capacity(), options))
+        options.inSampleSize = sample
+        val frame = checkNotNull(BitmapFactory.decodeByteArray(image.array(), 0, 30 + size, options))
+        frame.prepareToDraw()
         val w = (width + sample - 1) / sample
         val h = (height + sample - 1) / sample
-        if (frameX == 0 && frameY == 0 && frameW == width && frameH == height && frame.width == w && frame.height == h) {
-            return frame
-        }
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val scaleX = w.toFloat() / width
         val scaleY = h.toFloat() / height
         val dst = android.graphics.RectF(
@@ -378,17 +424,15 @@ internal class TurntableFrames(private val data: ByteArray) {
             (frameX + frameW) * scaleX,
             (frameY + frameH) * scaleY,
         )
-        android.graphics.Canvas(bitmap).drawBitmap(frame, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-        frame.recycle()
-        return bitmap
+        return TurntableImage(frame, dst, w, h)
     }
 }
 
 @Composable internal fun Turntable(
-    path: String, yaw: () -> Double, displaySize: Int = 0, ready: (Double) -> Unit = {}, onFrame: (Bitmap) -> Unit = {}, fail: () -> Unit,
+    path: String, yaw: () -> Double, displaySize: Int = 0, ready: (Double) -> Unit = {}, onFrame: (TurntableImage) -> Unit = {}, fail: () -> Unit,
 ) {
     val app = LocalContext.current.applicationContext
-    var frame by remember(path) { mutableStateOf<Bitmap?>(null) }
+    var frame by remember(path) { mutableStateOf<TurntableImage?>(null) }
     val angle by rememberUpdatedState(yaw)
     val targetSize by rememberUpdatedState(displaySize)
     val frameSink by rememberUpdatedState(onFrame)
@@ -400,20 +444,39 @@ internal class TurntableFrames(private val data: ByteArray) {
                 TurntableFrames(file.readBytes())
             }.getOrNull()
         } ?: return@LaunchedEffect fail()
-        var first = true
-        snapshotFlow { Math.floorMod((angle() / (2 * PI) * frames.count).roundToInt(), frames.count) }.collect { index ->
-            val size = targetSize
-            val image = withContext(Dispatchers.Default) { runCatching { frames.decode(index, size) }.getOrNull() }
-            if (image == null) { fail(); return@collect } else {
-                frame = image
-                frameSink(image)
-                if (first) ready(frames.spinRate)
-                if (first && index == 0) ArtworkStore.saveStill(app, ModelStill(file)) { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                first = false
+        var previous = -1
+        var prefetched: TurntableImage? = null
+        var next: Int? = null
+        var lastSample = 0
+        suspend fun decode(index: Int, sample: Int) = withContext(Dispatchers.Default) {
+            runCatching { frames.decode(index, sample) }.getOrNull()
+        }
+        snapshotFlow { frames.index(angle()) to frames.sampleSize(targetSize) }.collect { (index, sample) ->
+            val image = prefetched?.takeIf { index == next && sample == lastSample } ?: decode(index, sample)
+            if (image == null) {
+                fail()
+                return@collect
             }
+            frame = image
+            frameSink(image)
+            if (previous < 0) {
+                ready(frames.spinRate)
+                if (index == 0) ArtworkStore.saveStill(app, ModelStill(file)) {
+                    image.snapshot().compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+            // Decode one adjacent view ahead, after displaying the requested view. A skipped or
+            // reversed index never displays an old frame. The cache is bounded regardless of duration.
+            next = frames.nextIndex(previous, index)
+            previous = index
+            lastSample = sample
+            prefetched = next?.let { decode(it, sample) }
         }
     }
-    frame?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
+    val paint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
+    Canvas(Modifier.fillMaxSize()) {
+        frame?.draw(drawContext.canvas.nativeCanvas, size.width, size.height, paint)
+    }
 }
 
 @Composable internal fun Mist(env: JSONObject, preview: Boolean, address: String? = null) {
@@ -464,6 +527,7 @@ internal fun rememberAmbientTime(enabled: Boolean = true, speed: Float = 1f): Fl
     val primary = colors.primary
     val dark = colors.surface.luminance() < 0.35f
     val mist = remember { if (Build.VERSION.SDK_INT >= 33) createMist(context) else null }
+    val gradient = remember(primary) { listOf(primary.copy(.24f), Color.Transparent) }
     Canvas(Modifier.fillMaxSize()) {
         val t = time
         val levels = bands(t)
@@ -474,7 +538,7 @@ internal fun rememberAmbientTime(enabled: Boolean = true, speed: Float = 1f): Fl
             for (i in 0..2) {
                 val a = t * (.6f + style * .15f) + i * 2.09f
                 val pos = center + Offset(cos(a) * size.width * .19f, sin(a) * size.height * .12f)
-                drawCircle(Brush.radialGradient(listOf(primary.copy(.24f), Color.Transparent), pos, sizeBase), sizeBase, pos)
+                drawCircle(Brush.radialGradient(gradient, pos, sizeBase), sizeBase, pos)
             }
         }
     }
@@ -497,24 +561,58 @@ internal fun mistTint(color: Color, hueShift: Float, dark: Boolean): Color {
 private fun createMist(context: android.content.Context): MistPainter? = runCatching {
     val shader = RuntimeShader(context.resources.openRawResource(R.raw.mist).bufferedReader().use { it.readText() })
     val paint = android.graphics.Paint().apply { this.shader = shader }
+    val x = FloatArray(4)
+    val y = FloatArray(4)
+    val radius = FloatArray(4)
+    val power = FloatArray(4)
+    shader.setFloatUniform("uFocus0", FloatArray(4) { 6f })
+    var previousSize = androidx.compose.ui.geometry.Size.Unspecified
+    var previousColor = Color.Unspecified
+    var previousDark = false
+    var previousStyle = Int.MIN_VALUE
+    var previousCount = -1
     MistPainter { scope, primary, dark, style, time, bands ->
-        val key = mistTint(primary, -8f, dark)
-        val fill = mistTint(primary, 32f, dark)
-        shader.setFloatUniform("uSize", scope.size.width, scope.size.height)
+        if (scope.size != previousSize) {
+            previousSize = scope.size
+            shader.setFloatUniform("uSize", scope.size.width, scope.size.height)
+        }
+        if (style != previousStyle) {
+            previousStyle = style
+            shader.setFloatUniform("uStyle", style.toFloat())
+        }
+        if (primary != previousColor || dark != previousDark) {
+            previousColor = primary
+            previousDark = dark
+            val key = mistTint(primary, -8f, dark)
+            val fill = mistTint(primary, 32f, dark)
+            shader.setFloatUniform("uDark", if (dark) 1f else 0f)
+            shader.setFloatUniform("uKey", key.red, key.green, key.blue)
+            shader.setFloatUniform("uFill", fill.red, fill.green, fill.blue)
+        }
         shader.setFloatUniform("uTime", time)
-        shader.setFloatUniform("uStyle", style.toFloat())
-        shader.setFloatUniform("uDark", if (dark) 1f else 0f)
-        shader.setFloatUniform("uKey", key.red, key.green, key.blue)
-        shader.setFloatUniform("uFill", fill.red, fill.green, fill.blue)
-        shader.setFloatUniform("uCount", if (bands.isEmpty()) 0f else 4f)
+        val count = if (bands.isEmpty()) 0 else 4
+        if (count != previousCount) {
+            previousCount = count
+            shader.setFloatUniform("uCount", count.toFloat())
+        }
         if (bands.isNotEmpty()) {
-            val a = FloatArray(4) { time * .34f + it * 1.57f }
-            shader.setFloatUniform("uX0", FloatArray(4) { cos(a[it]) })
-            shader.setFloatUniform("uY0", FloatArray(4) { sin(a[it]) })
-            shader.setFloatUniform("uRadius0", FloatArray(4) { .12f + ((time + it * .22f) % .9f) * .46f })
-            shader.setFloatUniform("uFocus0", FloatArray(4) { 6f })
-            val levels = bands.chunked(max(1, bands.size / 4))
-            shader.setFloatUniform("uPower0", FloatArray(4) { levels.getOrNull(it)?.average()?.toFloat() ?: 0f })
+            // The meter reports 16 bands, the preview 4. Group in place without per-frame lists.
+            val step = max(1, bands.size / 4)
+            for (i in 0..3) {
+                val angle = time * .34f + i * 1.57f
+                x[i] = cos(angle)
+                y[i] = sin(angle)
+                radius[i] = .12f + ((time + i * .22f) % .9f) * .46f
+                val first = i * step
+                val end = min(bands.size, first + step)
+                var sum = 0.0
+                for (j in first until end) sum += bands[j]
+                power[i] = if (end > first) (sum / (end - first)).toFloat() else 0f
+            }
+            shader.setFloatUniform("uX0", x)
+            shader.setFloatUniform("uY0", y)
+            shader.setFloatUniform("uRadius0", radius)
+            shader.setFloatUniform("uPower0", power)
         }
         scope.drawContext.canvas.nativeCanvas.drawRect(0f, 0f, scope.size.width, scope.size.height, paint)
     }

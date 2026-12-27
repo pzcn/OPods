@@ -9,7 +9,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -49,6 +51,43 @@ class DashboardHealthTest {
         assertEquals(100, today.duration)
         assertEquals(20, today.highPercent)
         assertEquals(0, dailyListening(emptyList(), start, ZoneId.of("UTC")).highPercent)
+    }
+
+    @Test fun denseDayMatchesDetailReadingsAcrossStaleSamplesAndReconnections() {
+        val now = start + DAY_MILLIS
+        val rows = (-1..1441).map { i ->
+            val mode = if (i % 17 == 0) "end" else "normal"
+            json("mode" to mode, "time" to start + i * 60_000L, "elapsed" to i * 60_000L, "session" to i / 17,
+                "fresh" to listOf(true, i % 2 == 0, i % 91 == 0),
+                "levels" to listOf(i % 106, 100 - i % 108, i % 95))
+        }.toMutableList()
+        rows.add(rows.lastIndex, json("time" to now, "levels" to listOf(0, 101, 84), "fresh" to listOf(true, true, false)))
+        val detail = batteryHistory(rows, 24, now)
+        val expected = List(3) { MutableList<Int?>(24) { null } }
+        for (reading in detail.readings) {
+            val hour = ((reading.time - start) / HOUR_MILLIS).toInt().coerceAtMost(23)
+            for (side in 0..2) reading[side]?.let { expected[side][hour] = it.level }
+        }
+        assertEquals(expected, batteryHours(rows, now))
+    }
+
+    @Test fun dailyListeningUsesBothLocalMidnightsOnClockChangeDays() {
+        val zone = ZoneId.of("America/New_York")
+        for (date in listOf(LocalDate.of(2026, 3, 8), LocalDate.of(2026, 11, 1))) {
+            val from = date.atStartOfDay(zone).toEpochSecond()
+            val until = date.plusDays(1).atStartOfDay(zone).toEpochSecond()
+            val rows = listOf(from - 1, from, until - 1, until).map { json("utc" to it, "safe" to 60) }
+            assertEquals(120, dailyListening(rows, from * 1000, zone).duration)
+        }
+    }
+
+    @Test fun postureKeepsLastLiveBucketAndExcludesUnknownOrOutOfRangeTime() {
+        val rows = listOf(json("utc" to 9, "normal" to 120), json("utc" to 10, "normal" to 10),
+            json("utc" to 15, "bad" to 90))
+        val live = JSONArray().put(json("utc" to 15, "mild" to 10)).put(json("utc" to 19, "bad" to 4))
+            .put(json("utc" to 15, "mild" to 12, "unknown" to 30)).put(json("utc" to 20, "normal" to 100))
+        assertEquals(listOf(10, 12, 4), dailyPosture(rows, live, start = 10, now = 19))
+        assertEquals(listOf(10, 0, 90), dailyPosture(rows, null, start = 10, now = 19))
     }
 }
 

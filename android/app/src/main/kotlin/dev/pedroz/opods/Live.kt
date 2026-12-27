@@ -38,7 +38,13 @@ object Live {
     var status = "idle"
     var address: String? = null
     var snapshot = JSONObject()
+    private var publishedUuids: JSONArray? = null
     var sdpUuids: List<String> = emptyList()
+        set(value) {
+            if (field == value) return
+            field = value.toList()
+            publishedUuids = value.takeIf { it.isNotEmpty() }?.let(::JSONArray)
+        }
     private var discovery: FeatureDiscovery? = null
     var outputs = emptySet<String>()
     private var endurance: JSONObject? = null
@@ -87,9 +93,9 @@ object Live {
         val model = snapshot.optString("model")
         val display = NativeLanguage.model(model)
         val device = if (display == model && discovery == null && !snapshot.has("discovery") && sdpUuids.isEmpty()) snapshot
-            else JSONObject(snapshot, snapshot.keys().asSequence().toList().toTypedArray())
-                .put("model", display).put("discovery", discovery?.view())
-                .also { if (sdpUuids.isNotEmpty()) it.put("sdpUuids", JSONArray(sdpUuids)) }
+            else snapshot.shallowCopy()
+                .put("model", display).put("discovery", discovery?.publishedView())
+                .also { if (publishedUuids != null) it.put("sdpUuids", publishedUuids) }
         sink?.invoke(JSONObject().put("phase", status).put("id", session)
             .also { LivePromotion.append(it) }
             .put("address", address ?: JSONObject.NULL)
@@ -102,7 +108,7 @@ object Live {
             .put("endurance", endurance)
             .put("artwork", artwork)
             .put("savedDevice", savedDevice)
-            .put("whitelist", WhitelistStore.lastStatus())
+            .put("whitelist", WhitelistStore.publishedStatus)
             .put("device", device))
     }
     fun reloadWhitelist() {

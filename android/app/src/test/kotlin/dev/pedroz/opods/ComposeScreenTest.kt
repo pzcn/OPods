@@ -2521,6 +2521,59 @@ class ComposeScreenTest {
         }
     }
 
+    @Test fun fullBatteryLifeLight() = checkFullBatteryLife(MiuixKit)
+
+    @Test @Config(qualifiers = "w332dp-h704dp-xhdpi")
+    fun fullBatteryLifeDark() = checkFullBatteryLife(Md3eKit)
+
+    private fun checkFullBatteryLife(renderer: PodsKit) {
+        val dark = renderer === Md3eKit
+        vm.environment(json(ONBOARDING_COMPLETE to true, "theme" to if (dark) "dark" else "light",
+            "selectedDevice" to "AA", "savedDevices" to listOf(json("address" to "AA"))))
+        val frame = demoFrame().put("phase", "connected").put("address", "AA")
+        frame.getJSONObject("device").getJSONObject("controls").getJSONObject("anc").put("value", 5)
+        val estimate = json("active" to listOf(false, false), "minutes" to listOf(48, 42),
+            "fullMinutes" to json("anc" to listOf(345, 315), "normal" to listOf(420, 405)))
+        vm.accept(frame.put("endurance", estimate))
+        val start = System.currentTimeMillis() - 210 * 60_000L
+        // Playback history from before ANC was enabled, also valid on the Clip2.
+        val samples = (0..210 step 5).map { minute ->
+            json("session" to 13, "time" to start + minute * 60_000L, "elapsed" to minute * 60_000L,
+                "mode" to "normal", "active" to listOf(true, true),
+                "levels" to listOf(100 - minute / 42 * 10, 100 - minute / 40 * 10, null),
+                "fresh" to listOf(true, true, false))
+        }
+        val history: Dispatch = { method, _, done ->
+            done(if (method == "powerHistory") HealthHistory(power = samples) else true)
+        }
+        ui.setContent { OPodsApp(vm, history, renderer) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("双耳满电约 5 小时 15 分").performScrollTo().performClick()
+        ui.onNodeWithText("满电听音时长").assertIsDisplayed()
+        ui.onNodeWithText("降噪或通透").assertIsDisplayed()
+        ui.onNodeWithText("当前").assertIsDisplayed()
+        ui.onNodeWithText("降噪关闭").assertIsDisplayed()
+        ui.onNodeWithText("约 6 小时 45 分").assertIsDisplayed()
+        ui.onNodeWithText("约 5 小时 15 分").assertIsDisplayed()
+        ui.onNodeWithText("左耳 5 小时 45 分").assertIsDisplayed()
+        ui.onNodeWithText("右耳 5 小时 15 分").assertIsDisplayed()
+        capture(if (dark) "full-dark" else "full-light")
+        ui.runOnIdle { vm.accept(json("id" to 13L, "endurance" to json(
+            "fullMinutes" to json("anc" to listOf(345, null))))) }
+        ui.onNodeWithText("左耳 约 5 小时 45 分").assertIsDisplayed()
+        ui.onNodeWithText("记录中").assertIsDisplayed()
+        ui.runOnIdle {
+            val clip = demoFrame(clip = true).put("phase", "connected").put("address", "AA")
+            vm.accept(clip.put("endurance", estimate))
+        }
+        ui.onNodeWithText("降噪或通透").assertDoesNotExist()
+        ui.onNodeWithText("降噪关闭").assertDoesNotExist()
+        ui.onNodeWithText("当前").assertDoesNotExist()
+        ui.onNodeWithText("约 6 小时 45 分").assertIsDisplayed()
+        ui.onNodeWithText("约 5 小时 15 分").assertDoesNotExist()
+        capture(if (dark) "full-clip-dark" else "full-clip-light")
+    }
+
     @Test fun promptToneLibraryLight() = checkToneLibrary(MiuixKit, false)
 
     @Test @Config(qualifiers = "w332dp-h704dp-xhdpi")
