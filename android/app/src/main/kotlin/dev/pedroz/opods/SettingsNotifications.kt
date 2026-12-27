@@ -595,7 +595,9 @@ private val actionReflow = BoundsTransform { _, _ -> tween(210) }
 private fun liveEventAvailable(s: PodsState, key: String): Boolean {
     if (!s.online || s.preview || !s.device.optBoolean("verified")) return true
     return when (key) {
-        "strength" -> s.options("anc").count { it in setOf(3, 4, 5, 7, 8) } >= 2
+        "strength" -> s.options("anc").let { modes ->
+            modes.count { noiseFamily(it) == 5 } >= 2 || modes.count { it in adaptiveLevels } >= 2
+        }
         "game" -> "game" in s.keys || "gaming" in s.keys
         "spatial" -> "spatial" in s.keys || "surround" in s.keys
         "anc", "wind", "eq", "codec" -> key in s.keys
@@ -683,7 +685,7 @@ private fun liveGroupSummary(group: LiveEventGroup, opt: LiveOptions): String {
 private fun demoNoiseMode(s: PodsState): Int? {
     if (!s.online) return 7
     val modes = s.options("anc")
-    return listOf(7, 5, 4, 8, 3, 10, 2, 6, 1).firstOrNull(modes::contains) ?: s.value("anc")
+    return listOf(7, 5, 4, 8, 3, 10, 12, 11, 13, 2, 6, 1).firstOrNull(modes::contains) ?: s.value("anc")
 }
 
 private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoScene> {
@@ -951,7 +953,8 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
         LiveGlyphKind.Ring -> if (dark) Color(0xFFFFC77A) else Color(0xFFA85B00)
         else -> colors.primary
     }
-    val title = finder ?: warning ?: if (env.optBoolean("notifTitleAnc") && anc != null) "$model · ${noiseName(anc)}" else model
+    val ancLabel = anc?.let { if (it in adaptiveLevels) noiseName(10) else noiseName(it) }
+    val title = finder ?: warning ?: if (env.optBoolean("notifTitleAnc") && ancLabel != null) "$model · $ancLabel" else model
     val subtitle = listOfNotNull("OPods", model.takeIf { finder == null && warning != null }, codecText.takeIf { finder == null }).joinToString(" · ")
     val showBuds = env.optBoolean("notifBuds", true)
     val showCase = env.optBoolean("notifCase", true)
@@ -1021,7 +1024,7 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
                 if (finder != null) {
                     kit.Label(model, size = 13, color = colors.muted)
                 } else if (batteryLines.isEmpty()) {
-                    kit.Label(if (showAnc && anc != null) noiseName(anc) else tr("已连接", "Connected"), size = 13, color = colors.muted)
+                    kit.Label(if (showAnc && ancLabel != null) ancLabel else tr("已连接", "Connected"), size = 13, color = colors.muted)
                 } else {
                     if (showWear) {
                         batteryLines.forEach { kit.Label(it, size = 13, color = colors.muted) }
@@ -1030,7 +1033,7 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
                             batteryLines.forEach { kit.Label(it, size = 13, color = colors.muted) }
                         }
                     }
-                    if (showAnc && anc != null) kit.Label(noiseName(anc), size = 13, color = colors.muted)
+                    if (showAnc && ancLabel != null) kit.Label(ancLabel, size = 13, color = colors.muted)
                 }
             }
             Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {

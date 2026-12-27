@@ -41,13 +41,9 @@ internal object NativeControls {
             val index: Int
             when (key) {
                 "anc" -> {
-                    val group = when (source) {
-                        3, 4, 7, 8 -> 5
-                        6 -> 2
-                        else -> source
-                    }
-                    val groups = noiseModes.filter { noiseTarget(it, allowed, null) != null }
-                    targets = groups.map { requireNotNull(noiseTarget(it, allowed, null)) }
+                    val group = noiseFamily(source)
+                    val groups = noiseModes.filter { noiseTarget(it, allowed) != null }
+                    targets = groups.map { requireNotNull(noiseTarget(it, allowed)) }
                     options = groups.map(::noiseName)
                     index = groups.indexOf(group)
                 }

@@ -160,9 +160,9 @@ internal class ClipSettingsProvider : NativePanelService() {
             PanelParcel.writeSwitch(data, id, control.title, icon(image), control.index == 1, control.enabled, control.summary)
         } else {
             val images = control.targets.map { value ->
-                icon(if (control.id == "anc") when (value) {
+                icon(if (control.id == "anc") when (noiseFamily(value)) {
                     1 -> R.drawable.ic_panel_off
-                    2, 6 -> R.drawable.ic_card_wear
+                    2 -> R.drawable.ic_card_wear
                     10 -> R.drawable.ic_dash_stars
                     else -> R.drawable.ic_tile_noise
                 } else when (value) {

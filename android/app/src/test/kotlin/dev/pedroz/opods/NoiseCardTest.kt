@@ -20,6 +20,7 @@ class NoiseCardTest {
     @get:Rule val ui = createComposeRule()
     private val sent = mutableListOf<Int>()
     private val options = listOf(5, 7, 4, 8, 3, 1, 2, 6)
+    private val x4 = listOf(5, 7, 4, 8, 3, 10, 11, 12, 13, 1, 2)
     private val vm = PodsViewModel { sent.add(it.getInt("value")) }
 
     private fun report(mode: Int, available: List<Int> = options) {
@@ -46,6 +47,10 @@ class NoiseCardTest {
         assertEquals(2, noiseTarget(2, options, null))
         assertEquals(6, noiseTarget(2, options - 2, null))
         assertEquals(null, noiseTarget(10, options, null))
+        assertEquals(10, noiseTarget(10, x4, 13))
+        assertEquals(12, noiseTarget(10, x4 - 10, 7))
+        assertEquals(13, noiseTarget(10, x4 - 10, 13))
+        assertEquals(7, noiseTarget(5, x4 - 5, 13))
     }
 
     @Test fun onlyReleasedHorizontalDragCommits() {
@@ -101,10 +106,47 @@ class NoiseCardTest {
     @Test fun adaptiveAndAdditionalModesFollowReportedCapabilities() {
         show()
         ui.onNodeWithText("自适应").assertDoesNotExist()
-        ui.runOnIdle { report(1, listOf(1, 2, 5, 10, 13)) }
+        ui.runOnIdle { report(1, listOf(1, 2, 5, 10, 99)) }
         ui.onNodeWithText("自适应").performClick()
-        ui.onNodeWithText("模式 13").performClick()
-        ui.runOnIdle { assertEquals(listOf(10, 13), sent) }
+        ui.runOnIdle { report(10, listOf(1, 2, 5, 10, 99)) }
+        ui.onNodeWithText("自适应降噪范围").assertDoesNotExist()
+        ui.onNodeWithText("模式 99").performClick()
+        ui.runOnIdle { assertEquals(listOf(10, 99), sent) }
+    }
+
+    @Test fun adaptiveLevelsOnlyAppearUnderAdaptiveAndKeepTheirModeIds() {
+        show()
+        ui.runOnIdle { report(7, x4) }
+        for (id in 11..13) ui.onNodeWithText("模式 $id").assertDoesNotExist()
+        ui.onNodeWithText("更少噪音").assertDoesNotExist()
+        ui.onNodeWithText("自适应").performClick()
+        ui.runOnIdle { report(13, x4) }
+        ui.onNodeWithText("自适应").assertIsSelected()
+        ui.onNodeWithText("自适应降噪范围").assertIsDisplayed()
+        ui.onNodeWithText("降噪强度").assertDoesNotExist()
+        ui.onNodeWithText("更多噪音").assertIsSelected()
+        for ((id, text) in listOf(11 to "更少噪音", 12 to "标准", 13 to "更多噪音")) {
+            ui.onNodeWithText(text).performClick()
+            ui.runOnIdle { report(id, x4) }
+            ui.onNodeWithText(text).assertIsSelected()
+        }
+        ui.onNodeWithText("关闭").performClick()
+        ui.runOnIdle {
+            assertEquals(listOf(10, 11, 12, 13, 1), sent)
+            report(1, x4)
+        }
+        ui.onNodeWithText("自适应降噪范围").assertDoesNotExist()
+        ui.onNodeWithText("标准").assertDoesNotExist()
+    }
+
+    @Test fun adaptiveRangeUsesOnlyReportedChoicesAndNamesThemInThePicker() {
+        show()
+        ui.runOnIdle { report(11, listOf(1, 2, 5, 10, 11, 13)) }
+        ui.onNodeWithText("更少噪音").assertIsSelected()
+        ui.onNodeWithText("标准").assertDoesNotExist()
+        ui.onNodeWithText("降噪控制").performClick()
+        ui.onNodeWithText("自适应 · 更多噪音").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf(13), sent) }
     }
 
     @Test fun voiceBoostIsReachableFromModeList() {

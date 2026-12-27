@@ -126,7 +126,7 @@ private fun secondaryAccent(primary: Color): Color {
         !s.online -> .36f to .28f
         else -> when (s.effective("anc")) {
             2, 6 -> .96f to .68f
-            7, 10 -> 1f to .52f
+            7, 10, in adaptiveLevels -> 1f to .52f
             4 -> 1f to .28f
             3, 5, 8 -> .92f to .34f
             else -> .88f to .44f

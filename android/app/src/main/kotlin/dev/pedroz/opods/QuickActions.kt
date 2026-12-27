@@ -32,8 +32,8 @@ internal object QuickActions {
         val current = control?.optInt("value", -1) ?: return null
         val target = CardLogic.nextNoise(current, options(control)) ?: return null
         val label = if (target == 1) {
-            when (current) {
-                2, 6 -> tr("通透关", "Transparency off")
+            when (noiseFamily(current)) {
+                2 -> tr("通透关", "Transparency off")
                 10 -> tr("自适应关", "Adaptive off")
                 else -> tr("降噪关", "ANC off")
             }

@@ -331,6 +331,20 @@ class SmartLiveTest {
         assertEquals("空间关", at(1600))
     }
 
+    @Test fun adaptiveChangesDistinguishModeAndRange() {
+        quiet()
+        value("anc", 1)
+        assertNull(settle(0))
+        value("anc", 11)
+        assertEquals("自适应", at(1000))
+        value("anc", 12)
+        assertEquals("标准", at(1100))
+        value("anc", 13)
+        assertEquals("更多噪音", at(1200))
+        value("anc", 1)
+        assertEquals("自适应关", at(1300))
+    }
+
     @Test fun confirmedChangesNameTheModeBeingDisabled() {
         quiet()
         value("anc", 2)

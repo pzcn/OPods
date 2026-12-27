@@ -892,7 +892,7 @@ impl Oplus {
         // Group commands may restore a variant. Explicit choices must match.
         v == p.change.value
             || (p.recall_transparency && v == 6)
-            || (key == "anc" && p.change.value == 5 && matches!(v, 3 | 4 | 7 | 8))
+            || (key == "anc" && matches!((p.change.value, v), (5, 3 | 4 | 7 | 8) | (10, 11..=13)))
     }
     fn stop_command(&self, key: &str) -> Query {
         match key {

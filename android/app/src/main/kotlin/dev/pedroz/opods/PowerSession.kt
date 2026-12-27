@@ -6,7 +6,7 @@ import org.json.JSONObject
 // An unread ANC mode must never count as ANC off.
 private fun playbackProfile(snapshot: JSONObject, anc: Int?): String = when (anc) {
     1 -> "normal"
-    in 2..8, 10 -> "anc"
+    in 2..8, 10, in adaptiveLevels -> "anc"
     null -> {
         val bits = snapshot.optJSONArray("capabilities")
         when {

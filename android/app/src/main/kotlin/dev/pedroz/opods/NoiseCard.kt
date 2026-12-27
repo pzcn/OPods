@@ -38,27 +38,8 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val levels = listOf(3, 8, 4, 7)
-private val transparency = listOf(2, 6)
 private val families = listOf(5, 10, 1, 2)
 private enum class NoisePicker { All, Strength }
-
-private fun noiseFamily(mode: Int) = when (mode) {
-    in levels -> 5
-    in transparency -> 2
-    else -> mode
-}
-
-/** Enter a family without overriding the strength or the transparency variant stored on the earbuds. */
-internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? = when (group) {
-    5 -> when {
-        5 in options -> 5
-        lastLevel != null && lastLevel in options -> lastLevel
-        else -> listOf(7, 4, 8, 3).firstOrNull(options::contains)
-    }
-    2 -> transparency.firstOrNull(options::contains)
-    else -> group.takeIf(options::contains)
-}
 
 @Composable internal fun Screen.NoiseCard(
     compactHeading: Boolean = true,
@@ -72,13 +53,17 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
     val haptic = LocalHapticFeedback.current
     var picker by remember(enabled, mode, options) { mutableStateOf<NoisePicker?>(null) }
     var lastLevel by remember { mutableStateOf<Int?>(null) }
-    if (mode in levels) SideEffect { lastLevel = mode }
+    var lastAdaptive by remember { mutableStateOf<Int?>(null) }
+    val confirmed = s.value("anc")
+    if (confirmed in ancLevels) SideEffect { lastLevel = confirmed }
+    if (confirmed in adaptiveLevels) SideEffect { lastAdaptive = confirmed }
 
-    val primary = if (mode == null) listOf(5, 1, 2) else families.filter { noiseTarget(it, options, lastLevel) != null }
-    val strengths = levels.filter(options::contains)
+    val primary = if (mode == null) listOf(5, 1, 2) else families.filter { noiseTarget(it, options) != null }
+    val strengths = ancLevels.filter(options::contains)
     val secondary = when (group) {
         5 -> strengths
-        2 -> transparency.filter(options::contains)
+        10 -> adaptiveLevels.filter(options::contains)
+        2 -> transparencyModes.filter(options::contains)
         else -> emptyList()
     }.takeIf { it.size >= 2 && primary.size >= 2 }.orEmpty()
     val other = if (primary.size < 2) options else options.filter { noiseFamily(it) !in families }
@@ -133,7 +118,7 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
                 NoiseSegments(tr("降噪档位", "Noise level"), primary,
                     primary.map { if (it == 2 && (10 in primary || narrow)) tr("通透", "Ambient") else noiseName(it) },
                     group ?: 1, enabled, tonal = false) { family ->
-                    noiseTarget(family, options, lastLevel)?.let(::commit)
+                    noiseTarget(family, options, if (family == 10) lastAdaptive else lastLevel)?.let(::commit)
                 }
                 AnimatedContent(targetState = secondary, contentAlignment = Alignment.TopCenter,
                     transitionSpec = {
@@ -143,8 +128,11 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
                     }, label = "Noise detail") { modes ->
                     if (modes.isEmpty()) Spacer(Modifier.fillMaxWidth())
                     else Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        val label = if (modes.first() in transparency) tr("通透模式", "Transparency mode")
-                            else tr("降噪强度", "ANC level")
+                        val label = when (noiseFamily(modes.first())) {
+                            2 -> tr("通透模式", "Transparency mode")
+                            10 -> tr("自适应降噪范围", "Adaptive ANC range")
+                            else -> tr("降噪强度", "ANC level")
+                        }
                         kit.Label(label, Modifier.padding(start = 4.dp, bottom = 10.dp), 12, colors.muted, true)
                         NoiseSegments(label, modes, modes.map {
                             when {
@@ -160,7 +148,7 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 other.forEach { option ->
                     val active = option == mode
-                    val label = if (noiseFamily(option) in families) noiseName(option) else tr("模式 $option", "Mode $option")
+                    val label = noiseOptionName(option)
                     kit.Label(label, Modifier.background(if (active) colors.primary.copy(.16f) else colors.surface, CircleShape)
                         .selectable(active, enabled, Role.RadioButton) { commit(option) }
                         .padding(horizontal = 12.dp, vertical = 8.dp), 14, if (active) colors.primary else colors.text, active)
@@ -175,7 +163,7 @@ internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int?): Int? 
         kit.Dialog(pickerTitle, null, { picker = null }) {
             Column(Modifier.selectableGroup()) {
                 (if (strengthOnly) strengths else options).forEach { option ->
-                    kit.Radio(noiseName(option), selected = mode == option) {
+                    kit.Radio(noiseOptionName(option), selected = mode == option) {
                         picker = null
                         if (mode != option) write("anc", option)
                     }

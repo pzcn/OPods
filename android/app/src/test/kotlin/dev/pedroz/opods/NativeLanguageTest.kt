@@ -22,6 +22,15 @@ class NativeLanguageTest {
         assertEquals("通透", CardLogic.noise(2))
     }
 
+    @Test fun adaptiveRangeLabelsHaveContextOutsideTheCard() {
+        NativeLanguage.resolve("zh", "en")
+        assertEquals(listOf("更少噪音", "标准", "更多噪音"), (11..13).map(::noiseName))
+        assertEquals("自适应 · 标准", noiseOptionName(12))
+        NativeLanguage.resolve("en", "zh")
+        assertEquals(listOf("Less noise", "Standard", "More noise"), (11..13).map(::noiseName))
+        assertEquals("Adaptive · Standard", noiseOptionName(12))
+    }
+
     @Test fun translatesCatalogNamesWithoutModifyingAliases() {
         val name = "OPPO Enco Free4（丹拿版）"
         assertEquals(name, NativeLanguage.model(name))

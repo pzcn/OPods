@@ -58,6 +58,17 @@ class NativeControlsTest {
         assertChange(row("anc"), 0, "anc", 3)
     }
 
+    @Test fun allAdaptiveLevelsSelectTheSameSystemSegment() {
+        for (mode in 11..13) {
+            control("anc", mode, 5, 7, 10, 11, 12, 13, 1, 2)
+            val anc = row("anc")
+            assertEquals(listOf(5, 1, 2, 10), anc.targets)
+            assertEquals(3, anc.index)
+            assertNull(command(anc, 3))
+            assertChange(anc, 2, "anc", 2)
+        }
+    }
+
     @Test fun segmentPositionsAreMappedToActualModesAndExpireOnCapabilityChanges() {
         control("spatial", 0, 0, 2)
         val shown = row("spatial")

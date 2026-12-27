@@ -131,16 +131,16 @@ object CardLogic {
 
     fun nextNoise(current: Int, allowed: List<Int>): Int? {
         // A headset may expose specific strengths but no generic ANC command.
-        val index = noiseGroups.indexOfFirst { current in it }
+        val index = noiseGroups.indexOf(noiseFamily(current))
         if (index < 0) return null
         for (offset in 1 until noiseGroups.size) {
             val group = noiseGroups[(index + offset) % noiseGroups.size]
-            group.firstOrNull { it in allowed }?.let { return it }
+            noiseTarget(group, allowed)?.let { return it }
         }
         return null
     }
 
-    private val noiseGroups = listOf(listOf(1), listOf(5, 7, 4, 8, 3), listOf(10), listOf(2, 6))
+    private val noiseGroups = listOf(1, 5, 10, 2)
 
     fun noise(mode: Int) = when (mode) {
         1 -> tr("降噪关", "ANC off")
@@ -150,7 +150,7 @@ object CardLogic {
         4 -> tr("深度降噪", "Deep ANC")
         7 -> tr("智能降噪", "Smart ANC")
         8 -> tr("中度降噪", "Moderate ANC")
-        10 -> tr("自适应", "Adaptive")
+        10, in adaptiveLevels -> noiseName(10)
         else -> tr("降噪开", "ANC")
     }
 

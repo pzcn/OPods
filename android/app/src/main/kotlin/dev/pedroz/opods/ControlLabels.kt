@@ -10,8 +10,14 @@ internal fun noiseName(key: Int): String = when (key) {
     7 -> tr("智能", "Smart")
     8 -> tr("中度", "Medium")
     10 -> tr("自适应", "Adaptive")
-    else -> key.toString()
+    11 -> tr("更少噪音", "Less noise")
+    12 -> tr("标准", "Standard")
+    13 -> tr("更多噪音", "More noise")
+    else -> tr("模式 $key", "Mode $key")
 }
+
+internal fun noiseOptionName(mode: Int) =
+    if (mode in adaptiveLevels) "${noiseName(10)} · ${noiseName(mode)}" else noiseName(mode)
 
 internal fun actionName(key: Int): String = when (key) {
     0 -> tr("无操作", "None")

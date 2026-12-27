@@ -145,7 +145,7 @@ internal data class LiveReadings(
         6 -> tr("人声增强", "Voice")
         7 -> tr("智能降噪", "Smart")
         8 -> tr("中度降噪", "ANC mid")
-        10 -> tr("自适应", "Auto")
+        10, in adaptiveLevels -> tr("自适应", "Auto")
         1, 5 -> CardLogic.noise(anc)
         else -> null
     }
@@ -154,12 +154,15 @@ internal data class LiveReadings(
     // A first reading is a baseline, never evidence of a user action.
     fun change(old: LiveReadings, data: JSONObject, options: LiveOptions): String? {
         fun changed(before: Int?, after: Int?) = before != null && after != null && before != after
-        if (changed(old.anc, anc)) {
-            val levels = setOf(3, 4, 5, 7, 8)
-            val key = if (old.anc in levels && anc in levels) "strength" else "anc"
+        if (old.anc != null && anc != null && old.anc != anc) {
+            val before = noiseFamily(old.anc)
+            val after = noiseFamily(anc)
+            val levelChange = before == after && (after == 5 || after == 10)
+            val key = if (levelChange) "strength" else "anc"
             if (options.enabled(key)) {
-                if (anc == 1 && (old.anc == 2 || old.anc == 6)) return tr("通透关", "Off")
-                if (anc == 1 && old.anc == 10) return tr("自适应关", "Off")
+                if (anc == 1 && before == 2) return tr("通透关", "Off")
+                if (anc == 1 && before == 10) return tr("自适应关", "Off")
+                if (levelChange && anc in adaptiveLevels) return noiseName(anc)
                 noise()?.let { return it }
             }
         }

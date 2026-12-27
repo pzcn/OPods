@@ -188,6 +188,18 @@ class QuickActionsTest {
         }
     }
 
+    @Test fun shortcutsCycleAdaptiveAsOneModeAndUseTheReportedSource() {
+        for (mode in 11..13) {
+            control("anc", mode, 1, 5, 10, 11, 12, 13, 2)
+            val action = actions().single()
+            assertEquals(mode, action.source)
+            assertEquals("自适应", CardLogic.noise(mode))
+            assertChange(action, "anc", 2, "通透")
+            control("anc", mode, 1, 10, 11, 12, 13)
+            assertChange(actions().single(), "anc", 1, "自适应关")
+        }
+    }
+
     @Test fun tileAndWidgetRespectCommandGatesEvenWhenAncIsNotAPreferredButton() {
         control("anc", 7, 1, 7, 10, 2)
         val button = actions().single()

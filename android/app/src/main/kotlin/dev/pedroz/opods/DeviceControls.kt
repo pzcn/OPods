@@ -17,7 +17,7 @@ internal fun codec(n: Int?) = when (n) {
 internal fun PodsState.optionName(key: String, target: Int): String {
     val c = controls.obj(key)
     return when {
-        key == "anc" -> noiseName(target)
+        key == "anc" -> noiseOptionName(target)
         key == "codec" || key == "earbudCodec" -> codec(target)
         key == "headAction" -> if (target == 0) tr("点头接听，摇头拒接", "Nod to answer, shake to decline")
             else tr("摇头接听，点头拒接", "Shake to answer, nod to decline")

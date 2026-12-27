@@ -328,6 +328,49 @@ fn entering_anc_uses_the_group_and_accepts_the_headsets_strength() {
 }
 
 #[test]
+fn adaptive_group_recalls_a_level_but_explicit_levels_must_match() {
+    for id in ["06EC10", "067814"] {
+        let profile = PROFILES.iter().find(|p| p.id == id).unwrap();
+        let mut d = noise_driver(profile);
+        let mut now = 21;
+        // Enco X4 and OnePlus Buds Pro 4 use slot 11 for Adaptive and 12–14 for its children.
+        for (target, sent, reported, actual, result) in [
+            (10, 11, 11, 10, "confirmed"),
+            (10, 11, 12, 11, "confirmed"),
+            (10, 11, 13, 12, "confirmed"),
+            (10, 11, 14, 13, "confirmed"),
+            (11, 12, 12, 11, "confirmed"),
+            (12, 13, 13, 12, "confirmed"),
+            (13, 14, 14, 13, "confirmed"),
+            (11, 12, 13, 12, "mismatch"),
+            (13, 14, 11, 10, "mismatch"),
+            (10, 11, 7, 7, "mismatch"),
+            (5, 1, 12, 11, "mismatch"),
+        ] {
+            noise_round_trip(&mut d, now, target, sent, reported);
+            assert_eq!(d.current().value("anc"), Some(actual), "{id}");
+            assert_eq!(d.current().result, result, "{id}: {target} -> {actual}");
+            now += 3;
+        }
+    }
+}
+
+#[test]
+fn adaptive_without_levels_rejects_level_commands() {
+    for id in ["06BC10", "068C10", "06C010", "065414"] {
+        let profile = PROFILES.iter().find(|p| p.id == id).unwrap();
+        let mut d = noise_driver(profile);
+        noise_round_trip(&mut d, 21, 10, 11, 11);
+        assert_eq!(d.current().result, "confirmed", "{id}");
+        for level in 11..=13 {
+            assert!(d.update(change("anc", level), 24).frames.is_empty(), "{id}");
+            assert_eq!(d.current().result, "unsupported", "{id}");
+            assert_eq!(d.current().value("anc"), Some(10), "{id}");
+        }
+    }
+}
+
+#[test]
 fn transparency_writes_and_readbacks_follow_each_profiles_variants() {
     for p in PROFILES.iter() {
         let mut d = noise_driver(p);

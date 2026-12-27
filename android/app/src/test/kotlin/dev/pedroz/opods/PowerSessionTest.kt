@@ -85,6 +85,12 @@ class PowerSessionTest {
         assertEquals("unknown", mode())
         controls.put("anc", JSONObject().put("value", 2))
         assertEquals("anc", mode())
+        for (adaptive in 10..13) {
+            controls.put("anc", JSONObject().put("value", adaptive))
+            assertEquals("anc", mode())
+        }
+        controls.put("anc", JSONObject().put("value", 99))
+        assertEquals("unknown", mode())
         controls.put("anc", JSONObject().put("value", 1))
         assertEquals("normal", mode())
     }
