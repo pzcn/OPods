@@ -4382,6 +4382,191 @@ fn tone_theme_only_restores_an_advertised_default() {
     assert!(d.current().controls["toneTheme"].options.is_empty());
 }
 
+mod tone_transfer {
+    use super::*;
+
+    const DEFAULT: &[u8] = &[0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+    fn image() -> Vec<u8> {
+        let mut b = vec![0; 208];
+        b[..5].copy_from_slice(b"OPKG\x01");
+        for (pos, value) in [
+            (5, 55u32),
+            (9, 3),
+            (42, 1698),
+            (47, 0x067410),
+            (54, 1),
+            (64, 140),
+            (68, 13),
+            (128, 1536),
+            (132, 1500),
+            (168, 208),
+        ] {
+            b[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        b[69..93].copy_from_slice(b"enco_personal_prompt.bin");
+        b.resize(1744, b'A');
+        b
+    }
+
+    fn driver() -> Oplus {
+        extra_driver("067410", &[33], &[(0x121, DEFAULT), (0x10b, &[0, 3])])
+    }
+
+    fn install(package: &[u8]) -> Event<'_> {
+        Event::InstallTone {
+            product: "067410".into(),
+            color: 3,
+            id: 12,
+            title: "耳机".into(),
+            legacy_sync: [0; 4],
+            package,
+        }
+    }
+
+    fn reply(d: &mut Oplus, prev: &Batch, cmd: u16, data: &[u8], now: u64) -> Batch {
+        let mut packets = Stream::default().feed(&prev.frames.concat());
+        assert_eq!(packets.len(), 1);
+        let p = packets.remove(0);
+        assert_eq!(p.cmd, cmd);
+        d.update(Event::Received(&encode(p.cmd | 0x8000, p.seq, data)), now)
+    }
+
+    fn sync(d: &mut Oplus) -> Batch {
+        let inspect = d.update(install(&image()), 100);
+        let prepare = reply(d, &inspect, 0x121, DEFAULT, 101);
+        let request = reply(d, &prepare, 0x30a, &[0], 102);
+        assert_eq!(only_frame(&request).data, [0, 0, 0, 0, 4, 1]);
+        request
+    }
+
+    #[test]
+    fn transfer_respects_block_ack_delay_packet_limit_and_current_theme_readback() {
+        let mut d = driver();
+        let request = sync(&mut d);
+        let start = reply(
+            &mut d,
+            &request,
+            0x300,
+            &[0, 4, 0, 1, 0, 4, 0, 0, 0, 4, 0, 0, 0, 0],
+            103,
+        );
+        assert_eq!(only_frame(&start).data.len(), 142);
+        let data = reply(&mut d, &start, 0x301, &[0, 4, 0, 0, 0, 0, 0], 104);
+        assert_eq!(data.frames.len(), 2);
+        assert!(data.frames.iter().all(|f| f.len() <= 660));
+        let p = Stream::default().feed(&data.frames.concat()).remove(0);
+        assert_eq!(&p.data[..4], &[0; 4]);
+        assert_eq!(&p.data[4..], &[b'A'; 1024]);
+        let stale = d.update(Event::Received(&encode(0x8302, p.seq + 1, &[0, 0, 0])), 105);
+        assert!(stale.frames.is_empty());
+        let delay = reply(&mut d, &data, 0x302, &[0, 10, 0], 106);
+        assert!(delay.frames.is_empty());
+        assert_eq!(delay.wake_ms, Some(10));
+        assert!(d.update(Event::Refresh, 108).frames.is_empty());
+        let first_crc = d.update(Event::Poll, 116);
+        assert_eq!(
+            only_frame(&first_crc).data,
+            [0, 0, 0, 0, 0x1a, 0xfb, 0x37, 0xb7]
+        );
+        let last = reply(&mut d, &first_crc, 0x303, &[0], 117);
+        assert_eq!(&only_frame(&last).data[..4], &[0, 4, 0, 0]);
+        assert_eq!(&only_frame(&last).data[4..], &[b'A'; 512]);
+        let crc = reply(&mut d, &last, 0x302, &[0, 0, 0], 118);
+        assert_eq!(only_frame(&crc).data, [0, 4, 0, 0, 0xf4, 0x1f, 0x12, 0x66]);
+        let check = reply(&mut d, &crc, 0x303, &[0], 119);
+        let retry = reply(&mut d, &check, 0x304, &[2, 20, 0], 120);
+        assert!(retry.frames.is_empty());
+        assert_eq!(retry.wake_ms, Some(20));
+        let check = d.update(Event::Poll, 140);
+        let commit = reply(&mut d, &check, 0x304, &[0, 0, 0], 141);
+        let select = reply(&mut d, &commit, 0x306, &[0], 142);
+        let mut expected = vec![12, 0, 0, 0, 0xd0, 6, 0, 0, 4, 0x43, 0xe3, 0x71];
+        expected.extend("耳机".as_bytes());
+        assert_eq!(only_frame(&select).data, expected);
+        let verify = reply(&mut d, &select, 0x417, &[0], 143);
+        assert_eq!(d.state.value("toneTheme"), Some(1));
+        assert_eq!(d.state.tone_install.as_ref().unwrap().status, "writing");
+        reply(
+            &mut d,
+            &verify,
+            0x121,
+            &[
+                0, 1, 12, 0, 0, 0, 1, 4, 0x43, 0xe3, 0x71, 1, 3, b'C', b'a', b't',
+            ],
+            144,
+        );
+        assert_eq!(d.state.tone_name.as_deref(), Some("Cat"));
+        assert_eq!(d.state.value("toneTheme"), Some(12));
+        assert_eq!(d.state.tone_install.as_ref().unwrap().status, "confirmed");
+    }
+
+    #[test]
+    fn already_stored_exact_crc_skips_transfer_but_not_verification() {
+        let mut d = driver();
+        let inspect = d.update(install(&image()), 100);
+        let select = reply(
+            &mut d,
+            &inspect,
+            0x121,
+            &[
+                0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 12, 0, 0, 0, 1, 4, 0x43, 0xe3, 0x71, 0,
+            ],
+            101,
+        );
+        let verify = reply(&mut d, &select, 0x417, &[0], 102);
+        reply(&mut d, &verify, 0x121, DEFAULT, 103);
+        assert_eq!(d.state.tone_install.unwrap().status, "unconfirmed");
+    }
+
+    #[test]
+    fn wrong_color_or_foreign_package_cannot_issue_a_write() {
+        let mut d = driver();
+        d.state.color = Some(2);
+        assert!(d.update(install(&image()), 100).frames.is_empty());
+        d.state.color = Some(3);
+        let mut package = image();
+        package[48] = 0xe0;
+        assert!(d.update(install(&package), 102).frames.is_empty());
+        assert_eq!(d.state.tone_install.unwrap().status, "package");
+    }
+
+    #[test]
+    fn interrupted_or_declined_transfers_never_select_an_unverified_tone() {
+        for path in 0..4 {
+            let mut d = driver();
+            let request = sync(&mut d);
+            let end = match path {
+                0 => reply(
+                    &mut d,
+                    &request,
+                    0x300,
+                    &[0, 4, 0, 1, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0],
+                    103,
+                ),
+                1 => d.update(Event::Poll, 5102),
+                2 => d.update(Event::Halt, 103),
+                _ => d.update(Event::Received(&encode(0x308, 90, &[10])), 103),
+            };
+            let cmds = Stream::default()
+                .feed(&end.frames.concat())
+                .into_iter()
+                .map(|p| p.cmd)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                cmds,
+                if path == 3 {
+                    vec![0x8308, 0x307]
+                } else {
+                    vec![0x307]
+                }
+            );
+            assert_eq!(d.state.value("toneTheme"), Some(1));
+            assert_ne!(d.state.tone_install.unwrap().status, "writing");
+        }
+    }
+}
+
 #[test]
 fn game_sound_types_follow_whitelist_and_write_0x423() {
     let x3 = resolve("067410", "OPPO Enco X3").unwrap();

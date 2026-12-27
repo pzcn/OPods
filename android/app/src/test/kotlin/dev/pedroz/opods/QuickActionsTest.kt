@@ -19,6 +19,17 @@ class QuickActionsTest {
     }
 
     private fun actions() = QuickActions.resolve(snapshot, order)
+    @Test fun transferringTonesDisablesStaleNotificationAndWidgetCommands() {
+        control("anc", 1, 1, 5, 2)
+        val original = actions().single()
+        snapshot.put("toneInstall", json("status" to "writing", "percent" to 30))
+        assertTrue(actions().isEmpty())
+        assertNull(QuickActions.command(snapshot, order, original.token))
+        assertNull(QuickActions.widgetCommand(snapshot, original.widgetToken))
+        snapshot.put("toneInstall", json("status" to "confirmed"))
+        assertEquals(original, actions().single())
+    }
+
     private fun command(action: QuickAction) = QuickActions.command(snapshot, order, action.token)
     private fun tile(id: String, connected: Boolean = true) =
         TileReading.read(id, 12L, connected, QuickActions.available(snapshot))

@@ -171,6 +171,15 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     val name = if (id == 1) tr("默认", "Default") else
         s.device.str("toneName").ifBlank { tr("自定义", "Custom") }
     val title = tr("提示音主题", "Prompt tone theme")
+    // Saved device details can be stale. Only the active earbud report can identify a package.
+    val product = s.device.str("product")
+    val color = s.device.number("color")
+    if (s.ready && !s.preview && product.isNotBlank() && color != null) {
+        key(s.session, s.deviceId, product, color, NativeLanguage.english) {
+            ToneThemePicker(title, id, name, product, color)
+        }
+        return
+    }
     var dialog by remember(s.session, id) { mutableStateOf(false) }
     kit.Info(title, value = name, icon = R.drawable.ic_card_sound)
     if (id != 1 && 1 in s.options("toneTheme")) {

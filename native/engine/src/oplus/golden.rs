@@ -58,7 +58,8 @@ impl Oplus {
     }
 
     fn golden_busy(&self) -> bool {
-        self.golden_write.is_some()
+        self.tone.is_some()
+            || self.golden_write.is_some()
             || self.pending_golden.is_some()
             || self.pending.is_some()
             || !self.pending_changes.is_empty()

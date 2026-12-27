@@ -619,6 +619,9 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
     if int_field(fn_obj, "whiteNoise") == 1 {
         push_unique_str(&mut traits, "whiteNoise");
     }
+    if int_field(fn_obj, "upgradeMtu") == 1 {
+        push_unique_str(&mut traits, "upgradeMtu");
+    }
 
     // 4. Queryable switches (0x010D).
     let mut switches = Vec::new();

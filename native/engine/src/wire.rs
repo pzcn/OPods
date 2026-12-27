@@ -2,6 +2,40 @@
 use super::Packet;
 const LIMIT: usize = 4096;
 
+/// A resource DATA command has one logical sequence number and one reply.
+/// The SPP peer may require the command to span several smaller AA frames.
+pub(super) fn resource_data(seq: u8, data: &[u8], mtu: usize, out: &mut Vec<Vec<u8>>) {
+    let limit = mtu.min(660);
+    if data.len() + 10 <= limit {
+        out.push(encode(0x302, seq, data));
+        return;
+    }
+    let mut body = vec![0x02, 0x03, seq];
+    body.extend((data.len() as u16).to_le_bytes());
+    body.extend(data);
+    let chunks = body.chunks(limit - 6);
+    let count = chunks.len();
+    for (n, part) in chunks.enumerate() {
+        let size = part.len() + 3;
+        let mut packet = vec![0xaa];
+        if size < 128 {
+            packet.push(size as u8);
+        } else {
+            packet.extend([size as u8 | 128, (size >> 7) as u8]);
+        }
+        let kind = if n == 0 {
+            1
+        } else if n + 1 == count {
+            3
+        } else {
+            2
+        };
+        packet.extend([kind, 0, n as u8]);
+        packet.extend(part);
+        out.push(packet);
+    }
+}
+
 pub fn encode(cmd: u16, seq: u8, data: &[u8]) -> Vec<u8> {
     assert!(data.len() <= LIMIT - 7);
     let n = data.len() + 7;

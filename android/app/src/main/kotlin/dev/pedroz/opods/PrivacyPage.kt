@@ -60,8 +60,8 @@ internal fun Screen.PrivacyPage() {
     PolicySection(
         tr("联网与资源下载", "Network requests and downloads"),
         tr(
-            "应用启动时默认检查耳机型号库更新。获取耳机图片、模型、白噪音目录或音频时，OPods 会按需访问 OPPO、一加、HeyTap 及其资源服务器，或你指定的图源。自动获取图片和手势播放白噪音也可能在后台触发下载。",
-            "By default, OPods checks for device catalog updates at startup. Artwork, models, white noise lists and tracks may be fetched from OPPO, OnePlus, HeyTap, their content providers or your custom artwork source. Automatic artwork downloads and gesture playback can also trigger background requests.",
+            "应用启动时默认检查耳机型号库更新。获取耳机图片、模型、白噪音和提示音主题时，OPods 会按需访问 OPPO、一加、HeyTap 及其资源服务器。图片也可来自你指定的图源。自动获取图片和手势播放白噪音也可能在后台触发下载。",
+            "By default, OPods checks for device catalog updates at startup. Artwork, models, white noise and prompt tone themes may be fetched from OPPO, OnePlus, HeyTap or their content providers. Artwork may also come from your custom source. Automatic artwork downloads and gesture playback can trigger background requests.",
         ),
         tr(
             "服务方可以看到 IP 地址、请求时间和资源路径。请求可包含平台、版本、耳机型号代码、颜色和语言，不包含蓝牙地址、健康记录或录音。要关闭自动同步或自动获取图片，可在「关于」连续点击版本号 7 次进入「调试设置」。",

@@ -357,6 +357,10 @@ impl Oplus {
     pub(super) fn submit_change(&mut self, c: Change, _now: u64) -> bool {
         let id = self.alloc_op_id(c.op_id);
         let key = c.key.as_str();
+        if self.tone.is_some() {
+            self.record_failure(id, c.key, c.value, OpError::conflict("toneTheme"));
+            return true;
+        }
 
         // Retire the previous result before even the wear check of a new run.
         if key == "postureDetect" && c.value > 0 {

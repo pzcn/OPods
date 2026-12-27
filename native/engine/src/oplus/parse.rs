@@ -19,12 +19,18 @@ fn pairs(b: &[u8]) -> Option<Vec<(u8, u8)>> {
     }
     Some(v)
 }
+pub(super) struct ToneList {
+    pub selected: i32,
+    pub name: Option<String>,
+    pub installed: Vec<(i32, u32)>,
+}
+
 // A tone record has no file size. Its ID and CRC alone cannot authorize an upload.
-fn selected_tone(b: &[u8]) -> Option<(i32, Option<String>, bool)> {
+pub(super) fn selected_tone(b: &[u8]) -> Option<ToneList> {
     let (&count, mut rest) = b.split_first()?;
     let mut selected = None;
     let mut seen = std::collections::BTreeSet::new();
-    let mut has_default = false;
+    let mut installed = Vec::new();
     for index in 0..count {
         let (header, tail) = rest.split_at_checked(10)?;
         let id = i32::from_le_bytes(header[..4].try_into().ok()?);
@@ -44,7 +50,9 @@ fn selected_tone(b: &[u8]) -> Option<(i32, Option<String>, bool)> {
                 .filter(|s| !s.is_empty() && s.len() <= 96 && !s.chars().any(char::is_control))
                 .map(str::to_owned)
         };
-        has_default |= id == 1 && header[4] == 1;
+        if header[4] == 1 {
+            installed.push((id, u32::from_le_bytes(header[5..9].try_into().ok()?)));
+        }
         if header[9] == 1 {
             if selected.is_some() || header[4] != 1 {
                 return None;
@@ -53,7 +61,11 @@ fn selected_tone(b: &[u8]) -> Option<(i32, Option<String>, bool)> {
         }
     }
     let (id, name) = selected?;
-    rest.is_empty().then_some((id, name, has_default))
+    rest.is_empty().then_some(ToneList {
+        selected: id,
+        name,
+        installed,
+    })
 }
 
 fn parts(b: &[u8]) -> Option<Vec<(u8, u8)>> {
@@ -509,15 +521,10 @@ impl Oplus {
                 self.state.control("dialogDelay", v, vec![5, 10, 15, 0]);
             }
             0x121 if self.bit(33) => {
-                let Some((id, name, default)) = selected_tone(b) else {
+                let Some(list) = selected_tone(b) else {
                     return false;
                 };
-                self.state.tone_name = name;
-                self.state.control(
-                    "toneTheme",
-                    id,
-                    if default && id != 1 { vec![1] } else { vec![] },
-                );
+                self.apply_tone_list(list);
             }
             0x133 if self.bit(61) && p.has("tapLevelSetting") && matches!(b, [1..=5, 1..=5]) => {
                 self.state.tap_default = Some(b[1]);

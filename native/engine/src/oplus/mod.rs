@@ -13,6 +13,8 @@ mod golden;
 mod info;
 pub use info::EarbudInfo;
 mod parse;
+mod tones;
+pub use tones::ToneProgress;
 mod zen;
 
 #[cfg(test)]
@@ -42,6 +44,7 @@ fn logged_query(cmd: u16, data: Vec<u8>) -> Query {
     }
 }
 struct Waiting {
+    tone_write: bool,
     golden_write: bool,
     info_read: bool,
     q: Query,
@@ -137,6 +140,7 @@ pub struct Oplus {
     posture_support: PostureSupport,
     golden_scan_id: u32,
     golden_write: Option<golden::ProfileWrite>,
+    tone: Option<tones::Transfer>,
     pending_golden: Option<golden::PendingGolden>,
     focus_trigger_seq: u32,
     last_focus_trigger_ms: Option<u64>,
@@ -197,6 +201,7 @@ impl Oplus {
             posture_support: PostureSupport::Unknown,
             golden_scan_id: 0,
             golden_write: None,
+            tone: None,
             pending_golden: None,
             focus_trigger_seq: 0,
             last_focus_trigger_ms: None,
@@ -292,7 +297,8 @@ impl Oplus {
         self.reload_pending = true;
         // Finish writes/readbacks and retain the old task controls until their
         // stop has completed. Never reinterpret an in-flight reply with new rules.
-        if self.golden_write.is_some()
+        if self.tone.is_some()
+            || self.golden_write.is_some()
             || self.pending_golden.is_some()
             || self.waiting.is_some()
             || self.pending.is_some()
@@ -955,6 +961,10 @@ impl Oplus {
         if self.waiting.as_ref().is_some_and(|w| w.deadline <= now) {
             let waiting = self.waiting.take().unwrap();
             let cmd = waiting.q.cmd;
+            if waiting.tone_write {
+                self.stop_tone("timeout");
+                return;
+            }
             if cmd == 0x105 {
                 self.state.firmware_checked = true;
             }
@@ -1097,13 +1107,18 @@ impl Oplus {
             0x109 => 0xf2,
             _ => self.seq,
         };
-        out.frames.push(wire::encode(q.cmd, seq, &q.data));
+        if let (0x302, Some(tone)) = (q.cmd, &self.tone) {
+            wire::resource_data(seq, &q.data, tone.mtu, &mut out.frames);
+        } else {
+            out.frames.push(wire::encode(q.cmd, seq, &q.data));
+        }
         let wait = match q.cmd {
             0x100 | 0x103 => 4500,
             _ if self.pending.is_some() => 3000,
             _ => 1400,
         };
         self.waiting = Some(Waiting {
+            tone_write: false,
             golden_write: false,
             info_read: false,
             q,
@@ -1132,6 +1147,10 @@ impl Oplus {
             return;
         }
         // Lane 1a: active user transaction's write or confirmation readback.
+        if self.tone.is_some() {
+            self.pump_tone(now, out);
+            return;
+        }
         if let Some(q) = self.tx_queue.pop_front() {
             self.send_wire(q, None, now, out);
             return;
@@ -1243,7 +1262,8 @@ impl Oplus {
         // A handful of early realme firmwares number their replies independently.
         // Relax matching only for a known legacy label during bootstrap and a
         // verified legacy product thereafter. A different command never matches.
-        let relaxed = !matches!(w.q.cmd, battery::CMD | info::IDENTITY)
+        let relaxed = !w.tone_write
+            && !matches!(w.q.cmd, battery::CMD | info::IDENTITY)
             && (self.has("legacy")
                 || (matches!(w.q.cmd, 0x100 | 0x103) && catalog::is_legacy_name(&self.name)));
         if p.cmd != (w.q.cmd | 0x8000) || (p.seq != w.seq && !relaxed) {
@@ -1251,6 +1271,10 @@ impl Oplus {
         }
         let waiting = self.waiting.take().unwrap();
         let q = waiting.q;
+        if waiting.tone_write {
+            self.tone_reply(&p.data, now);
+            return;
+        }
         if matches!(q.cmd, battery::CMD | info::IDENTITY) {
             if waiting.info_read {
                 info::apply(&mut self.state.earbud_info, &q, &p.data);
@@ -1557,6 +1581,9 @@ impl Oplus {
         }
     }
     fn receive(&mut self, p: Packet, now: u64, out: &mut Batch) {
+        if matches!(p.cmd, 0x305 | 0x308) && self.tone_indication(&p, now, out) {
+            return;
+        }
         if p.cmd & 0x8000 != 0 {
             self.response(p, now);
             return;
@@ -1706,6 +1733,17 @@ impl Driver for Oplus {
                     self.info_reads = Some(info::reads(self.bit(68)));
                 }
             }
+            Event::InstallTone {
+                product,
+                color,
+                id,
+                title,
+                legacy_sync,
+                package,
+            } => {
+                self.install_tone(&product, color, id, &title, legacy_sync, package);
+                report_requested = true;
+            }
             Event::CameraReady(ready) => {
                 if self.camera_enabled() || (!ready && self.camera_ready) {
                     self.camera_update = Some(ready);
@@ -1832,6 +1870,7 @@ impl Driver for Oplus {
             Event::Silence => self.state.find_phone = false,
             Event::DemoCase => {}
             Event::Halt => {
+                self.stop_tone("interrupted");
                 if self.camera_ready
                     || self.camera_update == Some(false)
                     || self
@@ -1894,6 +1933,10 @@ impl Driver for Oplus {
         out.error = self.fatal;
         out.wake_ms = [
             self.waiting.as_ref().map(|w| w.deadline),
+            self.tone
+                .as_ref()
+                .filter(|_| self.waiting.is_none())
+                .map(|t| t.ready_at),
             self.effective_wait_push_deadline(now),
             self.stop.map(|x| x.0),
             self.state
@@ -1917,10 +1960,19 @@ impl Driver for Oplus {
             });
             if !self.first
                 && !change_rejected
-                && (report_requested || old.discovery != self.state.discovery)
+                && (report_requested
+                    || old.discovery != self.state.discovery
+                    || old.tone_install != self.state.tone_install)
             {
                 // A single receive can contain both a query reply and a push.
                 old.discovery.clone_from(&self.state.discovery);
+                // Remove stale notification actions once per transfer, then only
+                // refresh the UI for progress until the controls are enabled again.
+                if old.tone_install.as_ref().map(|p| p.status)
+                    == self.state.tone_install.as_ref().map(|p| p.status)
+                {
+                    old.tone_install.clone_from(&self.state.tone_install);
+                }
                 out.discovery_only = old == self.state;
             }
             self.first = false;

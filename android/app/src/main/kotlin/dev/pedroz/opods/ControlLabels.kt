@@ -98,6 +98,7 @@ internal fun presetName(key: Int): String = when (key) {
 }
 
 internal fun controlName(key: String): String = when (key) {
+    "toneTheme" -> tr("提示音主题", "Prompt tone theme")
     "game" -> tr("游戏低延迟", "Low game latency")
     "gaming" -> tr("游戏模式", "Game mode")
     "wear" -> tr("佩戴检测", "In-ear detection")

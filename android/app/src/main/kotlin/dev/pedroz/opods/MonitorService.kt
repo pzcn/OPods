@@ -531,6 +531,17 @@ class MonitorService : Service() {
         }
     }
 
+    internal fun installTone(target: PodsState, tone: OfficialTones.Tone, bytes: ByteArray, sync: List<Int>): Boolean {
+        if (Live.service !== this || Live.session != target.session || Live.status != "connected" ||
+            !target.address.equals(Live.address, true) || !target.address.equals(endpoint?.address, true) ||
+            !SessionPolicy.currentSelection(Live.address, DeviceStore.selectedAddress(this), Live.preview) ||
+            Live.snapshot.str("product") != tone.productId || Live.snapshot.number("color") != tone.color ||
+            !active || !opened || radio == null || !btGranted()) return false
+        command(json("op" to "installTone", "product" to tone.productId, "color" to tone.color,
+            "themeId" to tone.id, "title" to tone.title, "legacySync" to sync), bytes)
+        return true
+    }
+
     fun command(input: JSONObject, data: ByteArray = byteArrayOf(), receivedAt: Long = SystemClock.elapsedRealtime()) {
         if (!active || !opened) return
         if (!btGranted()) return end("permission")

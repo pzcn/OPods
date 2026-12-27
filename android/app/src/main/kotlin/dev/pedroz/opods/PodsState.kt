@@ -2,6 +2,7 @@ package dev.pedroz.opods
 
 import android.content.Context
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -200,6 +201,11 @@ internal class PodsViewModel(private val send: (JSONObject) -> Unit = Live::acti
 
     private val current = MutableStateFlow(PodsState())
     val state = current.asStateFlow()
+    private val tones = ToneInstaller({ current.value }, ::notify)
+    val toneInstall = tones.progress
+    fun applyTone(context: Context, s: PodsState, tone: OfficialTones.Tone) {
+        tones.start(viewModelScope, context.cacheDir, s, tone)
+    }
     private val messages = Channel<String>(Channel.UNLIMITED)
     val notices = messages.receiveAsFlow()
     private val intents = Channel<String>(Channel.UNLIMITED)
@@ -213,6 +219,7 @@ internal class PodsViewModel(private val send: (JSONObject) -> Unit = Live::acti
         val next = previous.copy(env = env)
         if (next.deviceId != previous.deviceId) ownedTask = null
         current.value = next
+        tones.observe(next)
         if (env.has("shortcut")) intents.trySend(env.str("shortcut"))
     }
     fun accept(event: JSONObject) {
@@ -230,6 +237,7 @@ internal class PodsViewModel(private val send: (JSONObject) -> Unit = Live::acti
         val calibrating = ownedTask == "postureCalibrate"
         ownedTask?.let { if (old.canStop(it) && !next.canStop(it)) ownedTask = null }
         current.value = next
+        tones.observe(next)
         if (!event.has("phase")) return
         val outcomes = next.device.arr("opOutcomes").objects()
         seen.retainAll(outcomes.map { it.optLong("id") }.toSet())

@@ -276,6 +276,8 @@ pub struct Device {
     pub tap_default: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tone_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone_install: Option<oplus::ToneProgress>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub supported_events: Vec<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -351,6 +353,15 @@ pub enum Event<'a> {
     RefreshWear,
     EarbudBatteryHistory,
     EarbudInfo(bool),
+    /// Bytes from the host's verified official catalog, never a file path or URI.
+    InstallTone {
+        product: String,
+        color: u8,
+        id: i32,
+        title: String,
+        legacy_sync: [u8; 4],
+        package: &'a [u8],
+    },
     /// Host-side foreground camera availability, scoped to this connection.
     CameraReady(bool),
     Configure(Probe),

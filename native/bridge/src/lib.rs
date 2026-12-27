@@ -139,6 +139,14 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
         },
         "earbudBatteryHistory" => Event::EarbudBatteryHistory,
         "earbudInfo" => Event::EarbudInfo(req["active"].as_bool()?),
+        "installTone" => Event::InstallTone {
+            product: req["product"].as_str()?.to_owned(),
+            color: u8::try_from(req["color"].as_u64()?).ok()?,
+            id: i32::try_from(req["themeId"].as_i64()?).ok()?,
+            title: req["title"].as_str()?.to_owned(),
+            legacy_sync: serde_json::from_value(req["legacySync"].clone()).ok()?,
+            package: bytes,
+        },
         "clearLog" => Event::ClearProtocolLog,
         "close" => {
             if guard.as_ref().is_some_and(|v| v.0 == id) {

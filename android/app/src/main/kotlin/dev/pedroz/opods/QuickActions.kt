@@ -79,6 +79,7 @@ internal object QuickActions {
     fun activeTask(snapshot: JSONObject): String? = runningTask(snapshot) ?: pendingTask(snapshot)
 
     private fun runningTask(snapshot: JSONObject): String? {
+        if (snapshot.optJSONObject("toneInstall")?.str("status") == "writing") return "toneTheme"
         if (!snapshot.isNull("activeTask")) {
             val active = snapshot.optString("activeTask")
             if (active.isNotEmpty()) return active
