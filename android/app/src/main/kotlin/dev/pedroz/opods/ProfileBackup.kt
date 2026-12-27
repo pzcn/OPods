@@ -20,7 +20,7 @@ internal object ProfileBackup {
     private val audioScopes = layoutScopes.map { it.uppercase() }.toSet() + "default"
 
     private fun audioKey(key: String) = key in audioScopes || address.matches(key)
-    private fun noiseKey(key: String) = key == "volume" ||
+    private fun noiseKey(key: String) = key == "volume" || key == "backgroundMode" || key == "backgroundVolume" ||
         ((key.startsWith("selected_") || key.startsWith("gesture_")) && audioKey(key.substringAfter('_')))
 
     private fun Context.store(name: String) = applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
@@ -96,7 +96,8 @@ internal object ProfileBackup {
             val value = noise.get(key)
             when {
                 key == "volume" -> require(value is Number && value.toDouble() in 0.05..1.0)
-                key.startsWith("gesture_") -> require(value is Boolean)
+                key == "backgroundVolume" -> require(value is Number && value.toDouble() in 0.0..1.0)
+                key == "backgroundMode" || key.startsWith("gesture_") -> require(value is Boolean)
                 else -> require(validTrackId(value))
             }
         }

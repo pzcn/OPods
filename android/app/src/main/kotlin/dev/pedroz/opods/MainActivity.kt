@@ -358,8 +358,7 @@ class MainActivity : ComponentActivity() {
                 }
                 "whiteNoiseSync" -> {
                     val key = j.getString("deviceKey")
-                    val pid = j.optString("productId", Live.snapshot.optString("product", "067410"))
-                    WhiteNoiseManager.syncCatalog(this, pid, key)
+                    WhiteNoiseManager.syncCatalog(this, key)
                     result.success(WhiteNoiseManager.snapshot(this, key))
                     return
                 }
@@ -395,6 +394,12 @@ class MainActivity : ComponentActivity() {
                 "whiteNoiseDelete" -> {
                     val key = j.getString("deviceKey")
                     WhiteNoiseManager.deleteTrack(this, j.getString("trackId"), key)
+                    result.success(WhiteNoiseManager.snapshot(this, key))
+                    return
+                }
+                "whiteNoiseBackground" -> {
+                    val key = j.getString("deviceKey")
+                    WhiteNoiseManager.setBackgroundMode(this, j.getBoolean("enabled"), key)
                     result.success(WhiteNoiseManager.snapshot(this, key))
                     return
                 }

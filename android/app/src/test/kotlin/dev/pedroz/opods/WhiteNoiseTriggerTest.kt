@@ -20,6 +20,82 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class WhiteNoiseTriggerTest {
+    @Test fun librarySharedAcrossModelsRetainsOldDefaultsAndIgnoresTheFourItemCache() {
+        val app = RuntimeEnvironment.getApplication()
+        val buds = "AA:BB:CC:DD:EE:01"
+        val other = "AA:BB:CC:DD:EE:02"
+        val manager = WhiteNoiseManager
+        app.getSharedPreferences(manager.PREFS, Context.MODE_PRIVATE).edit()
+            .putString("catalog", """[{"id":"22","name":"old"}]""")
+            .putString("selected_$buds", "22").apply()
+        try {
+            manager.attach(app, other)
+            val fresh = manager.snapshot(app, other)
+            val tracks = fresh.arr("tracks").objects()
+            assertEquals(28, tracks.size)
+            assertEquals(10, tracks.count { it.str("category") == "ambient" })
+            assertEquals(14, tracks.count { it.str("category") == "music" })
+            assertEquals(4, tracks.count { it.str("category") == "noise" })
+            assertTrue(tracks.none { it.has("audioBinUrl") || it.optBoolean("downloaded") })
+            assertTrue(fresh.isNull("downloadingId"))
+            manager.attach(app, buds)
+            val restored = manager.snapshot(app, buds)
+            assertEquals("22", restored.str("selectedTrackId"))
+            assertEquals(29, restored.arr("tracks").length())
+            assertTrue(restored.isNull("downloadingId"))
+        } finally {
+            manager.resetSession()
+        }
+    }
+
+    @Test fun backgroundSoundCanChangeFocusWithoutRestartingPlaybackOrTimer() {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = WhiteNoiseManager
+        val buds = "AA:BB:CC:DD:EE:01"
+        val audio = shadowOf(app.getSystemService(AudioManager::class.java))
+        val file = app.filesDir.resolve("white_noise/official_23.mp3")
+        file.parentFile!!.mkdirs()
+        file.writeBytes(ByteArray(2048))
+        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(file.absolutePath), ShadowMediaPlayer.MediaInfo(60_000, 0))
+        fun state() = manager.snapshot(app, buds)
+        try {
+            manager.attach(app, buds)
+            manager.setTimer(app, 10, buds)
+            manager.setVolume(app, .41f, buds)
+            manager.play(app, "23", buds)
+            shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+            val request = requireNotNull(audio.lastAudioFocusRequest)
+            val deadline = state().getLong("timerEndsAt")
+            assertTrue(deadline > 0L)
+            manager.setBackgroundMode(app, true, buds)
+            assertEquals(request.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+            request.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
+            assertTrue(state().getBoolean("backgroundMode"))
+            assertTrue(state().getBoolean("playing"))
+            assertEquals(.70, state().getDouble("volume"), .001)
+            manager.setVolume(app, 0f, buds)
+            assertEquals(0.0, state().getDouble("volume"), .001)
+            manager.setBackgroundMode(app, false, buds)
+            assertEquals(.41, state().getDouble("volume"), .001)
+            assertTrue(state().getBoolean("playing"))
+            assertEquals(deadline, state().getLong("timerEndsAt"))
+            manager.setBackgroundMode(app, true, buds)
+            assertEquals(0.0, state().getDouble("volume"), .001)
+            manager.playbackChanged(buds, playingOnBuds = false, inCall = true)
+            assertFalse(state().getBoolean("playing"))
+            manager.setVolume(app, .36f, buds)
+            audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+            manager.onEarbudTrigger(app, buds, "toggle")
+            shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+            assertTrue(state().getBoolean("playing"))
+            manager.playbackChanged(buds, playingOnBuds = true, inCall = false)
+            assertFalse(state().getBoolean("playing"))
+        } finally {
+            manager.resetSession()
+            audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        }
+    }
+
     @Test fun cachedAndImportedDefaultsDoNotDownloadOrInterruptPlayback() {
         val app = RuntimeEnvironment.getApplication()
         val buds = "AA:BB:CC:DD:EE:05"

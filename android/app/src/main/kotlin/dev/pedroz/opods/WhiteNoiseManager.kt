@@ -17,6 +17,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -69,11 +70,10 @@ internal class WhiteNoiseQueue {
 
 /**
  * Fetches HeyMelody's official white-noise catalog (`v1/earphone/meditate`),
- * caches downloaded MP3 tracks & user-imported audio locally, and drives
+ * caches downloaded MP3/M4A tracks and user-imported audio locally, and drives
  * looping playback (including background earbud gesture triggers).
  */
 internal object WhiteNoiseManager {
-    const val MEDITATE_URL = "https://iot-earbuds-cn.heytapmobi.com/v1/earphone/meditate"
     private val APPROVED_HOSTS = setOf(
         "sdk-smarthome.nearme.com.cn",
         "pic-smarthome.nearme.com.cn",
@@ -81,7 +81,7 @@ internal object WhiteNoiseManager {
         "iot-heythings-cn.heytapimage.com",
     )
     internal const val PREFS = "opods_whitenoise"
-    private const val MAX_META_BYTES = 256 * 1024
+    private const val CATALOG = "phoneCatalog"
     private const val MAX_AUDIO_BYTES = 30 * 1024 * 1024L
     private const val MAX_CUSTOM_BYTES = 50 * 1024 * 1024L
 
@@ -107,32 +107,55 @@ internal object WhiteNoiseManager {
     private var fadeStep = 0
     private val fadeRunnable = object : Runnable {
         override fun run() {
-            val mp = player ?: return
+            if (player == null || preparing) return
             fadeStep++
-            val target = playbackVolume()
-            val factor = (fadeStep / 9.0f).coerceIn(0.1f, 1.0f)
-            val vol = (target * factor).coerceIn(0f, 1f)
-            runCatching { mp.setVolume(vol, vol) }
-            if (fadeStep < 9) {
-                main.postDelayed(this, 50L)
-            }
+            applyVolume()
+            if (fadeStep < 9) main.postDelayed(this, 50L)
         }
     }
 
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        when (change) {
-            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> stop(notify = true)
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                ducked = true
-                val vol = playbackVolume()
-                if (!preparing) runCatching { player?.setVolume(vol, vol) }
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                ducked = false
-                val vol = playbackVolume()
-                if (!preparing) runCatching { player?.setVolume(vol, vol) }
+    private fun backgroundMode(context: Context) = prefs(context).getBoolean("backgroundMode", false)
+
+    private fun releaseFocus(context: Context) {
+        val previous = focusRequest ?: return
+        focusRequest = null
+        ducked = false
+        runCatching { context.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(previous) }
+    }
+
+    // In background sound mode leave the other app's focus and transport controls alone.
+    // MonitorService still stops us for calls, a noisy route, and earbud-side playback.
+    private fun syncFocus(context: Context): Boolean {
+        if (backgroundMode(context)) {
+            releaseFocus(context)
+            return true
+        }
+        if (focusRequest != null) return true
+        val am = context.getSystemService(AudioManager::class.java) ?: return false
+        lateinit var request: AudioFocusRequest
+        val listener = AudioManager.OnAudioFocusChangeListener { change ->
+            // An abandoned request can still have callbacks queued on the main looper.
+            if (focusRequest !== request) return@OnAudioFocusChangeListener
+            when (change) {
+                AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> stop()
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, AudioManager.AUDIOFOCUS_GAIN -> {
+                    ducked = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+                    applyVolume()
+                }
             }
         }
+        request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(mediaAttributes)
+            .setOnAudioFocusChangeListener(listener, main)
+            .build()
+        if (runCatching { am.requestAudioFocus(request) }.getOrNull() != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        focusRequest = request
+        return true
+    }
+
+    private val mediaAttributes by lazy {
+        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
     }
 
     private fun prefs(context: Context) =
@@ -165,61 +188,57 @@ internal object WhiteNoiseManager {
         }
     }
 
-    private fun defaultCatalog(zh: Boolean): List<JSONObject> = listOf(
+    private fun legacyCatalog(zh: Boolean): List<JSONObject> = listOf(
         JSONObject()
             .put("id", "22")
             .put("name", if (zh) "冰岛" else "Iceland")
             .put("scene", "iceland")
             .put("audioUrl", "https://sdk-smarthome.nearme.com.cn/test-report-20210510103152324306.mp3")
-            .put("imgUrl", "https://pic-smarthome.nearme.com.cn/20210510103159867314.png")
             .put("custom", false),
         JSONObject()
             .put("id", "23")
-            .put("name", if (zh) "夜间露营" else "Nighttime camping")
+            .put("name", if (zh) "夜间露营（经典）" else "Nighttime Camping (Classic)")
             .put("scene", "camping")
             .put("audioUrl", "https://sdk-smarthome.nearme.com.cn/test-report-20210510103127729866.mp3")
-            .put("imgUrl", "https://pic-smarthome.nearme.com.cn/20210510103123799209.png")
             .put("custom", false),
         JSONObject()
             .put("id", "24")
-            .put("name", if (zh) "夏日海边" else "Summer seashore")
+            .put("name", if (zh) "夏日海边（经典）" else "Summer Seashore (Classic)")
             .put("scene", "seashore")
             .put("audioUrl", "https://sdk-smarthome.nearme.com.cn/test-report-20210510103055283685.mp3")
-            .put("imgUrl", "https://pic-smarthome.nearme.com.cn/20210510103055901272.png")
             .put("custom", false),
         JSONObject()
             .put("id", "25")
-            .put("name", if (zh) "冥想" else "Meditation")
+            .put("name", if (zh) "冥想（经典）" else "Meditation (Classic)")
             .put("scene", "meditation")
             .put("audioUrl", "https://sdk-smarthome.nearme.com.cn/test-report-20210510103018165511.mp3")
-            .put("imgUrl", "https://pic-smarthome.nearme.com.cn/20210510103009139298.png")
             .put("custom", false),
     )
 
-    private fun sceneFor(id: String, name: String): String = when {
-        id == "22" || name.contains("冰") || name.contains("iceland", true) -> "iceland"
-        id == "23" || name.contains("露营") || name.contains("camp", true) -> "camping"
-        id == "24" || name.contains("海") || name.contains("sea", true) || name.contains("ocean", true) -> "seashore"
-        id == "25" || name.contains("冥想") || name.contains("meditat", true) -> "meditation"
-        name.contains("雨") || name.contains("rain", true) -> "rain"
-        else -> "ambient"
-    }
+    // The phone library is shared. Only the default and earbud gesture are per device.
+    // Do not reparse both catalogs during volume drags or each playback update.
+    private var catalogKey: Pair<String?, Boolean>? = null
+    private var catalogItems = emptyList<JSONObject>()
 
-    private fun readOfficialCatalog(context: Context): List<JSONObject> {
-        val raw = prefs(context).getString("catalog", null)
+    private fun readOfficialCatalog(context: Context, key: String = normalizeDeviceKey(activeDeviceKey)): List<JSONObject> {
+        val settings = prefs(context)
+        val raw = settings.getString(CATALOG, null)
         val zh = isZh(context)
-        if (raw.isNullOrBlank()) return defaultCatalog(zh)
-        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return defaultCatalog(zh)
-        val out = mutableListOf<JSONObject>()
-        for (i in 0 until arr.length()) {
-            val item = arr.optJSONObject(i) ?: continue
-            val id = item.optString("id").trim()
-            val url = item.optString("audioUrl").trim()
-            if (id.isNotEmpty() && isApprovedUrl(url)) {
-                out.add(item)
-            }
+        val current = raw to zh
+        if (catalogKey != current) {
+            catalogItems = PhoneNoiseCatalog.tracks(raw, zh)
+            catalogKey = current
         }
-        return if (out.isEmpty()) defaultCatalog(zh) else out
+        // The four older phone files have different IDs and no SHA-256 in the catalog.
+        // Keep saved selections and downloads usable, even across a backup restore.
+        val saved = settings.getString("selected_$key", null)
+        val dir = cacheDir(context)
+        val legacy = legacyCatalog(zh).filter { row ->
+            val id = row.getString("id")
+            id == saved || id == activeTrackId || id == downloads.current?.track ||
+                File(dir, "official_$id.mp3").length() > 1024
+        }
+        return catalogItems + legacy
     }
 
     private fun readCustomTracks(context: Context): MutableList<JSONObject> {
@@ -243,34 +262,49 @@ internal object WhiteNoiseManager {
         prefs(context).edit().putString("customTracks", arr.toString()).apply()
     }
 
-    private fun officialFile(context: Context, id: String): File {
-        val safeId = id.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifEmpty { "track" }
-        return File(cacheDir(context), "official_$safeId.mp3")
+    private fun officialFile(dir: File, track: JSONObject): File {
+        val hash = track.str("audioSha256")
+        val id = track.getString("id")
+        if (hash.isEmpty()) {
+            require(id in listOf("22", "23", "24", "25"))
+            return File(dir, "official_$id.mp3")
+        }
+        val ext = if (track.str("audioUrl").endsWith(".m4a", true)) "m4a" else "mp3"
+        return File(dir, "sound_$hash.$ext")
+    }
+
+    private fun cachedTrack(file: File, track: JSONObject): Boolean {
+        val size = track.optLong("audioDownloadSize")
+        return file.isFile && if (size > 0L) file.length() == size else file.length() > 1024
     }
 
     private fun localFileFor(context: Context, trackId: String): File? {
         val custom = readCustomTracks(context).firstOrNull { it.optString("id") == trackId }
-        if (custom != null) {
-            val f = File(cacheDir(context), custom.optString("fileName"))
-            return if (f.isFile) f else null
-        }
-        val f = officialFile(context, trackId)
-        return if (f.isFile && f.length() > 1024) f else null
+        val dir = cacheDir(context)
+        if (custom != null) return File(dir, custom.getString("fileName")).takeIf { it.isFile }
+        val entry = readOfficialCatalog(context).firstOrNull { it.str("id") == trackId } ?: return null
+        return officialFile(dir, entry).takeIf { cachedTrack(it, entry) }
     }
 
-    private fun currentVolume(): Float {
-        val ctx = appContext ?: return 0.85f
-        return prefs(ctx).getFloat("volume", 0.85f).coerceIn(0.05f, 1.0f)
+    private fun currentVolume(context: Context): Float = if (backgroundMode(context)) {
+        prefs(context).getFloat("backgroundVolume", .70f).coerceIn(0f, 1f)
+    } else prefs(context).getFloat("volume", .85f).coerceIn(.05f, 1f)
+
+    private fun applyVolume() {
+        val ctx = appContext ?: return
+        val mp = player ?: return
+        if (preparing) return
+        val output = currentVolume(ctx) * (if (ducked) .25f else 1f) * (fadeStep / 9f).coerceIn(0f, 1f)
+        runCatching { mp.setVolume(output, output) }
     }
 
-    private fun playbackVolume() = currentVolume() * if (ducked) 0.25f else 1f
-
-    private fun selectedTrackId(context: Context, deviceKey: String): String {
-        val key = normalizeDeviceKey(deviceKey)
+    private fun selectedTrackId(
+        context: Context, key: String, official: List<JSONObject> = readOfficialCatalog(context, key),
+        custom: List<JSONObject> = readCustomTracks(context),
+    ): String {
         val saved = prefs(context).getString("selected_$key", null)
-        if (!saved.isNullOrBlank() && (readOfficialCatalog(context).any { it.optString("id") == saved } ||
-                readCustomTracks(context).any { it.optString("id") == saved })) return saved
-        return readOfficialCatalog(context).firstOrNull()?.optString("id") ?: "22"
+        if (!saved.isNullOrBlank() && (official.any { it.str("id") == saved } || custom.any { it.str("id") == saved })) return saved
+        return official.firstOrNull()?.str("id") ?: "640"
     }
 
     private fun isGestureEnabled(context: Context, deviceKey: String): Boolean {
@@ -314,28 +348,29 @@ internal object WhiteNoiseManager {
     fun snapshot(context: Context, deviceKey: String? = null): JSONObject {
         val key = normalizeDeviceKey(deviceKey ?: activeDeviceKey)
         val tracks = JSONArray()
-        val official = readOfficialCatalog(context)
+        val official = readOfficialCatalog(context, key)
+        val custom = readCustomTracks(context)
+        val dir = cacheDir(context)
         for (item in official) {
             val id = item.optString("id")
-            val file = officialFile(context, id)
-            val downloaded = file.isFile && file.length() > 1024
+            val downloaded = cachedTrack(officialFile(dir, item), item)
             tracks.put(
                 JSONObject()
                     .put("id", id)
                     .put("name", item.optString("name"))
-                    .put("scene", item.optString("scene", sceneFor(id, item.optString("name"))))
-                    .put("audioUrl", item.optString("audioUrl"))
-                    .put("imgUrl", item.optString("imgUrl"))
+                    .put("scene", item.str("scene", "ambient"))
+                    .put("category", item.str("category", "legacy"))
                     .put("custom", false)
                     .put("downloaded", downloaded),
             )
         }
-        for (item in readCustomTracks(context)) {
+        for (item in custom) {
             tracks.put(
                 JSONObject()
                     .put("id", item.optString("id"))
                     .put("name", item.optString("name"))
                     .put("scene", "custom")
+                    .put("category", "local")
                     .put("custom", true)
                     .put("downloaded", true),
             )
@@ -344,11 +379,12 @@ internal object WhiteNoiseManager {
             .put("deviceKey", key)
             .put("playing", !preparing && player != null && activeTrackId != null)
             .put("activeTrackId", activeTrackId ?: JSONObject.NULL)
-            .put("selectedTrackId", selectedTrackId(context, key))
+            .put("selectedTrackId", selectedTrackId(context, key, official, custom))
             .put("downloadingId", downloads.current?.track ?: JSONObject.NULL)
             .put("pendingPlayId", activeTrackId?.takeIf { preparing }
                 ?: downloads.current?.takeIf { it.autoPlay }?.track ?: JSONObject.NULL)
-            .put("volume", currentVolume().toDouble())
+            .put("backgroundMode", backgroundMode(context))
+            .put("volume", currentVolume(context).toDouble())
             .put("timerMinutes", timerMinutes)
             .put("timerEndsAt", timerEndsAt)
             .put("gestureEnabled", isGestureEnabled(context, key))
@@ -364,82 +400,44 @@ internal object WhiteNoiseManager {
     }
 
     // Refresh the active page after a restore without starting playback or changing the track.
-    fun refreshPreferences(context: Context) = publish(context)
-
-    fun syncCatalog(context: Context, productId: String, deviceKey: String? = null) {
+    fun refreshPreferences(context: Context) {
         val app = context.applicationContext
-        appContext = app
-        if (syncing) return
-        val pid = productId.trim().uppercase(Locale.US).ifEmpty { "067410" }
-        val lang = if (isZh(app)) "zh-CN" else "en-US"
+        if (player != null) {
+            if (!syncFocus(app)) {
+                stop(notify = false)
+                lastError = tr("当前无法独立播放", "Could not get audio focus")
+            } else applyVolume()
+        }
+        publish(app)
+    }
+
+    fun setBackgroundMode(context: Context, enabled: Boolean, deviceKey: String) {
+        if (normalizeDeviceKey(deviceKey) != activeDeviceKey) return
+        prefs(context).edit().putBoolean("backgroundMode", enabled).apply()
+        refreshPreferences(context)
+    }
+
+    fun syncCatalog(context: Context, deviceKey: String) {
+        val app = context.applicationContext
+        if (syncing || activeDeviceKey != normalizeDeviceKey(deviceKey)) return
         val token = sessionToken
+        val cached = prefs(app).getString(CATALOG, null)
         syncing = true
         lastError = null
         publish(app, deviceKey)
-
         worker.execute {
-            var error: String? = null
-            var catalog: String? = null
-            try {
-                val bodyJson = JSONObject()
-                    .put("platform", "android")
-                    .put("channel", HeyMelodyArtwork.CHANNEL)
-                    .put("versionCode", HeyMelodyArtwork.VERSION_CODE)
-                    .put("productId", pid)
-                    .put("language", lang)
-                    .toString()
-                val body = bodyJson.toByteArray(Charsets.UTF_8)
-                val headers = HeyMelodyArtwork.requestHeaders(HeyMelodyArtwork.DEFAULT_KEY, body)
-                val reply = HeyMelodyArtwork.postJson(MEDITATE_URL, body, headers, MAX_META_BYTES)
-                val bytes = reply.bytes
-                if (bytes == null) {
-                    error = reply.status
-                } else {
-                    val root = JSONObject(String(bytes, Charsets.UTF_8))
-                    val code = root.optInt("code", -1)
-                    if (code != 0) {
-                        error = tr("音源同步失败", "Could not sync audio") + if (code == -1) "" else " ($code)"
-                    } else {
-                        val data = root.optJSONArray("data")
-                        val parsed = JSONArray()
-                        if (data != null) {
-                            for (i in 0 until data.length()) {
-                                val row = data.optJSONObject(i) ?: continue
-                                val id = row.optString("resourceId", row.optString("id")).trim()
-                                val name = row.optString("name").trim()
-                                val audioUrl = row.optString("audioUrl").trim()
-                                val imgUrl = row.optString("imgUrl").trim()
-                                if (id.isNotEmpty() && name.isNotEmpty() && isApprovedUrl(audioUrl)) {
-                                    parsed.put(
-                                        JSONObject()
-                                            .put("id", id)
-                                            .put("name", name)
-                                            .put("scene", sceneFor(id, name))
-                                            .put("audioUrl", audioUrl)
-                                            .put("imgUrl", if (isApprovedUrl(imgUrl)) imgUrl else "")
-                                            .put("custom", false),
-                                    )
-                                }
-                            }
-                        }
-                        if (parsed.length() > 0) {
-                            catalog = parsed.toString()
-                        } else {
-                            error = tr("未找到可用音源", "No audio available")
-                        }
-                    }
-                }
+            val catalog = try {
+                PhoneNoiseCatalog.refresh(cached)
             } catch (e: Exception) {
                 Log.w("OPods", "White noise catalog sync failed", e)
-                error = tr("无法连接音源库", "Could not connect to the audio library")
-            } finally {
-                main.post {
-                    if (token !== sessionToken) return@post
-                    catalog?.let { prefs(app).edit().putString("catalog", it).apply() }
-                    syncing = false
-                    lastError = error
-                    publish(app, deviceKey)
-                }
+                null
+            }
+            main.post {
+                if (token !== sessionToken) return@post
+                if (catalog == null) lastError = tr("更新失败，已保留原音源", "Could not refresh. Existing sounds kept.")
+                else prefs(app).edit().putString(CATALOG, catalog).apply()
+                syncing = false
+                publish(app, deviceKey)
             }
         }
     }
@@ -453,7 +451,7 @@ internal object WhiteNoiseManager {
     ) {
         val app = context.applicationContext
         appContext = app
-        if (autoPlay && playbackBlocked(app)) return
+        if (activeDeviceKey != normalizeDeviceKey(deviceKey ?: activeDeviceKey) || (autoPlay && playbackBlocked(app))) return
         val item = readOfficialCatalog(app).firstOrNull { it.optString("id") == trackId } ?: return
         val audioUrl = item.optString("audioUrl").trim()
         if (!isApprovedUrl(audioUrl)) return
@@ -467,7 +465,7 @@ internal object WhiteNoiseManager {
         worker.execute {
             if (!downloads.active(request)) return@execute
             var ok = false
-            val target = officialFile(app, trackId)
+            val target = officialFile(cacheDir(app), item)
             val tmp = File(target.parentFile, "${target.name}.${UUID.randomUUID()}.tmp")
             var conn: HttpURLConnection? = null
             try {
@@ -480,17 +478,22 @@ internal object WhiteNoiseManager {
                     conn.inputStream.use { input ->
                         FileOutputStream(tmp).use { output ->
                             val buf = ByteArray(16 * 1024)
+                            val digest = MessageDigest.getInstance("SHA-256")
+                            val size = item.optLong("audioDownloadSize")
                             var total = 0L
                             while (downloads.active(request)) {
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 total += n
-                                if (total > MAX_AUDIO_BYTES) {
+                                if (total > MAX_AUDIO_BYTES || (size > 0 && total > size)) {
                                     throw IllegalStateException("Audio file too large")
                                 }
+                                digest.update(buf, 0, n)
                                 output.write(buf, 0, n)
                             }
-                            if (total > 1024L) ok = true
+                            ok = downloads.active(request) && if (size > 0) {
+                                total == size && digest.digest().joinToString("") { "%02x".format(it) } == item.str("audioSha256")
+                            } else total > 1024L
                         }
                     }
                 }
@@ -506,7 +509,7 @@ internal object WhiteNoiseManager {
                     }
                     if (!ok || !tmp.renameTo(target)) {
                         tmp.delete()
-                        lastError = "下载失败，请检查网络"
+                        lastError = tr("下载失败，请重试", "Download failed. Try again.")
                     } else if (request.autoPlay) {
                         play(app, trackId, deviceKey, selectDefault = request.selectDefault)
                         return@post
@@ -529,7 +532,9 @@ internal object WhiteNoiseManager {
             File(cacheDir(app), removed.optString("fileName")).delete()
             writeCustomTracks(app, customs)
         } else {
-            officialFile(app, trackId).delete()
+            readOfficialCatalog(app).firstOrNull { it.str("id") == trackId }?.let {
+                officialFile(cacheDir(app), it).delete()
+            }
         }
         publish(app, deviceKey)
     }
@@ -547,14 +552,14 @@ internal object WhiteNoiseManager {
             var imported: JSONObject? = null
             var destination: File? = null
             try {
-                var displayName = "自定义白噪音"
+                var displayName = tr("自定义白噪音", "Imported sound")
                 app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                     if (c.moveToFirst()) {
                         val raw = c.getString(0)?.trim().orEmpty()
                         if (raw.isNotEmpty()) displayName = raw
                     }
                 }
-                val cleanTitle = displayName.substringBeforeLast('.').trim().ifEmpty { "自定义白噪音" }.take(32)
+                val cleanTitle = displayName.substringBeforeLast('.').trim().ifEmpty { tr("自定义白噪音", "Imported sound") }.take(32)
                 val ext = displayName.substringAfterLast('.', "mp3").lowercase(Locale.US)
                     .takeIf { it in setOf("mp3", "m4a", "aac", "ogg", "wav", "flac", "opus") } ?: "mp3"
                 val id = "custom_${UUID.randomUUID()}"
@@ -587,7 +592,7 @@ internal object WhiteNoiseManager {
                 if (token !== sessionToken || item == null) {
                     destination?.delete()
                     if (token === sessionToken) {
-                        lastError = "导入音频失败"
+                        lastError = tr("导入音频失败", "Could not import audio")
                         publish(app, deviceKey)
                     }
                     done(false)
@@ -629,11 +634,9 @@ internal object WhiteNoiseManager {
     fun setVolume(context: Context, volume: Float, deviceKey: String? = null) {
         val app = context.applicationContext
         appContext = app
-        val clamped = volume.coerceIn(0.05f, 1.0f)
-        prefs(app).edit().putFloat("volume", clamped).apply()
-        main.removeCallbacks(fadeRunnable)
-        val output = playbackVolume()
-        if (!preparing) runCatching { player?.setVolume(output, output) }
+        if (backgroundMode(app)) prefs(app).edit().putFloat("backgroundVolume", volume.coerceIn(0f, 1f)).apply()
+        else prefs(app).edit().putFloat("volume", volume.coerceIn(.05f, 1f)).apply()
+        applyVolume()
         publish(app, deviceKey)
     }
 
@@ -656,6 +659,7 @@ internal object WhiteNoiseManager {
         appContext = app
         if (playbackBlocked(app)) return
         val key = normalizeDeviceKey(deviceKey ?: activeDeviceKey)
+        if (key != activeDeviceKey) return
         if (selectDefault) prefs(app).edit().putString("selected_$key", trackId).apply()
 
         val file = localFileFor(app, trackId)
@@ -667,30 +671,18 @@ internal object WhiteNoiseManager {
         stop(notify = false)
         lastError = null
         try {
-            val am = app.getSystemService(AudioManager::class.java)
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build()
-            if (am != null) {
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(attrs)
-                    .setOnAudioFocusChangeListener(focusListener, main)
-                    .build()
-                focusRequest = req
-                check(am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-            }
+            check(syncFocus(app))
             val mp = MediaPlayer()
             player = mp
             mp.apply {
-                setAudioAttributes(attrs)
+                setAudioAttributes(mediaAttributes)
                 setDataSource(file.absolutePath)
                 isLooping = true
-                setVolume(0.05f, 0.05f)
+                setVolume(0f, 0f)
                 setOnErrorListener { failed, _, _ ->
                     if (player === failed) {
                         stop(notify = false)
-                        lastError = "音频播放失败"
+                        lastError = tr("音频播放失败", "Could not play audio")
                         publish(app, key)
                     }
                     true
@@ -710,7 +702,7 @@ internal object WhiteNoiseManager {
                     } catch (e: RuntimeException) {
                         Log.w("OPods", "White noise start failed", e)
                         stop(notify = false)
-                        lastError = "音频播放失败"
+                        lastError = tr("音频播放失败", "Could not play audio")
                         publish(app, key)
                     }
                 }
@@ -721,7 +713,7 @@ internal object WhiteNoiseManager {
         } catch (e: Exception) {
             Log.w("OPods", "White noise playback failed", e)
             stop(notify = false)
-            lastError = "音频播放失败"
+            lastError = tr("音频播放失败", "Could not play audio")
         }
         publish(app, key)
     }
@@ -740,11 +732,7 @@ internal object WhiteNoiseManager {
             runCatching { mp.release() }
         }
         val ctx = appContext
-        if (ctx != null) {
-            val am = ctx.getSystemService(AudioManager::class.java)
-            focusRequest?.let { req -> runCatching { am?.abandonAudioFocusRequest(req) } }
-            focusRequest = null
-        }
+        if (ctx != null) releaseFocus(ctx)
         if (notify && ctx != null) {
             publish(ctx)
         }

@@ -2056,6 +2056,51 @@ class ComposeScreenTest {
         )),
     )
 
+    @Test fun whiteNoiseLibraryMiuix() = checkSoundCategories(MiuixKit, "light")
+
+    @Config(qualifiers = "w340dp-h680dp-xhdpi")
+    @Test fun whiteNoiseLibraryMd3e() = checkSoundCategories(Md3eKit, "dark")
+
+    private fun checkSoundCategories(renderer: PodsKit, theme: String) {
+        val frame = demoFrame()
+        val entries = PhoneNoiseCatalog.tracks(null, true).map {
+            it.put("downloaded", it.str("id") == "520")
+        }
+        val noise = sampleWhiteNoise(selected = "640").put("tracks", org.json.JSONArray(entries))
+        val calls = mutableListOf<String>()
+        vm.environment(json(ONBOARDING_COMPLETE to true, "theme" to theme, "floatingBar" to false))
+        vm.accept(frame.put("whiteNoise", noise))
+        ui.setContent {
+            OPodsApp(vm, { method, args, done ->
+                calls += method
+                if (method == "whiteNoiseBackground") {
+                    val copy = org.json.JSONObject(noise.toString()).put("backgroundMode", args.getBoolean("enabled"))
+                    vm.accept(json("id" to frame.optLong("id"), "whiteNoise" to copy))
+                }
+                done(true)
+            }, renderer)
+        }
+        ui.onNodeWithText("控制").performClick()
+        ui.onNodeWithText("白噪音").performScrollTo().performClick()
+        ui.onNodeWithText("背景声模式").performScrollTo().performClick()
+        ui.onNodeWithText("背景声音量").performScrollTo().assertIsDisplayed()
+        capture("noise-player-$theme")
+        ui.onNodeWithText("林间春雨").assertExists()
+        ui.onNodeWithText("音乐").performScrollTo().performClick()
+        ui.onNodeWithText("林间春雨").assertDoesNotExist()
+        ui.onNodeWithText("太阳黑子").assertExists()
+        ui.onNodeWithText("颜色噪音").performScrollTo().performClick()
+        ui.onNodeWithText("紫噪音").performScrollTo().assertIsDisplayed()
+        capture("noise-library-$theme")
+        ui.onNodeWithText("本地").performScrollTo().performClick()
+        ui.onNodeWithText("紫噪音").assertDoesNotExist()
+        ui.onNodeWithText("林间春雨").performScrollTo().assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals(1, calls.count { it == "whiteNoiseBackground" })
+            assertEquals(0, calls.count { it == "whiteNoiseSelect" || it == "whiteNoisePlay" || it == "whiteNoiseDownload" })
+        }
+    }
+
     @Test fun whiteNoiseKeepsDefaultInSoundsEvenWithoutFocusGesture() {
         val calls = mutableListOf<Pair<String, org.json.JSONObject>>()
         val frame = demoFrame()

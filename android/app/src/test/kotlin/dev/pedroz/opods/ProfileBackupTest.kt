@@ -74,6 +74,34 @@ class ProfileBackupTest {
         assertEquals("22", noise.getString("selected_$a", null))
     }
 
+    @Test fun backgroundPlaybackPreferencesRoundTripAndRemainOptionalInOlderBackups() {
+        noise.edit().putFloat("volume", 0.85f).apply()
+        val older = snapshot()
+        noise.edit().putBoolean("backgroundMode", true).putFloat("backgroundVolume", 0f)
+            .putString("catalog", "local").putString("customTracks", "local").apply()
+        val copy = snapshot()
+        assertEquals(setOf("volume", "backgroundMode", "backgroundVolume"),
+            copy.getJSONObject("whiteNoise").keys().asSequence().toSet())
+
+        noise.edit().putBoolean("backgroundMode", false).remove("backgroundVolume").apply()
+        ProfileBackup.restore(app, copy, replace = false)
+        assertFalse(noise.getBoolean("backgroundMode", true))
+        assertEquals(0f, noise.getFloat("backgroundVolume", -1f), 0f)
+        ProfileBackup.restore(app, copy, replace = true)
+        assertTrue(noise.getBoolean("backgroundMode", false))
+        assertEquals(0f, noise.getFloat("backgroundVolume", -1f), 0f)
+
+        ProfileBackup.restore(app, older, replace = false)
+        assertTrue(noise.getBoolean("backgroundMode", false))
+        assertEquals(0f, noise.getFloat("backgroundVolume", -1f), 0f)
+        ProfileBackup.restore(app, older, replace = true)
+        assertFalse(noise.contains("backgroundMode"))
+        assertFalse(noise.contains("backgroundVolume"))
+        assertEquals(0.85f, noise.getFloat("volume", 0f), 0f)
+        assertEquals("local", noise.getString("catalog", null))
+        assertEquals("local", noise.getString("customTracks", null))
+    }
+
     @Test fun mergingTwiceKeepsLocalSelectionAndConflictsWithoutDuplicatingRecords() {
         val empty = snapshot()
         DeviceStore.upsertDevice(app, b, "Second")
@@ -115,6 +143,11 @@ class ProfileBackupTest {
         reject { it.getJSONArray("savedDevices").put(json("address" to a, "name" to "Duplicate")) }
         reject { it.getJSONObject("whiteNoise").put("customTracks", "[]") }
         reject { it.getJSONObject("whiteNoise").put("volume", 1.1) }
+        reject { it.getJSONObject("whiteNoise").put("volume", 0) }
+        reject { it.getJSONObject("whiteNoise").put("backgroundMode", "true") }
+        reject { it.getJSONObject("whiteNoise").put("backgroundVolume", "0.7") }
+        reject { it.getJSONObject("whiteNoise").put("backgroundVolume", -0.1) }
+        reject { it.getJSONObject("whiteNoise").put("backgroundVolume", 1.1) }
         reject { it.getJSONObject("golden").getJSONArray(a).getJSONObject(0)
             .getJSONArray("gains").getJSONArray(0).put(0, -129) }
     }

@@ -11,8 +11,16 @@ internal fun storedZenScene(file: JSONObject, tracks: List<JSONObject>): String 
     if (!file.optBoolean("valid")) return tr("文件不完整", "Incomplete file")
     val id = file.str("id")
     if (id == "-1") return tr("清晨阳光", "Warm sunrise")
-    val scene = tracks.firstOrNull { !it.optBoolean("custom") && it.str("id") == id }
-    return scene?.str("name").orEmpty().ifBlank { file.str("name") }
+    val scene = tracks.firstOrNull { !it.optBoolean("custom") && it.str("category") != "legacy" && it.str("id") == id }
+    return scene?.str("name").orEmpty().ifBlank { file.str("name") }.ifBlank {
+        when (id) {
+            "22" -> tr("冰岛", "Iceland")
+            "23" -> tr("夜间露营", "Nighttime camping")
+            "24" -> tr("夏日海边", "Summer seashore")
+            "25" -> tr("冥想", "Meditation")
+            else -> ""
+        }
+    }
 }
 
 internal fun Screen.canPlayPhoneNoise(context: Context): Boolean {

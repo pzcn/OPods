@@ -464,7 +464,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             val syncing = s.frame.obj("whiteNoise").optBoolean("syncing")
                             Box(Modifier.padding(end = 6.dp)) {
                                 DetailAction(R.drawable.ic_dash_refresh, tr("更新目录", "Sync catalog")) {
-                                    if (!syncing) screen.command("whiteNoiseSync", "productId" to s.product)
+                                    if (!syncing) screen.command("whiteNoiseSync")
                                 }
                             }
                         }

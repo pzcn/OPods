@@ -54,6 +54,18 @@ private data class WhiteScenePalette(val bg: Color, val mid: Color, val bright: 
         else WhiteScenePalette(Color(0xFFECE8FA), Color(0xFF5E4FA6), Color(0xFF45368A))
         "rain" -> if (dark) WhiteScenePalette(Color(0xFF172638), Color(0xFF447BB5), Color(0xFF91C6F8))
         else WhiteScenePalette(Color(0xFFE2EDF8), Color(0xFF356AA1), Color(0xFF245180))
+        "sunrise" -> if (dark) WhiteScenePalette(Color(0xFF382413), Color(0xFFC4772C), Color(0xFFFFD199))
+        else WhiteScenePalette(Color(0xFFFFEED4), Color(0xFFB0560E), Color(0xFF713D10))
+        "park" -> if (dark) WhiteScenePalette(Color(0xFF142E27), Color(0xFF36886F), Color(0xFF9EE1AE))
+        else WhiteScenePalette(Color(0xFFDBF3E5), Color(0xFF247557), Color(0xFF11523A))
+        "music", "space", "purple" -> if (dark) WhiteScenePalette(Color(0xFF251D41), Color(0xFF8966C5), Color(0xFFE2BDFF))
+        else WhiteScenePalette(Color(0xFFF3E9FC), Color(0xFF7448AE), Color(0xFF502985))
+        "pink" -> if (dark) WhiteScenePalette(Color(0xFF401B2F), Color(0xFFB45582), Color(0xFFFEBADB))
+        else WhiteScenePalette(Color(0xFFFDE6EF), Color(0xFFAC416C), Color(0xFF80274E))
+        "white" -> if (dark) WhiteScenePalette(Color(0xFF193141), Color(0xFF497FA3), Color(0xFFAADDFB))
+        else WhiteScenePalette(Color(0xFFE9F5FD), Color(0xFF386F90), Color(0xFF214D69))
+        "gray" -> if (dark) WhiteScenePalette(Color(0xFF20272D), Color(0xFF627F90), Color(0xFFD9E7F5))
+        else WhiteScenePalette(Color(0xFFE9EFF3), Color(0xFF516979), Color(0xFF334C60))
         else -> WhiteScenePalette(colors.primarySoft, colors.primary, colors.primary)
     }
 }
@@ -70,7 +82,30 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
 @Composable internal fun SceneGlyph(scene: String, tint: Color, size: Dp = 20.dp) {
     when (scene) {
         "meditation" -> Glyph(R.drawable.ic_control_lotus, tint, size)
-        "custom" -> Glyph(R.drawable.ic_card_sound, tint, size)
+        "custom", "music" -> Glyph(R.drawable.ic_card_sound, tint, size)
+        "white", "pink", "gray", "purple" -> Canvas(Modifier.size(size)) {
+            val heights = floatArrayOf(.25f, .52f, .86f, .62f, .34f)
+            heights.forEachIndexed { i, h ->
+                val x = this.size.width * (.1f + i * .2f)
+                val dy = this.size.height * h / 2
+                drawLine(tint, Offset(x, center.y - dy), Offset(x, center.y + dy), 1.8.dp.toPx(), StrokeCap.Round)
+            }
+        }
+        "sunrise", "park" -> Canvas(Modifier.size(size)) {
+            val r = this.size.minDimension * .24f
+            drawCircle(tint, r, center, style = Stroke(1.7.dp.toPx()))
+            repeat(8) { i ->
+                val angle = i * PI.toFloat() / 4
+                val direction = Offset(cos(angle), sin(angle))
+                drawLine(tint, center + direction * (r * 1.55f), center + direction * (r * 1.9f),
+                    1.6.dp.toPx(), StrokeCap.Round)
+            }
+        }
+        "space" -> Canvas(Modifier.size(size)) {
+            drawCircle(tint, this.size.minDimension * .32f, style = Stroke(1.7.dp.toPx()))
+            drawLine(tint, Offset(this.size.width * .09f, this.size.height * .74f),
+                Offset(this.size.width * .91f, this.size.height * .26f), 1.7.dp.toPx(), StrokeCap.Round)
+        }
         "iceland" -> Canvas(Modifier.size(size)) {
             val c = center
             val r = this.size.minDimension * .42f
@@ -277,6 +312,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
     val pendingPlayId = data.str("pendingPlayId")
     val downloadingId = data.str("downloadingId")
     val playing = data.optBoolean("playing")
+    val backgroundMode = data.optBoolean("backgroundMode")
     val isDownloadingForPlay = pendingPlayId.isNotBlank()
     val supportsFocus = s.supportsFocusGesture
     val binding = s.focusGestureBindingLabel()
@@ -294,6 +330,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
     val featured = tracks.firstOrNull { it.str("id") == stageId } ?: tracks.firstOrNull()
     val stageScene = featured?.str("scene").orEmpty().ifBlank { "seashore" }
     val stagePalette = scenePalette(stageScene)
+    val accentText = if (dark) stagePalette.bright else stagePalette.mid
     val stageName = featured?.str("name") ?: Page.White.title
     val timer = data.optInt("timerMinutes")
     val timerEndsAt = data.optLong("timerEndsAt")
@@ -359,11 +396,12 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                         kit.Label(
                             when {
                                 isDownloadingForPlay -> tr("下载中…", "Downloading…")
+                                playing && backgroundMode -> tr("背景声播放中", "Background sound")
                                 playing -> tr("专注中", "Playing")
                                 else -> tr("待机", "Ready")
                             },
                             size = 12,
-                            color = if (playing || isDownloadingForPlay) stagePalette.mid else colors.muted,
+                            color = if (playing || isDownloadingForPlay) accentText else colors.muted,
                             bold = true,
                         )
                     }
@@ -378,7 +416,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                             timerPill,
                             Modifier.background(pillBg, CircleShape).padding(horizontal = 10.dp, vertical = 5.dp),
                             size = 12,
-                            color = if (remainingMs > 0L) stagePalette.mid else colors.muted,
+                            color = if (remainingMs > 0L) accentText else colors.muted,
                             bold = true,
                         )
                     }
@@ -438,12 +476,20 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
             }
         }
 
-        kit.Range(
-            tr("音量", "Volume"),
-            ((data.optDouble("volume", .85) * 100).roundToInt() - 5).coerceIn(0, 95),
-            (5..100).map { "$it%" },
-            true,
-        ) { command("whiteNoiseVolume", "volume" to (it + 5) / 100.0) }
+        kit.Toggle(
+            tr("背景声模式", "Background sound"), backgroundMode,
+            summary = tr("与其他应用的音乐或视频同时播放", "Play alongside music or videos in other apps"),
+        ) { command("whiteNoiseBackground", "enabled" to it) }
+        val minVolume = if (backgroundMode) 0 else 5
+        key(backgroundMode) {
+            kit.Range(
+                if (backgroundMode) tr("背景声音量", "Background sound volume") else tr("音量", "Volume"),
+                (data.optDouble("volume", if (backgroundMode) .70 else .85) * 100).roundToInt()
+                    .coerceIn(minVolume, 100) - minVolume,
+                remember(minVolume) { (minVolume..100).map { "$it%" } },
+                true,
+            ) { command("whiteNoiseVolume", "volume" to (it + minVolume) / 100.0) }
+        }
 
         kit.Divider(16)
 
@@ -491,7 +537,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                         label = "TimerChipBg",
                     )
                     val chipBorder by animateColorAsState(
-                        if (selected) stagePalette.mid.copy(.55f) else Color.Transparent,
+                        if (selected) accentText.copy(.55f) else Color.Transparent,
                         tween(180),
                         label = "TimerChipBorder",
                     )
@@ -503,7 +549,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                             .selectable(selected, role = Role.RadioButton) { command("whiteNoiseTimer", "minutes" to mins) }
                             .padding(horizontal = 13.dp, vertical = 6.dp),
                         size = 12,
-                        color = if (selected) stagePalette.mid else colors.muted,
+                        color = if (selected) accentText else colors.muted,
                         bold = selected,
                     )
                 }
@@ -559,7 +605,8 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
         val density = LocalDensity.current
         val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
         val columns = if (width < 320.dp || density.fontScale > 1.3f) 1 else 2
-        tracks.chunked(columns).forEach { row ->
+        val visible = soundCategoryTracks(tracks, defaultId)
+        visible.chunked(columns).forEach { row ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { track ->
                     val id = track.str("id")
@@ -609,8 +656,9 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                                 ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (isPlaying) PlayingBars(palette.mid)
-                                else SceneGlyph(scene, palette.mid, 20.dp)
+                                val tint = if (dark) palette.bright else palette.mid
+                                if (isPlaying) PlayingBars(tint)
+                                else SceneGlyph(scene, tint, 20.dp)
                             }
                             if (isDefault) {
                                 Spacer(Modifier.weight(1f))
@@ -634,7 +682,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
                                 else -> null
                             }
                             if (sub != null) kit.Label(sub, size = 12,
-                                color = if (isPlaying || isDownloading) palette.mid else colors.muted, bold = isPlaying)
+                                color = if (isPlaying || isDownloading) (if (dark) palette.bright else palette.mid) else colors.muted, bold = isPlaying)
                         }
                     }
                 }
@@ -679,6 +727,53 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
             command("whiteNoiseDelete", "trackId" to track.str("id"))
         }
     }
+}
+
+// The filter only changes browsing. The bubble picker and gestures always see the full library.
+@Composable private fun soundCategoryTracks(tracks: List<JSONObject>, defaultId: String): List<JSONObject> {
+    if (tracks.none { it.has("category") }) return tracks
+    val categories = listOf(
+        "ambient" to tr("环境音", "Ambient"),
+        "music" to tr("音乐", "Music"),
+        "noise" to tr("颜色噪音", "Noise colors"),
+        "local" to tr("本地", "Local"),
+    )
+    val grouped = remember(tracks) {
+        val groups = tracks.groupBy { it.str("category") }
+        mapOf(
+            "ambient" to groups["ambient"].orEmpty(),
+            "music" to groups["music"].orEmpty(),
+            "noise" to groups["noise"].orEmpty(),
+            "local" to tracks.filter { it.optBoolean("custom") || it.optBoolean("downloaded") || it.str("category") == "legacy" }
+                .sortedByDescending { it.optBoolean("custom") },
+        ).filterValues { it.isNotEmpty() }
+    }
+    val available = categories.filter { it.first in grouped }
+    if (available.size < 2) return tracks
+    val initial = tracks.firstOrNull { it.str("id") == defaultId }?.str("category")
+    var group by rememberSaveable(defaultId) {
+        mutableStateOf(if (initial == "legacy") "local" else initial.orEmpty())
+    }
+    val index = available.indexOfFirst { it.first == group }.coerceAtLeast(0)
+    val labels = available.map { it.second }
+    val density = LocalDensity.current
+    val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+    if (width.value / density.fontScale >= (if (NativeLanguage.english) 115 else 94) * labels.size) {
+        kit.Segments(labels, index, Modifier.fillMaxWidth()) { group = available[it].first }
+    } else {
+        FlowRow(Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            available.forEachIndexed { i, (id, name) ->
+                val selected = i == index
+                kit.Label(name, Modifier.clip(CircleShape)
+                    .background(if (selected) colors.primarySoft else colors.card)
+                    .selectable(selected, role = Role.Tab) { group = id }
+                    .padding(horizontal = 10.dp, vertical = 11.dp),
+                    size = 14, color = if (selected) colors.primary else colors.muted, bold = selected)
+            }
+        }
+    }
+    return grouped.getValue(available[index].first)
 }
 
 private val toneLevels = listOf(-120, -88, -55, -52, -49, -45, -41, -38, -35, -30, -25, -22, -19, -15, -11, -8, -5, -1, 3, 5, 7, 10, 13, 15, 17)
