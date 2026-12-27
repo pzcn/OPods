@@ -15,6 +15,7 @@ internal fun noiseFamily(mode: Int) = when (mode) {
 // A group command lets the earbuds recall the last variant. Fall back to a specific
 // level only when the device exposes levels without that group command.
 internal fun noiseTarget(group: Int, options: List<Int>, lastLevel: Int? = null): Int? = when {
+    !isKnownNoiseMode(group) -> null
     group in options -> group
     lastLevel != null && lastLevel in options && noiseFamily(lastLevel) == group -> lastLevel
     group == 5 -> listOf(7, 4, 8, 3).firstOrNull(options::contains)

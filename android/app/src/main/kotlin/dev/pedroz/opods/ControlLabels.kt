@@ -1,6 +1,9 @@
 package dev.pedroz.opods
 
-internal fun noiseName(key: Int): String = when (key) {
+internal fun isKnownNoiseMode(mode: Int) = noiseLabel(mode) != null
+internal fun noiseName(key: Int) = noiseLabel(key) ?: "—"
+
+private fun noiseLabel(key: Int): String? = when (key) {
     1 -> tr("关闭", "Off")
     2 -> tr("通透", "Transparency")
     3 -> tr("轻度", "Light")
@@ -13,13 +16,13 @@ internal fun noiseName(key: Int): String = when (key) {
     11 -> tr("更少噪音", "Less noise")
     12 -> tr("标准", "Standard")
     13 -> tr("更多噪音", "More noise")
-    else -> tr("模式 $key", "Mode $key")
+    else -> null
 }
 
 internal fun noiseOptionName(mode: Int) =
     if (mode in adaptiveLevels) "${noiseName(10)} · ${noiseName(mode)}" else noiseName(mode)
 
-internal fun actionName(key: Int): String = when (key) {
+internal fun actionName(key: Int): String? = when (key) {
     0 -> tr("无操作", "None")
     1 -> tr("播放 / 暂停", "Play / pause")
     3 -> tr("语音助手", "Voice assistant")
@@ -27,7 +30,7 @@ internal fun actionName(key: Int): String = when (key) {
     6 -> tr("下一首", "Next track")
     7 -> tr("调节音量", "Adjust volume")
     8 -> tr("切换降噪", "Switch noise modes")
-    9 -> tr("收藏", "Favorite")
+    9 -> tr("播放收藏歌曲", "Play favorites")
     10 -> tr("切换曲目", "Switch tracks")
     11 -> tr("音量加", "Volume up")
     12 -> tr("音量减", "Volume down")
@@ -36,24 +39,32 @@ internal fun actionName(key: Int): String = when (key) {
     18 -> tr("耳机专注", "Zen Mode Air")
     22 -> tr("收藏音乐", "Save track")
     25 -> tr("AI 摘要", "AI summary")
-    26 -> tr("AI 翻译 (0x1A)", "AI translation (0x1A)")
-    27 -> tr("AI 翻译 (0x1B)", "AI translation (0x1B)")
+    26 -> tr("AI 实时翻译", "AI real-time translation")
+    27 -> tr("同声传译", "Simultaneous interpretation")
     28 -> tr("拒接电话", "Decline call")
     29 -> tr("接听 / 结束通话", "Answer / end call")
-    else -> key.toString()
+    else -> null
 }
 
-internal fun gestureName(key: String): String = when (key) {
+// These actions can be reported by the headset but aren't in OPods' writable command table.
+internal fun readOnlyActionName(key: Int): String? = when (key) {
+    2 -> tr("随心听歌", "Music")
+    34 -> tr("播放 / 暂停 / 停止 Gemini", "Play / pause / stop Gemini")
+    35 -> tr("唤起 Gemini", "Launch Gemini")
+    else -> null
+}
+
+internal fun gestureName(key: String): String? = when (key) {
     "1" -> tr("单击", "Single tap")
     "2" -> tr("双击", "Double tap")
     "3" -> tr("三击", "Triple tap")
     "4" -> tr("长按", "Touch and hold")
     "5" -> tr("滑动", "Swipe")
     "6" -> tr("超长按", "Long hold")
-    else -> key.toString()
+    else -> null
 }
 
-internal fun presetName(key: Int): String = when (key) {
+internal fun presetName(key: Int): String? = when (key) {
     1 -> tr("经典", "Classic")
     2 -> tr("动感低音", "Dynamic bass")
     3 -> tr("清澈人声", "Clear vocals")
@@ -100,10 +111,17 @@ internal fun presetName(key: Int): String = when (key) {
     44 -> tr("丹拿低音", "Dynaudio Bass")
     45 -> tr("丹拿经典", "Dynaudio Classic")
     46 -> tr("清亮高音", "Crisp highs")
-    else -> key.toString()
+    else -> null
 }
 
-internal fun controlName(key: String): String = when (key) {
+internal fun controlName(key: String) = knownControlName(key) ?: when {
+    key.startsWith("gesture.") -> tr("耳机手势", "Gestures")
+    key.startsWith("peer.") -> tr("多设备连接", "Multipoint")
+    key.startsWith("forget.") -> tr("移除设备", "Remove device")
+    else -> tr("耳机设置", "Earbud settings")
+}
+
+internal fun knownControlName(key: String): String? = when (key) {
     "toneTheme" -> tr("提示音主题", "Prompt tone theme")
     "game" -> tr("游戏低延迟", "Low game latency")
     "gaming" -> tr("游戏模式", "Game mode")
@@ -168,7 +186,7 @@ internal fun controlName(key: String): String = when (key) {
     "host" -> tr("设备连接信息", "Device connections")
     "gestures" -> tr("耳机手势", "Gestures")
     "peers" -> tr("多设备连接", "Multipoint")
-    "hearing" -> tr("黄金听感", "Golden Sound")
+    "hearing", "goldenScan", "goldenTest", "goldenApply" -> tr("黄金听感", "Golden Sound")
     "posture" -> tr("颈椎健康", "Neck health")
     "listening" -> tr("听音健康", "Listening health")
     "power" -> tr("电量与续航", "Battery history")
@@ -179,10 +197,12 @@ internal fun controlName(key: String): String = when (key) {
     "priority" -> tr("优先连接", "Preferred device")
     "fitLeft" -> tr("左耳贴合度", "Left fit")
     "fitRight" -> tr("右耳贴合度", "Right fit")
-    else -> key.toString()
+    else -> null
 }
 
-internal fun failureLabel(key: String): String = when (key) {
+internal fun failureLabel(key: String) = resultLabel(key) ?: tr("操作未完成，请重试", "Action failed. Try again.")
+
+internal fun resultLabel(key: String): String? = when (key) {
     "unsupported" -> tr("耳机未确认支持此项操作", "The earbuds did not confirm support for this action")
     "busy" -> tr("耳机正在同步，请稍后重试", "Syncing earbuds. Try again shortly.")
     "notReady" -> tr("耳机正在初始化，请稍后重试", "Initializing earbuds. Try again shortly.")
@@ -223,5 +243,5 @@ internal fun failureLabel(key: String): String = when (key) {
     "postureDetecting" -> tr("请跟随示范缓慢移动", "Follow the motion slowly.")
     "postureFatigueAlert" -> tr("低头时间较长，抬头放松一下颈椎吧", "Head down for a while. Lift your head and relax.")
     "postureExerciseAlert" -> tr("该活动颈椎了，轻轻转动肩颈缓解疲劳", "Time to stretch your neck and shoulders.")
-    else -> key.toString()
+    else -> null
 }

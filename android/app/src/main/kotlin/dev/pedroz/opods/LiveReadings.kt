@@ -95,11 +95,14 @@ internal data class LiveReadings(
             fun part(index: Int) = LivePart.read(parts?.optJSONObject(index))
             val controls = data.optJSONObject("controls")
             fun value(key: String) = controls?.optJSONObject(key)?.optInt("value", -1)?.takeIf { it >= 0 }
+            fun binary(value: Int?) = value?.takeIf { it in 0..1 }
+            val spatial = value("spatial")
             val peers = data.optJSONArray("peers")?.takeIf { it.length() > 0 }
             return LiveReadings(
                 LivePower(part(0), part(1), part(2)),
-                value("anc"), value("game") ?: value("gaming"), value("spatial"), value("surround"),
-                value("wind"), value("eq"), value("codec"),
+                value("anc")?.takeIf(::isKnownNoiseMode), binary(value("game") ?: value("gaming")),
+                spatial?.takeIf { it in 0..2 }, if (spatial == null) binary(value("surround")) else null,
+                binary(value("wind")), value("eq"), value("codec"),
                 peers?.let { list ->
                     (0 until list.length()).count {
                         val peer = list.optJSONObject(it)

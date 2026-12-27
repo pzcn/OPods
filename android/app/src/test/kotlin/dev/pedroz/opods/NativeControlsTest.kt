@@ -58,6 +58,19 @@ class NativeControlsTest {
         assertChange(row("anc"), 0, "anc", 3)
     }
 
+    @Test fun systemPanelSkipsUnknownTargetsAndHidesUnknownCurrentValues() {
+        control("anc", 12, 1, 9, 12, 14)
+        control("spatial", 1, 0, 1, 3)
+        val anc = row("anc")
+        assertEquals(listOf(1, 12), anc.targets)
+        assertEquals(listOf(0, 1), row("spatial").targets)
+        control("anc", 14, 1, 9, 12, 14)
+        control("spatial", 3, 0, 1, 3)
+        control("surround", 0, 0, 1)
+        assertTrue(rows().isEmpty())
+        assertNull(command(anc, 0))
+    }
+
     @Test fun allAdaptiveLevelsSelectTheSameSystemSegment() {
         for (mode in 11..13) {
             control("anc", mode, 5, 7, 10, 11, 12, 13, 1, 2)

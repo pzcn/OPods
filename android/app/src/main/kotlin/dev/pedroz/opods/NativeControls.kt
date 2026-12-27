@@ -41,6 +41,7 @@ internal object NativeControls {
             val index: Int
             when (key) {
                 "anc" -> {
+                    if (!isKnownNoiseMode(source)) return null
                     val group = noiseFamily(source)
                     val groups = noiseModes.filter { noiseTarget(it, allowed) != null }
                     targets = groups.map { requireNotNull(noiseTarget(it, allowed)) }

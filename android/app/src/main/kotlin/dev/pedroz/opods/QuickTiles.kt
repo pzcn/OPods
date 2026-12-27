@@ -42,7 +42,9 @@ internal data class TileReading(
                 "wind" -> tr("抗风噪", "Wind reduction")
                 else -> error("Unknown tile $id")
             }
-            val action = if (connected) actions[id] else null
+            val candidate = if (connected) actions[id] else null
+            val noise = if (id == "anc") candidate?.source?.let(CardLogic::noise) else null
+            val action = candidate?.takeIf { id != "anc" || noise != null }
             val value = action?.source
             val off = if (id == "anc") 1 else 0
             val state = when (value) {
@@ -54,7 +56,7 @@ internal data class TileReading(
                 !connected -> tr("未连接", "Disconnected")
                 value == null -> tr("不可用", "Unavailable")
                 state == Tile.STATE_INACTIVE -> tr("已关闭", "Off")
-                id == "anc" -> CardLogic.noise(value)
+                noise != null -> noise
                 action.key == "spatial" -> if (value == 2) tr("头部追踪", "Head tracking") else tr("固定声场", "Fixed audio")
                 else -> tr("已开启", "On")
             }

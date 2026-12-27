@@ -133,11 +133,12 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
         kit.Info(tr("型号", "Model"), value = s.name.removePrefix("OPPO "), icon = R.drawable.ic_control_phones)
         kit.Divider(66)
         kit.Info(tr("产品 ID", "Product ID"), value = s.product.ifBlank { "—" }, icon = R.drawable.ic_card_chip)
-        s.color?.let { id ->
+        val colorName = art.str("colorName").trim()
+        if (s.color != null && colorName.isNotEmpty()) {
             kit.Divider(66)
             kit.Info(
                 tr("耳机配色", "Earbud color"),
-                value = art.str("colorName").ifBlank { tr("配色编号 $id", "Color $id") },
+                value = colorName,
                 icon = R.drawable.ic_dash_theme,
             )
         }

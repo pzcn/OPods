@@ -50,7 +50,7 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
 @Composable private fun Screen.EarbudCodecPicker(available: Boolean) {
     val k = "earbudCodec"
     val current = s.value(k)
-    val options = s.options(k)
+    val options = s.visibleOptions(k)
     if (current == null || current !in options || options.size < 2) return
     var requested by remember(s.deviceId, s.session, current, options) { mutableStateOf<Int?>(null) }
     val spatial = listOf("spatial", "surround").any { (s.effective(it) ?: 0) > 0 }

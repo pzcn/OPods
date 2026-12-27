@@ -216,7 +216,8 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     val finder = id == "finder"
     val active = when {
         finder -> s.canStop(control)
-        id == "sound" -> s.effective("eq") != null
+        id == "sound" -> s.effective("eq")?.let { s.optionLabel("eq", it) } != null
+        id == "spatial" -> s.effective(control) in 1..2
         else -> (s.effective(control) ?: 0) > 0
     }
     val title = when (id) {
@@ -227,8 +228,8 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     val next = if (active) 0 else 1
     val canToggle = toggle && s.value(control) != null && s.accepts(control, next)
     val choices = when (id) {
-        "sound" -> (s.options("eq") + s.device.arr("curves").objects().mapNotNull { it.number("id") }).distinct()
-        "spatial" -> s.options(control).distinct()
+        "sound" -> (s.visibleOptions("eq") + s.device.arr("curves").objects().mapNotNull { it.number("id") }).distinct()
+        "spatial" -> s.visibleOptions(control)
         else -> emptyList()
     }
     var showChoices by remember(choices, s.canEdit(control)) { mutableStateOf(false) }

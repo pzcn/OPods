@@ -193,7 +193,7 @@ private fun motionIssue(code: Int): String = when (code) {
     10 -> tr("检测超时，请回正后重试。", "Measurement timed out. Return to the center and retry.")
     11 -> tr("耳机不支持活动度检测。", "These earbuds do not support mobility assessment.")
     12 -> tr("当前耳机固件不支持活动度检测。", "This firmware does not support mobility assessment.")
-    else -> tr("耳机未返回有效角度（代码 $code）", "No valid angle from the earbuds (code $code)")
+    else -> tr("耳机未返回有效角度，请回正后重试。", "No valid angle received. Return to the center and retry.")
 }
 
 @Composable private fun Screen.Mobility(guided: Boolean) {

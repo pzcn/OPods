@@ -47,6 +47,26 @@ class CardLogicTest {
         )
     }
 
+    @Test fun unrecognizedNoiseReadingsAreOmittedFromBothNotificationLayouts() {
+        val config = NotifConfig(showAnc = true, showCase = false)
+        for (mode in listOf(0, 9, 14, 255)) {
+            assertNull(CardLogic.noise(mode))
+            assertEquals("Enco X4", CardLogic.title("Enco X4", mode, config))
+            for (compact in listOf(false, true)) {
+                assertEquals(
+                    CardLogic.body(82, 76, null, null, null, false, false, false, null, config, compact = compact),
+                    CardLogic.body(82, 76, null, null, null, false, false, false, mode, config, compact = compact),
+                )
+            }
+            assertEquals(
+                "已连接",
+                CardLogic.body(null, null, null, null, null, false, false, false, mode, config.copy(showBuds = false)),
+            )
+        }
+        assertEquals("Enco X4 · 降噪开", CardLogic.title("Enco X4", 5, config))
+        for (mode in 11..13) assertEquals("Enco X4 · 自适应", CardLogic.title("Enco X4", mode, config))
+    }
+
     @Test fun noiseCycleSkipsMissingModes() {
         assertEquals(2, CardLogic.nextNoise(7, listOf(1, 2, 5, 7)))
         assertEquals(1, CardLogic.nextNoise(2, listOf(1, 2)))

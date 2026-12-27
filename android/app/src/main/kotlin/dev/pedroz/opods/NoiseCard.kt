@@ -46,9 +46,9 @@ private enum class NoisePicker { All, Strength }
     extra: (@Composable () -> Unit)? = null,
 ) = key(s.deviceId, s.session) {
     val mode = s.effective("anc")
-    val options = s.options("anc").distinct()
-    val group = mode?.let(::noiseFamily)
-    val enabled = mode != null && s.canEdit("anc")
+    val options = s.visibleOptions("anc")
+    val group = mode?.takeIf(::isKnownNoiseMode)?.let(::noiseFamily)
+    val enabled = mode != null && options.isNotEmpty() && s.canEdit("anc")
     val title = controlName("anc")
     val haptic = LocalHapticFeedback.current
     var picker by remember(enabled, mode, options) { mutableStateOf<NoisePicker?>(null) }
@@ -66,7 +66,6 @@ private enum class NoisePicker { All, Strength }
         2 -> transparencyModes.filter(options::contains)
         else -> emptyList()
     }.takeIf { it.size >= 2 && primary.size >= 2 }.orEmpty()
-    val other = if (primary.size < 2) options else options.filter { noiseFamily(it) !in families }
     fun commit(target: Int) {
         if (!enabled || target == mode || target !in options) return
         haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -90,6 +89,9 @@ private enum class NoisePicker { All, Strength }
                 Column(Modifier.weight(1f)) {
                     kit.Label(title, size = 16, bold = true)
                     if (mode == null) kit.Label(if (s.online) tr("同步中", "Syncing") else tr("未连接", "Disconnected"),
+                        size = 12, color = colors.muted)
+                    else if (options.isEmpty()) kit.Label(
+                        if (group == null) tr("暂无可用模式", "No modes available") else noiseOptionName(mode),
                         size = 12, color = colors.muted)
                 }
                 if ("anc" in s.busy) {
@@ -117,7 +119,7 @@ private enum class NoisePicker { All, Strength }
                 Spacer(Modifier.height(12.dp))
                 NoiseSegments(tr("降噪档位", "Noise level"), primary,
                     primary.map { if (it == 2 && (10 in primary || narrow)) tr("通透", "Ambient") else noiseName(it) },
-                    group ?: 1, enabled, tonal = false) { family ->
+                    group, enabled, tonal = false) { family ->
                     noiseTarget(family, options, if (family == 10) lastAdaptive else lastLevel)?.let(::commit)
                 }
                 AnimatedContent(targetState = secondary, contentAlignment = Alignment.TopCenter,
@@ -144,9 +146,9 @@ private enum class NoisePicker { All, Strength }
                     }
                 }
             }
-            if (other.isNotEmpty()) FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp),
+            if (primary.size < 2 && options.isNotEmpty()) FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                other.forEach { option ->
+                options.forEach { option ->
                     val active = option == mode
                     val label = noiseOptionName(option)
                     kit.Label(label, Modifier.background(if (active) colors.primary.copy(.16f) else colors.surface, CircleShape)

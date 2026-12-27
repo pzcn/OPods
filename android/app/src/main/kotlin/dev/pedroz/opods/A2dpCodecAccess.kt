@@ -11,6 +11,9 @@ import android.os.Build
 import android.os.Bundle
 import androidx.annotation.RequiresApi
 
+private val codecPlaceholder = Regex("""(?i)(?:unknown(?: codec)?|(?:codec\s*)?(?:0x[0-9a-f]+|-?\d+))""")
+internal fun vendorCodecLabel(name: String?) = name?.trim()?.takeUnless { it.isEmpty() || codecPlaceholder.matches(it) }
+
 /** Shared by the associated app and the Shizuku service. The OS checks the caller on each call. */
 @RequiresApi(33)
 internal object A2dpCodecAccess {
@@ -106,7 +109,7 @@ internal object A2dpCodecAccess {
                 -1442763265L, 2852204031L -> "ldac" to "LDAC"
                 327307049727L -> "lhdc-v5" to "LHDC V5"
                 BluetoothCodecType.CODEC_ID_OPUS -> "opus" to "Opus"
-                else -> "id-$id" to type.codecName.trim().ifEmpty { "Codec $id" }
+                else -> "id-$id" to (vendorCodecLabel(type.codecName) ?: return null)
             }
         } else {
             // Legacy OEM indices are not stable IDs. Only offer defined A2DP types here.

@@ -14,7 +14,7 @@ internal fun gameAudioEnabled(context: Context, address: String) =
 @Composable
 internal fun Screen.GameAudioAutomation() {
     val context = LocalContext.current
-    val types = s.options("gameSound")
+    val types = s.visibleOptions("gameSound")
     val games = s.device.obj("gamePackages")
     if (s.preview || s.address.isBlank() || games.keys().asSequence().none { games.number(it) in types }) return
     val access by vm.privileges(context).state.collectAsStateWithLifecycle()
@@ -94,7 +94,8 @@ internal class GameAudioLink(
         val controls = snapshot.obj("controls")
         val sound = controls.obj("gameSound")
         val actual = sound.number("value") ?: return true
-        val options = sound.arr("options").ints()
+        if (gameSoundLabel(actual) == null) return true
+        val options = sound.arr("options").ints().filter { gameSoundLabel(it) != null }
         val target = foreground?.let { snapshot.obj("gamePackages").number(it) }?.takeIf { it in options }
         // Never turn off the user's spatial or assistive settings to enter a game.
         if (target != null && listOf("spatial", "surround", "hearingAid").any {

@@ -16,7 +16,7 @@ internal class ActionResult(private val complete: (Any?, String?) -> Unit) {
     fun error(code: String, message: String? = null) = complete(null, message ?: when (code) {
         "backupInvalid", "backupVersion", "backupTooLarge" -> tr("备份格式或版本不受支持", "Invalid or unsupported backup")
         "backupIO" -> tr("无法读写文件", "Unable to access file")
-        else -> tr("操作失败", "Operation failed") + " · $code"
+        else -> tr("操作失败，请重试", "Operation failed. Try again.")
     })
 }
 
@@ -99,17 +99,18 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
     val hasFocusTrigger get() = online && device.optJSONObject("focusTrigger") != null
     fun focusGestureBindingLabel(): String? {
         for (k in keys.sorted()) {
-            if (!k.startsWith("gesture.")) continue
+            if (!k.isGestureKey()) continue
             if (effective(k) != 18) continue
             val parts = k.split(".")
-            if (parts.size != 4 || parts[2] != "1") continue
+            if (parts[2] != "1") continue
             val side = when (parts[1]) {
                 "1" -> tr("左耳", "Left")
                 "2" -> tr("右耳", "Right")
                 "4" -> tr("双耳", "Both earbuds")
                 else -> continue
             }
-            return "$side · ${gestureName(parts[3])}"
+            val gesture = gestureName(parts[3]) ?: continue
+            return "$side · $gesture"
         }
         return null
     }
@@ -269,8 +270,7 @@ internal class PodsViewModel(private val send: (JSONObject) -> Unit = Live::acti
             result == "timeout" || result == "wear")
         if (!initial && !failed && !shownInDialog && old.session == next.session && result != old.device.str("result") &&
             result.isNotBlank() && result != "accepted") {
-            val text = failureLabel(result)
-            if (text != result) notify(text)
+            resultLabel(result)?.let { notify(it) }
         }
         initial = false
     }

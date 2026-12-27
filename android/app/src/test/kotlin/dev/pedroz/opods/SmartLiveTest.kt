@@ -331,6 +331,25 @@ class SmartLiveTest {
         assertEquals("空间关", at(1600))
     }
 
+    @Test fun unknownControlReadingsDoNotAnnounceFalseSwitches() {
+        quiet()
+        for ((key, initial, next) in listOf(
+            Triple("anc", 1, 12), Triple("game", 0, 1), Triple("wind", 0, 1),
+            Triple("spatial", 1, 2), Triple("surround", 1, 0),
+        )) {
+            value(key, initial)
+            val before = LiveReadings.read(data)
+            value(key, 99)
+            val unknown = LiveReadings.read(data)
+            assertNull(key, unknown.change(before, data, settings))
+            value(key, next)
+            val after = LiveReadings.read(data)
+            assertNull(key, after.change(unknown, data, settings))
+            assertNotNull(key, after.change(before, data, settings))
+            controls.remove(key)
+        }
+    }
+
     @Test fun adaptiveChangesDistinguishModeAndRange() {
         quiet()
         value("anc", 1)

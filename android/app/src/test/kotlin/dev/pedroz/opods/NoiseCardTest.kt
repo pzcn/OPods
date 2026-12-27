@@ -103,15 +103,29 @@ class NoiseCardTest {
         ui.mainClock.autoAdvance = true
     }
 
-    @Test fun adaptiveAndAdditionalModesFollowReportedCapabilities() {
+    @Test fun unknownModesAreNeverOfferedBesideAdaptiveOrInThePicker() {
         show()
         ui.onNodeWithText("自适应").assertDoesNotExist()
         ui.runOnIdle { report(1, listOf(1, 2, 5, 10, 99)) }
         ui.onNodeWithText("自适应").performClick()
         ui.runOnIdle { report(10, listOf(1, 2, 5, 10, 99)) }
         ui.onNodeWithText("自适应降噪范围").assertDoesNotExist()
-        ui.onNodeWithText("模式 99").performClick()
-        ui.runOnIdle { assertEquals(listOf(10, 99), sent) }
+        ui.onNodeWithText("模式 99").assertDoesNotExist()
+        ui.onNodeWithText("降噪控制").performClick()
+        ui.onNodeWithText("模式 99").assertDoesNotExist()
+        ui.onNode(hasText("关闭") and hasAnyAncestor(isDialog())).performClick()
+        ui.runOnIdle { assertEquals(listOf(10, 1), sent) }
+    }
+
+    @Test fun unknownCurrentDoesNotSelectOffAndOnlyKnownTargetsCanBeSent() {
+        show()
+        ui.runOnIdle { report(99, listOf(99)) }
+        ui.onNodeWithText("暂无可用模式").assertIsDisplayed()
+        ui.onNodeWithText("模式 99").assertDoesNotExist()
+        ui.runOnIdle { report(99, listOf(99, 1, 2, 5)) }
+        ui.onNodeWithText("关闭").assertIsNotSelected().performClick()
+        ui.runOnIdle { assertEquals(listOf(1), sent) }
+        assertEquals(null, noiseTarget(99, listOf(99)))
     }
 
     @Test fun adaptiveLevelsOnlyAppearUnderAdaptiveAndKeepTheirModeIds() {

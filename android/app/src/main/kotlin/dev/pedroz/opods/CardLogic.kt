@@ -76,7 +76,8 @@ object CardLogic {
         )
     }
     fun title(model: String, ancMode: Int?, config: NotifConfig): String {
-        return if (config.titleAnc && ancMode != null) "$model · ${noise(ancMode)}" else model
+        val mode = ancMode?.takeIf { config.titleAnc }?.let(::noise)
+        return if (mode == null) model else "$model · $mode"
     }
 
     fun body(
@@ -130,6 +131,7 @@ object CardLogic {
     }
 
     fun nextNoise(current: Int, allowed: List<Int>): Int? {
+        if (!isKnownNoiseMode(current)) return null
         // A headset may expose specific strengths but no generic ANC command.
         val index = noiseGroups.indexOf(noiseFamily(current))
         if (index < 0) return null
@@ -142,16 +144,17 @@ object CardLogic {
 
     private val noiseGroups = listOf(1, 5, 10, 2)
 
-    fun noise(mode: Int) = when (mode) {
+    fun noise(mode: Int): String? = when (mode) {
         1 -> tr("降噪关", "ANC off")
         2 -> tr("通透", "Transparency")
         6 -> tr("人声增强", "Voice boost")
         3 -> tr("轻度降噪", "Light ANC")
         4 -> tr("深度降噪", "Deep ANC")
+        5 -> tr("降噪开", "ANC")
         7 -> tr("智能降噪", "Smart ANC")
         8 -> tr("中度降噪", "Moderate ANC")
         10, in adaptiveLevels -> noiseName(10)
-        else -> tr("降噪开", "ANC")
+        else -> null
     }
 
     fun codecName(code: Int?): String? = when (code) {

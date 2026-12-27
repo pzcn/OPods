@@ -26,8 +26,12 @@ import kotlinx.coroutines.delay
 
 @Composable internal fun DeviceIcon(icon: Int, tint: Color = colors.primary) = DetailIcon(icon, tint = tint)
 
+// Group 5 contains read-only controls on legacy models.
+private val gestureKey = Regex("""gesture\.[124]\.[156]\.[1-6]""")
+internal fun String.isGestureKey() = matches(gestureKey)
+
 @Composable internal fun Screen.DeviceGestures() {
-    val cycles = s.keys.filter { it.startsWith("cycle") && s.effective(it) != null }.sorted()
+    val cycles = listOf("cycle", "cycleRight").filter { s.effective(it) != null }
     val separate = "cycleRight" in cycles || s.controls.obj("cycle").optBoolean("perEar")
     if (cycles.isNotEmpty()) kit.Panel {
         cycles.forEachIndexed { index, k ->
@@ -62,9 +66,9 @@ import kotlinx.coroutines.delay
     val calls = tr("通话", "Calls")
     val hidden = tr("隐藏手势", "Hidden gestures")
     val groups = mutableMapOf<String, MutableList<Pair<String, String>>>()
-    for (k in s.keys.filter { it.startsWith("gesture.") }.sorted()) {
+    for (k in s.keys.filter { it.isGestureKey() }.sorted()) {
         val parts = k.split(".")
-        if (parts.size != 4 || s.effective(k) == null) continue
+        if (s.effective(k) == null) continue
         val ear = ears[parts[1]] ?: continue
         val call = parts[2] == "6"
         val experimental = s.controls.obj(k).optBoolean("experimental")
@@ -72,7 +76,7 @@ import kotlinx.coroutines.delay
         val title = listOfNotNull(
             ear.takeIf { call || experimental },
             calls.takeIf { call && experimental },
-            gestureName(parts[3]),
+            gestureName(parts[3]) ?: continue,
         ).joinToString(" · ")
         groups.getOrPut(section) { mutableListOf() }.add(k to title)
     }
@@ -83,7 +87,7 @@ import kotlinx.coroutines.delay
             rows.forEachIndexed { index, (k, title) ->
                 if (index > 0) DeviceDivider()
                 val actual = s.effective(k)
-                if (actual != null && s.options(k).none { it != actual }) {
+                if (actual != null && s.visibleOptions(k).none { it != actual }) {
                     kit.Info(title, value = s.optionName(k, actual), locked = true)
                 } else {
                     Setting(k, title)

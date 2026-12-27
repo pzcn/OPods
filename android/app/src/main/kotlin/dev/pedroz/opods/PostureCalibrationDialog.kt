@@ -102,7 +102,7 @@ private suspend fun Screen.awaitCalibration(previous: Long): String {
     }
     val guide = when {
         success -> null
-        failed -> result?.let { failureLabel(it).takeUnless { label -> label == it } }
+        failed -> result?.let(::resultLabel)
             ?: failureLabel("postureCalibrationFailed")
         running -> tr("平视前方，保持头部静止。", "Look straight ahead and hold your head still.")
         else -> tr("坐直并平视前方，倒计时 3 秒后开始校准。", "Sit upright and look straight ahead. Calibration begins after a 3-second countdown.")

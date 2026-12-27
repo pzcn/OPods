@@ -685,13 +685,14 @@ private fun liveGroupSummary(group: LiveEventGroup, opt: LiveOptions): String {
 private fun demoNoiseMode(s: PodsState): Int? {
     if (!s.online) return 7
     val modes = s.options("anc")
-    return listOf(7, 5, 4, 8, 3, 10, 12, 11, 13, 2, 6, 1).firstOrNull(modes::contains) ?: s.value("anc")
+    return listOf(7, 5, 4, 8, 3, 10, 12, 11, 13, 2, 6, 1).firstOrNull(modes::contains)
+        ?: s.value("anc")?.takeIf(::isKnownNoiseMode)
 }
 
 private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoScene> {
     fun show(k: String) = opt.enabled(k) && liveEventAvailable(s, k)
     val level = if (opt.step == 0) 76 else (76 - opt.step).coerceAtLeast(10)
-    val noise = demoNoiseMode(s)?.let(::noiseName)
+    val noise = demoNoiseMode(s)?.let(CardLogic::noise)
     val idle = when {
         opt.content == "icon" -> ""
         opt.content == "anc" && noise != null -> noise
@@ -896,7 +897,8 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
     val rightOnly = scene == DemoScene.Right
     val liveOpt = LiveOptions.fromJson(env.obj("liveOptions"))
 
-    var demoAnc by remember(scene) { mutableStateOf(demoNoiseMode(state)) }
+    val initialNoise = demoNoiseMode(state)
+    var demoAnc by remember(scene, initialNoise) { mutableStateOf(initialNoise) }
     var demoGame by remember(scene) { mutableIntStateOf(if (scene == DemoScene.Game) 1 else 0) }
     var demoWind by remember(scene) { mutableIntStateOf(0) }
     var demoSpatial by remember(scene) { mutableIntStateOf(0) }
@@ -953,7 +955,7 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
         LiveGlyphKind.Ring -> if (dark) Color(0xFFFFC77A) else Color(0xFFA85B00)
         else -> colors.primary
     }
-    val ancLabel = anc?.let { if (it in adaptiveLevels) noiseName(10) else noiseName(it) }
+    val ancLabel = anc?.let(CardLogic::noise)
     val title = finder ?: warning ?: if (env.optBoolean("notifTitleAnc") && ancLabel != null) "$model · $ancLabel" else model
     val subtitle = listOfNotNull("OPods", model.takeIf { finder == null && warning != null }, codecText.takeIf { finder == null }).joinToString(" · ")
     val showBuds = env.optBoolean("notifBuds", true)
@@ -983,20 +985,23 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
     val minBud = listOfNotNull(left, right).minOrNull()
     val progress = if (finder == null && env.optBoolean("notifProgress", true)) minBud else null
 
-    val order = env.arr("notifActions").strings()
+    val order = QuickActions.clean(env.arr("notifActions"))
+    val demoNoise = if (!actual && anc != null) {
+        QuickActions.noise(anc, if (state.online) state.options("anc") else listOf(1, 7, 2))
+    } else null
     val actionButtons: List<Pair<String, String>> = when {
         finder != null && scene != null -> listOf("stop" to tr("停止响铃", "Stop ringing"))
-        scene == null && (state.ready || finder != null) ->
+        scene == null && (state.online || finder != null) ->
             QuickActions.resolve(state.device, order).map { it.key to it.label }
-        else -> order.take(3).map { key ->
+        else -> order.mapNotNull { key ->
             key to when (key) {
-                "anc" -> if (anc == 1) noiseName(7) else if (anc == 2) tr("通透关", "Ambient off") else noiseName(2)
+                "anc" -> demoNoise?.label ?: return@mapNotNull null
                 "game" -> if (demoGame == 0) tr("低延迟开", "Low latency on") else tr("低延迟关", "Low latency off")
                 "wind" -> if (demoWind == 0) tr("抗风噪开", "Wind on") else tr("抗风噪关", "Wind off")
                 "spatial" -> if (demoSpatial == 0) tr("固定声场", "Fixed") else tr("空间关", "Spatial off")
-                else -> controlName(key)
+                else -> return@mapNotNull null
             }
-        }
+        }.take(3)
     }
 
     val cardBg = colors.cardHigh.copy(alpha = if (dark) 0.72f else 0.90f)
@@ -1059,8 +1064,7 @@ private fun rememberLiveScenes(opt: LiveOptions, s: PodsState): List<LiveDemoSce
                             .clickable(enabled = scene != null) {
                                 when (key) {
                                     "stop" -> { stopped = true; onFeedback?.invoke(tr("已停止响铃", "Stopped")) }
-                                    "anc" -> {
-                                        val next = when (anc) { 7, 4, 5 -> 2; 2 -> 1; else -> 7 }
+                                    "anc" -> demoNoise?.target?.let { next ->
                                         demoAnc = next
                                         onFeedback?.invoke(noiseName(next))
                                     }

@@ -200,6 +200,22 @@ class QuickActionsTest {
         }
     }
 
+    @Test fun unknownModesDoNotBecomeButtonsOrActiveTiles() {
+        control("anc", 1, 1, 9, 12, 14)
+        val button = actions().single()
+        assertChange(button, "anc", 12, "自适应")
+        control("anc", 14, 1, 9, 12, 14)
+        control("spatial", 3, 0, 1, 2, 3)
+        control("surround", 0, 0, 1)
+        control("game", 7, 0, 1, 7)
+        control("gaming", 0, 0, 1)
+        control("wind", 2, 0, 1, 2)
+        assertTrue(actions().isEmpty())
+        assertTrue(widget().isEmpty())
+        assertNull(command(button))
+        for (key in order) assertEquals(Tile.STATE_UNAVAILABLE, tile(key).state)
+    }
+
     @Test fun tileAndWidgetRespectCommandGatesEvenWhenAncIsNotAPreferredButton() {
         control("anc", 7, 1, 7, 10, 2)
         val button = actions().single()

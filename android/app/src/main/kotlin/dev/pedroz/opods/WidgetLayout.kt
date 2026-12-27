@@ -91,20 +91,20 @@ internal class WidgetLayout(private val app: Context, private val data: WidgetCo
     }
 
     private fun RemoteViews.button(action: QuickAction?, container: Int, icon: Int, label: Int) {
-        show(container, action != null)
-        if (action == null) return
-        val source = action.source ?: 0
+        val source = action?.source ?: return show(container, false)
         val on = if (action.key == "anc") source != 1 else source > 0
         val (glyph, name) = when (action.key) {
             "anc" -> R.drawable.ic_tile_noise to when (source) {
                 2 -> tr("通透", "Ambient")
                 5 -> tr("降噪", "ANC")
-                else -> CardLogic.noise(source)
+                else -> CardLogic.noise(source) ?: return show(container, false)
             }
             "game", "gaming" -> R.drawable.ic_card_game to tr("低延迟", "Gaming")
             "wind" -> R.drawable.ic_tile_wind to tr("抗风噪", "Wind")
-            else -> R.drawable.ic_tile_spatial to if (source == 2) tr("头追", "Tracking") else tr("空间", "Spatial")
+            "spatial", "surround" -> R.drawable.ic_tile_spatial to if (source == 2) tr("头追", "Tracking") else tr("空间", "Spatial")
+            else -> return show(container, false)
         }
+        show(container, true)
         val color = if (on) app.getColor(R.color.widget_on_accent) else ink
         setInt(container, "setBackgroundResource", if (on) R.drawable.widget_chip_active else R.drawable.widget_chip)
         setImageViewResource(icon, glyph)

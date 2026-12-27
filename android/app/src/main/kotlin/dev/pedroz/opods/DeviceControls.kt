@@ -9,38 +9,77 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
-internal fun codec(n: Int?) = when (n) {
+internal fun codec(n: Int?) = codecLabel(n) ?: "—"
+
+private fun codecLabel(n: Int?) = when (n) {
     1 -> "SBC"; 2 -> "AAC"; 3 -> "LDAC"; 4 -> "aptX"; 5 -> "aptX HD"; 6 -> "aptX Adaptive"
-    7 -> "LHDC"; 8 -> "LHDC V5"; else -> "—"
+    7 -> "LHDC"; 8 -> "LHDC V5"; else -> null
+}
+
+internal fun gameSoundLabel(target: Int): String? = when (target) {
+    0 -> tr("关闭", "Off")
+    1 -> tr("和平精英音效", "Peacekeeper Elite")
+    3 -> tr("射击游戏音效", "FPS shooter")
+    else -> null
+}
+
+private fun PodsState.eqLabel(target: Int): String? {
+    device.arr("curves").objects().firstOrNull { it.number("id") == target }?.let {
+        return it.str("name").ifBlank { tr("自定义", "Custom") }
+    }
+    val modes = device.obj("eqModes")
+    modes.number(target.toString())?.let { return presetName(it) }
+    // Older profiles supply preset slots without names. Never use a raw slot as a label.
+    if (modes.length() != 0) return null
+    val slots = options("eq").distinct().filter { it >= 0 }.sorted()
+    val letter = ('A'..'Z').elementAtOrNull(slots.indexOf(target)) ?: return null
+    return tr("预设 $letter", "Preset $letter")
 }
 
 internal fun PodsState.optionName(key: String, target: Int): String {
-    val c = controls.obj(key)
+    optionLabel(key, target)?.let { return it }
+    if (key.startsWith("gesture.")) readOnlyActionName(target)?.let { return it }
+    return tr("耳机当前设置", "Set on earbuds")
+}
+
+// Preserve the protocol snapshot. Only offer targets that we can describe to the user.
+internal fun PodsState.visibleOptions(key: String): List<Int> {
+    val values = options(key).distinct()
+    return when (key) {
+        in levels, "dialogDelay" -> values
+        "anc" -> values.filter(::isKnownNoiseMode)
+        else -> values.filter { optionLabel(key, it) != null }
+    }
+}
+
+internal fun PodsState.optionLabel(key: String, target: Int): String? {
     return when {
-        key == "anc" -> noiseOptionName(target)
-        key == "codec" || key == "earbudCodec" -> codec(target)
-        key == "headAction" -> if (target == 0) tr("点头接听，摇头拒接", "Nod to answer, shake to decline")
-            else tr("摇头接听，点头拒接", "Shake to answer, nod to decline")
+        key == "anc" -> target.takeIf(::isKnownNoiseMode)?.let(::noiseOptionName)
+        key == "codec" || key == "earbudCodec" -> codecLabel(target)
+        key == "headAction" -> when (target) {
+            0 -> tr("点头接听，摇头拒接", "Nod to answer, shake to decline")
+            1 -> tr("摇头接听，点头拒接", "Shake to answer, nod to decline")
+            else -> null
+        }
         key == "dialogDelay" -> if (target == 0) tr("不自动恢复", "Manual") else tr("$target 秒", "$target s")
         key == "prompt" && device.optBoolean("promptVolumePercent") -> "${target * 10}%"
         key == "tapLevel" && target == device.number("tapDefault") -> tr("$target（默认）", "$target (default)")
-        key == "eq" -> device.arr("curves").objects().firstOrNull { it.number("id") == target }?.str("name")
-            ?: device.obj("eqModes").number(target.toString())?.let(::presetName)
-            ?: tr("预设", "Preset") + " " + (options(key).indexOf(target) + 1)
-        key.startsWith("gesture.") -> actionName(if (c.optBoolean("oldTracks") && target in 4..5) target + 1 else target)
+        key in levels -> target.toString()
+        key == "eq" -> eqLabel(target)
+        key.startsWith("gesture.") -> actionName(if (target in 4..5 && controls.obj(key).optBoolean("oldTracks")) target + 1 else target)
         key == "spatial" -> when (target) {
-            0 -> tr("关闭", "Off"); 1 -> tr("固定声场", "Fixed"); 2 -> tr("头部追踪", "Head tracking"); else -> "$target"
-        }
-        key == "gameSound" -> when (target) {
             0 -> tr("关闭", "Off")
-            1 -> tr("和平精英音效", "Peacekeeper Elite")
-            3 -> tr("射击游戏音效", "FPS shooter")
-            else -> tr("游戏音效 $target", "Game sound $target")
+            1 -> tr("固定声场", "Fixed")
+            2 -> tr("头部追踪", "Head tracking")
+            else -> null
         }
-        key == "priority" -> device.arr("peers").optJSONObject(target)?.str("name") ?: tr("自动", "Auto")
-        options(key).toSet() == setOf(0, 1) -> if (target == 1) tr("开启", "On") else tr("关闭", "Off")
-        key.startsWith("cycle") -> cycleBits.filter { target and it != 0 }.joinToString(" · ", transform = ::cycleLabel)
-        else -> target.toString()
+        key == "gameSound" -> gameSoundLabel(target)
+        key == "priority" -> if (target == -1) tr("自动", "Auto")
+            else device.arr("peers").optJSONObject(target)?.str("name")?.takeIf { it.isNotBlank() }
+        key.startsWith("cycle") -> cycleBits.filter { target and it != 0 }
+            .joinToString(" · ", transform = ::cycleLabel).ifEmpty { null }
+        target in 0..1 && knownControlName(key) != null -> if (target == 1) tr("开启", "On") else tr("关闭", "Off")
+        else -> null
     }
 }
 
@@ -52,7 +91,7 @@ internal fun cycleLabel(bit: Int) = when (bit) {
     1 -> noiseName(1)
     4 -> tr("通透", "Ambient")
     2048 -> noiseName(10)
-    else -> bit.toString()
+    else -> "—"
 }
 
 private val levels = listOf("low", "mid", "high", "boost", "prompt", "tapLevel")
@@ -135,8 +174,8 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
                 val summary = buildList {
                     if (s.effective("gaming") == 1) add(tr("已开启", "On"))
                     else if (s.effective("game") == 1) add(tr("低延迟已开启", "Low latency"))
-                    val soundType = s.effective("gameSound")?.takeIf { it > 0 }
-                    if (soundType != null) add(s.optionName("gameSound", soundType))
+                    val soundType = s.effective("gameSound")?.takeIf { it > 0 }?.let(::gameSoundLabel)
+                    if (soundType != null) add(soundType)
                     else if (s.effective("gameAudio") == 1) add(tr("音效强化", "Enhanced audio"))
                 }.joinToString(" · ").ifEmpty { null }
                 kit.Link(Page.Game.title, summary, enabled = s.online, icon = R.drawable.ic_card_game) { go(Page.Game) }
@@ -144,12 +183,12 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         }
     }
 
-    val gestures = s.value("camera") != null || keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }
+    val gestures = s.value("camera") != null || keys.any { it == "cycle" || it == "cycleRight" || it.isGestureKey() }
     val peers = "dual" in keys || "peers" in keys || s.device.arr("peers").length() > 0
     val known = audioKeys + noiseKeys + soundRows + gameKeys + fitRows + toneKeys + connectionRows + listOf("eco", "dual", "priority",
         "camera", "offlineZen", "voiceCommand", "codec", "codecs", "earbudCodec", "fitLeft", "fitRight", "personalSaved", "peers", "bands", "curves", "hearing")
-    // Keep new controls accessible even before they are assigned a dedicated position.
-    val other = keys.filter { it !in known && !it.contains('.') && !it.startsWith("posture") && !it.startsWith("cycle") }
+    val other = keys.filter { it !in known && !it.contains('.') && !it.startsWith("posture") &&
+        !it.startsWith("cycle") && knownControlName(it) != null }
     val fit = fitRows.filter(keys::contains) + other.sorted()
     val tones = toneKeys.any(keys::contains)
     val voice = "voiceCommand" in keys
@@ -203,18 +242,18 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     ))
 }
 
-/** Slot zero disables master tuning. Custom curves remain available under EQ & sound effects. */
+/** Slot zero is a real preset. Its sound depends on the device profile. */
 @Composable private fun Screen.MasterTuning() = key(s.session, s.deviceId) {
     val current = s.effective("eq")
-    val presets = s.options("eq").distinct().sortedBy { it != 0 }
+    val presets = s.visibleOptions("eq")
     val title = controlName("eq") + if ("eq" in s.busy) " …" else ""
     val icon = R.drawable.ic_control_tuning
     if (current == null || presets.isEmpty()) {
         kit.Link(title, null, enabled = false, icon = icon) {}
     } else {
-        // A custom curve is not slot 0. An explicit final entry keeps Off selectable.
+        // Keep a current custom curve visible without adding it to the writable preset list.
         val choices = if (current in presets) presets else presets + current
-        val labels = choices.map { if (it == 0) tr("关闭", "Off") else s.optionName("eq", it) }
+        val labels = choices.map { s.optionName("eq", it) }
         kit.Choice(title, labels, choices.indexOf(current), enabled = s.canEdit("eq") && choices.size > 1,
             icon = icon, style = ChoiceStyle.Menu) {
             val target = choices[it]
@@ -245,7 +284,7 @@ internal fun controlIcon(key: String) = when (key) {
     enableNotice: String? = null,
 ) = key(k, s.deviceId, s.session) {
     val actual = s.effective(k)
-    val values = s.options(k).distinct()
+    val values = s.visibleOptions(k)
     var requested by remember { mutableStateOf<Int?>(null) }
     val editable = s.canEdit(k)
     val label = if (k in s.busy) "$title …" else title

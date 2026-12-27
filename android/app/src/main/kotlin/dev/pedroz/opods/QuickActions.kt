@@ -28,16 +28,15 @@ internal object QuickActions {
         return List(values.length()) { values.optInt(it, -1) }
     }
 
-    private fun noise(control: JSONObject?): QuickAction? {
-        val current = control?.optInt("value", -1) ?: return null
-        val target = CardLogic.nextNoise(current, options(control)) ?: return null
+    fun noise(current: Int, allowed: List<Int>): QuickAction? {
+        val target = CardLogic.nextNoise(current, allowed) ?: return null
         val label = if (target == 1) {
             when (noiseFamily(current)) {
                 2 -> tr("通透关", "Transparency off")
                 10 -> tr("自适应关", "Adaptive off")
                 else -> tr("降噪关", "ANC off")
             }
-        } else CardLogic.noise(target)
+        } else CardLogic.noise(target) ?: return null
         return QuickAction("anc", label, current, target)
     }
 
@@ -115,9 +114,13 @@ internal object QuickActions {
             return@buildMap
         }
         if (writable && pendingTask == null && runningTask(snapshot) == null) {
-            noise(control("anc"))?.let { put("anc", it) }
-            (toggle("game", tr("低延迟", "Low latency")) ?: toggle("gaming", tr("低延迟", "Low latency")))?.let { put("game", it) }
-            (spatial(control("spatial")) ?: toggle("surround", tr("空间", "Spatial")))?.let { put("spatial", it) }
+            control("anc")?.let { noise(it.optInt("value", -1), options(it)) }?.let { put("anc", it) }
+            // A reported but unfamiliar mode must not silently switch to a different control.
+            val latency = if (control("game")?.number("value") != null) "game" else "gaming"
+            toggle(latency, tr("低延迟", "Low latency"))?.let { put("game", it) }
+            val field = control("spatial")
+            val space = if (field?.number("value") != null) spatial(field) else toggle("surround", tr("空间", "Spatial"))
+            space?.let { put("spatial", it) }
             toggle("wind", tr("抗风噪", "Wind"))?.let { put("wind", it) }
         }
         // Keep buttons in place and only mark controls currently awaiting confirmation.
