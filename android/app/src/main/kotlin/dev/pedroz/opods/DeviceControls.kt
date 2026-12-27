@@ -326,7 +326,13 @@ internal fun controlIcon(key: String) = when (key) {
     LaunchedEffect(s.session) {
         if (!s.preview && !active) command("refreshWear")
     }
-    kit.Dialog(controlName("ring"), null, dismiss) {
+    kit.Dialog(controlName("ring"), null, dismiss, actions = {
+        DialogActions(tr("取消", "Cancel"),
+            if (active) tr("停止响铃", "Stop ringing") else tr("双耳响铃", "Ring both"), dismiss, {
+                write("ring", if (active) 0 else 1)
+                dismiss()
+            }, enabled = active || (s.ringReady && s.accepts("ring", 1)))
+    }) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             FinderIllustration(
                 ringing = s.finderRinging,
@@ -344,19 +350,6 @@ internal fun controlIcon(key: String) = when (key) {
                 size = 14,
                 color = if (s.anyWorn) colors.error else colors.muted,
             )
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                kit.Action(tr("取消", "Cancel"), Modifier.weight(1f), click = dismiss)
-                kit.Action(
-                    if (active) tr("停止响铃", "Stop ringing") else tr("双耳响铃", "Ring both"),
-                    Modifier.weight(1f),
-                    enabled = active || (s.ringReady && s.accepts("ring", 1)),
-                    primary = true,
-                ) {
-                    write("ring", if (active) 0 else 1)
-                    dismiss()
-                }
-            }
         }
     }
 }
@@ -395,7 +388,12 @@ internal fun controlIcon(key: String) = when (key) {
             "personal" -> tr("请保持安静，校准时不要说话或调整耳机。", "Stay in a quiet place. Avoid talking or adjusting the earbuds during calibration.")
             else -> tr("轻旋耳塞使其贴合耳道，保持安静。", "Twist the earbuds gently for a snug seal and stay quiet.")
         }
-        kit.Dialog(title, null, { asking = false }) {
+        kit.Dialog(title, null, { asking = false }, actions = {
+            DialogActions(tr("取消", "Cancel"), tr("确认", "Confirm"), { asking = false }, {
+                asking = false
+                write(k, 1)
+            })
+        }) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 TaskIllustration(task = k, active = false, height = 150.dp)
                 Spacer(Modifier.height(12.dp))
@@ -411,14 +409,6 @@ internal fun controlIcon(key: String) = when (key) {
                 )
                 Spacer(Modifier.height(10.dp))
                 kit.Label(guide, size = 14, color = colors.muted)
-                Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { asking = false }
-                    kit.Action(tr("确认", "Confirm"), Modifier.weight(1f), enabled = true, primary = true) {
-                        asking = false
-                        write(k, 1)
-                    }
-                }
             }
         }
     }

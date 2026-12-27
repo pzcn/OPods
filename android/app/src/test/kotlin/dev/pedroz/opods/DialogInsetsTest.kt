@@ -14,14 +14,11 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -38,15 +35,33 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = "w390dp-h844dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class SheetInsetsTest {
+class DialogInsetsTest {
     @get:Rule val ui = createComposeRule()
 
-    @Test fun regularSheet() = checkSheet(MiuixKit, GlassMode.Off)
-    @Test fun glassSheet() = checkSheet(MiuixKit, GlassMode.Standard)
-    @Test fun liquidSheet() = checkSheet(MiuixKit, GlassMode.Ultra)
-    @Test fun materialSheet() = checkSheet(Md3eKit, GlassMode.Off)
+    @Test fun regularDialog() = checkDialog(MiuixKit, GlassMode.Off)
+    @Test fun glassDialog() = checkDialog(MiuixKit, GlassMode.Standard)
+    @Test fun liquidDialog() = checkDialog(MiuixKit, GlassMode.Ultra)
+    @Test fun materialDialog() = checkDialog(Md3eKit, GlassMode.Off)
 
-    private fun checkSheet(renderer: PodsKit, mode: GlassMode) {
+    @Test fun veryShortWindowKeepsBothInputAndActionsReachable() {
+        ui.setContent {
+            Md3eKit.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "vivid", false)) {
+                Box(Modifier.fillMaxWidth().height(148.dp)) {
+                    DialogBody(
+                        actions = { Box(Modifier.fillMaxWidth().height(104.dp).testTag("actions")) },
+                        heading = { Spacer(Modifier.height(84.dp)) },
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(60.dp).testTag("input"))
+                    }
+                }
+            }
+        }
+        ui.onNodeWithTag("input").assertIsDisplayed()
+        ui.onNodeWithTag("actions").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("input").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun checkDialog(renderer: PodsKit, mode: GlassMode) {
         lateinit var host: View
         var bottom = 0f
         val open = mutableStateOf(false)
@@ -54,12 +69,14 @@ class SheetInsetsTest {
             renderer.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "vivid", false, mode)) {
                 kit.Shell(emptyList(), 0, true, select = {}) {
                     if (!open.value) return@Shell
-                    kit.Sheet("Settings", {}) {
+                    kit.Dialog("Settings", null, {}, actions = {
                         val view = LocalView.current
                         SideEffect { host = view }
-                        Spacer(Modifier.height(940.dp))
                         Box(Modifier.fillMaxWidth().height(48.dp).testTag("last-action")
                             .onGloballyPositioned { bottom = it.boundsInWindow().bottom })
+                    }) {
+                        Spacer(Modifier.height(940.dp))
+                        Box(Modifier.fillMaxWidth().height(48.dp).testTag("last-content"))
                     }
                 }
             }
@@ -77,8 +94,12 @@ class SheetInsetsTest {
                 ViewCompat.dispatchApplyWindowInsets(host, insets)
             }
             ui.mainClock.advanceTimeBy(450)
-            ui.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag("last-action")))
-                .performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> assertTrue(scroll(0f, 10_000f)) }
+            ui.onNodeWithTag("last-action").assertIsDisplayed()
+            val before = ui.runOnIdle { bottom }
+            val lastContent = ui.onNodeWithTag("last-content")
+            if (nav == 0) lastContent.assertIsNotDisplayed()
+            lastContent.performScrollTo().assertIsDisplayed()
+            ui.runOnIdle { assertEquals(before, bottom, 1f) }
             ui.onNodeWithTag("last-action").assertIsDisplayed()
             return ui.runOnIdle {
                 assertTrue(bottom > 0f)

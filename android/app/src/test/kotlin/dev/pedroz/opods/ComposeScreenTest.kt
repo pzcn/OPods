@@ -16,6 +16,7 @@ import org.robolectric.annotation.GraphicsMode
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.core.view.drawToBitmap
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -48,6 +49,16 @@ class ComposeScreenTest {
         val directory = System.getenv("OPODS_CAPTURE_DIR") ?: return
         if (settle) ui.mainClock.advanceTimeBy(950)
         val image = (node ?: ui.onRoot()).captureToImage().asAndroidBitmap()
+        java.io.File(directory, "$name.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    // Dialogs have a separate window. Robolectric cannot PixelCopy those via captureToImage().
+    private fun captureDialog(name: String) {
+        val directory = System.getenv("OPODS_CAPTURE_DIR") ?: return
+        ui.mainClock.advanceTimeBy(950)
+        val image = ui.runOnIdle {
+            requireNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog().window).decorView.drawToBitmap()
+        }
         java.io.File(directory, "$name.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -1832,10 +1843,15 @@ class ComposeScreenTest {
                 "activeTask" to if (busy) "fit" else null, "earbudBattery" to history)))
         val current = mutableStateOf(state("preview", partial))
         val readOnly = mutableStateOf(false)
+        val destination = mutableStateOf(page)
+        val recordType = mutableStateOf("")
         ui.setContent {
             renderer.Theme(liquidAppearance.copy(glass = GlassMode.Off)) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Screen(current.value, vm, read, {}, {}, {}, readOnly.value).HealthPage(page)
+                    val screen = Screen(current.value, vm, read, { destination.value = it }, {}, {},
+                        readOnly.value, batteryRecordType = recordType)
+                    if (destination.value == Page.BatteryRecords) screen.EarbudBatteryRecords()
+                    else screen.HealthPage(page)
                 }
             }
         }
@@ -1866,8 +1882,12 @@ class ComposeScreenTest {
         ui.onNodeWithText("4 分钟").assertExists()
         ui.onNodeWithText("下降 9%").assertDoesNotExist()
         ui.onNodeWithText("查看全部 3 条").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(Page.BatteryRecords, destination.value) }
+        ui.onNodeWithText("24 小时").assertDoesNotExist()
         ui.onNodeWithText("下降 9%").assertExists()
         ui.runOnIdle { current.value = state("idle", partial) }
+        ui.onNodeWithText("耳机连接已变化").assertExists()
+        ui.runOnIdle { destination.value = page }
         ui.onNodeWithText("耳机电池记录").assertDoesNotExist()
         ui.onNodeWithText("下降 9%").assertDoesNotExist()
         ui.runOnIdle { current.value = state(id = 23) }
@@ -2179,7 +2199,8 @@ class ComposeScreenTest {
         ui.onNodeWithText("“挂断电话”").assertExists()
         ui.onNodeWithText("来电时拒接电话").assertExists()
         ui.onNodeWithText("“降噪模式”").assertDoesNotExist()
-        ui.onNodeWithText("完成").performScrollTo().performClick()
+        capture("voice-guide")
+        ui.onNodeWithText("完成").assertIsDisplayed().performClick()
         ui.runOnIdle { assertEquals(0, writes.size) }
         ui.onNodeWithText("快捷语音指令").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(listOf("voiceCommand" to 1), writes) }
@@ -2345,7 +2366,7 @@ class ComposeScreenTest {
         capture("gestures-focus")
     }
 
-    @Test fun settingsHidesLiveEnabledSummaryAndCustomColorOpensMiuixSheet() {
+    @Test fun settingsHidesLiveEnabledSummaryAndCustomColorOpensMiuixDialog() {
         vm.environment(json(
             ONBOARDING_COMPLETE to true,
             "liveSupported" to true,
@@ -2361,7 +2382,11 @@ class ComposeScreenTest {
         ui.onNodeWithText("主题与外观").performScrollTo().performClick()
         ui.onNodeWithText("自定义").performScrollTo().performClick()
         ui.onNodeWithText("自定义主题色").assertExists()
-        capture("color-picker-sheet")
+        capture("color-picker-dialog")
+        ui.onNode(hasSetTextAction()).performTextReplacement("12")
+        ui.onNodeWithText("应用").assertIsNotEnabled()
+        ui.onNode(hasSetTextAction()).performTextReplacement("#00A2FA")
+        ui.onNodeWithText("应用").assertIsEnabled()
         ui.onNodeWithText("取消").performClick()
     }
 
@@ -2507,6 +2532,23 @@ class ComposeScreenTest {
         ui.mainClock.advanceTimeBy(500)
     }
 
+    @Test fun licenseReaderReturnsToList() {
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        openAbout()
+        ui.onNodeWithText("开源许可").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(450)
+        ui.onNodeWithText("OPods · GPL-3.0").performClick()
+        ui.mainClock.advanceTimeBy(450)
+        ui.waitUntil(5_000) {
+            ui.onAllNodesWithText("GNU GENERAL PUBLIC LICENSE", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNode(isDialog()).assertDoesNotExist()
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.mainClock.advanceTimeBy(450)
+        ui.onNodeWithText("OPods · GPL-3.0").assertHasClickAction().assertIsDisplayed()
+    }
+
     @Test fun privacyPolicyOpensOfflineFromAbout() = checkPrivacyPolicy(MiuixKit, english = false)
 
     @Config(qualifiers = "w320dp-h560dp-xhdpi")
@@ -2577,6 +2619,36 @@ class ComposeScreenTest {
         ui.onNodeWithText("外观").assertExists()
     }
 
+    @Config(qualifiers = "w320dp-h560dp-xhdpi")
+    @Test fun largeEnglishDialogsKeepActionsAccessible() {
+        NativeLanguage.resolve("en", "en")
+        try {
+            val codeOpen = mutableStateOf(false)
+            ui.setContent {
+                CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(2f, 1.5f)
+                ) {
+                    Md3eKit.Theme(Appearance(true, Color(DEFAULT_SEED_COLOR), "vivid", false)) {
+                        if (codeOpen.value) EqCodeInput(listOf(62, 250, 1000, 4000, 8000, 16000), true, {}) {}
+                        else VoiceCommandGuide((1..13).toList())
+                    }
+                }
+            }
+            ui.onNodeWithText("Voice command guide").performClick()
+            ui.onNodeWithText("Done").assertIsDisplayed()
+            captureDialog("voice-guide-narrow")
+            ui.onNodeWithText("Decline an incoming call").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Done").assertIsDisplayed().performClick()
+            ui.runOnIdle { codeOpen.value = true }
+            ui.onNode(hasSetTextAction()).assertIsDisplayed().performTextReplacement("03vcqt")
+            ui.onNodeWithText("Preview").assertIsDisplayed().assertIsEnabled()
+            ui.onNodeWithText("Cancel").assertIsDisplayed()
+            captureDialog("eq-code-narrow")
+        } finally {
+            NativeLanguage.resolve("zh", "zh")
+        }
+    }
+
     @Test fun sharedEqIsPreviewedBeforeItCanCreateANewPreset() {
         val sent = mutableListOf<org.json.JSONObject>()
         val model = PodsViewModel { sent += it }
@@ -2593,6 +2665,7 @@ class ComposeScreenTest {
         ui.onNode(hasSetTextAction()).performTextReplacement("20681MQ4J")
         ui.onNodeWithText("预览").assertIsNotEnabled()
         ui.onNode(hasSetTextAction()).performTextReplacement("03vcqt")
+        captureDialog("eq-code")
         ui.onNodeWithText("预览").performClick()
         ui.mainClock.advanceTimeBy(400)
         ui.onNodeWithText("预览导入曲线").assertExists()
@@ -2608,7 +2681,7 @@ class ComposeScreenTest {
         }
     }
 
-    @Test fun masterTuningOpensBubbleAndEqualizerOpensSheet() {
+    @Test fun masterTuningOpensBubbleAndEqualizerOpensEditorPage() {
         vm.environment(json(ONBOARDING_COMPLETE to true))
         vm.accept(demoFrame())
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
@@ -2618,7 +2691,7 @@ class ComposeScreenTest {
         // Floating dropdown bubble has no dialog "取消" button.
         ui.onNodeWithText("取消").assertDoesNotExist()
         capture("master-tuning-bubble")
-        // Select a preset in the dropdown bubble and open Equalizer -> Create custom EQ sheet
+        // Select a preset in the dropdown bubble, then navigate to the editor.
         ui.onNodeWithText("丹拿特调").performClick()
         ui.mainClock.advanceTimeBy(450)
         // Bring the equalizer above the floating dock, which overlays the scroll viewport.
@@ -2639,9 +2712,13 @@ class ComposeScreenTest {
         }
         ui.mainClock.advanceTimeBy(150)
         ui.onNodeWithText("重置").assertIsEnabled()
-        capture("equalizer-sheet")
+        ui.onNode(isDialog()).assertDoesNotExist()
+        capture("equalizer-page")
         ui.onNodeWithText("重置").performClick().assertIsNotEnabled()
         ui.onNodeWithText("取消").performClick()
+        ui.mainClock.advanceTimeBy(450)
+        ui.onNodeWithText("新建自定义曲线").assertIsDisplayed()
+        ui.onNodeWithContentDescription("均衡器曲线画布").assertDoesNotExist()
         ui.runOnIdle { org.junit.Assert.assertTrue(writes.none { it.first == "curve" }) }
     }
 

@@ -11,8 +11,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,7 +47,6 @@ import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
@@ -60,7 +57,6 @@ import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.GlassStyles
 import top.yukonga.miuix.kmp.preference.*
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import top.yukonga.miuix.kmp.theme.*
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -722,7 +718,7 @@ internal object MiuixKit : PodsKit {
     @Composable override fun Confirmation(
         title: String, message: String, dismiss: () -> Unit, destructiveLabel: String?, confirm: () -> Unit,
     ) {
-        Dialog(title, message, dismiss) {
+        Dialog(title, message, dismiss, actions = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Action(tr("取消", "Cancel"), Modifier.weight(1f), click = dismiss)
                 if (destructiveLabel == null) {
@@ -739,7 +735,7 @@ internal object MiuixKit : PodsKit {
                     )
                 }
             }
-        }
+        }) {}
     }
 
     @Composable private fun WindowTitle(title: String) {
@@ -750,17 +746,21 @@ internal object MiuixKit : PodsKit {
         )
     }
 
-    @Composable override fun Dialog(title: String, message: String?, dismiss: () -> Unit, content: @Composable () -> Unit) {
+    @Composable override fun Dialog(
+        title: String, message: String?, dismiss: () -> Unit,
+        actions: (@Composable () -> Unit)?, content: @Composable () -> Unit,
+    ) {
         val backdrop = LocalGlassBackdrop.current
         val body = windowContent {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                if (backdrop == null) WindowTitle(title)
-                if (!message.isNullOrBlank()) Text(
-                    message, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    textAlign = TextAlign.Center, color = MiuixTheme.colorScheme.onSurfaceSecondary,
-                    fontSize = MiuixTheme.textStyles.body1.fontSize,
-                )
-                content()
+            Box(Modifier.dialogSafeArea()) {
+                DialogBody(actions, heading = { if (backdrop == null) WindowTitle(title) }) {
+                    if (!message.isNullOrBlank()) Text(
+                        message, modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center, color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                        fontSize = MiuixTheme.textStyles.body1.fontSize,
+                    )
+                    content()
+                }
             }
         }
         val glassMode = LocalGlassMode.current
@@ -784,44 +784,6 @@ internal object MiuixKit : PodsKit {
             )
         } else {
             WindowDialog(show = true, onDismissRequest = dismiss, content = body)
-        }
-    }
-
-    @Composable override fun Sheet(title: String, dismiss: () -> Unit, content: @Composable () -> Unit) {
-        val backdrop = LocalGlassBackdrop.current
-        val glassMode = LocalGlassMode.current
-        val body = windowContent {
-            if (backdrop == null) WindowTitle(title)
-            content()
-        }
-        val sheetBody: @Composable (PaddingValues) -> Unit = { padding ->
-            Column(
-                Modifier.fillMaxWidth().padding(padding)
-                    .sheetSafeArea()
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = if (backdrop == null) 16.dp else 12.dp),
-            ) { body() }
-        }
-        if (backdrop != null && glassMode == GlassMode.Ultra) {
-            val stroke = rememberGravityRotatedStroke(iosSpecular, extraDegrees = -45f)
-            GlassBottomSheet(
-                onDismissRequest = dismiss,
-                show = true,
-                backdrop = backdrop,
-                title = title,
-                stroke = stroke.value,
-            ) { innerPadding -> sheetBody(innerPadding) }
-        } else if (backdrop != null) {
-            GlassBottomSheet(
-                onDismissRequest = dismiss,
-                show = true,
-                backdrop = backdrop,
-                title = title,
-            ) { innerPadding -> sheetBody(innerPadding) }
-        } else {
-            WindowBottomSheet(show = true, onDismissRequest = dismiss) {
-                sheetBody(PaddingValues(0.dp))
-            }
         }
     }
 }

@@ -27,12 +27,12 @@ import org.json.JSONObject
     if (groups.isEmpty()) return
     Section(tr("耳机电池记录", "Earbud battery records"))
     for ((type, rows) in groups) key(s.session, type) {
-        val (title, icon) = when (type) {
-            "health" -> tr("电池健康", "Battery health") to R.drawable.ic_dash_power
-            "fastDrop" -> tr("异常掉电", "Rapid drain") to R.drawable.ic_dash_history
-            else -> tr("充电记录", "Charging history") to R.drawable.ic_dash_bolt
+        val title = batteryRecordTitle(type)
+        val icon = when (type) {
+            "health" -> R.drawable.ic_dash_power
+            "fastDrop" -> R.drawable.ic_dash_history
+            else -> R.drawable.ic_dash_bolt
         }
-        var showAll by remember { mutableStateOf(false) }
         kit.Panel {
             Row(Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -42,11 +42,34 @@ import org.json.JSONObject
             BatteryRecords(rows.take(2))
             if (rows.size > 2) {
                 kit.Divider()
-                kit.CommandRow(tr("查看全部 ${rows.size} 条", "View all ${rows.size} records")) { showAll = true }
+                kit.Link(tr("查看全部 ${rows.size} 条", "View all ${rows.size} records")) {
+                    batteryRecordType.value = type
+                    go(Page.BatteryRecords)
+                }
             }
         }
-        if (showAll && !readOnly) kit.Sheet(title, { showAll = false }) { BatteryRecords(rows) }
     }
+}
+
+internal fun batteryRecordTitle(type: String) = when (type) {
+    "health" -> tr("电池健康", "Battery health")
+    "fastDrop" -> tr("异常掉电", "Rapid drain")
+    "charge" -> tr("充电记录", "Charging history")
+    else -> Page.BatteryRecords.title
+}
+
+@Composable internal fun Screen.EarbudBatteryRecords() {
+    val type = batteryRecordType.value
+    if (!s.ready || s.preview || type.isEmpty()) {
+        Hint(tr("耳机连接已变化", "Earbuds changed"))
+        return
+    }
+    val history = s.device.optJSONObject("earbudBattery")
+    val rows = remember(type, history, NativeLanguage.english) {
+        history?.arr(type)?.objects()?.mapNotNull { batteryRecord(type, it) }.orEmpty()
+    }
+    if (rows.isEmpty()) Hint(tr("暂无记录", "No records yet"))
+    else kit.Panel { BatteryRecords(rows) }
 }
 
 private data class BatteryRecord(val value: String, val detail: String)

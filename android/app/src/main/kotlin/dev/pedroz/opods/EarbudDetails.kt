@@ -3,8 +3,11 @@ package dev.pedroz.opods
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.LocalDate
 import java.time.YearMonth
@@ -45,9 +48,9 @@ private fun productDate(raw: String): String? {
         productDate(id.str("productDate"))?.let { tr("生产日期", "Manufactured") to it },
     )
     val serials = listOf(
-        tr("左耳", "Left earbud") to id.str("leftSn"),
-        tr("右耳", "Right earbud") to id.str("rightSn"),
-        tr("充电盒", "Case") to id.str("boxSn"),
+        Triple(tr("左耳", "Left earbud"), id.str("leftSn"), R.drawable.ic_live_left),
+        Triple(tr("右耳", "Right earbud"), id.str("rightSn"), R.drawable.ic_live_right),
+        Triple(tr("充电盒", "Case"), id.str("boxSn"), R.drawable.ic_live_case),
     ).filter { it.second.isNotBlank() }
     if (rows.isEmpty() && serials.isEmpty()) return
     val title = tr("序列号", "Serial numbers")
@@ -63,11 +66,21 @@ private fun productDate(raw: String): String? {
             kit.Link(title) { reveal = true }
         }
     }
-    if (!readOnly && reveal && serials.isNotEmpty()) kit.Sheet(title, { reveal = false }) {
-        serials.forEach { (label, serial) ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                kit.Label(label, size = 13, color = colors.muted)
-                SelectionContainer { kit.Label(serial, size = 16, bold = true) }
+    if (!readOnly && reveal && serials.isNotEmpty()) {
+        val close = { reveal = false }
+        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { close() }
+        kit.Dialog(title, null, close, actions = { DialogDone(close) }) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                serials.forEachIndexed { index, (label, serial, icon) ->
+                    if (index > 0) kit.Divider(0)
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Glyph(icon, colors.primary, 17.dp)
+                            kit.Label(label, size = 14, color = colors.muted)
+                        }
+                        SelectionContainer { kit.Label(serial, size = 16, bold = true) }
+                    }
+                }
             }
         }
     }

@@ -31,13 +31,16 @@ class BackupPageTest {
     private fun checkBackupPage(renderer: PodsKit) {
         val calls = mutableListOf<String>()
         val vm = PodsViewModel {}
+        val page = androidx.compose.runtime.mutableStateOf(Page.Backup)
         val screen = Screen(vm.state.value, vm, { method, _, done ->
             calls += method
             done(false) // Simulate cancelling the system file picker.
-        }, {}, {}, {})
+        }, { page.value = it }, {}, { page.value = Page.Backup })
         ui.setContent {
             renderer.Theme(appearance) {
-                Column(Modifier.verticalScroll(rememberScrollState())) { screen.BackupPage() }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (page.value == Page.BackupServer) screen.BackupServerPage() else screen.BackupPage()
+                }
             }
         }
         ui.onNodeWithText("本地备份").assertIsDisplayed()
@@ -53,6 +56,10 @@ class BackupPageTest {
         ui.onNodeWithText("云端备份").assertDoesNotExist()
         ui.onNodeWithContentDescription("登录密码").assertDoesNotExist()
         ui.onNodeWithText("服务器设置").performClick()
+        ui.onNodeWithText("本地备份").assertDoesNotExist()
+        ui.waitUntil(timeoutMillis = 5_000) {
+            ui.onAllNodesWithContentDescription("WebDAV 目录地址").fetchSemanticsNodes().isNotEmpty()
+        }
         val url = ui.onNodeWithContentDescription("WebDAV 目录地址")
         val login = ui.onNodeWithContentDescription("登录密码")
         val passphrase = ui.onNodeWithContentDescription("备份密码")
@@ -68,6 +75,26 @@ class BackupPageTest {
         login.assertTextEquals("")
         save.assertIsNotEnabled()
         ui.runOnIdle { assertEquals(listOf("backupExport", "backupInspect"), calls) }
+    }
+
+    @Test fun cloudBackupUsesAnchoredMenu() {
+        val entry = requireNotNull(DavFile.from("OPods-20261222-120000-deadbeef.opods"))
+        val selected = androidx.compose.runtime.mutableStateOf<DavFile?>(null)
+        val actions = mutableListOf<String>()
+        ui.setContent {
+            Md3eKit.Theme(appearance) {
+                CloudBackupRow(entry, true, selected.value == entry, { selected.value = it },
+                    { actions += "download" }, { actions += "delete" })
+            }
+        }
+        ui.onNode(hasClickAction()).performClick()
+        ui.mainClock.advanceTimeBy(350)
+        ui.onNode(isDialog()).assertDoesNotExist()
+        ui.onNodeWithText("删除备份").assertIsDisplayed()
+        ui.onNodeWithText("下载并恢复").assertIsDisplayed().performClick()
+        ui.mainClock.advanceTimeBy(250)
+        ui.onNodeWithText("删除备份").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(listOf("download"), actions) }
     }
 
     @Test fun miuixRestoreDefaultsToMergeAndRequiresConfirmationToReplace() = checkRestore(MiuixKit)

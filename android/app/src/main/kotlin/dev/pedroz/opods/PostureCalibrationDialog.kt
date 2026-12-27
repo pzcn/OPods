@@ -107,7 +107,27 @@ private suspend fun Screen.awaitCalibration(previous: Long): String {
         running -> tr("平视前方，保持头部静止。", "Look straight ahead and hold your head still.")
         else -> tr("坐直并平视前方，倒计时 3 秒后开始校准。", "Sit upright and look straight ahead. Calibration begins after a 3-second countdown.")
     }
-    kit.Dialog(controlName(calibrationKey), null, ::cancel) {
+    kit.Dialog(controlName(calibrationKey), null, ::cancel, actions = {
+        when {
+            success -> {
+                val label = if (next == null) tr("完成", "Done") else tr("开始", "Start") + " · " + next.label
+                kit.Action(label, Modifier.fillMaxWidth(), enabled = next == null ||
+                    (s.worn && s.accepts("postureDetect", next.step)), primary = true) {
+                    onCalibrated()
+                    dismiss()
+                }
+            }
+            running -> kit.Action(tr("取消", "Cancel"), Modifier.fillMaxWidth(), click = ::cancel)
+            else -> DialogActions(
+                if (failed) tr("关闭", "Close") else tr("取消", "Cancel"),
+                if (failed) tr("重试", "Retry") else tr("开始校准", "Start calibration"), ::cancel, {
+                    result = null
+                    seconds = 3
+                    running = true
+                }, enabled = s.worn && s.accepts(calibrationKey, 1),
+            )
+        }
+    }) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             TaskIllustration(calibrationKey, active = running || success, height = 150.dp)
             Spacer(Modifier.height(12.dp))
@@ -117,27 +137,6 @@ private suspend fun Screen.awaitCalibration(previous: Long): String {
             if (guide != null) {
                 Spacer(Modifier.height(10.dp))
                 kit.Label(guide, size = 14, color = colors.muted)
-            }
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (success) {
-                    val label = if (next == null) tr("完成", "Done") else tr("开始", "Start") + " · " + next.label
-                    kit.Action(label, Modifier.weight(1f), enabled = next == null ||
-                        (s.worn && s.accepts("postureDetect", next.step)), primary = true) {
-                        onCalibrated()
-                        dismiss()
-                    }
-                } else {
-                    kit.Action(if (failed) tr("关闭", "Close") else tr("取消", "Cancel"), Modifier.weight(1f), click = ::cancel)
-                    if (!running) kit.Action(
-                        if (failed) tr("重试", "Retry") else tr("开始校准", "Start calibration"),
-                        Modifier.weight(1f), enabled = s.worn && s.accepts(calibrationKey, 1), primary = true,
-                    ) {
-                        result = null
-                        seconds = 3
-                        running = true
-                    }
-                }
             }
         }
     }

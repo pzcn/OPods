@@ -72,12 +72,12 @@ class SettingsLayoutTest {
         ui.onNodeWithText("#ABCDEF").performScrollTo().performSemanticsAction(SemanticsActions.OnLongClick)
         ui.onNodeWithContentDescription("Hue").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Delete color").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Apply").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithText("Apply").assertIsDisplayed().assertIsEnabled()
         val layout = mutableListOf<TextLayoutResult>()
         ui.onNodeWithText("Apply", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layout)) }
         assertEquals(1.5f, layout.single().layoutInput.density.fontScale, .01f)
-        ui.onNodeWithText("Cancel").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithText("Cancel").assertIsDisplayed().performClick()
         ui.runOnIdle { assertTrue(edits.isEmpty()) }
     }
 }

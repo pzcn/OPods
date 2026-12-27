@@ -262,19 +262,16 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         FinderDialog { confirm = null }
     } else confirm?.let { target ->
         val warning = tr("将同时关闭 ", "This also turns off ") + affected.joinToString("、", transform = ::controlName)
-        kit.Dialog(title, warning, { confirm = null }) {
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { confirm = null }
-                kit.Action(tr("确认", "Confirm"), Modifier.weight(1f), primary = true) {
-                    confirm = null
-                    if (s.accepts(control, target) && affected.all { s.accepts(it, 0) }) {
-                        if (toggle) feedback.toggle(target > 0)
-                        affected.forEach { write(it, 0) }
-                        write(control, target)
-                    }
+        kit.Dialog(title, warning, { confirm = null }, actions = {
+            DialogActions(tr("取消", "Cancel"), tr("确认", "Confirm"), { confirm = null }, {
+                confirm = null
+                if (s.accepts(control, target) && affected.all { s.accepts(it, 0) }) {
+                    if (toggle) feedback.toggle(target > 0)
+                    affected.forEach { write(it, 0) }
+                    write(control, target)
                 }
-            }
-        }
+            })
+        }) {}
     }
     val open: (() -> Unit)? = when {
         !enabled || editPreview -> null
@@ -322,17 +319,44 @@ private object CardMenuPosition : PopupPositionProvider {
 @Composable private fun Screen.TileOptions(
     control: String, choices: List<Int>, open: Boolean, close: () -> Unit, choose: (Int) -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current
+    AnchoredActionPopup(open, close, Modifier.selectableGroup()) {
+        // Freeze the displayed choices through exit, even if a reply updates the model.
+        var lastMenu by remember { mutableStateOf(choices to s.effective(control)) }
+        val (menuChoices, menuSelection) = if (open) {
+            val current = choices to s.effective(control)
+            SideEffect { lastMenu = current }
+            current
+        } else lastMenu
+        menuChoices.forEach { value ->
+            val selected = menuSelection == value
+            val tint = if (selected) colors.primary else colors.text
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(if (selected) tint.copy(.10f) else Color.Transparent)
+                .selectable(selected, enabled = open, role = Role.RadioButton) {
+                    close()
+                    if (!selected) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        choose(value)
+                    }
+                }.heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                kit.Label(s.optionName(control, value), Modifier.weight(1f), 15, tint, selected, maxLines = 2)
+                if (selected) Glyph(R.drawable.ic_card_check, tint, 17.dp)
+                else Spacer(Modifier.width(17.dp))
+            }
+        }
+    }
+}
+
+@Composable internal fun AnchoredActionPopup(
+    open: Boolean, close: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit,
+) {
     val visible = remember { MutableTransitionState(false) }
     visible.targetState = open
     if (!open && visible.isIdle) return
-    // Freeze the displayed choices through exit, even if a reply updates the model.
-    var lastMenu by remember { mutableStateOf(choices to s.effective(control)) }
-    val (menuChoices, menuSelection) = if (open) {
-        val current = choices to s.effective(control)
-        SideEffect { lastMenu = current }
-        current
-    } else lastMenu
-    val haptics = LocalHapticFeedback.current
+    val menu = windowContent(content)
     Popup(popupPositionProvider = CardMenuPosition, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
         AnimatedVisibility(visibleState = visible,
             enter = fadeIn(tween(160)) + scaleIn(tween(230), initialScale = .87f),
@@ -342,27 +366,7 @@ private object CardMenuPosition : PopupPositionProvider {
                 .shadow(10.dp, shape, ambientColor = Color.Black.copy(.14f), spotColor = Color.Black.copy(.16f))
                 .background(colors.card, shape)
                 .border(.6.dp, colors.divider, shape)
-                .verticalScroll(rememberScrollState()).selectableGroup().padding(6.dp)) {
-                menuChoices.forEach { value ->
-                    val selected = menuSelection == value
-                    val tint = if (selected) colors.primary else colors.text
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) tint.copy(.10f) else Color.Transparent)
-                        .selectable(selected, enabled = open, role = Role.RadioButton) {
-                            close()
-                            if (!selected) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                choose(value)
-                            }
-                        }.heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        kit.Label(s.optionName(control, value), Modifier.weight(1f), 15, tint, selected, maxLines = 2)
-                        if (selected) Glyph(R.drawable.ic_card_check, tint, 17.dp)
-                        else Spacer(Modifier.width(17.dp))
-                    }
-                }
-            }
+                .verticalScroll(rememberScrollState()).then(modifier).padding(6.dp)) { menu() }
         }
     }
 }

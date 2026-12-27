@@ -82,7 +82,7 @@ class PostureCalibrationTest {
         ui.runOnIdle { report(code = 0, result = "postureCalibrated") }
         ui.onNodeWithText("完成").performClick()
         ui.onNode(isDialog()).assertDoesNotExist()
-        ui.onNodeWithText("开始 · 向左转头").performScrollTo().assertIsEnabled().performClick()
+        ui.onNodeWithText("开始 · 向左转头").assertIsDisplayed().assertIsEnabled().performClick()
         ui.runOnIdle { assertEquals(listOf(1, 5), writes) }
     }
 

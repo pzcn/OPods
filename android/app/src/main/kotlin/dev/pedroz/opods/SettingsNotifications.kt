@@ -544,43 +544,49 @@ private val actionReflow = BoundsTransform { _, _ -> tween(210) }
         val brand = env.str("brand")
         val entries = listOf(
             Triple("pixel", "Google Pixel / AOSP", tr("原生支持 Android 16 实时更新胶囊。", "Native Android 16 Live Updates chip support.")),
-            Triple("samsung", "三星 One UI 8+", tr("原生支持实时通知胶囊与锁屏 Now Bar。", "Supports standard Live Updates and Now Bar.")),
-            Triple("honor", "荣耀 MagicOS", tr("支持灵动胶囊/实时通知，需在系统通知管理中允许。", "Supported when permitted in system notification settings.")),
-            Triple("oppo", "OPPO / 一加 ColorOS", tr("支持流体云/实时通知，视系统版本与白名单策略而定。", "Supported depending on ColorOS version and system policy.")),
-            Triple("vivo", "vivo / iQOO OriginOS", tr("部分版本支持原生实时更新，默认回退普通通知。", "Partial native support; falls back cleanly to standard notifications.")),
-            Triple("xiaomi", "小米 / 红米澎湃 OS", tr("澎湃 OS 默认限制第三方焦点通知胶囊，不影响普通通知栏卡片。", "HyperOS restricts third-party live chips by default; regular notifications still work.")),
+            Triple("samsung", tr("三星 One UI 8+", "Samsung One UI 8+"), tr("原生支持实时通知胶囊与锁屏 Now Bar。", "Supports standard Live Updates and Now Bar.")),
+            Triple("honor", tr("荣耀 MagicOS", "HONOR MagicOS"), tr("支持灵动胶囊及实时通知，需在系统通知管理中允许。", "Allow Live Updates in system notification settings.")),
+            Triple("oppo", tr("OPPO / 一加 ColorOS", "OPPO / OnePlus ColorOS"), tr("流体云和实时通知的支持情况取决于系统版本及白名单。", "Support depends on the ColorOS version and system policy.")),
+            Triple("vivo", "vivo / iQOO OriginOS", tr("部分版本支持原生实时更新，其他版本显示普通通知。", "Some versions support Live Updates. Others show regular notifications.")),
+            Triple("xiaomi", tr("小米 / 红米澎湃 OS", "Xiaomi / Redmi HyperOS"), tr("澎湃 OS 默认限制第三方焦点通知胶囊，不影响普通通知栏卡片。", "HyperOS restricts third-party live chips by default. Regular notifications still work.")),
         )
-        val sorted = entries.sortedByDescending { (key, _, _) ->
-            brand.contains(key) || (key == "oppo" && brand.contains("oneplus")) || (key == "xiaomi" && brand.contains("redmi"))
+        val current = entries.firstOrNull { (key, _, _) ->
+            brand.contains(key) || when (key) {
+                "pixel" -> brand == "google"
+                "oppo" -> brand.contains("oneplus")
+                "vivo" -> brand.contains("iqoo")
+                "xiaomi" -> brand.contains("redmi")
+                else -> false
+            }
         }
-        kit.Sheet(tr("系统兼容性", "Device compatibility"), { showCompat = false }) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val close = { showCompat = false }
+        kit.Dialog(tr("系统兼容性", "Device compatibility"), null, close, actions = { DialogDone(close) }) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 kit.Label(
-                    tr("OPods 使用 Android 16 原生「实时通知」接口，能否显示为状态栏胶囊由手机系统决定。",
-                        "OPods uses Android 16's native Live Updates API. Status-bar chip display is controlled by the OS."),
-                    size = 12,
-                    color = colors.muted,
+                    tr("OPods 使用 Android 16 的实时通知。能否显示状态栏胶囊取决于手机系统。",
+                        "OPods uses Android 16 Live Updates. Your system controls whether a chip appears in the status bar."),
+                    size = 14, color = colors.muted,
                 )
-                sorted.forEach { (key, name, note) ->
-                    val current = brand.contains(key) || (key == "oppo" && brand.contains("oneplus")) || (key == "xiaomi" && brand.contains("redmi"))
+                if (current != null) {
                     Column(
-                        Modifier.fillMaxWidth()
-                            .background(if (current) colors.primarySoft else colors.surface, RoundedCornerShape(14.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        Modifier.fillMaxWidth().background(colors.primarySoft, RoundedCornerShape(16.dp)).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        kit.Label(
-                            if (current) "$name · " + tr("当前设备", "This phone") else name,
-                            size = 14,
-                            color = if (current) colors.primary else colors.text,
-                            bold = true,
-                        )
-                        kit.Label(note, size = 12, color = colors.muted)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Glyph(R.drawable.ic_card_phone, colors.primary, 16.dp)
+                            kit.Label(tr("当前设备", "This phone"), size = 13, color = colors.primary, bold = true)
+                        }
+                        kit.Label(current.second, size = 16, bold = true)
+                        kit.Label(current.third, size = 14)
                     }
                 }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
-                kit.Action(tr("知道了", "Got it"), Modifier.fillMaxWidth(), primary = true) { showCompat = false }
+                entries.filterNot { it == current }.forEachIndexed { index, (_, name, note) ->
+                    if (index > 0) kit.Divider(0)
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        kit.Label(name, bold = true)
+                        kit.Label(note, size = 14, color = colors.muted)
+                    }
+                }
             }
         }
     }

@@ -117,21 +117,16 @@ internal interface PodsKit {
     @Composable fun Action(title: String, modifier: Modifier = Modifier, enabled: Boolean = true, primary: Boolean = false, click: () -> Unit)
     @Composable fun Input(title: String, value: String, change: (String) -> Unit)
     @Composable fun Range(title: String, index: Int, values: List<String>, enabled: Boolean, commit: (Int) -> Unit)
-    @Composable fun Dialog(title: String, message: String?, dismiss: () -> Unit, content: @Composable () -> Unit)
+    @Composable fun Dialog(
+        title: String, message: String?, dismiss: () -> Unit,
+        actions: (@Composable () -> Unit)? = null, content: @Composable () -> Unit,
+    )
     @Composable fun Confirmation(title: String, message: String, dismiss: () -> Unit, destructiveLabel: String?, confirm: () -> Unit)
-    @Composable fun Sheet(title: String, dismiss: () -> Unit, content: @Composable () -> Unit)
 }
 
 internal val LocalKit = staticCompositionLocalOf<PodsKit> { error("Missing OPods theme") }
 internal val kit: PodsKit @Composable get() = LocalKit.current
 internal val colors: Palette @Composable get() = kit.palette()
-
-// Sheet content may be hosted in its own window. Take the larger of the gesture
-// strip and the system bars/IME, and let Compose subtract already consumed insets.
-@Composable internal fun Modifier.sheetSafeArea(): Modifier = windowInsetsPadding(
-    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
-        .union(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom)),
-)
 
 // Dialog and popup windows may provide their own density and feedback.
 @Composable internal fun windowContent(content: @Composable () -> Unit): @Composable () -> Unit {

@@ -71,7 +71,7 @@ class NeckExerciseTest {
             }
         }
         ui.onNodeWithText(tr("颈椎健康操", "Neck exercises")).performScrollTo().performClick()
-        ui.onNodeWithText(tr("开始跟练", "Start")).performScrollTo().assertIsEnabled()
+        ui.onNodeWithText(tr("开始跟练", "Start")).assertIsDisplayed().assertIsEnabled()
         ui.mainClock.autoAdvance = false
         ui.onNodeWithText(tr("开始跟练", "Start")).performClick()
         ui.mainClock.advanceTimeBy(3_500)

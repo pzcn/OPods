@@ -42,13 +42,16 @@ internal enum class Page(val zh: String, val en: String) {
     Welcome("OPods", "OPods"), Guide("使用指南", "Quick guide"), Lobby("我的耳机", "My earbuds"),
     Connect("连接与后台", "Connection"), Theme("主题与外观", "Theme & appearance"), Icons("应用图标", "App icon"),
     Backup("备份与恢复", "Backup and restore"), About("关于", "About"), Notices("通知", "Notifications"),
+    BackupCloud("云端备份", "Cloud backups"), BackupServer("服务器设置", "Server settings"),
     Advanced("高级设置", "Advanced settings"),
     Actions("快捷操作", "Quick actions"), LiveSettings("实时通知", "Live updates"), Debug("调试设置", "Debug settings"),
     Unlock("功能解锁", "Feature unlock"), Features("隐藏功能", "Hidden features"), Device("耳机信息", "Earbud information"), Board("编辑仪表盘", "Edit dashboard"),
     Noise("降噪控制", "Noise control"), Gestures("耳机手势", "Gestures"), EQ("均衡器与音效", "Equalizer"),
+    EqEditor("编辑均衡器", "Edit EQ"), LicenseText("开源许可", "License"),
     Game("游戏模式", "Game mode"), BluetoothAudio("蓝牙音频", "Bluetooth audio"),
     Peers("多设备连接", "Multipoint"), Power("电量与续航", "Battery history"), Listening("听音健康", "Listening health"),
     PowerDay("电量变化", "Battery levels"),
+    BatteryRecords("耳机电池记录", "Earbud battery records"),
     Posture("颈椎健康", "Neck health"), Mobility("活动度检测", "Mobility"),
     MobilityHistory("活动度记录", "Mobility history"), MobilityFull("完整评估", "Full assessment"),
     Golden("黄金听感", "Golden Sound"),
@@ -63,9 +66,13 @@ internal class Screen(
     val go: (Page) -> Unit, val root: (Page) -> Unit, val back: () -> Unit,
     val readOnly: Boolean = false,
     val dashboardData: DashboardHistories = DashboardHistories(),
+    val eqEditor: EqEditorState = EqEditorState(),
+    val licenseFile: MutableState<String> = mutableStateOf(""),
+    val batteryRecordType: MutableState<String> = mutableStateOf(""),
 ) {
     // A predictive back preview gets composed and disposed even on cancellation.
-    fun backPreview() = Screen(s, vm, dispatch, {}, {}, {}, readOnly = true, dashboardData = dashboardData)
+    fun backPreview() = Screen(s, vm, dispatch, {}, {}, {}, readOnly = true, dashboardData = dashboardData,
+        eqEditor = eqEditor, licenseFile = licenseFile, batteryRecordType = batteryRecordType)
 
     val env get() = s.env
     fun request(method: String, args: JSONObject = JSONObject(), done: (Any?) -> Unit = {}) {
@@ -209,7 +216,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     val screen = Screen(s, vm, dispatch, { p ->
         if (p == Page.Lobby) auto = false
         if (p.name != stack.last()) stack = stack + p.name
-    }, ::root, ::back, dashboardData = dashboardData)
+    }, ::root, ::back, dashboardData = dashboardData, eqEditor = rememberEqEditorState(),
+        licenseFile = rememberSaveable { mutableStateOf("") },
+        batteryRecordType = rememberSaveable(s.deviceId, s.session) { mutableStateOf("") })
     LaunchedEffect(vm) {
         vm.shortcuts.collect { target ->
             val current = vm.state.value
@@ -392,6 +401,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 val destTitle = when {
                     lobbyView -> "OPods"
                     destination == Page.Home -> "OPods"
+                    destination == Page.EqEditor -> screen.eqEditor.title
+                    destination == Page.LicenseText -> licenseTitle(screen.licenseFile.value)
+                    destination == Page.BatteryRecords -> batteryRecordTitle(screen.batteryRecordType.value)
                     else -> destination.title
                 }
                 // The shell can still report the detail page's inset on the first return frame.
@@ -471,7 +483,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                         else -> framePadding.calculateTopPadding() + 4.dp
                     }
                     Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
-                        if (destination == Page.Board) {
+                        if (destination == Page.LicenseText) {
+                            LicenseReader(screen.licenseFile.value, topPad, bottom, scrollModifier)
+                        } else if (destination == Page.Board) {
                             Box(Modifier.fillMaxSize().padding(top = topPad), contentAlignment = Alignment.TopCenter) {
                                 screen.DashboardEditor()
                             }
@@ -730,6 +744,10 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
         Page.Welcome, Page.Guide, Page.Lobby, Page.Connect -> ConnectionPage(page)
         Page.Home -> Lobby()
         Page.Device -> EarbudInfo()
+        Page.EqEditor -> EqEditorPage()
+        Page.BatteryRecords -> EarbudBatteryRecords()
+        Page.BackupCloud -> BackupCloudPage()
+        Page.BackupServer -> BackupServerPage()
         Page.Quick -> if (expired) Hint(tr("耳机连接已变化", "Earbuds changed")) else Controls(page, shortcut)
         Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Game, Page.Peers, Page.BluetoothAudio -> Controls(page, shortcut)
         Page.Unlock, Page.Features, Page.Debug -> DebugPage(page)

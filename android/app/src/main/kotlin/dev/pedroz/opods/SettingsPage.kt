@@ -13,7 +13,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,8 +20,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.selection.selectableGroup
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable internal fun Screen.SettingsPage(page: Page) {
     when (page) {
@@ -133,37 +130,13 @@ import kotlinx.coroutines.withContext
         Page.Notices, Page.LiveSettings, Page.Actions -> Notifications(page)
         Page.Licenses -> {
             val context = LocalContext.current
-            val names = remember(context) {
-                context.assets.list("licenses").orEmpty().sorted().associateWith { file ->
-                    when (file) {
-                        "LICENSE" -> "OPods · GPL-3.0"
-                        "android.txt" -> "Android · Compose · Miuix"
-                        "filament.txt" -> "Filament"
-                        "rust.txt" -> "Rust"
-                        else -> file
-                    }
-                }
-            }
-            var name by remember { mutableStateOf<String?>(null) }
+            val files = remember(context) { context.assets.list("licenses").orEmpty().sorted() }
             kit.Panel {
-                names.forEach { (file, label) ->
-                    kit.Link(label, icon = R.drawable.ic_dash_guide) { name = file }
-                }
-            }
-            name?.let { file ->
-                kit.Sheet(names.getValue(file), { name = null }) {
-                    val blocks by produceState(emptyList<String>(), file) {
-                        value = withContext(Dispatchers.IO) {
-                            context.assets.open("licenses/$file").bufferedReader().useLines { lines ->
-                                lines.chunked(48) { it.joinToString("\n") }.toList()
-                            }
-                        }
-                    }
-                    if (blocks.isEmpty()) kit.Progress(modifier = Modifier.fillMaxWidth())
-                    else SelectionContainer {
-                        Column(Modifier.fillMaxWidth()) {
-                            blocks.forEach { kit.Label(it, size = 13) }
-                        }
+                files.forEachIndexed { i, file ->
+                    if (i > 0) kit.Divider(56)
+                    kit.Link(licenseTitle(file), icon = R.drawable.ic_dash_guide) {
+                        licenseFile.value = file
+                        go(Page.LicenseText)
                     }
                 }
             }

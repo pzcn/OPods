@@ -11,6 +11,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /** The code stores only gains. Never remap an unknown frequency grid based on its size. */
@@ -79,26 +83,39 @@ internal object EqShare {
 ) {
     var code by remember(bands) { mutableStateOf("") }
     val gains = EqShare.decode(bands, code)
-    kit.Sheet(tr("从分享码导入", "Import from share code"), dismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            kit.Input(tr("分享码", "Share code"), code) {
+    val length = EqShare.codeLength(bands)
+    val entered = code.count { !it.isWhitespace() }
+    val invalid = gains == null && (entered >= length || code.length > EqShare.MAX_INPUT_LENGTH)
+    kit.Dialog(tr("从分享码导入", "Import from share code"), null, dismiss, actions = {
+        val focus = LocalFocusManager.current
+        DialogActions(
+            tr("取消", "Cancel"), tr("预览", "Preview"),
+            onCancel = { focus.clearFocus(); dismiss() },
+            onConfirm = {
+                if (gains != null) {
+                    focus.clearFocus()
+                    preview(gains)
+                }
+            },
+            enabled = enabled && gains != null,
+        )
+    }) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            kit.Input(tr("${length} 位分享码", "$length-character code"), code) {
                 // Keep the extra character to reject overlong pastes instead of accepting a valid prefix.
                 code = it.take(EqShare.MAX_INPUT_LENGTH + 1)
             }
-            val length = EqShare.codeLength(bands)
-            val error = gains == null && (code.count { !it.isWhitespace() } >= length || code.length > EqShare.MAX_INPUT_LENGTH)
             kit.Label(
-                if (error) tr("请检查分享码是否正确，且频段数量与耳机一致。", "Check the code and the number of EQ bands.")
-                else tr("请输入 ${bands.size} 段均衡器的 ${length} 位分享码。保存后将添加新预设。",
-                    "Enter a $length-character code for ${bands.size}-band EQ. Saving adds a new preset."),
-                size = 13, color = if (error) colors.error else colors.muted,
+                when {
+                    invalid && entered > length -> tr("此耳机使用 ${bands.size} 段均衡器，分享码应为 $length 位。",
+                        "This ${bands.size}-band EQ needs a $length-character code.")
+                    invalid -> tr("分享码无效，请检查输入。", "Invalid code. Check the characters and try again.")
+                    gains != null -> tr("预览后可另存为新预设。", "Preview before saving a new preset.")
+                    else -> tr("请输入或粘贴 ${bands.size} 段均衡器的分享码。", "Type or paste a code for ${bands.size}-band EQ.")
+                },
+                Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                size = 13, color = if (invalid) colors.error else colors.muted,
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                kit.Action(tr("取消", "Cancel"), Modifier.weight(1f), click = dismiss)
-                kit.Action(tr("预览", "Preview"), Modifier.weight(1f), primary = true, enabled = enabled && gains != null) {
-                    if (gains != null) preview(gains)
-                }
-            }
         }
     }
 }
@@ -111,9 +128,9 @@ internal object EqShare {
             .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             kit.Label(tr("分享码", "Share code"), color = colors.muted, size = 12)
-            kit.Label(code, color = colors.primary, size = 17, bold = true)
+            kit.Label(code, color = colors.text, size = 17, bold = true)
         }
         kit.Action(tr("复制", "Copy"), enabled = clipboard != null) {
             clipboard?.setPrimaryClip(ClipData.newPlainText("OPods EQ", code))

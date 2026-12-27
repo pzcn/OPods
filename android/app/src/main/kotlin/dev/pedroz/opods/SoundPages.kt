@@ -450,15 +450,13 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
         // Common durations stay one tap away. Only confirmation resets a running timer.
         var customMinutes by remember { mutableStateOf<Int?>(null) }
         customMinutes?.let { minutes ->
-            kit.Dialog(tr("自定义定时", "Custom timer"), null, { customMinutes = null }) {
+            kit.Dialog(tr("自定义定时", "Custom timer"), null, { customMinutes = null }, actions = {
+                DialogActions(tr("取消", "Cancel"), tr("确认", "Confirm"), { customMinutes = null }, {
+                    command("whiteNoiseTimer", "minutes" to minutes)
+                    customMinutes = null
+                })
+            }) {
                 kit.NumberWheel(minutes, 1..180, { tr("$it 分钟", "$it min") }) { customMinutes = it }
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { customMinutes = null }
-                    kit.Action(tr("确认", "Confirm"), Modifier.weight(1f), primary = true) {
-                        command("whiteNoiseTimer", "minutes" to minutes)
-                        customMinutes = null
-                    }
-                }
             }
         }
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
@@ -1008,17 +1006,16 @@ private val scanErrors = setOf(
                 }
             }
             editing?.let { p ->
-                kit.Dialog(tr("重命名", "Rename"), null, { editing = null }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        kit.Input(tr("名称", "Name"), name) { name = it }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { editing = null }
-                            kit.Action(tr("保存", "Save"), Modifier.weight(1f), enabled = name.trim().toByteArray().size in 1..32, primary = true) {
-                                profile("goldenProfileRename", json("profileId" to p.optLong("id"), "name" to name.trim()))
-                                editing = null
-                            }
-                        }
-                    }
+                val bytes = name.trim().toByteArray().size
+                kit.Dialog(tr("重命名", "Rename"), null, { editing = null }, actions = {
+                    DialogActions(tr("取消", "Cancel"), tr("保存", "Save"), { editing = null }, {
+                        profile("goldenProfileRename", json("profileId" to p.optLong("id"), "name" to name.trim()))
+                        editing = null
+                    }, enabled = bytes in 1..32)
+                }) {
+                    kit.Input(tr("名称", "Name"), name) { name = it }
+                    if (bytes > 32) kit.Label(tr("名称过长（最多 32 字节）", "Name is too long (max 32 bytes)"),
+                        Modifier.padding(top = 8.dp), size = 13, color = colors.error)
                 }
             }
         }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +26,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,7 +52,44 @@ private fun formatBandShort(hz: Int): String = when {
 private fun formatSignedDb(db: Int): String = if (db > 0) "+$db dB" else "$db dB"
 private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
 
-private data class CurveDraft(val id: Int, val importedGains: List<Int>? = null)
+// Only user-editable values and the original device/grid travel between destinations.
+// The device's current limits, available slots and permissions are read again on the editor page.
+internal data class CurveDraft(
+    val session: Long, val deviceId: String, val id: Int, val bands: List<Int>,
+    val imported: Boolean, val name: String, val gains: List<Int>,
+) : java.io.Serializable {
+    fun matches(s: PodsState, curve: JSONObject?): Boolean =
+        s.online && session == s.session && deviceId == s.deviceId &&
+            (if (id < 0) s.device.arr("bands") else curve?.takeIf { it.number("id") == id }?.arr("frequencies"))?.ints() == bands
+}
+
+internal class EqEditorState(state: MutableState<CurveDraft?> = mutableStateOf(null)) {
+    var draft by state
+    val title get() = when {
+        draft?.imported == true -> tr("预览导入曲线", "Preview imported EQ")
+        draft?.id == -1 -> tr("新建自定义均衡器", "New custom EQ")
+        else -> tr("编辑自定义均衡器", "Edit custom EQ")
+    }
+}
+
+@Composable internal fun rememberEqEditorState(): EqEditorState {
+    val state = rememberSaveable { mutableStateOf<CurveDraft?>(null) }
+    return remember(state) { EqEditorState(state) }
+}
+
+private fun Screen.editCurve(curve: JSONObject? = null, imported: List<Int>? = null) {
+    if (readOnly) return
+    val id = if (curve == null) -1 else curve.number("id") ?: return
+    if (!s.accepts("curve", id)) return
+    val bands = (curve?.arr("frequencies") ?: s.device.arr("bands")).ints()
+    val name = curve?.str("name") ?: run {
+        val names = s.device.arr("curves").objects().map { it.str("name") }
+        (1..(names.size + 1)).map { tr("自定义", "Custom") + " " + it }.first { it !in names }
+    }
+    val gains = imported ?: curve?.arr("gains")?.ints() ?: List(bands.size) { 0 }
+    eqEditor.draft = CurveDraft(s.session, s.deviceId, id, bands, imported != null, name, gains)
+    go(Page.EqEditor)
+}
 
 @Composable internal fun Screen.Equalizer() = key(s.session, s.deviceId) {
     val curves = s.device.arr("curves").objects()
@@ -58,7 +97,6 @@ private data class CurveDraft(val id: Int, val importedGains: List<Int>? = null)
     val tones = toneKeys.filter(s.keys::contains)
     val effects = (equalizerAudioKeys - toneKeys.toSet()).filter(s.keys::contains)
     val custom = curves.isNotEmpty() || frequencies.isNotEmpty() || tones.isNotEmpty()
-    var editing by remember(frequencies) { mutableStateOf<CurveDraft?>(null) }
     var importing by remember(frequencies) { mutableStateOf(false) }
     if (custom) {
         // Built-in tuning modes report IDs only. Interpolate only between actual custom curves.
@@ -90,7 +128,7 @@ private data class CurveDraft(val id: Int, val importedGains: List<Int>? = null)
                             enabled = id != null && s.canEdit("curve"),
                             role = Role.Button,
                             onClickLabel = tr("编辑曲线", "Edit curve"),
-                        ) { if (id != null) editing = CurveDraft(id) }
+                        ) { editCurve(curve) }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -132,7 +170,7 @@ private data class CurveDraft(val id: Int, val importedGains: List<Int>? = null)
                     tr("新建自定义曲线", "Create custom EQ") + if (creating) " …" else "",
                     enabled = s.accepts("curve", -1),
                     icon = R.drawable.ic_detail_add,
-                ) { editing = CurveDraft(-1) }
+                ) { editCurve() }
                 if (EqShare.supports(frequencies)) {
                     kit.Link(tr("从分享码导入", "Import from share code"), enabled = s.accepts("curve", -1),
                         icon = R.drawable.ic_detail_eq) { importing = true }
@@ -158,17 +196,11 @@ private data class CurveDraft(val id: Int, val importedGains: List<Int>? = null)
     if (!custom && effects.isEmpty()) {
         Hint(tr("暂无可用的音效设置", "No sound settings available"))
     }
-    if (importing) {
+    if (importing && !readOnly) {
         EqCodeInput(frequencies, s.accepts("curve", -1), { importing = false }) { gains ->
             importing = false
-            editing = CurveDraft(-1, gains)
+            editCurve(imported = gains)
         }
-    }
-    editing?.let { draft ->
-        val id = draft.id
-        val curve = curves.firstOrNull { it.number("id") == id }
-        if (id == -1 || curve != null) key(draft) { CurveEditor(draft, curve, curves) { editing = null } }
-        else LaunchedEffect(id) { editing = null }
     }
 }
 
@@ -219,28 +251,33 @@ private fun JSONObject?.gainRange() = (this?.number("low") ?: -6)..(this?.number
     }
 }
 
-@Composable private fun Screen.CurveEditor(draft: CurveDraft, curve: JSONObject?, curves: List<JSONObject>, dismiss: () -> Unit) {
-    val id = draft.id
-    val bands = (curve?.arr("frequencies") ?: s.device.arr("bands")).ints()
-    val range = curve.gainRange()
-    var gains by remember(bands) { mutableStateOf(draft.importedGains ?: curve?.arr("gains")?.ints() ?: List(bands.size) { 0 }) }
-    var activeBand by remember { mutableIntStateOf(-1) }
-    var name by remember {
-        val suggested = (1..(curves.size + 1)).map { tr("自定义", "Custom") + " " + it }.first { suggestion ->
-            curves.none { it.str("name") == suggestion }
-        }
-        mutableStateOf(curve?.str("name") ?: suggested)
+@Composable internal fun Screen.EqEditorPage() {
+    val draft = eqEditor.draft
+    val curves = s.device.arr("curves").objects()
+    val curve = curves.firstOrNull { it.number("id") == draft?.id }
+    if (draft == null || !draft.matches(s, curve)) {
+        Hint(tr("耳机或预设已变化，请返回均衡器重新选择。", "The earbuds or preset changed. Go back to the equalizer and select it again."))
+        return
     }
+    val id = draft.id
+    val bands = draft.bands
+    val range = curve.gainRange()
+    val gains = draft.gains
+    val name = draft.name
+    var activeBand by remember { mutableIntStateOf(-1) }
     var remove by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    val focus = LocalFocusManager.current
+    val interactive = !readOnly && !LocalPageLeaving.current
     val trimmed = name.trim()
     val bytes = trimmed.toByteArray().size
     val duplicate = curves.any { it.number("id") != id && it.str("name") == trimmed }
     val valid = bytes in 1..32 && name.none { it.isISOControl() } && !duplicate
-    val editable = s.accepts("curve", id) && bands.isNotEmpty() && gains.size == bands.size &&
+    val editable = bands.isNotEmpty() && gains.size == bands.size &&
         range.first < range.last && gains.all { it in range }
     val isFlat = gains.all { it == 0 }
-    if (remove) {
+    val full = id < 0 && curves.size >= s.device.optInt("customEqMax", 3)
+    if (remove && interactive) {
         Confirm(
             tr("删除预设？", "Delete preset?"),
             tr("将从耳机中移除「${curve?.str("name") ?: name}」。", "Remove \"${curve?.str("name") ?: name}\" from earbuds."),
@@ -249,32 +286,13 @@ private fun JSONObject?.gainRange() = (this?.number("low") ?: -6)..(this?.number
         ) {
             if (s.accepts("deleteCurve", id)) {
                 write("deleteCurve", id)
-                dismiss()
+                back()
             }
         }
-        return
     }
-    val sheetTitle = when {
-        draft.importedGains != null -> tr("预览导入曲线", "Preview imported EQ")
-        id < 0 -> tr("新建自定义均衡器", "New custom EQ")
-        else -> tr("编辑自定义均衡器", "Edit custom EQ")
-    }
-    kit.Sheet(sheetTitle, dismiss) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                kit.Input(tr("预设名称", "Preset name"), name) { name = it }
-                if (!valid) {
-                    val err = when {
-                        duplicate -> tr("已存在同名的自定义预设", "A preset with this name already exists")
-                        bytes == 0 -> tr("请输入预设名称", "Enter a preset name")
-                        bytes > 32 -> tr("名称过长（最多 32 字节）", "Name is too long (max 32 bytes)")
-                        else -> tr("名称包含不支持的字符", "Name contains unsupported characters")
-                    }
-                    kit.Label(err, Modifier.padding(horizontal = 4.dp), size = 12, color = colors.error)
-                }
-            }
-
-            if (editable) {
+    if (editable) {
+        kit.Panel {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -291,10 +309,11 @@ private fun JSONObject?.gainRange() = (this?.number("low") ?: -6)..(this?.number
                         color = if (activeBand in bands.indices) colors.primary else colors.muted,
                         bold = true,
                     )
-                    kit.Action(tr("重置", "Reset"), enabled = !isFlat) {
+                    kit.Action(tr("重置", "Reset"), enabled = !isFlat && 0 in range && interactive) {
+                        focus.clearFocus()
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         activeBand = -1
-                        gains = List(bands.size) { 0 }
+                        eqEditor.draft = draft.copy(gains = List(bands.size) { 0 })
                     }
                 }
 
@@ -303,42 +322,62 @@ private fun JSONObject?.gainRange() = (this?.number("low") ?: -6)..(this?.number
                     gains = gains,
                     range = range,
                     activeBand = activeBand,
-                    onActiveBandChange = { activeBand = it },
+                    onActiveBandChange = {
+                        if (activeBand != it) focus.clearFocus()
+                        activeBand = it
+                    },
                     onGainChange = { index, value ->
-                        if (index in gains.indices && gains[index] != value) {
+                        // A swipe can cross several bands between frames.
+                        val latest = eqEditor.draft
+                        if (interactive && latest != null && index in latest.gains.indices && latest.gains[index] != value) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            gains = gains.toMutableList().apply { set(index, value) }
+                            eqEditor.draft = latest.copy(gains = latest.gains.toMutableList().apply { set(index, value) })
                         }
                     },
                 )
-                EqShare.encode(bands, gains)?.let { EqCodeRow(it) }
-            } else if (id < 0 && curves.size >= s.device.optInt("customEqMax", 3)) {
-                Hint(failureLabel("full"))
-            } else {
-                Hint(tr("暂无可编辑的均衡器频段", "No editable EQ bands"))
             }
-
-            if (id >= 0) {
-                kit.CommandRow(
-                    tr("删除预设", "Delete preset"),
-                    enabled = s.accepts("deleteCurve", id),
-                    destructive = true,
-                ) { remove = true }
+        }
+    } else {
+        Hint(tr("暂无可编辑的均衡器频段", "No editable EQ bands"))
+    }
+    kit.Panel {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            kit.Input(tr("预设名称", "Preset name"), name) {
+                if (interactive) eqEditor.draft = draft.copy(name = it)
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                kit.Action(tr("取消", "Cancel"), Modifier.weight(1f), click = dismiss)
-                kit.Action(
-                    if (draft.importedGains == null) tr("保存", "Save") else tr("另存为新预设", "Save as new"),
-                    Modifier.weight(1f),
-                    enabled = valid && editable,
-                    primary = true,
-                ) {
-                    write("curve", id, json("name" to trimmed, "gains" to gains))
-                    dismiss()
+            if (!valid || full) {
+                val err = when {
+                    full -> failureLabel("full")
+                    duplicate -> tr("已存在同名的自定义预设", "A preset with this name already exists")
+                    bytes == 0 -> tr("请输入预设名称", "Enter a preset name")
+                    bytes > 32 -> tr("名称过长（最多 32 字节）", "Name is too long (max 32 bytes)")
+                    else -> tr("名称包含不支持的字符", "Name contains unsupported characters")
                 }
+                kit.Label(err, Modifier.padding(horizontal = 4.dp), size = 13, color = colors.error)
+            }
+            if (editable) EqShare.encode(bands, gains)?.let { EqCodeRow(it) }
+        }
+    }
+    DialogActions(
+        tr("取消", "Cancel"),
+        if (draft.imported) tr("另存为新预设", "Save as new") else tr("保存", "Save"),
+        onCancel = { focus.clearFocus(); back() },
+        onConfirm = {
+            focus.clearFocus()
+            write("curve", id, json("name" to trimmed, "gains" to gains))
+            back()
+        },
+        enabled = interactive && valid && editable && s.accepts("curve", id),
+    )
+    if (id >= 0) {
+        kit.Panel {
+            kit.CommandRow(
+                tr("删除预设", "Delete preset"),
+                enabled = interactive && s.accepts("deleteCurve", id),
+                destructive = true,
+            ) {
+                focus.clearFocus()
+                remove = true
             }
         }
     }

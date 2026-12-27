@@ -1,11 +1,15 @@
 package dev.pedroz.opods
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 
 private val MobilityDirection.interval: String
@@ -38,44 +42,54 @@ private fun symmetryNotes(values: Map<String, Int>): List<String> = MobilityPair
     kit.Link(tr("成人活动度参考", "Adult range of motion"), summary, icon = R.drawable.ic_health_ruler) { open = true }
     if (open) {
         val browser = LocalUriHandler.current
-        kit.Sheet(tr("活动度解读", "Understanding your results"), { open = false }) {
+        val close = { open = false }
+        kit.Dialog(tr("活动度解读", "Understanding your results"), null, close, actions = { DialogDone(close) }) {
             var index by remember { mutableIntStateOf(0) }
             val age = MobilityAge.entries[index]
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = if (kit === MiuixKit) 16.dp else 0.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                kit.Label(tr("研究年龄组（岁）", "Study age group (years)"), size = 14, bold = true)
-                SegmentedTabs(MobilityAge.entries.map { it.years }, index) { index = it }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    kit.Label(tr("研究年龄组（岁）", "Study age group (years)"), bold = true)
+                    SegmentedTabs(MobilityAge.entries.map { it.years }, index) { index = it }
+                    kit.Label(tr("切换年龄组只影响组均值。", "Only the mean changes with the age group."),
+                        size = 13, color = colors.muted)
+                }
                 ComparisonTable(values, age)
                 kit.Label(
-                    tr("切换年龄组时，只有组均值会变化。2014 年的研究用颈部量角仪测量了 400 名无颈部不适的成年人，每组 100 人。耳机测量方式不同，结果仅供参考。",
-                        "Only the mean changes when you switch age groups. A 2014 study used a CROM instrument to measure 400 adults without neck symptoms, 100 per group. Earbuds measure differently, so use these figures as a guide."),
-                    size = 13, color = colors.muted,
+                    mobilityAdvice(values),
+                    Modifier.fillMaxWidth().background(colors.primarySoft, RoundedCornerShape(14.dp)).padding(12.dp),
+                    size = 14, color = colors.text,
                 )
                 if (notes.isNotEmpty()) {
-                    kit.Divider(0)
-                    kit.Label(tr("左右对称性", "Left and right"), size = 15, bold = true)
-                    notes.forEach { kit.Label(it, size = 14) }
-                    kit.Label(
-                        tr("以较小一侧的角度为基准，左右转头相差不超过 15%、左右侧屈相差不超过 10% 时，显示对称性良好。",
-                            "The sides are rated similar if the difference is at most 15% of the smaller angle for rotation or 10% for side bending."),
-                        size = 13, color = colors.muted,
-                    )
-                }
-                kit.Label(mobilityAdvice(values), size = 14, color = colors.text)
-                kit.Link(
-                    tr("查看研究", "View study"),
-                    "Swinkels & Swinkels-Meewisse",
-                    icon = R.drawable.ic_dash_guide,
-                ) {
-                    try {
-                        browser.openUri("https://pubmed.ncbi.nlm.nih.gov/24573069/")
-                    } catch (_: IllegalArgumentException) {
-                        message(tr("无法打开浏览器，请搜索 PMID 24573069", "Could not open a browser. Search for PMID 24573069."))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        kit.Label(tr("左右对称性", "Left and right"), bold = true)
+                        notes.forEach { kit.Label(it, size = 14) }
+                        kit.Label(
+                            tr("以较小一侧的角度为基准，左右转头相差不超过 15%、左右侧屈相差不超过 10% 时，显示对称性良好。",
+                                "The sides are rated similar if the difference is at most 15% of the smaller angle for rotation or 10% for side bending."),
+                            size = 13, color = colors.muted,
+                        )
                     }
                 }
-                kit.Action(tr("完成", "Done"), Modifier.fillMaxWidth(), primary = true) { open = false }
+                kit.Divider(0)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    kit.Label(tr("组均值来源", "Source of group means"), bold = true)
+                    kit.Label(
+                        tr("2014 年的研究用颈部量角仪测量了 400 名无颈部不适的成年人，每组 100 人。耳机测量方式不同，结果仅供参考。",
+                            "A 2014 study used a CROM instrument to measure 400 adults without neck symptoms, 100 per group. Earbuds measure differently, so use these figures as a guide."),
+                        size = 13, color = colors.muted,
+                    )
+                    kit.Link(
+                        tr("查看研究", "View study"),
+                        "Swinkels & Swinkels-Meewisse",
+                        icon = R.drawable.ic_dash_guide,
+                    ) {
+                        try {
+                            browser.openUri("https://pubmed.ncbi.nlm.nih.gov/24573069/")
+                        } catch (_: IllegalArgumentException) {
+                            message(tr("无法打开浏览器，请搜索 PMID 24573069", "Could not open a browser. Search for PMID 24573069."))
+                        }
+                    }
+                }
             }
         }
     }
@@ -100,20 +114,27 @@ internal fun mobilityAdvice(values: Map<String, Int>): String {
 }
 
 @Composable private fun ComparisonTable(values: Map<String, Int>, age: MobilityAge) {
-    @Composable fun line(name: String, result: String, range: String, mean: String, header: Boolean = false) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val size = if (header) 12 else 14
-            kit.Label(name, Modifier.weight(1.35f), size, if (header) colors.muted else colors.text)
-            kit.Label(result, Modifier.weight(.85f), size, if (header || result == "—") colors.muted else colors.primary, bold = !header)
-            kit.Label(range, Modifier.weight(1.15f), size, colors.muted)
-            kit.Label(mean, Modifier.weight(.85f), size, if (header) colors.muted else colors.text)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // On narrow dialogs keep all three numeric columns aligned and give the motion its own line.
+        val stacked = maxWidth < with(LocalDensity.current) { 14.sp.toDp() * (if (NativeLanguage.english) 18 else 15) }
+        @Composable fun line(name: String, result: String, range: String, mean: String, header: Boolean = false) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (stacked && !header) kit.Label(name, size = 14, bold = true)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val size = if (header) 12 else 14
+                    if (!stacked) kit.Label(name, Modifier.weight(1.4f), size, if (header) colors.muted else colors.text)
+                    kit.Label(result, Modifier.weight(.86f), size, if (header || result == "—") colors.muted else colors.primary, bold = !header)
+                    kit.Label(range, Modifier.weight(1.2f), size, colors.muted)
+                    kit.Label(mean, Modifier.weight(.88f), size, if (header) colors.muted else colors.text)
+                }
+            }
         }
-    }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        line(tr("方向", "Motion"), tr("本次", "Yours"), tr("参考区间", "Range"), tr("组均值", "Mean"), header = true)
-        kit.Divider(0)
-        assessmentOrder.forEach { item ->
-            line(item.label, values[item.key]?.let { "$it°" } ?: "—", item.interval, "${age.mean(item)}°")
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            line(tr("方向", "Motion"), tr("本次", "Yours"), tr("参考区间", "Range"), tr("组均值", "Mean"), header = true)
+            kit.Divider(0)
+            assessmentOrder.forEach { item ->
+                line(item.label, values[item.key]?.let { "$it°" } ?: "—", item.interval, "${age.mean(item)}°")
+            }
         }
     }
 }

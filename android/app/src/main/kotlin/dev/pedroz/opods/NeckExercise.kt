@@ -82,7 +82,21 @@ internal fun neckCue(elapsedMs: Long): NeckCue? {
         }
     }
 
-    kit.Dialog(tr("颈椎健康操", "Neck exercises"), null, dismiss) {
+    kit.Dialog(tr("颈椎健康操", "Neck exercises"), null, dismiss, actions = {
+        if (finished) DialogDone(dismiss)
+        else {
+            val action = when {
+                playing -> tr("暂停", "Pause")
+                cue != null -> tr("继续", "Resume")
+                else -> tr("开始跟练", "Start")
+            }
+            DialogActions(tr("退出", "Exit"), action, dismiss, {
+                // Start with a fresh preparation interval after an interruption.
+                if (!playing) elapsed = cue?.startMs ?: 0L
+                playing = !playing
+            })
+        }
+    }) {
         if (playing) {
             val view = LocalView.current
             DisposableEffect(view) {
@@ -131,23 +145,6 @@ internal fun neckCue(elapsedMs: Long): NeckCue? {
                 else -> tr("自然呼吸。如有疼痛或头晕，请停止。", "Breathe naturally. Stop if you feel pain or dizziness.")
             }
             kit.Label(instruction, size = 14, color = colors.muted)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (finished) {
-                    kit.Action(tr("完成", "Done"), Modifier.fillMaxWidth(), primary = true, click = dismiss)
-                } else {
-                    kit.Action(tr("退出", "Exit"), Modifier.weight(1f), click = dismiss)
-                    val action = when {
-                        playing -> tr("暂停", "Pause")
-                        cue != null -> tr("继续", "Resume")
-                        else -> tr("开始跟练", "Start")
-                    }
-                    kit.Action(action, Modifier.weight(1f), primary = true) {
-                        // Always give the user a new preparation interval after an interruption.
-                        if (!playing) elapsed = cue?.startMs ?: 0L
-                        playing = !playing
-                    }
-                }
-            }
         }
     }
 }

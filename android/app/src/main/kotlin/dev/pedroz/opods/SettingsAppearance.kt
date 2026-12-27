@@ -253,13 +253,39 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             val argb = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)).toLong() and 0xFFFFFFFFL
             hex = hexColor(argb)
         }
-        kit.Sheet(tr("自定义主题色", "Custom accent"), { editing = null }) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+        kit.Dialog(tr("自定义主题色", "Custom accent"), null, { editing = null }, actions = {
+            DialogActions(tr("取消", "Cancel"), tr("应用", "Apply"), { editing = null }, {
+                if (parsed != null) {
+                    val saved = (custom - original + parsed) - fixed.keys
+                    if (dynamic || parsed != seed) haptics.tick()
+                    command("theme", "seed" to parsed, "customColors" to saved, "dynamic" to false)
+                    editing = null
+                }
+            }, enabled = parsed != null)
+        }) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Swatch(previewColor, false, Modifier.size(48.dp).border(1.dp, colors.divider, CircleShape))
+                    Box(Modifier.weight(1f)) {
+                        kit.Input(tr("色值 (HEX)", "Hex color"), hex) { raw ->
+                            val clean = raw.trim().removePrefix("#")
+                            hex = clean
+                            clean.takeIf { it.matches(Regex("[a-fA-F0-9]{6}")) }?.toLong(16)?.let { rgb ->
+                                val out = FloatArray(3)
+                                android.graphics.Color.colorToHSV(rgb.toInt(), out)
+                                hue = out[0]
+                                sat = out[1]
+                                value = out[2]
+                            }
+                        }
+                    }
+                }
+                if (parsed == null) {
+                    kit.Label(tr("请输入 6 位十六进制颜色", "Enter a six-digit hex color"), size = 13, color = colors.error)
+                }
                 HsvGradientSlider(
-                    label = tr("色相", "Hue"),
+                    label = tr("色相", "Hue"), degrees = true,
                     fraction = (hue / 360f).coerceIn(0f, 1f),
                     gradient = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red),
                     onFractionChange = { applyHsv(it * 360f, sat, value) },
@@ -282,43 +308,11 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                     ),
                     onFractionChange = { applyHsv(hue, sat, it) },
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Swatch(previewColor, false, Modifier.size(44.dp))
-                    Box(Modifier.weight(1f)) {
-                        kit.Input(tr("十六进制颜色 (HEX)", "Hex color (HEX)"), hex) { raw ->
-                            val clean = raw.trim().removePrefix("#")
-                            hex = clean
-                            clean.takeIf { it.matches(Regex("[a-fA-F0-9]{6}")) }?.toLong(16)?.or(0xFF000000L)?.let { argb ->
-                                val out = FloatArray(3)
-                                android.graphics.Color.colorToHSV(argb.toInt(), out)
-                                hue = out[0]; sat = out[1]; value = out[2]
-                            }
-                        }
-                    }
-                }
-                if (parsed == null) {
-                    kit.Label(tr("请输入 6 位十六进制颜色", "Enter a six-digit hex color"), size = 13, color = colors.muted)
-                }
                 if (original != 0L) {
                     kit.CommandRow(tr("删除主题色", "Delete color"), icon = R.drawable.ic_detail_delete, destructive = true) {
                         command("theme", "customColors" to (custom - original),
                             "seed" to if (original == seed) DEFAULT_SEED_COLOR else seed)
                         editing = null
-                    }
-                }
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    kit.Action(tr("取消", "Cancel"), Modifier.weight(1f)) { editing = null }
-                    kit.Action(tr("应用", "Apply"), Modifier.weight(1f), enabled = parsed != null, primary = true) {
-                        if (parsed != null) {
-                            val saved = (custom - original + parsed) - fixed.keys
-                            if (dynamic || parsed != seed) haptics.tick()
-                            command("theme", "seed" to parsed, "customColors" to saved, "dynamic" to false)
-                            editing = null
-                        }
                     }
                 }
             }
@@ -330,9 +324,16 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     label: String,
     fraction: Float,
     gradient: List<Color>,
+    degrees: Boolean = false,
     onFractionChange: (Float) -> Unit,
 ) {
     val latestOnChange by rememberUpdatedState(onFractionChange)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        kit.Label(label, size = 13, color = colors.muted)
+        val readout = if (degrees) "${(fraction * 360).roundToInt()}°"
+            else "${(fraction * 100).roundToInt()}%"
+        kit.Label(readout, size = 13, bold = true)
+    }
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()

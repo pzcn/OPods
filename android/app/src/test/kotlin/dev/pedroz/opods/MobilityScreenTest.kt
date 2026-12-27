@@ -95,7 +95,7 @@ class MobilityScreenTest {
         ui.onNodeWithText("50–59").performClick()
         ui.onNodeWithText("53°").assertExists()
         ui.onNodeWithText("60°").assertDoesNotExist()
-        ui.onNodeWithText("完成").performScrollTo().performClick()
+        ui.onNodeWithText("完成").assertIsDisplayed().performClick()
         ui.onNodeWithText("保存记录").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(45, requireNotNull(saved).getInt("forward")) }
     }
@@ -111,7 +111,7 @@ class MobilityScreenTest {
         ui.onNodeWithText("转头左右相差 11° · 轻微不对称").assertExists()
         ui.onNodeWithText("侧屈左右相差", substring = true).assertDoesNotExist()
         ui.onNodeWithText("部分角度无法比较", substring = true).assertExists()
-        ui.onNodeWithText("完成").performScrollTo().performClick()
+        ui.onNodeWithText("完成").assertIsDisplayed().performClick()
         ui.runOnIdle {
             assertNull(saved)
             assertEquals(0, record.getInt("rightTilt"))

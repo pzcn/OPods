@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -998,58 +999,37 @@ internal object Md3eKit : PodsKit {
         )
     }
 
-    @Composable override fun Dialog(title: String, message: String?, dismiss: () -> Unit, content: @Composable () -> Unit) {
-        AlertDialog(
-            onDismissRequest = dismiss,
-            shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = windowContent { Text(title, fontWeight = FontWeight.SemiBold) },
-            text = windowContent {
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    if (!message.isNullOrBlank()) {
-                        Text(
-                            text = message,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp,
-                        )
-                    }
-                    content()
-                }
-            },
-            confirmButton = {},
-        )
-    }
-
-    @Composable override fun Sheet(title: String, dismiss: () -> Unit, content: @Composable () -> Unit) {
-        val sheetState = rememberBottomSheetState(
-            SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded),
-        )
+    @Composable override fun Dialog(
+        title: String, message: String?, dismiss: () -> Unit,
+        actions: (@Composable () -> Unit)?, content: @Composable () -> Unit,
+    ) {
         val body = windowContent {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .sheetSafeArea()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Surface(
+                modifier = Modifier.dialogSafeArea().padding(horizontal = 24.dp, vertical = 20.dp),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
-                if (title.isNotBlank()) {
-                    Text(
-                        text = title,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                Box(Modifier.padding(24.dp)) {
+                    DialogBody(actions, heading = {
+                        if (title.isNotBlank()) Text(
+                            title, Modifier.padding(bottom = 16.dp), style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }) {
+                        if (!message.isNullOrBlank()) Text(
+                            message, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp, lineHeight = 20.sp,
+                        )
+                        content()
+                    }
                 }
-                content()
             }
         }
-        ModalBottomSheet(
+        BasicAlertDialog(
             onDismissRequest = dismiss,
-            sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) { body() }
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            content = body,
+        )
     }
 }
