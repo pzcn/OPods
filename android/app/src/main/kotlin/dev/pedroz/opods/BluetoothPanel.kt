@@ -133,7 +133,7 @@ class BluetoothPanelProvider : SliceProvider("android.permission.BLUETOOTH_PRIVI
 
     internal fun build(context: Context, uri: Uri, panel: BluetoothPanel.Panel?): Slice {
         val list = Slice.Builder(uri, SliceSpec("androidx.slice.LIST", 1))
-        list.addLong(-1L, Slice.SUBTYPE_MILLIS, listOf(Slice.HINT_TTL))
+        list.addLong(-1L, null, listOf(Slice.HINT_TTL))
         if (panel == null || panel.uri != uri.toString()) return list.build()
         for (item in panel.rows) {
             val open = panel.open(context, item.id)

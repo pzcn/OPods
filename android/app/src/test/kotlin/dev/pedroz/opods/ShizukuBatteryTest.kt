@@ -1,9 +1,18 @@
 package dev.pedroz.opods
 
+import android.bluetooth.BluetoothDevice
 import org.junit.Assert.*
 import org.junit.Test
 
 class ShizukuBatteryTest {
+    @Test fun onlyConfirmedUnpairingCompletesPanelRemovalForMissingDevice() {
+        assertEquals(1, ShizukuBattery.missingDeviceResult(true, BluetoothDevice.BOND_NONE, true))
+        assertEquals(-1, ShizukuBattery.missingDeviceResult(false, BluetoothDevice.BOND_NONE, true))
+        assertEquals(-1, ShizukuBattery.missingDeviceResult(true, BluetoothDevice.BOND_NONE, false))
+        assertEquals(-1, ShizukuBattery.missingDeviceResult(true, BluetoothDevice.BOND_BONDING, true))
+        assertEquals(-1, ShizukuBattery.missingDeviceResult(true, BluetoothDevice.BOND_BONDED, true))
+    }
+
     private val data = mutableMapOf<Int, String>()
     private val writes = mutableListOf<Pair<Int, String>>()
     private val levels = intArrayOf(40, 79, 100)

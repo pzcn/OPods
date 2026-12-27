@@ -76,7 +76,9 @@ class BluetoothPanelTest {
         val provider = BluetoothPanelProvider()
         val target = Uri.parse(uri)
         val panel = requireNotNull(BluetoothPanel.current(target))
-        val rows = provider.build(app, target, panel).items.filter { it.format == SliceItem.FORMAT_SLICE }
+        val items = provider.build(app, target, panel).items
+        assertEquals(-1L, items.single { it.format == SliceItem.FORMAT_LONG && it.hasHint(Slice.HINT_TTL) }.long)
+        val rows = items.filter { it.format == SliceItem.FORMAT_SLICE }
         assertEquals(listOf("control", "game"), panel.rows.map { it.id })
         assertEquals(2, rows.size)
         rows.forEachIndexed { i, item ->

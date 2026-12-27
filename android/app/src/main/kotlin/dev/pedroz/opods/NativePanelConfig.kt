@@ -3,6 +3,7 @@ package dev.pedroz.opods
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcel
+import androidx.annotation.ChecksSdkIntAtLeast
 
 /** SettingsLib discovers the provider from the Bluetooth service's per-device metadata.
  * Retain the component names and field order so a preview installation can take over
@@ -17,15 +18,16 @@ internal object NativePanelConfig {
 
     // Android 16 QPR1 and QPR2 share the base release's SDK level. Systems that
     // never request a layout continue using the existing shortcut slice.
+    @ChecksSdkIntAtLeast(api = 36)
     fun supported() = Build.VERSION.SDK_INT >= 36
 
     const val MORE = 2006
     val ids = mapOf("anc" to 2003, "spatial" to 2002, "game" to 2001, "wind" to 2004, "hires" to 2005)
 
     fun readDevice(data: Parcel): String? {
-        if (data.readInt() != 1) return null
+        if (!supported() || data.readInt() != 1) return null
         val address = data.readString() ?: return null
-        data.readBundle() ?: return null
+        data.readBundle(Bundle::class.java.classLoader) ?: return null
         return ShizukuAudio.target(address)
     }
 
@@ -36,7 +38,7 @@ internal object NativePanelConfig {
             if (data.dataAvail() < Int.SIZE_BYTES) return false
             when (data.readInt()) {
                 0 -> Unit
-                1 -> data.readBundle() ?: return false
+                1 -> data.readBundle(Bundle::class.java.classLoader) ?: return false
                 else -> return false
             }
         } else if (code != 1) return false

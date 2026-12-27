@@ -35,6 +35,15 @@ class NativePanelConfigTest {
         assertTrue(metadata.contains(">${NativePanelConfig.CONFIG_ACTION}<"))
     }
 
+    @Test fun pre16IgnoresDeviceRequestsWithoutReadingTheParcel() = parcel {
+        writeInt(1)
+        writeString("11:22:33:44:55:66")
+        writeBundle(Bundle.EMPTY)
+        setDataPosition(0)
+        assertNull(NativePanelConfig.readDevice(this))
+        assertEquals(0, dataPosition())
+    }
+
     @Test fun configRequestsPreserveLegacyFormatAndAcceptAndroid17Options() = parcel {
         assertTrue(NativePanelConfig.readOptions(1, this))
         assertFalse(NativePanelConfig.readOptions(2, this))

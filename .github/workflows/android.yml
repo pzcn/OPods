@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Leave empty for development. Enter X.Y.Z for a signed main build.'
+        description: 'Leave empty for development. Use X.Y.Z-rcN or X.Y.Z for a signed main build.'
         required: false
         type: string
 

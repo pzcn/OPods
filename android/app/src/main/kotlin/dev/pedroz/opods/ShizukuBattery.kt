@@ -32,13 +32,19 @@ internal object ShizukuBattery {
 
     fun syncNativeControls(
         context: Context, address: String, panelUri: String?, deadline: Long, lease: IAudioLease,
-    ): Int = withDevice(context, address, deadline, lease) { current, read, write ->
+    ): Int = withDevice(context, address, deadline, lease, removingPanel = panelUri == null) { current, read, write ->
         registerPanel(panelUri, current, read, write)
     }
+
+    // Android has no paired-device page to restore after the user forgets the earbuds.
+    // An empty bonded list alone may also mean Bluetooth is restarting.
+    internal fun missingDeviceResult(removingPanel: Boolean, state: Int, ready: Boolean) =
+        if (removingPanel && ready && state == BluetoothDevice.BOND_NONE) 1 else -1
 
     @SuppressLint("MissingPermission")
     private fun withDevice(
         context: Context, address: String, deadline: Long, lease: IAudioLease,
+        removingPanel: Boolean = false,
         operation: (() -> Boolean, (Int) -> String?, (Int, String) -> Boolean) -> Int,
     ): Int {
         if (Build.VERSION.SDK_INT < 33) return -3
@@ -51,7 +57,12 @@ internal object ShizukuBattery {
             if (!lease.valid(true)) return -1
             val adapter = ShizukuAudio.localAdapter() ?: return -1
             if (!adapter.isEnabled) return -1
-            val device = adapter.bondedDevices.firstOrNull { it.address == mac } ?: return -1
+            val device = adapter.bondedDevices.firstOrNull { it.address == mac }
+            if (device == null) {
+                if (!removingPanel) return -1
+                return missingDeviceResult(removingPanel, adapter.getRemoteDevice(mac).bondState,
+                    adapter.isEnabled && lease.valid(true) && SystemClock.elapsedRealtime() < deadline)
+            }
             val get = BluetoothDevice::class.java.getMethod("getMetadata", Integer.TYPE)
             val set = BluetoothDevice::class.java.getMethod("setMetadata", Integer.TYPE, ByteArray::class.java)
             operation({

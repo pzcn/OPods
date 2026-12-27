@@ -26,11 +26,11 @@ OPods lets you switch noise control modes, tune the sound and manage multipoint 
 
 **Android 8.0 or later · ARM64**. Available in English and Simplified Chinese.
 
-1. Sign in to GitHub and open [Android Build](https://github.com/pzcn/OPods/actions/workflows/android.yml?query=branch%3Amain). Choose a successful run on `main`, download the ARM64 archive under **Artifacts**, then extract and install the APK.
+1. Open [Releases](https://github.com/pzcn/OPods/releases) and install the ARM64 APK under **Assets**. Versions marked **Pre-release** are for testing.
 2. Pair and connect your earbuds in Android's Bluetooth settings.
 3. Open **My earbuds** in OPods, tap **Add earbuds** and select the paired device. Allow **Nearby devices** if prompted.
 
-Stable builds use a version number alone, as in `OPods-0.16.0-arm64.apk`. Development builds add a commit ID. Packages starting with `OPods-preview-` install as a separate app.
+Release candidates such as `1.0.0-rc1` use the same app ID and signing certificate as stable builds. Back up your data before upgrading. [Development builds](https://github.com/pzcn/OPods/actions/workflows/android.yml?query=branch%3Amain) include a commit ID in the filename. Packages starting with `OPods-preview-` install as a separate app.
 
 The [device catalog](docs/DEVICES.md) lists 92 candidate product IDs. Controls depend on the model, firmware and responses from your earbuds. Hardware testing focuses on the Enco X3 and Enco Clip2.
 
@@ -39,7 +39,7 @@ The [device catalog](docs/DEVICES.md) lists 92 candidate product IDs. Controls d
 - **Dashboard** · The **Listening & battery** card shows today’s listening time and 24-hour battery history for each earbud and the case. Tap either section for details. Each pair has its own layout.
 - **Sound and controls** · Adjust noise cancellation, transparency, EQ, spatial audio and gestures where supported.
 - **Bluetooth audio** · On Android 13 and later, view the negotiated A2DP codec and save per-device settings where available. OPods checks authorized Shizuku access first, then companion access. Reapplying settings on reconnect is optional.
-- **Android integration** · Use Quick Settings tiles, widgets and notification actions. Live Updates are available on compatible Android 16+ devices.
+- **Android integration** · Use Quick Settings tiles, widgets and notification actions. With Shizuku 13+, Android 13 and later can display earbud and case battery levels. Compatible Android 16+ systems can also show native controls in Bluetooth device details.
 - **Listening and posture** · Review listening history, play white noise with a timer and track posture on supported models.
 - **Appearance** · Choose Material 3 Expressive or Miuix, with light and dark themes, custom colors and app icons.
 

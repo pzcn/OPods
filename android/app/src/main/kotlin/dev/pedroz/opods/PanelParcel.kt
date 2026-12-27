@@ -119,7 +119,8 @@ internal object PanelParcel {
             // must never become a request to switch off or select the first segment.
             if (dataAvail() < 6 * Int.SIZE_BYTES || readInt() != 1) return null
             val id = readInt()
-            if (id <= 0 || readBundle() == null || dataAvail() < 3 * Int.SIZE_BYTES) return null
+            if (id <= 0 || readBundle(Bundle::class.java.classLoader) == null ||
+                dataAvail() < 3 * Int.SIZE_BYTES) return null
             val isSwitch = when (readInt()) {
                 ACTION_SWITCH -> true
                 MULTI_TOGGLE -> false
@@ -127,7 +128,7 @@ internal object PanelParcel {
             }
             val index = readInt()
             if (index !in 0 until (if (isSwitch) 2 else MAX_SEGMENTS)) return null
-            if (readBundle() == null || dataAvail() != 0) return null
+            if (readBundle(Bundle::class.java.classLoader) == null || dataAvail() != 0) return null
             Update(id, index, isSwitch)
         }
     } catch (_: RuntimeException) {

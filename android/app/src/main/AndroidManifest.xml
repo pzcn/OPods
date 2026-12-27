@@ -35,9 +35,11 @@
             android:authorities="${applicationId}.bluetoothart"
             android:exported="true"
             android:permission="android.permission.BLUETOOTH_PRIVILEGED" />
+        <!-- Only values-v33 enables this provider. -->
         <provider android:name=".BluetoothPanelProvider"
             android:authorities="${applicationId}.earbudsettings"
             android:enabled="@bool/bluetooth_settings_panel"
+            tools:targetApi="33"
             android:exported="true"
             android:permission="android.permission.BLUETOOTH_PRIVILEGED" />
         <service android:name=".ClipSettingsConfig"

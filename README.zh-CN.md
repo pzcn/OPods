@@ -26,11 +26,11 @@ OPods 通过蓝牙直接连接耳机。你可以在手机上调整降噪与音�
 
 **Android 8.0 及以上 · ARM64**，支持简体中文和英语。
 
-1. 登录 GitHub，打开 [Android Build](https://github.com/pzcn/OPods/actions/workflows/android.yml?query=branch%3Amain)，选择一次成功的 `main` 构建。在 **Artifacts** 下载 ARM64 压缩包，解压后安装 APK。
+1. 打开 [Releases](https://github.com/pzcn/OPods/releases)，在 **Assets** 下下载并安装 ARM64 APK。标有 **Pre-release** 的版本供尝鲜测试。
 2. 在手机的系统蓝牙设置中配对并连接耳机。
 3. 打开 OPods 的「我的耳机」，点「添加耳机」，按提示允许访问附近的设备，选择已配对的耳机。
 
-稳定包的文件名形如 `OPods-0.16.0-arm64.apk`，开发包会在版本号后附上提交短哈希。以 `OPods-preview-` 开头的预览包可与正式应用共存。
+候选版（如 `1.0.0-rc1`）与稳定版使用相同的包名和签名，建议升级前先备份。[开发包](https://github.com/pzcn/OPods/actions/workflows/android.yml?query=branch%3Amain)的文件名带有提交短哈希。以 `OPods-preview-` 开头的预览包可与正式应用共存。
 
 [型号清单](docs/DEVICES.md) 收录了 92 个候选产品 ID。具体可用功能取决于型号、固件和耳机的实际响应。目前重点验证 Enco X3 和 Enco Clip2。
 
@@ -39,7 +39,7 @@ OPods 通过蓝牙直接连接耳机。你可以在手机上调整降噪与音�
 - **仪表盘**　「听音与电量」卡片展示今日听音时长和左右耳、充电盒过去 24 小时的电量变化。点上下两区可分别查看详情，每副耳机可单独排卡。
 - **声音与操控**　按机型调节降噪强度、通透模式、均衡器和空间音频，自定义耳机手势。
 - **蓝牙音频**　Android 13 及以上可查看系统返回的 A2DP 编码。支持修改时，可为每副耳机保存参数并选择是否在重连时自动应用。优先使用已授权的 Shizuku，其次使用后台伴随。
-- **系统快捷操作**　通过快捷设置磁贴、桌面小组件和通知控制耳机。支持实时通知的 Android 16 及以上设备还可在状态栏查看变化。
+- **系统快捷操作**　通过快捷设置磁贴、桌面小组件和通知控制耳机。Android 13 及以上可在授权 Shizuku 13+ 后向系统同步左右耳和充电盒电量，部分 Android 16 及以上系统还可以在蓝牙详情页直接控制耳机。
 - **听音与姿态**　回看听音记录、定时播放白噪音，在支持的耳机上查看姿态统计和活动度记录。
 - **主题与外观**　可选 Material 3 Expressive 或 Miuix，支持深浅色、自定义配色与应用图标。
 
