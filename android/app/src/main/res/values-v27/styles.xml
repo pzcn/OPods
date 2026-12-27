@@ -1,0 +1,6 @@
+<resources>
+    <style name="LaunchNavigation" parent="LaunchWindow">
+        <item name="android:windowLightNavigationBar">@bool/launch_light_bars</item>
+        <item name="android:navigationBarDividerColor">@android:color/transparent</item>
+    </style>
+</resources>

@@ -5,12 +5,16 @@
 | 项目 | 当前状态 |
 | --- | --- |
 | 最近的稳定标签 | [v0.16.0](https://github.com/pzcn/OPods/tree/v0.16.0) |
-| 1.0 候选版 | [v1.0.0-rc1](https://github.com/pzcn/OPods/releases/tag/v1.0.0-rc1)，使用正式包名和签名 |
+| 1.0 候选版 | [v1.0.0-rc2](https://github.com/pzcn/OPods/releases/tag/v1.0.0-rc2)，使用正式包名和签名 |
 | 构建产物 | [Android Build](https://github.com/pzcn/OPods/actions/workflows/android.yml?query=branch%3Amain) 中的 ARM64 APK，开发包文件名含提交短哈希 |
 | 支持环境 | Android 8.0 及以上，ARM64，简体中文和英文 |
 | 技术栈 | Kotlin、Jetpack Compose、Material 3 Expressive / Miuix、Rust 和 JNI |
 | 设备范围 | [92 个 OPPO 和一加候选产品 ID](DEVICES.md)，重点验证 Enco X3 和 Enco Clip2 |
 | 验证范围 | 自动化覆盖模拟协议、配置和界面。固件差异、系统权限、通知提升、模型渲染和长期后台行为需要真机复核 |
+
+## 1.0.0-rc2 更新
+
+针对 HyperOS 4 上下出现黑边的反馈，启动页和主窗口统一使用透明状态栏与导航栏，页面背景延伸至手势条下方。系统栏图标明暗跟随应用主题。
 
 ## 1.0.0-rc1 更新
 

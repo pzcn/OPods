@@ -2,8 +2,8 @@ package dev.pedroz.opods
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.core.view.WindowCompat
 import android.Manifest
 import android.app.NotificationManager
 import android.bluetooth.BluetoothClass
@@ -18,7 +18,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.WindowManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -149,7 +148,8 @@ class MainActivity : ComponentActivity() {
         launchPending = savedInstanceState == null
         if (savedInstanceState == null) pendingShortcut = SystemShortcuts.read(intent)
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // OPodsApp owns icon contrast, including when its theme differs from Android's.
+        WindowCompat.enableEdgeToEdge(window)
         CompanionBridge.syncPresence(this)
         Live.music?.close()
         Live.music = MusicMeter(application)
@@ -157,13 +157,6 @@ class MainActivity : ComponentActivity() {
         WhitelistStore.ensureLoaded(this)
         WhitelistStore.sync(this, force = false) { Live.publish() }
         if (pendingShortcut != null) lobby.show(visible = true, automatic = false, resumed = false)
-        if (Build.VERSION.SDK_INT >= 28) {
-            window.attributes.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false)
-        }
         refreshEnvironment()
         setContent { OPodsApp(state, ::dispatch, renderer = MiuixKit) }
     }

@@ -1,8 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launch_background">#F5F8FC</color>
-    <style name="LaunchThemeBase" parent="@android:style/Theme.Light.NoTitleBar">
+    <bool name="launch_light_bars">true</bool>
+    <style name="LaunchWindow" parent="@android:style/Theme.Material.Light.NoActionBar" />
+    <style name="LaunchNavigation" parent="LaunchWindow" />
+    <style name="LaunchContrast" parent="LaunchNavigation" />
+    <!-- The system creates the starting window before Compose can configure the bars. -->
+    <style name="LaunchThemeBase" parent="LaunchContrast">
         <item name="android:windowBackground">@drawable/splash</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">@bool/launch_light_bars</item>
     </style>
     <style name="LaunchTheme" parent="LaunchThemeBase" />
 </resources>

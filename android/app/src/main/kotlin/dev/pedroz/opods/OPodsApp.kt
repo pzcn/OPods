@@ -1,6 +1,5 @@
 package dev.pedroz.opods
 
-import android.app.Activity
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -22,7 +21,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -98,7 +96,7 @@ internal class Screen(
 @Composable internal fun OPodsApp(vm: PodsViewModel, dispatch: Dispatch, renderer: PodsKit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val env = state.env
-    val context = LocalContext.current
+    val window = LocalActivity.current?.window
     val dark = when (env.str("theme")) {
         "dark" -> true
         "light" -> false
@@ -116,8 +114,8 @@ internal class Screen(
     }
     var bannerText by remember { mutableStateOf<String?>(null) }
     var bannerSeq by remember { mutableLongStateOf(0L) }
-    SideEffect {
-        (context as? Activity)?.window?.let { window ->
+    if (window != null) {
+        SideEffect {
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 isAppearanceLightStatusBars = !dark
                 isAppearanceLightNavigationBars = !dark

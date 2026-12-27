@@ -1,0 +1,6 @@
+<resources>
+    <style name="LaunchContrast" parent="LaunchNavigation">
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+</resources>
