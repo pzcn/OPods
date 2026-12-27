@@ -50,12 +50,16 @@ private fun formatBandShort(hz: Int): String = when {
 private fun formatSignedDb(db: Int): String = if (db > 0) "+$db dB" else "$db dB"
 private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
 
+private data class CurveDraft(val id: Int, val importedGains: List<Int>? = null)
+
 @Composable internal fun Screen.Equalizer() = key(s.session, s.deviceId) {
     val curves = s.device.arr("curves").objects()
+    val frequencies = s.device.arr("bands").ints()
     val tones = toneKeys.filter(s.keys::contains)
     val effects = (equalizerAudioKeys - toneKeys.toSet()).filter(s.keys::contains)
-    val custom = curves.isNotEmpty() || s.device.arr("bands").length() > 0 || tones.isNotEmpty()
-    var editing by remember { mutableStateOf<Int?>(null) }
+    val custom = curves.isNotEmpty() || frequencies.isNotEmpty() || tones.isNotEmpty()
+    var editing by remember(frequencies) { mutableStateOf<CurveDraft?>(null) }
+    var importing by remember(frequencies) { mutableStateOf(false) }
     if (custom) {
         // Built-in tuning modes report IDs only. Interpolate only between actual custom curves.
         val activeId = s.effective("eq")
@@ -86,7 +90,7 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
                             enabled = id != null && s.canEdit("curve"),
                             role = Role.Button,
                             onClickLabel = tr("编辑曲线", "Edit curve"),
-                        ) { editing = id }
+                        ) { if (id != null) editing = CurveDraft(id) }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -114,21 +118,25 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
                     }
                 }
             }
-            if (curves.isNotEmpty() && s.device.arr("bands").length() > 0) DeviceDivider(72)
-            if (curves.size >= 3) {
+            if (curves.isNotEmpty() && frequencies.isNotEmpty()) DeviceDivider(72)
+            if (curves.size >= s.device.optInt("customEqMax", 3)) {
                 kit.Label(
                     failureLabel("full"),
                     Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     size = 12,
                     color = colors.muted,
                 )
-            } else if (s.device.arr("bands").length() > 0) {
+            } else if (frequencies.isNotEmpty()) {
                 val creating = s.pending.any { it.str("key") == "curve" && it.number("value") == -1 }
                 kit.Link(
                     tr("新建自定义曲线", "Create custom EQ") + if (creating) " …" else "",
                     enabled = s.accepts("curve", -1),
                     icon = R.drawable.ic_detail_add,
-                ) { editing = -1 }
+                ) { editing = CurveDraft(-1) }
+                if (EqShare.supports(frequencies)) {
+                    kit.Link(tr("从分享码导入", "Import from share code"), enabled = s.accepts("curve", -1),
+                        icon = R.drawable.ic_detail_eq) { importing = true }
+                }
             }
             tones.forEach { Setting(it, icon = controlIcon(it)) }
         }
@@ -150,9 +158,16 @@ private fun formatCompactDb(db: Int): String = if (db > 0) "+$db" else "$db"
     if (!custom && effects.isEmpty()) {
         Hint(tr("暂无可用的音效设置", "No sound settings available"))
     }
-    editing?.let { id ->
+    if (importing) {
+        EqCodeInput(frequencies, s.accepts("curve", -1), { importing = false }) { gains ->
+            importing = false
+            editing = CurveDraft(-1, gains)
+        }
+    }
+    editing?.let { draft ->
+        val id = draft.id
         val curve = curves.firstOrNull { it.number("id") == id }
-        if (id == -1 || curve != null) key(id) { CurveEditor(id, curve, curves) { editing = null } }
+        if (id == -1 || curve != null) key(draft) { CurveEditor(draft, curve, curves) { editing = null } }
         else LaunchedEffect(id) { editing = null }
     }
 }
@@ -204,10 +219,11 @@ private fun JSONObject?.gainRange() = (this?.number("low") ?: -6)..(this?.number
     }
 }
 
-@Composable private fun Screen.CurveEditor(id: Int, curve: JSONObject?, curves: List<JSONObject>, dismiss: () -> Unit) {
+@Composable private fun Screen.CurveEditor(draft: CurveDraft, curve: JSONObject?, curves: List<JSONObject>, dismiss: () -> Unit) {
+    val id = draft.id
     val bands = (curve?.arr("frequencies") ?: s.device.arr("bands")).ints()
     val range = curve.gainRange()
-    var gains by remember(bands) { mutableStateOf(curve?.arr("gains")?.ints() ?: List(bands.size) { 0 }) }
+    var gains by remember(bands) { mutableStateOf(draft.importedGains ?: curve?.arr("gains")?.ints() ?: List(bands.size) { 0 }) }
     var activeBand by remember { mutableIntStateOf(-1) }
     var name by remember {
         val suggested = (1..(curves.size + 1)).map { tr("自定义", "Custom") + " " + it }.first { suggestion ->
@@ -238,7 +254,11 @@ private fun JSONObject?.gainRange() = (this?.number("low") ?: -6)..(this?.number
         }
         return
     }
-    val sheetTitle = if (id < 0) tr("新建自定义均衡器", "New custom EQ") else tr("编辑自定义均衡器", "Edit custom EQ")
+    val sheetTitle = when {
+        draft.importedGains != null -> tr("预览导入曲线", "Preview imported EQ")
+        id < 0 -> tr("新建自定义均衡器", "New custom EQ")
+        else -> tr("编辑自定义均衡器", "Edit custom EQ")
+    }
     kit.Sheet(sheetTitle, dismiss) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -291,6 +311,9 @@ private fun JSONObject?.gainRange() = (this?.number("low") ?: -6)..(this?.number
                         }
                     },
                 )
+                EqShare.encode(bands, gains)?.let { EqCodeRow(it) }
+            } else if (id < 0 && curves.size >= s.device.optInt("customEqMax", 3)) {
+                Hint(failureLabel("full"))
             } else {
                 Hint(tr("暂无可编辑的均衡器频段", "No editable EQ bands"))
             }
@@ -308,7 +331,7 @@ private fun JSONObject?.gainRange() = (this?.number("low") ?: -6)..(this?.number
             ) {
                 kit.Action(tr("取消", "Cancel"), Modifier.weight(1f), click = dismiss)
                 kit.Action(
-                    tr("保存", "Save"),
+                    if (draft.importedGains == null) tr("保存", "Save") else tr("另存为新预设", "Save as new"),
                     Modifier.weight(1f),
                     enabled = valid && editable,
                     primary = true,

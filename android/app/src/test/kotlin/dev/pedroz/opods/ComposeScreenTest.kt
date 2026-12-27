@@ -2168,11 +2168,19 @@ class ComposeScreenTest {
     @Test fun voiceCommandsUseOneEarbudSwitchOnClip2() {
         vm.environment(json(ONBOARDING_COMPLETE to true))
         val frame = demoFrame(clip = true)
+        frame.obj("device").put("voiceCommandItems", org.json.JSONArray(listOf(1, 2, 3, 4, 5, 6, 9, 10)))
         frame.obj("device").obj("controls").put("voiceCommand", json("value" to 0, "options" to listOf(0, 1)))
         vm.accept(frame)
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
         ui.onNodeWithContentDescription("控制").performClick()
         ui.onRoot().performTouchInput { swipeUp() }
+        ui.onNodeWithText("语音口令说明").performScrollTo().performClick()
+        ui.onNodeWithText("“播放音乐”").assertExists()
+        ui.onNodeWithText("“挂断电话”").assertExists()
+        ui.onNodeWithText("来电时拒接电话").assertExists()
+        ui.onNodeWithText("“降噪模式”").assertDoesNotExist()
+        ui.onNodeWithText("完成").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(0, writes.size) }
         ui.onNodeWithText("快捷语音指令").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(listOf("voiceCommand" to 1), writes) }
     }
@@ -2567,6 +2575,37 @@ class ComposeScreenTest {
         ui.onNodeWithContentDescription("返回").performClick()
         ui.mainClock.advanceTimeBy(500)
         ui.onNodeWithText("外观").assertExists()
+    }
+
+    @Test fun sharedEqIsPreviewedBeforeItCanCreateANewPreset() {
+        val sent = mutableListOf<org.json.JSONObject>()
+        val model = PodsViewModel { sent += it }
+        model.environment(json(ONBOARDING_COMPLETE to true))
+        val frame = demoFrame()
+        frame.obj("device").put("bands", org.json.JSONArray(listOf(62, 250, 1000, 4000, 8000, 16000)))
+        model.accept(frame)
+        ui.setContent { OPodsApp(model, dispatch, Md3eKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("操控与佩戴").performScrollTo()
+        ui.onNodeWithText("均衡器与音效").performScrollTo().performClick()
+        ui.onNodeWithText("从分享码导入").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(400)
+        ui.onNode(hasSetTextAction()).performTextReplacement("20681MQ4J")
+        ui.onNodeWithText("预览").assertIsNotEnabled()
+        ui.onNode(hasSetTextAction()).performTextReplacement("03vcqt")
+        ui.onNodeWithText("预览").performClick()
+        ui.mainClock.advanceTimeBy(400)
+        ui.onNodeWithText("预览导入曲线").assertExists()
+        ui.onNodeWithText("03VCQT").assertExists()
+        ui.onNodeWithText("复制").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(0, sent.size) }
+        ui.onNodeWithText("另存为新预设").performScrollTo().performClick()
+        ui.runOnIdle {
+            val change = sent.single()
+            assertEquals("curve", change.str("key"))
+            assertEquals(-1, change.number("value"))
+            assertEquals(listOf(-6, -2, -1, 0, 2, 6), change.arr("gains").ints())
+        }
     }
 
     @Test fun masterTuningOpensBubbleAndEqualizerOpensSheet() {

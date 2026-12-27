@@ -47,6 +47,30 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
     }
 }
 
+@Composable private fun Screen.EarbudCodecPicker(available: Boolean) {
+    val k = "earbudCodec"
+    val current = s.value(k)
+    val options = s.options(k)
+    if (current == null || current !in options || options.size < 2) return
+    var requested by remember(s.deviceId, s.session, current, options) { mutableStateOf<Int?>(null) }
+    val spatial = listOf("spatial", "surround").any { (s.effective(it) ?: 0) > 0 }
+    val enabled = !readOnly && available && !spatial && s.canEdit(k)
+    kit.Panel {
+        kit.Choice(controlName(k), options.map(::codec), options.indexOf(current),
+            enabled, R.drawable.ic_card_codec, ChoiceStyle.Menu) { requested = options[it].takeUnless { it == current } }
+    }
+    if (spatial) Hint(tr("请先关闭空间音频，再切换耳机编码。", "Turn off spatial audio before changing the earbud codec."))
+    requested?.let { target ->
+        val name = codec(target)
+        Confirm(tr("将耳机切换到 $name？", "Switch earbuds to $name?"),
+            tr("耳机可能重启并重新连接，部分编码会关闭双设备连接。手机也需支持该编码，实际结果以重连后的音频参数为准。",
+                "The earbuds may restart and reconnect. Some codecs disable dual connections. Your phone must also support this codec. Check the active format after reconnecting."),
+            { requested = null }) {
+            if (enabled && s.accepts(k, target)) write(k, target)
+        }
+    }
+}
+
 @Composable internal fun Screen.BluetoothAudioPage() {
     if (!s.online) {
         Hint(tr("耳机未连接", "Disconnected"))
@@ -59,6 +83,9 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
     }
 
     AudioFormatCard(state, codec(s.value("codec")))
+    if (!s.preview && state?.le != true && s.value("earbudCodec") != null) {
+        EarbudCodecPicker(state?.result != AudioResult.APPLYING)
+    }
     when {
         s.preview -> Hint(tr("连接真实耳机后可查看系统音频参数。", "Connect your earbuds to view system audio details."))
         Build.VERSION.SDK_INT < 33 -> Hint(tr("查看系统音频参数需要 Android 13 或更高版本。",

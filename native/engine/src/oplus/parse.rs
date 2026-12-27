@@ -19,6 +19,43 @@ fn pairs(b: &[u8]) -> Option<Vec<(u8, u8)>> {
     }
     Some(v)
 }
+// A tone record has no file size. Its ID and CRC alone cannot authorize an upload.
+fn selected_tone(b: &[u8]) -> Option<(i32, Option<String>, bool)> {
+    let (&count, mut rest) = b.split_first()?;
+    let mut selected = None;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut has_default = false;
+    for index in 0..count {
+        let (header, tail) = rest.split_at_checked(10)?;
+        let id = i32::from_le_bytes(header[..4].try_into().ok()?);
+        if id <= 0 || !seen.insert(id) || header[4] > 1 || header[9] > 1 {
+            return None;
+        }
+        rest = tail;
+        let name = if rest.is_empty() && index + 1 == count {
+            None
+        } else {
+            let (&length, bytes) = rest.split_first()?;
+            let (name, next) = bytes.split_at_checked(length as usize)?;
+            rest = next;
+            std::str::from_utf8(name)
+                .ok()
+                .map(|s| s.trim_end_matches('\0').trim())
+                .filter(|s| !s.is_empty() && s.len() <= 96 && !s.chars().any(char::is_control))
+                .map(str::to_owned)
+        };
+        has_default |= id == 1 && header[4] == 1;
+        if header[9] == 1 {
+            if selected.is_some() || header[4] != 1 {
+                return None;
+            }
+            selected = Some((id, name));
+        }
+    }
+    let (id, name) = selected?;
+    rest.is_empty().then_some((id, name, has_default))
+}
+
 fn parts(b: &[u8]) -> Option<Vec<(u8, u8)>> {
     pairs(b).filter(|v| v.iter().all(|(id, _)| (1..=3).contains(id)))
 }
@@ -459,13 +496,43 @@ impl Oplus {
             0x11e if self.bit(30) && self.can_golden() => {
                 return self.apply_golden_scan(b, false);
             }
-            0x114 if self.bit(17) && b.len() == 1 => self.state.control("codec", v, vec![]),
-            0x123 if self.bit(37) && b.len() >= 2 => {
-                self.state
-                    .control("codecs", u16::from_le_bytes([b[0], b[1]]) as i32, vec![])
+            0x114 if self.bit(17) && b.len() == 1 => {
+                self.state.control("codec", v, vec![]);
+                self.refresh_earbud_codec();
             }
-            0x130 if self.bit(57) && (1..=10).contains(&v) => {
-                self.state.control("prompt", v, (1..=10).collect())
+            0x123 if self.bit(37) && b.len() == 2 => {
+                self.state
+                    .control("codecs", u16::from_le_bytes([b[0], b[1]]) as i32, vec![]);
+                self.refresh_earbud_codec();
+            }
+            0x11d if self.bit(36) && matches!(b, [0 | 5 | 10 | 15]) => {
+                self.state.control("dialogDelay", v, vec![5, 10, 15, 0]);
+            }
+            0x121 if self.bit(33) => {
+                let Some((id, name, default)) = selected_tone(b) else {
+                    return false;
+                };
+                self.state.tone_name = name;
+                self.state.control(
+                    "toneTheme",
+                    id,
+                    if default && id != 1 { vec![1] } else { vec![] },
+                );
+            }
+            0x133 if self.bit(61) && p.has("tapLevelSetting") && matches!(b, [1..=5, 1..=5]) => {
+                self.state.tap_default = Some(b[1]);
+                self.state.control("tapLevel", v, (1..=5).collect());
+            }
+            0x134 if self.bit(66) && p.has("headMotion") && matches!(b, [0 | 1]) => {
+                self.state.control("headAction", v, vec![0, 1]);
+            }
+            0x130 if self.bit(57) && b.len() == 1 => {
+                let (low, high) = p.extras.prompt_range.unwrap_or((1, 10));
+                if !(low..=high).contains(&b[0]) {
+                    return false;
+                }
+                self.state
+                    .control("prompt", v, (i32::from(low)..=i32::from(high)).collect())
             }
             0x12a if self.can_spatial() && b.len() == 1 && v <= 2 => {
                 self.spatial_v2_rejected = false;

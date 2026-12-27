@@ -131,13 +131,31 @@ impl Oplus {
             .unwrap_or_else(|| format!("OPods {}", self.state.curves.len() + 1))
     }
 
+    pub(super) fn refresh_earbud_codec(&mut self) {
+        self.state.controls.remove("earbudCodec");
+        if !self.bit(17) || !self.bit(37) || !self.has("highAudio") {
+            return;
+        }
+        let (Some(current), Some(mask)) = (self.state.value("codec"), self.state.value("codecs"))
+        else {
+            return;
+        };
+        let options: Vec<_> = [8, 7, 3, 6, 5, 4, 2, 1]
+            .into_iter()
+            .filter(|&id| mask & (1 << (id - 1)) != 0 && !(id == 7 && mask & 128 != 0))
+            .collect();
+        if options.len() > 1 && options.contains(&current) {
+            self.state.control("earbudCodec", current, options);
+        }
+    }
+
     fn resolve_curve_save(&self, c: &Change) -> Result<ResolvedCurve, OpError> {
         if self.state.bands.is_empty() {
             return Err(OpError::new("unsupported"));
         }
         let is_new = c.value == -1;
         let (name, freq, lo, hi, gains) = if is_new {
-            if self.state.curves.len() >= 3 {
+            if self.state.curves.len() >= self.state.custom_eq_max.unwrap_or(3) {
                 return Err(OpError::new("full"));
             }
             let name = match c.name.as_deref() {
@@ -274,8 +292,9 @@ impl Oplus {
                 }
             }
             "anc" | "cycle" | "cycleRight" | "eq" | "spatial" | "gameSound" | "prompt"
-            | "boost" | "low" | "mid" | "high" | "ring" | "fit" | "personal"
-            | "postureCalibrate" | "postureDetect" => {}
+            | "tapLevel" | "dialogDelay" | "headAction" | "earbudCodec" | "toneTheme" | "boost"
+            | "low" | "mid" | "high" | "ring" | "fit" | "personal" | "postureCalibrate"
+            | "postureDetect" => {}
             k if k.starts_with("gesture.") => {}
             _ => {
                 let &(id, _) = SWITCHES
@@ -560,6 +579,27 @@ impl Oplus {
             "spatial" => (0x422, vec![v], query(0x12a)),
             "gameSound" => (0x423, vec![v, 1], query(0x12b)),
             "prompt" => (0x427, vec![v], query(0x130)),
+            "tapLevel" => (0x42d, vec![v], query(0x133)),
+            "toneTheme" if c.value == 1 && self.bit(33) => {
+                // The built-in default needs no downloaded tone file. Never send
+                // another theme's ID with a fabricated file length or CRC.
+                let mut data = vec![0; 13];
+                data[0] = 1;
+                data[12] = b'1';
+                (0x417, data, query(0x121))
+            }
+            "dialogDelay" => (0x414, vec![v], query(0x11d)),
+            "headAction" => (0x431, vec![v], query(0x134)),
+            "earbudCodec" => {
+                if ["spatial", "surround"]
+                    .iter()
+                    .any(|key| self.state.value(key).is_some_and(|n| n > 0))
+                {
+                    return Err(OpError::new("condition"));
+                }
+                let hires = u8::from(matches!(v, 3 | 8) && self.state.value("hires") == Some(1));
+                (0x41a, vec![v, hires, 0], query(0x114))
+            }
             "boost" | "low" | "mid" | "high" => {
                 let mut data = vec![251, 5, v];
                 if key != "boost" {

@@ -10,14 +10,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
 internal fun codec(n: Int?) = when (n) {
-    1 -> "SBC"; 2 -> "AAC"; 3 -> "LDAC"; 7 -> "LHDC"; 8 -> "LHDC V5"; else -> "—"
+    1 -> "SBC"; 2 -> "AAC"; 3 -> "LDAC"; 4 -> "aptX"; 5 -> "aptX HD"; 6 -> "aptX Adaptive"
+    7 -> "LHDC"; 8 -> "LHDC V5"; else -> "—"
 }
 
 internal fun PodsState.optionName(key: String, target: Int): String {
     val c = controls.obj(key)
     return when {
         key == "anc" -> noiseName(target)
-        key == "codec" -> codec(target)
+        key == "codec" || key == "earbudCodec" -> codec(target)
+        key == "headAction" -> if (target == 0) tr("点头接听，摇头拒接", "Nod to answer, shake to decline")
+            else tr("摇头接听，点头拒接", "Shake to answer, nod to decline")
+        key == "dialogDelay" -> if (target == 0) tr("不自动恢复", "Manual") else tr("$target 秒", "$target s")
+        key == "prompt" && device.optBoolean("promptVolumePercent") -> "${target * 10}%"
+        key == "tapLevel" && target == device.number("tapDefault") -> tr("$target（默认）", "$target (default)")
         key == "eq" -> device.arr("curves").objects().firstOrNull { it.number("id") == target }?.str("name")
             ?: device.obj("eqModes").number(target.toString())?.let(::presetName)
             ?: tr("预设", "Preset") + " " + (options(key).indexOf(target) + 1)
@@ -49,13 +55,13 @@ internal fun cycleLabel(bit: Int) = when (bit) {
     else -> bit.toString()
 }
 
-private val levels = listOf("low", "mid", "high", "boost", "prompt")
+private val levels = listOf("low", "mid", "high", "boost", "prompt", "tapLevel")
 internal val audioKeys = listOf("eq", "spatial", "surround", "hires", "bass", "boost", "low", "mid", "high", "voice",
     "autoVolume", "smartVolume", "virtualBass", "hearingAid", "golden", "gameEq", "gameAudio", "gameSound")
 private val gameKeys = listOf("gaming", "game", "gameAudio", "gameSound", "gameEq")
 private val soundRows = listOf("spatial", "surround", "hires")
 internal val equalizerAudioKeys = audioKeys - (soundRows + gameKeys + listOf("eq", "golden")).toSet()
-private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conversation", "freeTalk", "personal")
+private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conversation", "freeTalk", "dialogDelay", "personal")
 
 @Composable internal fun Screen.Controls(page: Page, quick: String) {
     val keys = s.keys
@@ -87,8 +93,8 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
     }
 }
 
-private val fitRows = listOf("wear", "adaptiveEar", "holdVolume", "nod", "voiceCommand", "answer", "voiceCall", "callMic",
-    "sleep", "prompt", "fit")
+private val fitRows = listOf("wear", "adaptiveEar", "holdVolume", "tapLevel", "nod", "headAction", "voiceCommand", "answer", "voiceCall", "callMic",
+    "sleep", "prompt", "toneTheme", "fit")
 private val connectionRows = listOf("ring", "phone", "lost", "swift")
 
 @Composable private fun Screen.ControlSections() {
@@ -138,7 +144,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     val gestures = s.value("camera") != null || keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }
     val peers = "dual" in keys || "peers" in keys || s.device.arr("peers").length() > 0
     val known = audioKeys + noiseKeys + soundRows + gameKeys + fitRows + connectionRows + listOf("eco", "dual", "priority",
-        "camera", "offlineZen", "codec", "codecs", "fitLeft", "fitRight", "personalSaved", "peers", "bands", "curves", "hearing")
+        "camera", "offlineZen", "codec", "codecs", "earbudCodec", "fitLeft", "fitRight", "personalSaved", "peers", "bands", "curves", "hearing")
     // Keep new controls accessible even before they are assigned a dedicated position.
     val other = keys.filter { it !in known && !it.contains('.') && !it.startsWith("posture") && !it.startsWith("cycle") }
     val fit = fitRows.filter(keys::contains) + other.sorted()
@@ -146,7 +152,9 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         Section(tr("操控与佩戴", "Controls and fit"))
         kit.Panel {
             if (gestures) kit.Link(Page.Gestures.title, enabled = s.online, icon = R.drawable.ic_card_gestures) { go(Page.Gestures) }
-            fit.forEach { Setting(it, icon = controlIcon(it)) }
+            fit.forEach {
+                if (it == "toneTheme") ToneTheme() else Setting(it, icon = controlIcon(it))
+            }
         }
     }
     val connection = connectionRows.filter(keys::contains)
@@ -155,6 +163,25 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         BluetoothAudioLink()
         if (peers) kit.Link(Page.Peers.title, enabled = s.online, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
         connection.forEach { Setting(it, icon = controlIcon(it)) }
+    }
+}
+
+@Composable private fun Screen.ToneTheme() {
+    val id = s.value("toneTheme") ?: return
+    val name = if (id == 1) tr("默认", "Default") else
+        s.device.str("toneName").ifBlank { tr("自定义", "Custom") }
+    val title = tr("提示音主题", "Prompt tone theme")
+    var dialog by remember(s.session, id) { mutableStateOf(false) }
+    kit.Info(title, value = name, icon = R.drawable.ic_card_sound)
+    if (id != 1 && 1 in s.options("toneTheme")) {
+        val reset = tr("恢复默认提示音", "Restore default tone")
+        kit.Link(reset, enabled = !readOnly && s.canEdit("toneTheme")) { dialog = true }
+        if (dialog) Confirm(reset,
+            tr("恢复后，如需再次使用当前主题，可能需要重新下载音色文件。",
+                "You may need to download the sound file again to use this theme."),
+            { dialog = false }) {
+            if (s.accepts("toneTheme", 1)) write("toneTheme", 1)
+        }
     }
 }
 
@@ -178,6 +205,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         kit.Panel {
             if ("gameAudio" in audio) Setting("gameAudio", icon = R.drawable.ic_card_sound)
             if ("gameSound" in audio) Setting("gameSound", icon = R.drawable.ic_detail_eq)
+            if ("gameSound" in audio) GameAudioAutomation()
             if ("gameEq" in audio) Setting("gameEq", icon = R.drawable.ic_card_sound)
         }
     }
@@ -213,7 +241,7 @@ internal fun controlIcon(key: String) = when (key) {
     "eq", "gameEq" -> R.drawable.ic_card_sound
     "game", "gaming" -> R.drawable.ic_card_game
     "windPlus" -> R.drawable.ic_tile_wind
-    "conversation", "freeTalk", "voiceCommand" -> R.drawable.ic_control_chat
+    "conversation", "freeTalk", "voiceCommand", "dialogDelay" -> R.drawable.ic_control_chat
     "personal", "personalized" -> R.drawable.ic_dash_stars
     "swift" -> R.drawable.ic_dash_bluetooth
     "phone" -> R.drawable.ic_card_phone
@@ -255,7 +283,7 @@ internal fun controlIcon(key: String) = when (key) {
             k in levels -> kit.Info(label, value = null, icon = icon, enabled = false)
             k == "codec" -> kit.Info(label, value = "—", icon = icon, enabled = false)
             k.startsWith("gesture.") || k.startsWith("cycle") ||
-                k in listOf("eq", "priority", "spatial", "anc", "gameSound") ->
+                k in listOf("eq", "priority", "spatial", "anc", "gameSound", "dialogDelay", "headAction") ->
                 kit.Link(label, null, enabled = false, icon = icon) {}
             else -> kit.Toggle(label, checked = false, enabled = false, icon = icon) {}
         }
@@ -263,12 +291,17 @@ internal fun controlIcon(key: String) = when (key) {
             kit.Info(label, value = s.optionName(k, actual), icon = icon, locked = k != "codec" && values.isNotEmpty())
         k in levels && actual in values && values.size >= 2 -> {
             val ordered = values.sorted()
-            kit.Range(label, ordered.indexOf(actual), ordered.map(Int::toString), editable) {
+            kit.Range(label, ordered.indexOf(actual), ordered.map { s.optionName(k, it) }, editable) {
                 choose(ordered[it])
+            }
+            if (k == "tapLevel") {
+                val light = actual < (s.device.number("tapDefault") ?: actual)
+                kit.Info(if (light) tr("力度较轻，触碰耳机时可能误触。", "Light taps may trigger accidental gestures.")
+                    else tr("数值越大，双击和三击时需要的力度越大。", "Higher values require firmer double and triple taps."))
             }
         }
         values.toSet() == setOf(0, 1) && actual in values && !k.startsWith("gesture.") &&
-            k !in listOf("eq", "priority", "spatial", "anc", "gameSound") -> {
+            k !in listOf("eq", "priority", "spatial", "anc", "gameSound", "headAction") -> {
             kit.Toggle(label, actual == 1, summary = toggleSummary, enabled = editable, icon = icon) { choose(if (it) 1 else 0) }
         }
         else -> {
@@ -285,6 +318,7 @@ internal fun controlIcon(key: String) = when (key) {
             }
         }
     }
+    if (k == "voiceCommand" && actual != null) VoiceCommandGuide(s.device.arr("voiceCommandItems").ints())
 }
 
 @Composable internal fun Screen.FinderDialog(dismiss: () -> Unit) {

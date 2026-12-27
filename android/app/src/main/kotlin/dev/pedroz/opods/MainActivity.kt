@@ -534,7 +534,7 @@ class MainActivity : ComponentActivity() {
                     }
                     CompanionBridge.syncPresence(this)
                 }
-                "change", "refresh", "case", "silence", "vendorProbe", "postureProbe", "syncPosture", "clearLog", "earbudBatteryHistory",
+                "change", "refresh", "case", "silence", "vendorProbe", "postureProbe", "syncPosture", "clearLog", "earbudBatteryHistory", "earbudInfo",
                 "goldenScan", "goldenTest", "goldenTone", "goldenStopTone", "goldenApply", "goldenClear" -> {
                     // Live publishes the new device state. No settings or cache scan here.
                     Live.action(j.put("op", method))

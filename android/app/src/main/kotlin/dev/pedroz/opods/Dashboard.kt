@@ -162,6 +162,7 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
             kit.Info(tr("蓝牙地址", "Bluetooth address"), summary = s.selected, icon = R.drawable.ic_dash_bluetooth)
         }
     }
+    EarbudDetails()
     val choices = art.arr("choices").objects()
     if (choices.isNotEmpty()) {
         Section(tr("选择耳机配色", "Choose earbud color"))

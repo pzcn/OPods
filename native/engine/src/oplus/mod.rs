@@ -10,6 +10,8 @@ mod controls;
 mod discovery;
 mod gestures;
 mod golden;
+mod info;
+pub use info::EarbudInfo;
 mod parse;
 mod zen;
 
@@ -41,6 +43,7 @@ fn logged_query(cmd: u16, data: Vec<u8>) -> Query {
 }
 struct Waiting {
     golden_write: bool,
+    info_read: bool,
     q: Query,
     seq: u8,
     deadline: u64,
@@ -141,6 +144,7 @@ pub struct Oplus {
     camera_ready: bool,
     last_shutter_ms: Option<u64>,
     battery_reads: Option<std::slice::Iter<'static, battery::History>>,
+    info_reads: Option<VecDeque<Query>>,
     spatial_v2_rejected: bool,
     reload_pending: bool,
 }
@@ -200,6 +204,7 @@ impl Oplus {
             camera_ready: false,
             last_shutter_ms: None,
             battery_reads: None,
+            info_reads: None,
             spatial_v2_rejected: false,
             reload_pending: false,
         }
@@ -315,6 +320,8 @@ impl Oplus {
         self.state.initial_reads_complete = false;
         self.state.refreshing = false;
         self.state.controls.clear();
+        self.state.tone_name = None;
+        self.state.tap_default = None;
         self.state.eq_modes.clear();
         self.state.bands.clear();
         self.state.curves.clear();
@@ -402,9 +409,17 @@ impl Oplus {
         self.state.default_features.clear();
         self.state.override_features.clear();
         self.state.voice_conversation_mutex = self.has("voiceConversationMutex");
+        self.state.prompt_volume_percent = self.has("promptVolumePercent");
+        self.state.custom_eq_max = self.profile.as_ref().and_then(|p| p.extras.eq_limit);
+        self.state.voice_command_items.clear();
+        self.state.game_packages.clear();
         let Some(p) = self.profile.as_deref() else {
             return;
         };
+        self.state
+            .voice_command_items
+            .clone_from(&p.extras.voice_commands);
+        self.state.game_packages.clone_from(&p.extras.games);
         let mut defaults = BTreeSet::new();
         let mut overrides = BTreeSet::new();
         let mut record = |key: &str, is_override: bool| {
@@ -544,6 +559,10 @@ impl Oplus {
         for (bit, cmd, allow) in [
             (3, 0x108, !p.has("legacy")),
             (57, 0x130, true),
+            (61, 0x133, p.has("tapLevelSetting")),
+            (66, 0x134, p.has("headMotion")),
+            (36, 0x11d, true),
+            (33, 0x121, true),
             (21, 0x119, p.has("offlineZen")),
             (38, 0x124, self.can_boost()),
             (54, 0x12c, self.can_bands()),
@@ -716,6 +735,13 @@ impl Oplus {
         self.wait_for_push = None;
         self.state.result = reason.to_owned();
         if let Some(p) = self.pending.take() {
+            if p.change.key == "earbudCodec" && self.bit(7) && self.native_switch(24) {
+                self.enqueue_low(Query {
+                    cmd: 0x10d,
+                    data: vec![1, 24],
+                    log: false,
+                });
+            }
             if p.change.key.starts_with("gesture.")
                 || matches!(p.change.key.as_str(), "cycle" | "cycleRight")
             {
@@ -1079,6 +1105,7 @@ impl Oplus {
         };
         self.waiting = Some(Waiting {
             golden_write: false,
+            info_read: false,
             q,
             seq,
             deadline: now + wait,
@@ -1186,7 +1213,7 @@ impl Oplus {
         if self.state.controls_ready {
             self.state.initial_reads_complete = true;
         }
-        // Only the battery detail page requests these. Keep bootstrap, live
+        // Only the battery and device detail pages request these. Keep bootstrap, live
         // readings, time-sensitive tasks and control writes ahead of them.
         if self.state.verified
             && self.state.controls_ready
@@ -1196,6 +1223,13 @@ impl Oplus {
         {
             if let Some(history) = self.battery_reads.as_mut().and_then(Iterator::next) {
                 self.send_wire(history.query(), None, now, out);
+                return;
+            }
+            if let Some(q) = self.info_reads.as_mut().and_then(VecDeque::pop_front) {
+                self.send_wire(q, None, now, out);
+                if let Some(w) = &mut self.waiting {
+                    w.info_read = true;
+                }
                 return;
             }
         }
@@ -1209,7 +1243,7 @@ impl Oplus {
         // A handful of early realme firmwares number their replies independently.
         // Relax matching only for a known legacy label during bootstrap and a
         // verified legacy product thereafter. A different command never matches.
-        let relaxed = w.q.cmd != battery::CMD
+        let relaxed = !matches!(w.q.cmd, battery::CMD | info::IDENTITY)
             && (self.has("legacy")
                 || (matches!(w.q.cmd, 0x100 | 0x103) && catalog::is_legacy_name(&self.name)));
         if p.cmd != (w.q.cmd | 0x8000) || (p.seq != w.seq && !relaxed) {
@@ -1217,8 +1251,12 @@ impl Oplus {
         }
         let waiting = self.waiting.take().unwrap();
         let q = waiting.q;
-        if q.cmd == battery::CMD {
-            battery::apply(&mut self.state, &q, &p.data);
+        if matches!(q.cmd, battery::CMD | info::IDENTITY) {
+            if waiting.info_read {
+                info::apply(&mut self.state.earbud_info, &q, &p.data);
+            } else if q.cmd == battery::CMD {
+                battery::apply(&mut self.state, &q, &p.data);
+            }
             return;
         }
         if q.cmd == 0x40f {
@@ -1562,6 +1600,9 @@ impl Oplus {
         if self.state.product.is_empty() {
             return;
         }
+        if p.cmd == 0x514 && p.data.first() == Some(&1) && self.has("cleanGuide") {
+            out.clean_contacts = true;
+        }
         if self.camera_enabled() {
             match (p.cmd, p.data.as_slice()) {
                 (0x501, _) => out.camera_query = true,
@@ -1646,6 +1687,23 @@ impl Driver for Oplus {
                 if self.state.ready && self.state.verified && self.profile.is_some() {
                     self.battery_reads
                         .get_or_insert_with(|| battery::READS.iter());
+                }
+            }
+            Event::EarbudInfo(active) => {
+                if !active {
+                    self.info_reads = None;
+                    self.state.earbud_info = EarbudInfo::default();
+                    // Keep the wire slot until ACK or timeout, but ignore any
+                    // response from a previous visit if the page reopens.
+                    if let Some(w) = &mut self.waiting {
+                        w.info_read = false;
+                    }
+                } else if self.state.ready
+                    && self.state.verified
+                    && self.profile.is_some()
+                    && self.info_reads.is_none()
+                {
+                    self.info_reads = Some(info::reads(self.bit(68)));
                 }
             }
             Event::CameraReady(ready) => {
@@ -1809,6 +1867,8 @@ impl Driver for Oplus {
                 self.scans.clear();
                 self.battery_reads = None;
                 self.state.earbud_battery.clear();
+                self.info_reads = None;
+                self.state.earbud_info = EarbudInfo::default();
                 self.pending = None;
                 self.waiting = None;
                 self.wait_for_push = None;

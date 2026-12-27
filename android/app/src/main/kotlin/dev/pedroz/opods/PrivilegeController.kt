@@ -148,8 +148,13 @@ internal class PrivilegeController(
     }
 
     suspend fun foregroundCamera(packages: Set<String>): Boolean {
-        val channel = transport ?: return false
-        if (packages.isEmpty() || state.value.status != AccessStatus.READY || !screenUnlocked()) return false
+        if (packages.isEmpty()) return false
+        return foregroundApp()?.let { it in packages } == true
+    }
+
+    suspend fun foregroundApp(): String? {
+        val channel = transport ?: return null
+        if (state.value.status != AccessStatus.READY || !screenUnlocked()) return null
         val focused = try {
             channel.foregroundPackage()
         } catch (e: CancellationException) {
@@ -157,12 +162,12 @@ internal class PrivilegeController(
         } catch (_: Exception) {
             null
         }
-        if (transport !== channel) return false
+        if (transport !== channel) return null
         if (channel.current() != AccessStatus.READY) {
             lostAccess()
-            return false
+            return null
         }
-        return focused != null && focused in packages && screenUnlocked()
+        return focused?.takeIf { screenUnlocked() }
     }
 
     // Only an explicit action may send a key. Recheck the same session before dispatch.

@@ -30,6 +30,10 @@ internal fun Screen.PrivacyPage() {
             "To identify and control your earbuds, OPods uses Bluetooth permission to read paired device names, addresses and types. It records the earbud model, firmware, features and battery levels. Multipoint uses names, addresses and connection states reported by the earbuds so you can switch devices.",
         ),
         tr(
+            "打开「耳机信息」时，OPods 可读取耳机返回的序列号、生产日期、电压、温度及耳间信号强度。这些信息只在该页面临时使用，不写入备份或协议日志。",
+            "Opening Earbud information can retrieve serial numbers, production dates, voltage, temperature and inter-earbud signal strength. These details are used temporarily on that page and excluded from backups and protocol logs.",
+        ),
+        tr(
             "OPods 会读取手机品牌和系统版本，适配连接和通知功能。授权后台伴随并开启自动连接后，系统可在所选耳机连接时唤醒 OPods 同步状态。关闭自动连接后，打开应用时仍可能同步耳机状态。",
             "OPods checks the phone brand and Android version to adapt connection and notification features. With companion access granted and auto-connect enabled, Android can wake OPods to sync status when the selected earbuds connect. Even with auto-connect off, opening the app can trigger a sync.",
         ),
@@ -75,8 +79,8 @@ internal fun Screen.PrivacyPage() {
             "When you authorize Shizuku or root and enable camera control, OPods checks camera availability and the foreground app’s package name locally. An earbud shutter request sends a camera key only while the phone is unlocked and a camera app is in front. OPods does not store foreground app history or read photos. Backups exclude access settings.",
         ),
         tr(
-            "点「断开连接」可结束当前会话。要撤销授权，请在 Shizuku 或 Root 管理器中操作。",
-            "Tap Disconnect to end the session. To revoke access, use Shizuku or your root manager.",
+            "开启自动切换游戏音效后，OPods 会在耳机连接且手机解锁时通过 Shizuku 或 Root 核对前台应用，不保存或上传使用记录。关闭该选项即可停止。撤销授权请在 Shizuku 或 Root 管理器中操作。",
+            "With automatic game sound enabled, OPods checks the foreground app through Shizuku or root while connected and unlocked. App usage is never logged or uploaded. Turn the option off to stop, or revoke access in Shizuku or your root manager.",
         ),
     )
     PolicySection(

@@ -32,12 +32,24 @@ impl History {
     }
 
     pub(super) fn query(&self) -> Query {
-        Query {
-            cmd: CMD,
-            data: format!(r#"{{"cmd":"{}"}}"#, self.command()).into_bytes(),
-            log: false,
-        }
+        read_query(self.command())
     }
+}
+
+pub(super) fn read_query(command: &'static str) -> Query {
+    Query {
+        cmd: CMD,
+        data: format!(r#"{{"cmd":"{command}"}}"#).into_bytes(),
+        log: false,
+    }
+}
+
+pub(super) fn is_request(query: &Query, cmd: &str) -> bool {
+    query
+        .data
+        .strip_prefix(br#"{"cmd":""#)
+        .and_then(|s| s.strip_suffix(br#""}"#))
+        == Some(cmd.as_bytes())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -121,7 +133,7 @@ fn record(kind: &History, fields: &Object, side: Option<&'static str>) -> Option
     Some(row)
 }
 
-fn failed(fields: &Object) -> bool {
+pub(super) fn failed(fields: &Object) -> bool {
     fields.iter().any(|(key, v)| match key.as_str() {
         "success" | "ok" => v != true && v != 1,
         "error" | "err" | "errno" | "errorCode" | "error_code" | "code" | "ret" => {
@@ -183,7 +195,7 @@ fn collect(
 
 pub(super) fn apply(device: &mut Device, query: &Query, reply: &[u8]) {
     let [0, body @ ..] = reply else { return };
-    let Some(kind) = READS.iter().find(|h| h.query().data == query.data) else {
+    let Some(kind) = READS.iter().find(|h| is_request(query, h.command())) else {
         return;
     };
     let Ok(value) = serde_json::from_slice::<Value>(body) else {

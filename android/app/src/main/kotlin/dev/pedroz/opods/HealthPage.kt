@@ -109,30 +109,38 @@ internal fun mobilityCount(record: JSONObject) =
 
 @Composable private fun Screen.PostureOptions(records: List<JSONObject>) {
     val detect = "postureDetect" in s.keys
-    if (detect || records.isNotEmpty() || s.saved != null) {
-        Section(tr("颈椎活动度", "Neck mobility"))
-        kit.Panel {
-            if (detect) {
-                kit.Link(
-                    Page.MobilityFull.title,
-                    tr("依次检测六个方向，比较活动范围", "Compare your range in all six directions"),
-                    s.ready,
-                    R.drawable.ic_health_target,
-                ) { go(Page.MobilityFull) }
-                kit.Divider(66)
-                kit.Link(
-                    tr("单项检测", "Single direction"),
-                    tr("选择方向，测量活动角度", "Measure your range in one direction"),
-                    s.ready,
-                    R.drawable.ic_health_rotate,
-                ) { go(Page.Mobility) }
-                kit.Divider(66)
-            }
+    var exercising by remember { mutableStateOf(false) }
+    Section(tr("颈椎活动度", "Neck mobility"))
+    kit.Panel {
+        kit.Link(
+            tr("颈椎健康操", "Neck exercises"),
+            tr("3 分钟 · 跟随动画转头和侧屈", "3 min · Guided turns and side tilts"),
+            icon = R.drawable.ic_card_play,
+        ) { exercising = true }
+        if (detect) {
+            kit.Divider(66)
+            kit.Link(
+                Page.MobilityFull.title,
+                tr("依次检测六个方向，比较活动范围", "Compare your range in all six directions"),
+                s.ready,
+                R.drawable.ic_health_target,
+            ) { go(Page.MobilityFull) }
+            kit.Divider(66)
+            kit.Link(
+                tr("单项检测", "Single direction"),
+                tr("选择方向，测量活动角度", "Measure your range in one direction"),
+                s.ready,
+                R.drawable.ic_health_rotate,
+            ) { go(Page.Mobility) }
+        }
+        if (detect || records.isNotEmpty() || s.saved != null) {
+            kit.Divider(66)
             val record = records.firstOrNull()
             val detail = if (record == null) tr("暂无记录", "No records") else mobilityDate(record) + " · " + mobilityCount(record)
             kit.Link(Page.MobilityHistory.title, detail, icon = R.drawable.ic_dash_history) { go(Page.MobilityHistory) }
         }
     }
+    if (exercising) NeckExerciseDialog { exercising = false }
     val tracking = listOf("postureMonitor", "postureCalibrate").filter { it in s.keys }
     if (tracking.isNotEmpty()) {
         Section(tr("姿态监测", "Posture monitoring"))

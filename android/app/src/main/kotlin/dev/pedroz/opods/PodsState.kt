@@ -144,7 +144,7 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
         if (!canEdit(key)) return false
         if (key == "curve" || key == "deleteCurve") {
             val curves = device.arr("curves")
-            if (target == -1) return key == "curve" && curves.length() < 3
+            if (target == -1) return key == "curve" && curves.length() < device.optInt("customEqMax", 3)
             return curves.objects().any { it.number("id") == target }
         }
         if (key == "eq" && device.arr("curves").objects().any { it.number("id") == target }) return true

@@ -16,6 +16,7 @@ object Cards {
     private const val LOW = 82
     private const val FALL = 83
     private const val POSTURE = 84
+    internal const val CLEANING = 85
     internal const val MAIN = "earphones"
     private const val WARN = "low"
     private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -72,7 +73,7 @@ object Cards {
     fun channels(c: Context) {
         manager(c).createNotificationChannel(NotificationChannel(MAIN, tr("耳机实时状态", "Live earbud status"),
             NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(false) })
-        manager(c).createNotificationChannel(NotificationChannel(WARN, tr("低电量与掉落提醒", "Low battery and drop alerts"),
+        manager(c).createNotificationChannel(NotificationChannel(WARN, tr("耳机提醒", "Earbud alerts"),
             NotificationManager.IMPORTANCE_DEFAULT))
     }
 
@@ -152,6 +153,26 @@ object Cards {
             nm.notify(FALL, Notification.Builder(c, WARN).setSmallIcon(R.drawable.ic_live_alert)
                 .setContentTitle(tr("请检查耳机", "Check your earbuds")).setContentText(tr("$model · 可能有耳机掉落", "$model · An earbud may have fallen out"))
                 .setAutoCancel(true).setContentIntent(open(c)).build())
+        } catch (_: SecurityException) {}
+    }
+
+    internal fun notifyCleaning(c: Context, address: String) {
+        val nm = manager(c)
+        val now = System.currentTimeMillis()
+        if (!nm.areNotificationsEnabled() || !CleaningReceipt.due(c, address, now)) return
+        val done = Intent(c, CleaningReceipt::class.java).putExtra("address", address)
+        val action = PendingIntent.getBroadcast(c, address.hashCode(), done, FLAGS)
+        val body = tr("$model · 耳机或充电盒的充电触点可能有污渍，请检查并清洁。",
+            "$model · Check the charging contacts on your earbuds and case for debris.")
+        try {
+            nm.notify(address, CLEANING, Notification.Builder(c, WARN)
+                .setSmallIcon(R.drawable.ic_live_alert)
+                .setContentTitle(tr("检查充电触点", "Check charging contacts"))
+                .setContentText(body).setStyle(Notification.BigTextStyle().bigText(body))
+                .setContentIntent(open(c)).setAutoCancel(true).setOnlyAlertOnce(true)
+                .addAction(Notification.Action.Builder(null, tr("已处理", "Done"), action).build())
+                .build())
+            CleaningReceipt.shown(c, address, now)
         } catch (_: SecurityException) {}
     }
 

@@ -730,6 +730,123 @@ fn different_brands_decode_modes_by_slot() {
 }
 
 #[test]
+fn earbud_info_identity_honors_capability_and_keeps_serials_out_of_logs() {
+    let mut d = driver_with_capabilities(resolve("06E010", "").unwrap(), &[68]);
+    let logs = d.current().protocol_log.clone();
+    let request = only_frame(&d.update(Event::EarbudInfo(true), 100));
+    assert_eq!(request.cmd, 0x117);
+    assert_eq!(request.data, [6, 1, 2, 3, 4, 5, 6]);
+    let body = b"\0\x06\x01\x01\0\x02\x02\x04\0L1a\0\x03\x03\0R2b\x04\x05\0CASE3\x05\x05\0ETI42\x06\x08\x0020260101";
+    let stale = encode(0x8117, request.seq + 1, body);
+    assert!(d.update(Event::Received(&stale), 110).snapshot.is_none());
+    let reply = encode(0x8117, request.seq, body);
+    let batch = d.update(Event::Received(&reply), 120);
+    let value = serde_json::to_value(d.current()).unwrap();
+    assert_eq!(
+        value["earbudInfo"]["identity"],
+        serde_json::json!({
+            "brand":2, "leftSn":"L1a", "rightSn":"R2b", "boxSn":"CASE3",
+            "model":"ETI42", "productDate":"20260101",
+        })
+    );
+    assert_eq!(d.current().protocol_log, logs);
+    assert!(!format!("{:?}", d.current()).contains("CASE3"));
+    let charge = only_frame(&batch);
+    assert_eq!(charge.cmd, 0x0f03);
+    assert!(d.update(Event::EarbudInfo(true), 121).frames.is_empty());
+    let closed = d.update(Event::EarbudInfo(false), 122);
+    assert!(closed.frames.is_empty());
+    assert!(serde_json::to_value(d.current())
+        .unwrap()
+        .get("earbudInfo")
+        .is_none());
+    let late = encode(0x8f03, charge.seq, b"\0{\"vol\":3750}");
+    let ignored = d.update(Event::Received(&late), 123);
+    assert!(ignored.frames.is_empty() && ignored.snapshot.is_none());
+}
+
+#[test]
+fn earbud_info_diagnostic_reads_are_scoped_and_independent_of_power_samples() {
+    let mut d = driver_with_capabilities(resolve("067410", "").unwrap(), &[]);
+    let logs = d.current().protocol_log.clone();
+    let parts = d.current().parts.clone();
+    let mut batch = d.update(Event::EarbudInfo(true), 100);
+    // Synthetic, field-labelled JSON. No reliance on order or unlabelled values.
+    for (i, (command, json)) in [
+        ("get_earbuds_charge", r#"{"data":[{"earside":"L","per":82,"vol":3989},{"earside":"R","per":255,"vol":4000,"sn":"ignored"}]}"#),
+        ("get_box_charge", r#"{"result":{"per":74,"vol":3890}}"#),
+        ("get_earbuds_temp", r#"{"left":{"temp":26.5},"right":{"temp":275}}"#),
+        ("get_box_temp", r#"{"cmd":"get_earbuds_temp","temp":42}"#),
+        ("get_box_usb_temp", r#"{"error":1,"temp":16}"#),
+        ("get_tws_rssi", r#"{"rssi":-45}"#),
+        ("get_earbuds_temp_history", r#"{"left":{"history":[{"temp":26.5},{"temp":27},{"temp":13},{"temp":255}]}}"#),
+        ("get_box_temp_history", r#"{"status":"ok","data":[{"temperature":13}]}"#),
+        ("get_box_usb_temp_history", r#"{"records":[{"temp":28},{"status":1,"temp":23}]}"#),
+    ].iter().enumerate() {
+        let query = only_frame(&batch);
+        assert_eq!(query.cmd, 0x0f03);
+        assert_eq!(query.data, format!(r#"{{"cmd":"{command}"}}"#).into_bytes());
+        let reply = encode(0x8f03, query.seq, format!("\0{json}").as_bytes());
+        batch = d.update(Event::Received(&reply), 110 + i as u64);
+        assert!(batch.power.is_empty());
+    }
+    assert!(batch.frames.is_empty());
+    let value = serde_json::to_value(d.current()).unwrap();
+    assert_eq!(
+        value["earbudInfo"],
+        serde_json::json!({"readings":{
+            "left":{"percent":82,"voltageMv":3989,"temperatureC":26.5,"temperatureRangeC":[13.0,27.0]},
+            "right":{"voltageMv":4000},
+            "buds":{"rssi":-45},
+            "box":{"percent":74,"voltageMv":3890,"temperatureRangeC":[13.0,13.0]},
+            "usb":{"temperatureRangeC":[28.0,28.0]},
+        }})
+    );
+    assert_eq!(d.current().parts, parts);
+    assert_eq!(d.current().protocol_log, logs);
+    assert!(d.current().earbud_battery.is_empty());
+    d.update(Event::Halt, 250);
+    assert!(serde_json::to_value(d.current())
+        .unwrap()
+        .get("earbudInfo")
+        .is_none());
+}
+
+#[test]
+fn earbud_info_bad_replies_and_timeouts_never_create_empty_or_partial_rows() {
+    let mut d = driver_with_capabilities(resolve("06E010", "").unwrap(), &[68]);
+    let request = only_frame(&d.update(Event::EarbudInfo(true), 100));
+    let invalid = encode(0x8117, request.seq, b"\0\x02\x02\x03\0abc\x03\xfe\xffz");
+    let mut batch = d.update(Event::Received(&invalid), 110);
+    assert!(batch.snapshot.is_none());
+    for (n, body) in [
+        &b"\x01{\"per\":80}"[..],
+        b"\0{\"vol\":0,\"per\":255}",
+        b"\0{\"data\":{\"left\":{\"temp\":65535}}}",
+        b"\0{\"result\":\"ok\"}",
+        b"\0{",
+        b"\0{\"rssi\":127}",
+        b"\0{\"temp\":127}",
+        b"\0{\"history\":[1,2,3]}",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let q = only_frame(&batch);
+        assert_eq!(q.cmd, 0x0f03);
+        let reply = encode(0x8f03, q.seq, body);
+        batch = d.update(Event::Received(&reply), 120 + n as u64);
+        assert!(batch.snapshot.is_none());
+    }
+    let expired = d.update(Event::Poll, 1700);
+    assert!(expired.frames.is_empty() && expired.error.is_none());
+    assert!(serde_json::to_value(d.current())
+        .unwrap()
+        .get("earbudInfo")
+        .is_none());
+}
+
+#[test]
 fn earbud_battery_reads_are_optional_session_local_and_independent() {
     // Synthetic JSON examples. X3 and Clip2 are not in the diagnosis catalog.
     for product in ["067410", "06E010", "06EC10", "067814"] {
@@ -4121,6 +4238,148 @@ fn fit_and_ring_auto_check_stale_wear_before_starting() {
     );
     assert!(reply.frames.is_empty());
     assert_eq!(r.current().result, "remove");
+}
+
+#[test]
+fn catalog_extras_respect_device_boundaries_and_contacts_are_one_shot() {
+    let x3 = resolve("067410", "OPPO Enco X3").unwrap();
+    let clip2 = resolve("06E010", "OPPO Enco Clip2").unwrap();
+    let x2 = resolve("063C10", "OPPO Enco X2").unwrap();
+    assert_eq!(x3.extras.games.get("com.tencent.ig"), Some(&3));
+    assert!(x3.extras.voice_commands.is_empty());
+    assert_eq!(x2.extras.voice_commands, [3, 4, 5, 6, 7, 8, 1, 2]);
+    assert_eq!(clip2.extras.voice_commands, [1, 2, 3, 4, 5, 6, 9, 10]);
+    assert_eq!(
+        resolve("062414", "OnePlus Nord Buds 2")
+            .unwrap()
+            .extras
+            .eq_limit,
+        Some(2)
+    );
+    for (profile, expected) in [(x3, true), (clip2, false)] {
+        let mut d = driver_with_capabilities(profile.as_ref(), &[7]);
+        assert_eq!(
+            d.current().voice_command_items,
+            profile.extras.voice_commands
+        );
+        assert_eq!(d.current().game_packages, profile.extras.games);
+        for data in [vec![], vec![0], vec![2]] {
+            assert!(
+                !d.update(Event::Received(&encode(0x514, 1, &data)), 40)
+                    .clean_contacts
+            );
+        }
+        assert_eq!(
+            d.update(Event::Received(&encode(0x514, 2, &[1])), 41)
+                .clean_contacts,
+            expected
+        );
+        assert!(!d.update(Event::Poll, 42).clean_contacts);
+    }
+}
+
+// Exercise the actual scheduler. Nothing is writable from a capability bit alone.
+fn extra_driver(id: &str, bits: &[usize], replies: &[(u16, &[u8])]) -> Oplus {
+    let profile = PROFILES.iter().find(|p| p.id == id).unwrap();
+    let mut d = driver_with_capabilities(profile, bits);
+    let mut batch = d.update(Event::Refresh, 50);
+    for t in 51..90 {
+        if batch.frames.is_empty() {
+            break;
+        }
+        let packet = only_frame(&batch);
+        let body = replies
+            .iter()
+            .find(|(cmd, _)| *cmd == packet.cmd)
+            .map_or(&[1u8][..], |(_, body)| *body);
+        batch = d.update(
+            Event::Received(&encode(packet.cmd | 0x8000, packet.seq, body)),
+            t,
+        );
+    }
+    d
+}
+
+fn extra_write(
+    d: &mut Oplus,
+    key: &str,
+    value: i32,
+    cmd: u16,
+    data: &[u8],
+    query: u16,
+    reply: &[u8],
+) {
+    let w = only_frame(&d.update(change(key, value), 100));
+    assert_eq!((w.cmd, w.data.as_slice()), (cmd, data));
+    let r = only_frame(&d.update(Event::Received(&encode(cmd | 0x8000, w.seq, &[0])), 101));
+    assert_eq!(r.cmd, query);
+    d.update(Event::Received(&encode(query | 0x8000, r.seq, reply)), 102);
+    assert_eq!(d.current().value(key), Some(value));
+    assert_eq!(d.current().result, "confirmed");
+}
+
+#[test]
+fn extra_audio_controls_require_valid_options_and_readback() {
+    let mut clip = extra_driver("06B810", &[61], &[(0x133, &[0, 2, 3])]);
+    assert_eq!(clip.current().tap_default, Some(3));
+    assert!(clip.update(change("tapLevel", 6), 95).frames.is_empty());
+    extra_write(&mut clip, "tapLevel", 4, 0x42d, &[4], 0x133, &[0, 4, 3]);
+    let clip2 = extra_driver("06E010", &[61], &[(0x133, &[0, 2, 3])]);
+    assert_eq!(clip2.current().value("tapLevel"), None);
+    let mut head = extra_driver("06EC10", &[66], &[(0x134, &[0, 0])]);
+    extra_write(&mut head, "headAction", 1, 0x431, &[1], 0x134, &[0, 1]);
+    let mut dialog = extra_driver("067410", &[36], &[(0x11d, &[0, 10])]);
+    assert!(dialog
+        .update(change("dialogDelay", 1), 95)
+        .frames
+        .is_empty());
+    extra_write(&mut dialog, "dialogDelay", 0, 0x414, &[0], 0x11d, &[0, 0]);
+    let mut prompt = extra_driver("06C410", &[57], &[(0x130, &[0, 6])]);
+    assert!(prompt.current().prompt_volume_percent);
+    assert!(prompt.update(change("prompt", 1), 95).frames.is_empty());
+    extra_write(&mut prompt, "prompt", 2, 0x427, &[2], 0x130, &[0, 2]);
+}
+
+#[test]
+fn earbud_codec_intersects_supported_list_and_keeps_hires_for_ldac() {
+    let replies: &[(u16, &[u8])] = &[
+        (0x114, &[0, 2]),
+        (0x123, &[0, 0xc7, 0]),
+        (0x10d, &[0, 1, 24, 1]),
+    ];
+    let mut x2 = extra_driver("063C10", &[7, 17, 37], replies);
+    assert_eq!(x2.current().controls["earbudCodec"].options, [8, 3, 2, 1]);
+    assert!(x2.update(change("earbudCodec", 7), 95).frames.is_empty());
+    extra_write(&mut x2, "earbudCodec", 3, 0x41a, &[3, 1, 0], 0x114, &[0, 3]);
+    let x3 = extra_driver("067410", &[7, 17, 37], replies);
+    assert_eq!(x3.current().value("earbudCodec"), None);
+}
+
+#[test]
+fn tone_theme_only_restores_an_advertised_default() {
+    let mut d = extra_driver(
+        "067410",
+        &[33],
+        &[(
+            0x121,
+            &[
+                0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 1, 5, 6, 7, 8, 1, 3, b'S', b'k',
+                b'y',
+            ],
+        )],
+    );
+    assert_eq!(d.current().tone_name.as_deref(), Some("Sky"));
+    assert!(d.update(change("toneTheme", 8), 90).frames.is_empty());
+    extra_write(
+        &mut d,
+        "toneTheme",
+        1,
+        0x417,
+        &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, b'1'],
+        0x121,
+        &[0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    );
+    assert!(d.current().controls["toneTheme"].options.is_empty());
 }
 
 #[test]

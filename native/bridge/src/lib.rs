@@ -138,6 +138,7 @@ fn exchange(id: i64, request: &str, bytes: &[u8], now: u64) -> Option<String> {
             since: req["since"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
         },
         "earbudBatteryHistory" => Event::EarbudBatteryHistory,
+        "earbudInfo" => Event::EarbudInfo(req["active"].as_bool()?),
         "clearLog" => Event::ClearProtocolLog,
         "close" => {
             if guard.as_ref().is_some_and(|v| v.0 == id) {

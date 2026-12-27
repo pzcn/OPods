@@ -373,6 +373,45 @@ private fun DrawScope.drawLevel(travel: Float, active: Boolean, accent: Color, i
 
 internal enum class MobilityPhase { Preview, Ready, Move, Hold, Reset }
 
+@Composable internal fun NeckExerciseIllustration(cue: NeckCue?, elapsedMs: () -> Long) {
+    val animate = ValueAnimator.areAnimatorsEnabled()
+    TaskCanvas(160.dp) { accent, ink ->
+        val direction = cue?.direction
+        val sign = if (direction == MobilityDirection.TiltLeft || direction == MobilityDirection.TurnLeft) -1f else 1f
+        val turning = direction == MobilityDirection.TurnLeft || direction == MobilityDirection.TurnRight
+        val fraction = when (cue?.phase) {
+            MobilityPhase.Move -> if (animate) easeInOut(cue.fraction(elapsedMs())) else 1f
+            MobilityPhase.Reset -> if (animate) easeInOut(cue.fraction(elapsedMs())) else 0f
+            MobilityPhase.Hold -> 1f
+            else -> 0f
+        }
+        // The shoulders stay level as the head pivots at the base of the neck.
+        val shoulder = Path().apply {
+            moveTo(23f, 38f)
+            lineTo(23f, 49f)
+            cubicTo(23f, 66f, 87f, 56f, 98f, 82f)
+        }
+        for (side in floatArrayOf(-1f, 1f)) {
+            scale(side, 1f, Offset.Zero) { drawPath(shoulder, ink, style = strokeStyle(3.4f)) }
+        }
+        translate(0f, -16f) {
+            rotate(if (turning) 0f else sign * 19f * fraction, Offset(0f, 68f)) {
+                val yaw = if (turning) sign * 0.75f * fraction else 0f
+                drawHead(ink, accent, yaw, axis = true)
+            }
+        }
+        if (cue?.phase == MobilityPhase.Move) {
+            scale(sign, 1f, Offset.Zero) {
+                if (turning) {
+                    drawCurvedArrow(Rect(-112f, -66f, 112f, 49f), 1.20f, -0.90f - 0.35f * fraction, accent)
+                } else {
+                    drawCurvedArrow(Rect(center = Offset(0f, 7f), radius = 94f), -1.32f, .72f + .30f * fraction, accent)
+                }
+            }
+        }
+    }
+}
+
 @Composable internal fun MobilityIllustration(direction: MobilityDirection, phase: MobilityPhase, height: Dp) {
     val duration = when (phase) {
         MobilityPhase.Preview -> 2_300L

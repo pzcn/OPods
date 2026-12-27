@@ -247,6 +247,9 @@ pub struct Device {
     /// Validated records from this connection only, separate from local power samples.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub earbud_battery: BTreeMap<&'static str, Vec<oplus::BatteryRecord>>,
+    /// Visible only while the earbud information page is open.
+    #[serde(skip_serializing_if = "oplus::EarbudInfo::is_empty")]
+    pub earbud_info: oplus::EarbudInfo,
     pub controls: BTreeMap<String, Control>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub eq_modes: BTreeMap<i32, i32>,
@@ -261,6 +264,18 @@ pub struct Device {
     /// The product's voice commands and conversation awareness share earbud resources.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub voice_conversation_mutex: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub voice_command_items: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_eq_max: Option<usize>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub game_packages: BTreeMap<String, i32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_volume_percent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tap_default: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone_name: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub supported_events: Vec<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -335,6 +350,7 @@ pub enum Event<'a> {
     Refresh,
     RefreshWear,
     EarbudBatteryHistory,
+    EarbudInfo(bool),
     /// Host-side foreground camera availability, scoped to this connection.
     CameraReady(bool),
     Configure(Probe),
@@ -393,6 +409,8 @@ pub struct Batch {
     pub camera_query: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub camera_shutter: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub clean_contacts: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub power: Vec<PowerReading>,
     /// Wake up only for a deadline or a scheduled fallback read.

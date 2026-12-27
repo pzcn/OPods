@@ -62,11 +62,20 @@ pub struct Profile {
     pub modes: Vec<(u8, i32)>,
     pub eq: Vec<EqPreset>,
     pub game_sound_types: Vec<i32>,
+    pub extras: ControlExtras,
     pub traits: Vec<String>,
     pub l3_switches: Vec<u8>,
     pub l3_traits: Vec<String>,
     pub gestures: Option<GestureSpec>,
     pub gesture_versions: Vec<GestureVersion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ControlExtras {
+    pub voice_commands: Vec<u8>,
+    pub games: BTreeMap<String, i32>,
+    pub prompt_range: Option<(u8, u8)>,
+    pub eq_limit: Option<usize>,
 }
 
 impl Profile {
@@ -241,6 +250,7 @@ fn parse_fallback(raw: &str) -> Result<Vec<Profile>, String> {
             modes: m.anc_modes.into_iter().map(|a| (a.slot, a.mode)).collect(),
             eq: m.eq_presets,
             game_sound_types: vec![],
+            extras: ControlExtras::default(),
             traits: m.traits,
             l3_switches: vec![],
             l3_traits: vec![],
@@ -464,6 +474,7 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
             modes: vec![],
             eq: vec![],
             game_sound_types: vec![],
+            extras: ControlExtras::default(),
             traits: vec![],
             l3_switches: vec![],
             l3_traits: vec![],
@@ -689,6 +700,45 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
     if int_field(fn_obj, "promptVolume") > 0 {
         push_unique_u8(&mut switches, 0x1e);
     }
+    for feature in [
+        "cleanGuide",
+        "tapLevelSetting",
+        "headMotion",
+        "promptVolumePercent",
+        "highAudio",
+    ] {
+        if int_field(fn_obj, feature) > 0 {
+            push_unique_str(&mut traits, feature);
+        }
+    }
+    let mut extras = ControlExtras::default();
+    if voice_command > 0 {
+        if let Some(items) = fn_obj.get("voiceCommandItems").and_then(Value::as_array) {
+            for n in items
+                .iter()
+                .filter_map(Value::as_u64)
+                .filter(|n| (1..=13).contains(n))
+            {
+                push_unique_u8(&mut extras.voice_commands, n as u8);
+            }
+        } else {
+            extras.voice_commands = vec![3, 4, 5, 6, 7, 8, 1, 2];
+        }
+        if modes.is_empty() {
+            extras
+                .voice_commands
+                .retain(|n| !matches!(n, 7 | 8 | 11 | 12));
+        }
+    }
+    if let limit @ 1..=3 = int_field(fn_obj, "customEqMax") {
+        extras.eq_limit = Some(limit as usize);
+    }
+    if let Some(range) = fn_obj.get("promptVolumeRange").and_then(Value::as_object) {
+        let (low, high) = (int_field(range, "min"), int_field(range, "max"));
+        if (1..=10).contains(&low) && (low..=10).contains(&high) {
+            extras.prompt_range = Some((low as u8, high as u8));
+        }
+    }
     let mut game_sound_types = Vec::new();
     if let Some(list) = fn_obj.get("gameSoundList").and_then(Value::as_array) {
         if !list.is_empty() {
@@ -701,6 +751,29 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
             };
             if (1..=255).contains(&kind) && !game_sound_types.contains(&(kind as i32)) {
                 game_sound_types.push(kind as i32);
+            }
+            if (1..=255).contains(&kind) {
+                for name in item
+                    .get("packageName")
+                    .into_iter()
+                    .chain(
+                        item.get("packageNameList")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten(),
+                    )
+                    .filter_map(Value::as_str)
+                    .take(128)
+                {
+                    if name.len() <= 200
+                        && name.contains('.')
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
+                    {
+                        extras.games.entry(name.to_owned()).or_insert(kind as i32);
+                    }
+                }
             }
         }
         if !game_sound_types.is_empty() {
@@ -788,6 +861,7 @@ fn translate_heymelody_entry(item: &Value) -> Option<Profile> {
         modes,
         eq,
         game_sound_types,
+        extras,
         traits,
         l3_switches: vec![],
         l3_traits: vec![],
@@ -1075,6 +1149,7 @@ fn transparency_follows_declared_order_even_when_slots_are_remapped() {
         modes: vec![(12, 2), (4, 2)],
         eq: vec![],
         game_sound_types: vec![],
+        extras: ControlExtras::default(),
         traits: vec![],
         l3_switches: vec![],
         l3_traits: vec![],
