@@ -5,9 +5,11 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.VolumeShaper
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
 import org.json.JSONArray
@@ -84,6 +86,7 @@ internal object WhiteNoiseManager {
     private const val CATALOG = "phoneCatalog"
     private const val MAX_AUDIO_BYTES = 30 * 1024 * 1024L
     private const val MAX_CUSTOM_BYTES = 50 * 1024 * 1024L
+    private const val TIMER_FADE_MS = 30_000L
 
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -104,6 +107,17 @@ internal object WhiteNoiseManager {
     private var appContext: Context? = null
 
     private val stopTimerRunnable = Runnable { stop(notify = true) }
+    private var timerShape: VolumeShaper? = null
+    private var fallbackDeadline = 0L
+    private val fallbackFade = object : Runnable {
+        override fun run() {
+            if (fallbackDeadline == 0L) return
+            val left = fallbackDeadline - SystemClock.elapsedRealtime()
+            if (left <= 0L) return stop()
+            applyVolume()
+            main.postDelayed(this, minOf(left, 100L))
+        }
+    }
     private var fadeStep = 0
     private val fadeRunnable = object : Runnable {
         override fun run() {
@@ -294,7 +308,8 @@ internal object WhiteNoiseManager {
         val ctx = appContext ?: return
         val mp = player ?: return
         if (preparing) return
-        val output = currentVolume(ctx) * (if (ducked) .25f else 1f) * (fadeStep / 9f).coerceIn(0f, 1f)
+        val timerGain = if (fallbackDeadline == 0L) 1f else fadeGain(fallbackDeadline - SystemClock.elapsedRealtime())
+        val output = currentVolume(ctx) * (if (ducked) .25f else 1f) * (fadeStep / 9f).coerceIn(0f, 1f) * timerGain
         runCatching { mp.setVolume(output, output) }
     }
 
@@ -640,17 +655,67 @@ internal object WhiteNoiseManager {
         publish(app, deviceKey)
     }
 
+    private fun fadeGain(remainingMs: Long): Float {
+        val t = (remainingMs.toFloat() / TIMER_FADE_MS).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    // Schedule the whole envelope in the audio engine, so a sleeping display or busy
+    // main looper doesn't interrupt the fade. It multiplies the player's own volume.
+    private fun startTimerFade(mp: MediaPlayer, duration: Long) {
+        val times = FloatArray(10)
+        val gains = FloatArray(times.size)
+        gains[0] = 1f
+        for (i in 1..times.lastIndex) {
+            val remaining = TIMER_FADE_MS * (times.lastIndex - i) / (times.lastIndex - 1)
+            times[i] = 1f - remaining.toFloat() / duration
+            gains[i] = fadeGain(remaining)
+        }
+        val curve = VolumeShaper.Configuration.Builder()
+            .setDuration(duration)
+            .setInterpolatorType(VolumeShaper.Configuration.INTERPOLATOR_TYPE_CUBIC_MONOTONIC)
+            .setCurve(times, gains)
+            .build()
+        val shape = mp.createVolumeShaper(curve)
+        timerShape = shape
+        shape.apply(VolumeShaper.Operation.PLAY)
+    }
+
+    private fun closeTimerShape() {
+        val shape = timerShape ?: return
+        timerShape = null
+        runCatching { shape.close() }
+    }
+
+    private fun clearTimer() {
+        main.removeCallbacks(stopTimerRunnable)
+        main.removeCallbacks(fallbackFade)
+        timerEndsAt = 0L
+        fallbackDeadline = 0L
+        closeTimerShape()
+    }
+
     fun setTimer(context: Context, minutes: Int, deviceKey: String? = null) {
+        if (deviceKey != null && normalizeDeviceKey(deviceKey) != activeDeviceKey) return
         val app = context.applicationContext
         appContext = app
         timerMinutes = minutes.coerceIn(0, 180)
-        main.removeCallbacks(stopTimerRunnable)
-        if (timerMinutes > 0 && player != null && !preparing) {
-            timerEndsAt = System.currentTimeMillis() + timerMinutes * 60_000L
-            main.postDelayed(stopTimerRunnable, timerMinutes * 60_000L)
-        } else {
-            timerEndsAt = 0L
+        clearTimer()
+        val mp = player
+        if (timerMinutes > 0 && mp != null && !preparing) {
+            val duration = timerMinutes * 60_000L
+            timerEndsAt = System.currentTimeMillis() + duration
+            val deadline = SystemClock.elapsedRealtime() + duration
+            main.postDelayed(stopTimerRunnable, duration)
+            runCatching { startTimerFade(mp, duration) }.onFailure {
+                // Some output paths reject volume shapers. Only tick during the final 30 seconds.
+                closeTimerShape()
+                fallbackDeadline = deadline
+                main.postDelayed(fallbackFade, duration - TIMER_FADE_MS)
+            }
         }
+        // Cancelling or extending a timer also removes any software attenuation immediately.
+        applyVolume()
         publish(app, deviceKey)
     }
 
@@ -722,15 +787,14 @@ internal object WhiteNoiseManager {
         downloads.cancelPlayback()
         ducked = false
         main.removeCallbacks(fadeRunnable)
-        main.removeCallbacks(stopTimerRunnable)
         val mp = player
         player = null
         preparing = false
         activeTrackId = null
-        timerEndsAt = 0L
         if (mp != null) {
             runCatching { mp.release() }
         }
+        clearTimer()
         val ctx = appContext
         if (ctx != null) releaseFocus(ctx)
         if (notify && ctx != null) {
