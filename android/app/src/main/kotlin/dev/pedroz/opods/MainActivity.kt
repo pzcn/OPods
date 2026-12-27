@@ -12,7 +12,9 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -145,10 +147,23 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    private fun updateOrientation(config: Configuration) {
+        val target = if (phonePortrait(config.smallestScreenWidthDp, isInMultiWindowMode)) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (requestedOrientation != target) requestedOrientation = target
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateOrientation(newConfig)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         launchPending = savedInstanceState == null
         if (savedInstanceState == null) pendingShortcut = SystemShortcuts.read(intent)
         super.onCreate(savedInstanceState)
+        updateOrientation(resources.configuration)
         // OPodsApp owns icon contrast, including when its theme differs from Android's.
         WindowCompat.enableEdgeToEdge(window)
         CompanionBridge.syncPresence(this)

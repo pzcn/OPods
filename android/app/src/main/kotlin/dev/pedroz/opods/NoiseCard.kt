@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -43,6 +44,8 @@ private enum class NoisePicker { All, Strength }
 
 @Composable internal fun Screen.NoiseCard(
     compactHeading: Boolean = true,
+    cardWidth: Dp? = null,
+    standalone: Boolean = false,
     extra: (@Composable () -> Unit)? = null,
 ) = key(s.deviceId, s.session) {
     val mode = s.effective("anc")
@@ -73,7 +76,9 @@ private enum class NoisePicker { All, Strength }
     }
 
     val density = LocalDensity.current
-    val narrow = LocalWindowInfo.current.containerSize.width < with(density) { 380.dp.toPx() } || density.fontScale > 1.21f
+    val width = if (cardWidth != null && LocalPodsLayout.current.tablet) cardWidth
+        else with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val narrow = width < 380.dp || density.fontScale > 1.21f
     val opacity by animateFloatAsState(if (s.controlReady("anc")) 1f else .48f, tween(200), label = "Noise readiness")
     kit.Panel(Modifier.alpha(opacity)) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp,
@@ -87,7 +92,7 @@ private enum class NoisePicker { All, Strength }
                 else Box(Modifier.size(34.dp).background(tint.copy(.1f), RoundedCornerShape(11.dp)),
                     contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_card_sound, tint, 19.dp) }
                 Column(Modifier.weight(1f)) {
-                    kit.Label(title, size = 16, bold = true)
+                    kit.Label(if (standalone) tr("全部模式", "All modes") else title, size = 16, bold = true)
                     if (mode == null) kit.Label(if (s.online) tr("同步中", "Syncing") else tr("未连接", "Disconnected"),
                         size = 12, color = colors.muted)
                     else if (options.isEmpty()) kit.Label(
@@ -99,10 +104,12 @@ private enum class NoisePicker { All, Strength }
                     Box(Modifier.semantics { contentDescription = updating }) {
                         Glyph(R.drawable.ic_dash_refresh, colors.primary, 16.dp)
                     }
+                } else if (standalone && enabled) {
+                    Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
                 } else if (compactHeading && enabled && group != 5 && primary.size >= 2 && strengths.size >= 2) {
                     // Select an explicit level straight from Off or Transparency, without first sending ANC on.
                     val action = tr("选择降噪强度", "Set ANC level")
-                    val iconOnly = LocalWindowInfo.current.containerSize.width < with(density) { (320.dp * fontScale).toPx() }
+                    val iconOnly = width < 320.dp * density.fontScale
                     Row(
                         Modifier.heightIn(min = 36.dp).clip(CircleShape).clickable(role = Role.Button) { picker = NoisePicker.Strength }
                             .then(if (iconOnly) Modifier.semantics { contentDescription = action } else Modifier)

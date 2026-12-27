@@ -1,12 +1,15 @@
 package dev.pedroz.opods
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
@@ -15,6 +18,32 @@ import androidx.compose.ui.unit.dp
     WindowInsets.safeDrawing
         .union(WindowInsets.mandatorySystemGestures.only(WindowInsetsSides.Bottom)),
 )
+
+/** A separate dialog window sees both panes, even when its caller is inside a detail pane. */
+@Composable internal fun Modifier.dialogPane(materialDismiss: (() -> Unit)? = null): Modifier {
+    val panes = LocalWindowPodsLayout.current
+    if (!panes.separating) return this
+    // Miuix already offsets for system bars and keyboard and dismisses on scrim taps.
+    // Material normally relies on taps outside its window. Restore this for the reserved pane.
+    val safe = if (materialDismiss == null) {
+        windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+    } else {
+        dialogSafeArea().pointerInput(materialDismiss) { detectTapGestures { materialDismiss() } }
+    }
+    val positioned = if (panes.tabletop) {
+        // Keep the upper pane available for editing when the keyboard covers the lower pane.
+        val available = panes.topHeight - WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        safe.layout { measurable, constraints ->
+            val height = available.roundToPx().coerceIn(0, constraints.maxHeight)
+            val child = measurable.measure(constraints.copy(minHeight = minOf(height, constraints.minHeight), maxHeight = height))
+            val reserve = if (constraints.hasBoundedHeight) constraints.maxHeight - height else 0
+            layout(child.width, child.height + reserve) { child.placeRelative(0, 0) }
+        }
+    } else {
+        safe.padding(start = panes.leadingWidth + panes.gutter)
+    }
+    return if (materialDismiss == null) positioned else positioned.pointerInput(Unit) { detectTapGestures {} }
+}
 
 /** Keep the footer reachable even at the start of a long guide. Short dialogs wrap their content. */
 @Composable internal fun DialogBody(

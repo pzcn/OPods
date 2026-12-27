@@ -83,7 +83,10 @@ class ModelInspectorMotionTest {
         ui.mainClock.advanceTimeBy(100)
         val partial = photoBounds()
         assertTrue(partial.width < expanded.width)
-        assertEquals(expanded.center.x, partial.center.x, 2f)
+        // The enlarged viewer remains centered. Its return target moves to the left pane on unfold.
+        val modelCenter = with(ui.density) { podsLayout(740.dp, 820.dp).leadingWidth.toPx() / 2f }
+        assertTrue(modelCenter < folded.center.x)
+        assertEquals(expanded.center.x + (modelCenter - expanded.center.x) * .8f * .45f, partial.center.x, 2f)
         ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
         ui.mainClock.advanceTimeBy(650)
         assertEquals(expanded.width, photoBounds().width, 2f)

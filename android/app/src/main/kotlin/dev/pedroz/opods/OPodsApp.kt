@@ -59,6 +59,7 @@ internal enum class Page(val zh: String, val en: String) {
     Effects("播放动效", "Playback effects"), Licenses("开源许可", "Licenses"),
     Privacy("隐私政策", "Privacy policy");
     val title get() = tr(zh, en)
+    val fullWindow get() = this == About || this == Guide || this == Welcome || this == Lobby || this == Board
 }
 
 internal class Screen(
@@ -73,6 +74,9 @@ internal class Screen(
     // A predictive back preview gets composed and disposed even on cancellation.
     fun backPreview() = Screen(s, vm, dispatch, {}, {}, {}, readOnly = true, dashboardData = dashboardData,
         eqEditor = eqEditor, licenseFile = licenseFile, batteryRecordType = batteryRecordType)
+
+    fun withNavigation(open: (Page) -> Unit, pop: () -> Unit) = Screen(s, vm, dispatch, open, root, pop,
+        readOnly, dashboardData, eqEditor, licenseFile, batteryRecordType)
 
     val env get() = s.env
     fun request(method: String, args: JSONObject = JSONObject(), done: (Any?) -> Unit = {}) {
@@ -136,7 +140,9 @@ internal class Screen(
     }
     val navigationContent = remember(vm, dispatch) {
         movableContentOf<PodsState, String?> { currentState, currentBanner ->
-            Navigation(vm, dispatch, currentState, currentBanner)
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                Navigation(vm, dispatch, currentState, currentBanner, rememberPodsViewport(maxWidth, maxHeight))
+            }
         }
     }
     CompositionLocalProvider(
@@ -183,9 +189,12 @@ private data class PeekSnapshot(
 // Keep saveable state for tabs and the stack, including pages not currently composed.
 // A page opened from the device lobby can also exist as a separate root tab.
 @Composable
-private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pair<Page, Int>, PagePosition> {
-    val routes = remember(stack, tabs) {
-        (tabs.map { it to 1 } + stack.mapIndexed { index, name -> Page.valueOf(name) to index + 1 }).distinct()
+private fun rememberPagePositions(
+    stack: List<String>, tabs: List<Page>, defaultDetail: Pair<Page, Int>?,
+): Map<Pair<Page, Int>, PagePosition> {
+    val routes = remember(stack, tabs, defaultDetail) {
+        (tabs.map { it to 1 } + stack.mapIndexed { index, name -> Page.valueOf(name) to index + 1 } +
+            listOfNotNull(defaultDetail)).distinct()
     }
     val positions = mutableMapOf<Pair<Page, Int>, PagePosition>()
     for (route in routes) key(route.first.name, route.second) {
@@ -198,7 +207,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
-@Composable private fun Navigation(vm: PodsViewModel, dispatch: Dispatch, s: PodsState, bannerText: String?) {
+@Composable private fun Navigation(
+    vm: PodsViewModel, dispatch: Dispatch, s: PodsState, bannerText: String?, viewport: PodsViewport,
+) {
     val initial = when {
         !s.env.optBoolean(ONBOARDING_COMPLETE) -> Page.Welcome
         s.online -> Page.Home
@@ -212,8 +223,29 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     var systemEntry by rememberSaveable { mutableStateOf<String?>(null) }
     val activity = LocalActivity.current
     val expired = shortcutDevice != s.deviceId || shortcutSession != s.session
-    val page = Page.valueOf(stack.last())
-    val returnToSystem = systemEntry == page.name && activity != null
+    val current = Page.valueOf(stack.last())
+    val tabs = listOf(Page.Home, Page.Control, Page.Settings)
+    val main = stack.size == 1 && current in tabs
+    val listIndex = stack.indexOfLast { it == Page.Settings.name || it == Page.Control.name }
+    val list = if (listIndex >= 0 && stack.drop(listIndex + 1).none { Page.valueOf(it).fullWindow } &&
+        (stack[listIndex] != Page.Control.name || s.deviceId.isNotBlank())) Page.valueOf(stack[listIndex]) else null
+    val layout = viewport.layout(listDetail = list != null,
+        allowRail = main || current == Page.Board || listIndex == 0 && list != null)
+    val master = list.takeIf { layout.split || layout.tabletop }
+    val masterDepth = listIndex + 1
+    val dockVisible = main || master != null && masterDepth == 1
+    fun defaultPage(parent: Page?) = when (parent) {
+        Page.Control -> s.defaultControlDetail()
+        Page.Settings -> Page.Theme
+        else -> null
+    }
+    val defaultDetail = defaultPage(master)
+    // A suggested detail fills an empty pane without changing the phone's back stack.
+    val visibleStack = if (defaultDetail != null && current == master) stack + defaultDetail.name else stack
+    val page = Page.valueOf(visibleStack.last())
+    val atDefault = defaultDetail == page && visibleStack.size == masterDepth + 1
+    val backStack = if (atDefault) visibleStack.take(masterDepth - 1) else visibleStack.dropLast(1)
+    val returnToSystem = systemEntry == (if (atDefault) master?.name else current.name) && activity != null
     fun root(p: Page) {
         systemEntry = null
         auto = p == Page.Lobby && page == Page.Welcome
@@ -221,7 +253,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     }
     fun back() {
         if (returnToSystem) activity.finish()
-        else if (stack.size > 1) stack = stack.dropLast(1)
+        else if (backStack.isNotEmpty()) stack = backStack
         else if (page != Page.Home) root(Page.Home)
     }
     // The dashboard itself is disposed while a detail page is on top. Keep only this
@@ -229,7 +261,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     val dashboardData = remember(s.deviceId, s.saved != null, s.preview) { DashboardHistories() }
     val screen = Screen(s, vm, dispatch, { p ->
         if (p == Page.Lobby) auto = false
-        if (p.name != stack.last()) stack = stack + p.name
+        if (p.name != visibleStack.last()) stack = visibleStack + p.name
     }, ::root, ::back, dashboardData = dashboardData, eqEditor = rememberEqEditorState(),
         licenseFile = rememberSaveable { mutableStateOf("") },
         batteryRecordType = rememberSaveable(s.deviceId, s.session) { mutableStateOf("") })
@@ -263,8 +295,6 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     LaunchedEffect(s.deviceId, s.ready) {
         if (s.ready && !s.preview) screen.command("status")
     }
-    val tabs = listOf(Page.Home, Page.Control, Page.Settings)
-    val main = stack.size == 1 && page in tabs
     val floatingBar = s.env.optBoolean("floatingBar", true)
     // Give the system back gesture to Settings at the original Bluetooth entry page.
     val canBack = !returnToSystem && (stack.size > 1 || main && page != Page.Home)
@@ -274,17 +304,17 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     var rebound by remember { mutableStateOf<Job?>(null) }
     var backCommitting by remember { mutableStateOf(false) }
     var settledStack by remember { mutableStateOf<List<String>?>(null, referentialEqualityPolicy()) }
-    val positions = rememberPagePositions(stack, tabs)
+    val positions = rememberPagePositions(visibleStack, tabs, defaultDetail?.let { it to masterDepth + 1 })
     var peeking by remember { mutableStateOf<PeekSnapshot?>(null) }
-    val previousPage = remember(stack, page) {
-        when {
-            stack.size > 1 -> Page.valueOf(stack[stack.size - 2])
-            page != Page.Home -> Page.Home
-            else -> null
-        }
+    val previousPage = when {
+        backStack.lastOrNull() == master?.name && defaultDetail != null -> defaultDetail
+        backStack.isNotEmpty() -> Page.valueOf(backStack.last())
+        page != Page.Home -> Page.Home
+        else -> null
     }
-    val previousDepth = if (stack.size > 1) stack.size - 1 else 1
-    val navTransition = updateTransition(page to stack.size, label = "Navigation")
+    val previousDepth = if (previousPage == defaultDetail && master != null) masterDepth + 1 else backStack.size.coerceAtLeast(1)
+    val navTransition = updateTransition(page to visibleStack.size, label = "Navigation")
+    val latestRoute by rememberUpdatedState(stack to (page to visibleStack.size))
     LaunchedEffect(page) {
         if (!backCommitting && peeking != null && peeking?.fromPage != page) {
             peeking = null
@@ -293,6 +323,8 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     }
     fun capturePeek(edge: Int): PeekSnapshot? {
         val prev = previousPage ?: return null
+        // A back between a full window and two panes cannot be previewed inside just one pane.
+        if (master != null && previousDepth <= masterDepth) return null
         val position = positions[prev to previousDepth] ?: return null
         val modelReturn = if (page == Page.Lobby && prev == Page.Home) {
             // With no matching row, let a committed back use the regular lobby fade.
@@ -340,8 +372,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             // Keep the outgoing page offscreen until disposal. A shortcut or redirect
                             // can replace the destination before the transition ever reaches it.
                             snapshotFlow {
-                                stack !== committed || (navTransition.currentState == navTransition.targetState &&
-                                    navTransition.currentState == (snap.page to snap.depth))
+                                stack !== committed || (latestRoute.first === committed &&
+                                    navTransition.currentState == navTransition.targetState &&
+                                    navTransition.currentState == latestRoute.second)
                             }.first { it }
                             withFrameNanos { }
                         }
@@ -380,10 +413,10 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             else -> tabs.indexOf(Page.valueOf(stack.first())).coerceAtLeast(0)
         }
     }
-    val dockPeek = remember(main, peeking) {
+    val dockPeek = remember(dockVisible, peeking, viewport.width) {
         val peek = peeking
-        if (!main && peek != null && peek.depth == 1 && peek.page in tabs) {
-            DockPeek(if (peek.motion == BackMotion.Slide) peek.direction else 0f) {
+        if (!dockVisible && peek != null && peek.depth == 1 && peek.page in tabs) {
+            DockPeek(if (peek.motion == BackMotion.Slide) peek.direction else 0f, viewport.width) {
                 when (peek.motion) {
                     BackMotion.Slide -> backProgress.value
                     BackMotion.Center -> ((backProgress.value - .32f) / .68f).coerceIn(0f, 1f)
@@ -392,28 +425,37 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
             }
         } else null
     }
+    // Don't redraw a full-width dashboard (including its live model) inside the new detail pane.
+    fun changesPaneHost(from: Page, to: Page) = layout.tablet && from != to &&
+        (from in tabs || to in tabs || from.fullWindow || to.fullWindow) &&
+        !(from == Page.Home && to == Page.Lobby || from == Page.Lobby && to == Page.Home)
     val navDepthProgress by navTransition.animateFloat(
         // A committed gesture has already moved the page to its final position.
         transitionSpec = {
-            if (material || settledStack === stack) snap()
+            if (material || settledStack === stack || changesPaneHost(initialState.first, targetState.first)) snap()
             else tween(if (targetState.second < initialState.second) 320 else 340, easing = MiuixNavEasing)
         },
         label = "NavDepthProgress",
     ) { it.second.toFloat() }
-    ModelInspectorHost(screen, modelInspect) {
+    val peekLayout = peeking?.takeIf { it.page in tabs && !dockVisible }?.let {
+        viewport.layout(listDetail = it.page != Page.Home, allowRail = it.depth == 1)
+    }
+    ModelInspectorHost(screen, modelInspect, layout, peekLayout ?: layout) {
         kit.Shell(
             tabs = tabs.mapIndexed { i, p -> Tab(p.title, ImageVector.vectorResource(tabIcons[i])) },
             selected = rootTabSelected,
             floating = floatingBar,
             select = { root(tabs[it]) },
             bannerText = bannerText,
-            dockVisible = main,
+            dockVisible = dockVisible,
             dockPeekProgress = dockPeek,
         ) { shellPadding ->
             val dir = LocalLayoutDirection.current
+            val safe = WindowInsets.safeDrawing.asPaddingValues()
             val edgeInsets = PaddingValues(
-                start = shellPadding.calculateStartPadding(dir),
-                end = shellPadding.calculateEndPadding(dir),
+                start = maxOf(shellPadding.calculateStartPadding(dir), safe.calculateStartPadding(dir)) +
+                    if (dockVisible) layout.railWidth else 0.dp,
+                end = maxOf(shellPadding.calculateEndPadding(dir), safe.calculateEndPadding(dir)),
             )
             @Composable
             fun DestinationContent(
@@ -422,12 +464,15 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 depth: Int,
                 leaving: Boolean,
                 position: PagePosition,
+                suggested: Boolean = destination == defaultDetail && depth == masterDepth + 1,
             ) = position.bar.Provide {
+                val panes = LocalPodsLayout.current
                 val primary = depth == 1 && destination in tabs
                 val dashboard = destination == Page.Home && s.deviceId.isNotBlank()
                 val lobbyView = destination == Page.Lobby || (destination == Page.Home && s.deviceId.isBlank())
-                val overlay = primary && s.env.optBoolean("floatingBar", true)
-                val destCanBack = depth > 1 || primary && destination != Page.Home
+                val bottomDock = primary && !panes.rail && !((dashboard || lobbyView) && panes.split)
+                val overlay = bottomDock && floatingBar
+                val destCanBack = (depth > 1 || primary && destination != Page.Home) && !suggested
                 val headerStyle = when {
                     dashboard -> HeaderStyle.None
                     destination == Page.Board || destination == Page.Welcome || lobbyView -> HeaderStyle.None
@@ -445,13 +490,15 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 // The shell can still report the detail page's inset on the first return frame.
                 // Measuring without the fixed dock would clamp the saved scroll to a smaller range.
                 val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val reserveListDock = overlay && LocalSelectedDetail.current != null
                 // An exiting or previewing dock still occupies the scaffold slot. Its
                 // height belongs to the root page only, never to a detail page.
                 val shellBottom = when {
-                    overlay || !primary -> 0.dp
+                    reserveListDock -> navBottom + 80.dp
+                    overlay || !bottomDock -> 0.dp
                     else -> shellPadding.calculateBottomPadding()
                 }
-                val awaitingDock = primary && !overlay && shellBottom <= navBottom
+                val awaitingDock = bottomDock && !overlay && shellBottom <= navBottom
                 val effectiveBottom = when {
                     leaving -> position.bottomInset.floatValue.dp
                     awaitingDock -> maxOf(shellBottom, position.bottomInset.floatValue.dp)
@@ -508,8 +555,9 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 ) { framePadding, scrollModifier ->
                     val dockHeight = navBottom + 80.dp
                     val bottom = when {
+                        reserveListDock -> 16.dp
                         overlay -> dockHeight + 24.dp
-                        !primary -> navBottom + 20.dp
+                        !bottomDock -> navBottom + 20.dp
                         else -> 20.dp
                     }
                     val topPad = when {
@@ -518,7 +566,15 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
                         else -> framePadding.calculateTopPadding() + 4.dp
                     }
-                    Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom)) {
+                    val surface = colors.surface
+                    val listEdge = if (!reserveListDock) Modifier else Modifier.drawWithContent {
+                        drawContent()
+                        if (scroll.canScrollForward) {
+                            drawRect(Brush.verticalGradient(listOf(Color.Transparent, surface),
+                                startY = size.height - 24.dp.toPx(), endY = size.height))
+                        }
+                    }
+                    Box(Modifier.fillMaxSize().padding(bottom = effectiveBottom).then(listEdge)) {
                         if (destination == Page.LicenseText) {
                             LicenseReader(screen.licenseFile.value, topPad, bottom, scrollModifier)
                         } else if (destination == Page.Board) {
@@ -534,7 +590,10 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                             }
                         }) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                if (dashboard) screen.Dashboard(scroll, bottom) else Column(
+                                if (dashboard) screen.Dashboard(scroll, bottom)
+                                else if (lobbyView && (panes.split || panes.tabletop)) {
+                                    screen.Lobby(scroll, topPad, bottom, hasDock = primary && panes.split && !panes.rail)
+                                } else Column(
                                     Modifier.widthIn(max = 600.dp).fillMaxSize()
                                         .then(scrollModifier)
                                         .verticalScroll(scroll)
@@ -555,11 +614,49 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                 }
             }
 
+            // Dashboard shortcuts and the editor have no list pane. On a separating hinge
+            // keep the controls together and use the other half for the current product.
+            @Composable
+            fun ShowPage(screen: Screen, destination: Page, depth: Int, leaving: Boolean, position: PagePosition) {
+                val panes = LocalPodsLayout.current
+                val isolated = master == null && panes.separating && destination !in tabs &&
+                    (!destination.fullWindow || destination == Page.Board)
+                if (isolated) {
+                    Box(panes.listPane().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+                        Box(Modifier.sizeIn(maxWidth = 380.dp, maxHeight = 380.dp).fillMaxSize(.8f)) {
+                            if (s.deviceId.isNotBlank()) screen.ProductPhoto()
+                            else Image(ImageVector.vectorResource(R.drawable.ic_opods), null, Modifier.align(Alignment.Center).size(96.dp))
+                        }
+                    }
+                }
+                Box(if (isolated) panes.detailPane() else Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(LocalPodsLayout provides if (isolated) PodsLayout(tablet = true) else panes) {
+                        DestinationContent(screen, destination, depth, leaving, position)
+                    }
+                }
+            }
+
             SharedTransitionLayout(Modifier.fillMaxSize().padding(edgeInsets).imePadding()) {
                 val snap = peeking
                 val returning = snap?.modelReturn?.takeIf { it.device == s.deviceId.lowercase() }
-                CompositionLocalProvider(LocalSharedScope provides this, LocalModelReturn provides returning) {
-                    Box(Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalSharedScope provides this, LocalModelReturn provides returning,
+                    LocalPodsLayout provides layout) {
+                    if (master != null) {
+                        val listScreen = screen.withNavigation({ target ->
+                            if (target != page && !backCommitting) {
+                                if (target == Page.Lobby) auto = false
+                                stack = stack.take(masterDepth) + target.name
+                            }
+                        }, { if (masterDepth > 1) stack = stack.take(masterDepth - 1) else root(Page.Home) })
+                        val selected = Page.valueOf(visibleStack[masterDepth])
+                        Box(layout.listPane()) {
+                            CompositionLocalProvider(LocalSelectedDetail provides selected) {
+                                DestinationContent(listScreen, master, masterDepth, false, positions.getValue(master to masterDepth))
+                            }
+                        }
+                    }
+                    val detailBounds = if (master == null) Modifier.fillMaxSize() else layout.detailPane()
+                    Box(detailBounds) {
                         // Keep the preview's scroll and top bar independent of the live destination.
                         if (snap != null) {
                             val underlay = Modifier.fillMaxSize().clearAndSetSemantics {}
@@ -577,15 +674,24 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                     if (scrimAlpha > 0.002f) drawRect(Color.Black.copy(alpha = scrimAlpha))
                                 }
                             }
-                            Box(preview) {
-                                CompositionLocalProvider(LocalPageLeaving provides true, LocalLobbyThumbnail provides returning?.thumbnail) {
-                                    DestinationContent(
-                                        remember(screen) { screen.backPreview() },
-                                        snap.page,
-                                        snap.depth,
-                                        leaving = true,
-                                        position = snap.position,
-                                    )
+                            val panes = peekLayout ?: layout
+                            Box(preview.padding(start = peekLayout?.railWidth ?: 0.dp)) {
+                                CompositionLocalProvider(LocalPageLeaving provides true, LocalPodsLayout provides panes,
+                                    LocalLobbyThumbnail provides returning?.thumbnail) {
+                                    val readOnly = remember(screen) { screen.backPreview() }
+                                    val suggested = defaultPage(snap.page)
+                                    if (suggested != null && (panes.split || panes.tabletop)) {
+                                        Box(panes.listPane()) {
+                                            CompositionLocalProvider(LocalSelectedDetail provides suggested) {
+                                                DestinationContent(readOnly, snap.page, snap.depth, true, snap.position)
+                                            }
+                                        }
+                                        Box(panes.detailPane()) {
+                                            val bar = kit.rememberPageBarState()
+                                            val position = remember(bar) { PagePosition(ScrollState(0), bar, mutableFloatStateOf(0f)) }
+                                            DestinationContent(readOnly, suggested, snap.depth + 1, true, position, suggested = true)
+                                        }
+                                    } else ShowPage(readOnly, snap.page, snap.depth, true, snap.position)
                                 }
                             }
                         }
@@ -606,6 +712,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                     )
                                 }
                                 val transform = when {
+                                    changesPaneHost(from, to) -> fadeIn(tween(180)) togetherWith ExitTransition.None
                                     from == Page.Board || to == Page.Board ->
                                         (fadeIn(tween(190)) + scaleIn(tween(240), initialScale = .96f)) togetherWith fadeOut(tween(130))
                                     (from == Page.Lobby && to == Page.Home) || (from == Page.Home && to == Page.Lobby) ->
@@ -655,7 +762,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                 fromPage == Page.Welcome || toPage == Page.Welcome ||
                                 (fromPage == Page.Lobby && toPage == Page.Home) || (fromPage == Page.Home && toPage == Page.Lobby)
                             val isDepthSlide = !material && navTransition.isRunning && snap == null && settledStack !== stack &&
-                                fromDepth != toDepth && !isModalPair
+                                fromDepth != toDepth && !isModalPair && !changesPaneHost(fromPage, toPage)
                             val lowDepth = minOf(fromDepth, toDepth)
                             val depthSpan = (maxOf(fromDepth, toDepth) - lowDepth).coerceAtLeast(1)
                             fun slideFrac() = ((navDepthProgress - lowDepth) / depthSpan).coerceIn(0f, 1f)
@@ -761,7 +868,7 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
                                         val displayed = remember(position, leaving) {
                                             if (leaving) position.snapshot() else position
                                         }
-                                        DestinationContent(screen, destination, depth, leaving, displayed)
+                                        ShowPage(screen, destination, depth, leaving, displayed)
                                     }
                                 }
                             }
@@ -774,8 +881,12 @@ private fun rememberPagePositions(stack: List<String>, tabs: List<Page>): Map<Pa
     }
 }
 
-@Composable private fun ModelInspectorHost(screen: Screen, modelInspect: ModelInspectState, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalModelInspect provides modelInspect) {
+@Composable private fun ModelInspectorHost(
+    screen: Screen, modelInspect: ModelInspectState, layout: PodsLayout, shell: PodsLayout,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalModelInspect provides modelInspect, LocalPodsLayout provides shell,
+        LocalWindowPodsLayout provides layout) {
         Box(Modifier.fillMaxSize()) {
             val blurRadius = (18f * modelInspect.expansion).dp
             Box(

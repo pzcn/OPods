@@ -138,6 +138,7 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:$miuix")
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:$miuix")
     implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("androidx.window:window:1.5.0")
     val lifecycle = "2.11.1"
     implementation("androidx.lifecycle:lifecycle-runtime-compose:$lifecycle")
     implementation("androidx.lifecycle:lifecycle-viewmodel:$lifecycle")

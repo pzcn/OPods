@@ -23,13 +23,15 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-internal class DockPeek(val direction: Float, val progress: () -> Float)
+internal class DockPeek(val direction: Float, val windowWidth: Dp, val progress: () -> Float)
 
 /** Both kits follow the same back gesture and stop accepting taps while the dock exits. */
 @Composable internal fun AnimatedDock(
@@ -51,7 +53,21 @@ internal class DockPeek(val direction: Float, val progress: () -> Float)
     val dockEntered by remember { derivedStateOf { dockAnim.value > 0.85f } }
     val interactive = dockVisible && dockPeekProgress == null && dockEntered
     if (!dockVisible && dockPeekProgress == null && !dockOnScreen) return
-    val dockMod = Modifier.fillMaxWidth()
+    val layout = LocalPodsLayout.current
+    val startDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) -1f else 1f
+    val dockBounds = when {
+        layout.rail -> Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+            .width(layout.railWidth)
+            .fillMaxHeight()
+        // Keep Scaffold's bottom slot full width, but measure the bar in the leading pane.
+        layout.split -> Modifier.fillMaxWidth().wrapContentWidth(Alignment.Start)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+            .consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+            .width(layout.leadingWidth)
+        else -> Modifier.fillMaxWidth()
+    }
+    val dockMod = dockBounds
         .drawWithContent {
             // Scaffold draws the dock above both pages. Reveal it only behind the moving edge.
             val peek = dockPeekProgress
@@ -60,17 +76,30 @@ internal class DockPeek(val direction: Float, val progress: () -> Float)
             } else {
                 val p = peek.progress().coerceIn(0f, 1f)
                 val limit = BackMotion.Slide.previewLimit
-                val travel = minOf(size.width, MaxSlideTravel.toPx())
-                val reveal = travel * p + (size.width - travel) * ((p - limit) / (1f - limit)).coerceAtLeast(0f)
-                val left = if (peek.direction > 0) 0f else size.width - reveal
-                clipRect(left = left, right = left + reveal) { this@drawWithContent.drawContent() }
+                // A rail or a half-width dock is anchored at the start of the whole window.
+                val window = maxOf(size.width, peek.windowWidth.toPx())
+                val travel = minOf(window, MaxSlideTravel.toPx())
+                val reveal = travel * p + (window - travel) * ((p - limit) / (1f - limit)).coerceAtLeast(0f)
+                val origin = if (layoutDirection == LayoutDirection.Ltr) 0f else window - size.width
+                val left = (if (peek.direction > 0) 0f else window - reveal) - origin
+                if (left < size.width && left + reveal > 0f) clipRect(left = maxOf(0f, left), right = minOf(size.width, left + reveal)) {
+                    this@drawWithContent.drawContent()
+                }
             }
         }
-        .then(if (floating) Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = verticalPadding) else Modifier)
+        .then(
+            if (floating && !layout.rail) Modifier.navigationBarsPadding()
+                .padding(horizontal = if (layout.split) 10.dp else 24.dp, vertical = verticalPadding)
+            else Modifier,
+        )
         .graphicsLayer {
             val p = (dockPeekProgress?.progress?.invoke() ?: dockAnim.value).coerceIn(0f, 1f)
             alpha = p
-            translationY = (1f - p) * if (floating) 32.dp.toPx() else size.height
+            if (layout.rail) {
+                translationX = startDirection * (1f - p) * if (floating) 32.dp.toPx() else size.width
+            } else {
+                translationY = (1f - p) * if (floating) 32.dp.toPx() else size.height
+            }
             scaleX = if (floating) 0.92f + 0.08f * p else 1f
             scaleY = scaleX
         }

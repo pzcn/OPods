@@ -52,6 +52,14 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
 @Composable internal fun Screen.EarbudOverview() {
+    val panes = LocalPodsLayout.current
+    val fixed = panes.split || panes.tabletop
+    val bottom = when {
+        panes.tabletop -> 10.dp
+        panes.split -> WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+            if (panes.rail) 20.dp else 100.dp
+        else -> 0.dp
+    }
     val localPlaying = s.online && s.frame.optBoolean("playing")
     val playing = localPlaying || s.device.arr("peers").objects().any {
         !it.optBoolean("local") && it.optBoolean("connected") && it.optBoolean("playing")
@@ -76,15 +84,24 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
     }) {
         val bgMod = if (heroBackdrop != null) Modifier.matchParentSize().layerBackdrop(heroBackdrop) else Modifier.matchParentSize()
         Box(bgMod) { HeroGlow(accent, localPlaying, mistShiftY) }
-        Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+        Column(Modifier.align(Alignment.TopCenter).widthIn(max = dashboardMaxWidth).fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom)) {
             DeviceHeader(playing, accent, heroBackdrop)
             Spacer(Modifier.height(if (hasVisual) 2.dp else 10.dp))
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stage = if (fixed) Modifier.weight(1f) else Modifier
+            BoxWithConstraints(stage.align(Alignment.CenterHorizontally).widthIn(max = 568.dp).fillMaxWidth(),
+                contentAlignment = Alignment.Center) {
                 val side = (maxWidth * .21f).coerceIn(54.dp, 72.dp)
-                val model = if (hasVisual) (maxWidth * .68f).coerceIn(192.dp, 248.dp) else 116.dp
                 val caseBand = 26.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
-                Box(Modifier.fillMaxWidth().height(model + caseBand)) {
+                val preferred = when {
+                    !hasVisual -> 116.dp
+                    fixed || panes.tablet -> (maxWidth * .78f).coerceAtMost(352.dp)
+                    else -> (maxWidth * .68f).coerceIn(192.dp, 248.dp)
+                }
+                val model = preferred.coerceAtMost((maxHeight - caseBand).coerceAtLeast(0.dp))
+                val breathingRoom = if (fixed) ((maxHeight - model - caseBand) / 2).coerceIn(0.dp, 72.dp) else 0.dp
+                Box(Modifier.fillMaxWidth().height(model + caseBand + breathingRoom)) {
                     key(s.deviceId) {
                         Box(Modifier.align(Alignment.TopCenter).size(model)
                             .onGloballyPositioned { modelCenterY = it.positionInRoot().y + it.size.height / 2f }
@@ -359,7 +376,7 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
     kit.Panel {
         val refreshing = s.device.optBoolean("refreshing")
         val working = !s.online && s.phase in connectingPhases
-        Row(Modifier.fillMaxWidth().clickable { go(Page.Device) }
+        Row(Modifier.fillMaxWidth().detailSelection(Page.Device).clickable { go(Page.Device) }
             .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(34.dp).background(colors.primary.copy(.1f), RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_control_phones, colors.primary) }
@@ -394,13 +411,13 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
             }
             Glyph(R.drawable.ic_card_go, colors.muted, 18.dp)
         }
-        kit.Link(Page.Power.title, s.fullPlayback()?.summary, icon = R.drawable.ic_control_trend) { go(Page.Power) }
-        kit.Link(Page.Listening.title, icon = R.drawable.ic_card_wear) { go(Page.Listening) }
+        kit.DetailLink(Page.Power, s.fullPlayback()?.summary, icon = R.drawable.ic_control_trend) { go(Page.Power) }
+        kit.DetailLink(Page.Listening, icon = R.drawable.ic_card_wear) { go(Page.Listening) }
         if (s.device.optJSONObject("posture") != null || "posture" in s.keys || "postureMonitor" in s.keys)
-            kit.Link(Page.Posture.title, icon = R.drawable.ic_card_posture) { go(Page.Posture) }
+            kit.DetailLink(Page.Posture, icon = R.drawable.ic_card_posture) { go(Page.Posture) }
         val white = s.frame.obj("whiteNoise")
         val whitePlaying = white.str("deviceKey") == s.deviceId.uppercase() && white.optBoolean("playing")
-        kit.Link(Page.White.title, if (whitePlaying) tr("播放中", "Playing") else null, enabled = s.online, icon = R.drawable.ic_control_lotus) { go(Page.White) }
+        kit.DetailLink(Page.White, if (whitePlaying) tr("播放中", "Playing") else null, enabled = s.online, icon = R.drawable.ic_control_lotus) { go(Page.White) }
         if ("eco" in s.keys) Setting("eco", icon = R.drawable.ic_dash_power)
     }
 }

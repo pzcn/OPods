@@ -21,10 +21,19 @@ import androidx.compose.ui.unit.sp
 // Keep the two time windows and detail destinations independent inside one draggable card.
 @Composable internal fun Screen.UsageCard(modifier: Modifier, editPreview: Boolean) {
     val c = colors
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.card)) {
-        UsageListening(editPreview)
-        Spacer(Modifier.padding(horizontal = 17.dp).fillMaxWidth().height(.66.dp).background(c.text.copy(.1f)))
-        BatteryTrendCard(Modifier, editPreview, combined = true)
+    BoxWithConstraints(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.card)) {
+        val divider = c.text.copy(.1f)
+        if (dashboardColumns(maxWidth, LocalDensity.current.fontScale) == 4) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { UsageListening(editPreview) }
+                Spacer(Modifier.width(.66.dp).height(60.dp).background(divider))
+                BatteryTrendCard(Modifier.weight(1f), editPreview, combined = true)
+            }
+        } else Column {
+            UsageListening(editPreview)
+            Spacer(Modifier.padding(horizontal = 17.dp).fillMaxWidth().height(.66.dp).background(divider))
+            BatteryTrendCard(Modifier, editPreview, combined = true)
+        }
     }
 }
 

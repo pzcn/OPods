@@ -32,7 +32,7 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
 }
 
 @Composable internal fun Screen.BluetoothAudioLink() {
-    kit.Link(Page.BluetoothAudio.title, enabled = s.online, icon = R.drawable.ic_card_codec) {
+    kit.DetailLink(Page.BluetoothAudio, enabled = s.online, icon = R.drawable.ic_card_codec) {
         go(Page.BluetoothAudio)
     }
 }

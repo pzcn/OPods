@@ -216,12 +216,13 @@ internal object Md3eKit : PodsKit {
         dockPeekProgress: DockPeek?,
         body: @Composable (PaddingValues) -> Unit,
     ) {
+        val rail = LocalPodsLayout.current.rail
         Box(Modifier.fillMaxSize()) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    if (tabs.isNotEmpty()) AnimatedDock(dockVisible, dockPeekProgress, floating, 12.dp, selected, select) { selectTab ->
+                    if (!rail && tabs.isNotEmpty()) AnimatedDock(dockVisible, dockPeekProgress, floating, 12.dp, selected, select) { selectTab ->
                         if (floating) {
                             Md3eFloatingDock(tabs, selected, selectTab)
                         } else {
@@ -248,6 +249,9 @@ internal object Md3eKit : PodsKit {
                 }
             }
 
+            if (rail && tabs.isNotEmpty()) {
+                TabletNavigationRail(tabs, selected, floating, select, dockVisible, dockPeekProgress)
+            }
             AnimatedBanner(bannerText, Modifier.align(Alignment.TopCenter)) { message ->
                 Surface(
                     shape = CircleShape,
@@ -804,7 +808,8 @@ internal object Md3eKit : PodsKit {
         }
         if (useDialog && open) {
             AlertDialog(
-                modifier = Modifier.overlayBackPreview(),
+                modifier = Modifier.dialogPane { open = false }.overlayBackPreview(),
+                properties = alertProperties(),
                 onDismissRequest = { open = false },
                 shape = RoundedCornerShape(28.dp),
                 title = windowContent { Text(title, fontWeight = FontWeight.SemiBold) },
@@ -989,7 +994,8 @@ internal object Md3eKit : PodsKit {
         title: String, message: String, dismiss: () -> Unit, destructiveLabel: String?, confirm: () -> Unit,
     ) {
         AlertDialog(
-            modifier = Modifier.overlayBackPreview(),
+            modifier = Modifier.dialogPane(dismiss).overlayBackPreview(),
+            properties = alertProperties(),
             onDismissRequest = dismiss,
             title = windowContent { Text(title) },
             text = windowContent { Text(message, Modifier.verticalScroll(rememberScrollState())) },
@@ -1001,6 +1007,10 @@ internal object Md3eKit : PodsKit {
             },
         )
     }
+
+    @Composable private fun alertProperties() = if (LocalWindowPodsLayout.current.separating) {
+        DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    } else DialogProperties()
 
     @Composable override fun Dialog(
         title: String, message: String?, dismiss: () -> Unit,
@@ -1030,7 +1040,7 @@ internal object Md3eKit : PodsKit {
             }
         }
         BasicAlertDialog(
-            modifier = Modifier.overlayBackPreview(),
+            modifier = Modifier.dialogPane(dismiss).overlayBackPreview(),
             onDismissRequest = dismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
             content = body,

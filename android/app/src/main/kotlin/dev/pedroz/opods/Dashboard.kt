@@ -8,14 +8,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 private data class DashboardPlan(
     val layout: List<String>, val available: List<String>, val defaults: List<String>,
@@ -39,8 +45,14 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
 
 @Composable internal fun Screen.DashboardEditor() {
     val plan = s.dashboardPlan()
-    key(s.deviceId, s.session, s.ready, plan.syncing) {
-        DashboardEditor(plan.layout, plan.available, plan.defaults, DASHBOARD_COLUMNS)
+    val panes = LocalPodsLayout.current
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        // The editor takes over the full window. Mirror the dashboard's narrower card pane.
+        val width = panes.cardAreaWidth(maxWidth - panes.railWidth)
+        val columns = dashboardColumns(width - cardMargin * 2, LocalDensity.current.fontScale)
+        key(s.deviceId, s.session, s.ready, plan.syncing) {
+            DashboardEditor(plan.layout, plan.available, plan.defaults, columns)
+        }
     }
 }
 
@@ -52,41 +64,125 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
     if (!s.preview && s.product.isNotBlank()) LaunchedEffect(s.product, s.color) {
         command("artworkFetch", "product" to s.product, "color" to s.color)
     }
-    DashboardFeed(scroll, bottom, overview = { EarbudOverview() }) {
+    val position = remember(scroll, s.deviceId, shown) { DashboardPosition() }
+    DashboardFeed(scroll, bottom, overview = { EarbudOverview() }, position = position) { width ->
+        val columns = dashboardColumns(width - cardMargin * 2, LocalDensity.current.fontScale)
         SessionBar(showStatus = false)
         DashboardDay(enabled = !s.preview && shown.any { it == "usage" || it == "posture" || it in separateHistoryCards }) {
-            dashboardRows(shown, DASHBOARD_COLUMNS).forEach { ids ->
-                key(ids) { DashboardRow(ids, plan.placeholders) }
+            dashboardRows(shown, columns).forEach { ids ->
+                key(ids) { DashboardRow(ids, plan.placeholders, width, columns, position.row(ids)) }
             }
         }
         if (shown.isEmpty() && s.ready) kit.Panel { kit.Link(Page.Board.title) { go(Page.Board) } }
     }
 }
 
+internal val dashboardMaxWidth = 960.dp
+private val cardMargin = 16.dp
+private val cardGap = 12.dp
+
+private fun PodsLayout.cardAreaWidth(width: Dp): Dp = when {
+    split -> width - leadingWidth - gutter
+    tablet || tabletop -> width
+    else -> width.coerceAtMost(600.dp)
+}.coerceIn(0.dp, dashboardMaxWidth)
+
+// The grid, editor and history card share a breakpoint based on their usable inner width.
+internal fun dashboardColumns(contentWidth: Dp, fontScale: Float): Int {
+    val minimum = 154.dp * fontScale.coerceIn(1f, 1.4f)
+    return if (contentWidth >= cardGap * 3 + minimum * 4) 4 else DASHBOARD_COLUMNS
+}
+
+// Slot positions are relative to the unscrolled Column. No snapshot writes on every scroll tick.
+internal class DashboardPosition {
+    var header = 0
+    private val tops = mutableMapOf<String, Int>()
+    data class Anchor(val id: String? = null, val offset: Int = 0)
+
+    fun row(ids: List<String>) = Modifier.onPlaced { coordinates ->
+        val top = coordinates.positionInParent().y.roundToInt()
+        ids.forEach { tops[it] = top }
+    }
+
+    fun capture(scroll: ScrollState): Anchor? {
+        if (tops.isEmpty() || scroll.value == 0) return null
+        val y = scroll.value - header
+        val first = tops.entries.filter { it.value <= y }.maxByOrNull { it.value } ?: return Anchor()
+        return Anchor(first.key, y - first.value)
+    }
+
+    fun restore(anchor: Anchor): Int {
+        val top = anchor.id?.let(tops::get) ?: return 0
+        return header + top + anchor.offset
+    }
+}
+
 @Composable internal fun DashboardFeed(
-    scroll: ScrollState, bottom: Dp, overview: @Composable () -> Unit, cards: @Composable () -> Unit,
+    scroll: ScrollState, bottom: Dp, overview: @Composable () -> Unit,
+    position: DashboardPosition = remember(scroll) { DashboardPosition() }, cards: @Composable (Dp) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.widthIn(max = 600.dp).fillMaxSize()) {
+    val panes = LocalPodsLayout.current
+    val fixed = panes.split || panes.tabletop
+    val bounds = when {
+        fixed -> Modifier
+        panes.tablet -> Modifier.widthIn(max = dashboardMaxWidth)
+        else -> Modifier.widthIn(max = 600.dp)
+    }
+    BoxWithConstraints(bounds.fillMaxSize()) {
         // Use the actual viewport even on the first frame of a predictive back gesture.
         // A newly restored ScrollState has no viewportSize until after measurement.
         val viewport = constraints.maxHeight
         val insets = WindowInsets.statusBars
         val surface = colors.surface
         val gap = 12.dp
+        val cardWidth = panes.cardAreaWidth(maxWidth)
+        val columns = dashboardColumns(cardWidth - cardMargin * 2, LocalDensity.current.fontScale)
+        val anchor = remember(position, fixed, columns) { position.capture(scroll) }
+        LaunchedEffect(position, fixed, columns) {
+            if (anchor != null) {
+                // Wait for the new row placements and ScrollState.maxValue.
+                withFrameNanos { }
+                scroll.scrollTo(position.restore(anchor))
+            }
+        }
+        val start = if (panes.split) panes.leadingWidth + panes.gutter else 0.dp
+        // Keep one composition for the model when a fold moves the scroll container.
+        val feed = if (fixed) Modifier else Modifier.verticalScroll(scroll).padding(bottom = bottom)
+        val list = if (fixed) Modifier.verticalScroll(scroll)
+            .then(if (panes.split) Modifier.windowInsetsPadding(insets.only(WindowInsetsSides.Top)) else Modifier)
+            .padding(bottom = bottom)
+        else Modifier
         Layout(
-            modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = bottom),
+            modifier = Modifier.fillMaxSize().then(feed),
             content = {
-                Box(Modifier.fillMaxWidth()) { overview() }
-                Column(
-                    Modifier.fillMaxWidth()
-                        .background(surface, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                        // Cover gaps between cards as well. The parent still owns vertical drags.
-                        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-                        .padding(horizontal = 16.dp).padding(top = gap),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) { cards() }
+                Box(if (fixed) Modifier.fillMaxSize().clipToBounds() else Modifier.fillMaxWidth()) { overview() }
+                Box(Modifier.fillMaxWidth().then(list)) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(surface, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                            // Cover gaps between cards as well. The parent still owns vertical drags.
+                            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+                            .padding(horizontal = cardMargin).padding(top = gap),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) { cards(cardWidth) }
+                }
             },
         ) { items, limits ->
+            if (fixed) {
+                position.header = 0
+                val left = start.roundToPx().coerceIn(0, limits.maxWidth)
+                val top = if (panes.tabletop) (panes.topHeight + panes.gutter).roundToPx().coerceIn(0, viewport) else 0
+                val header = items[0].measure(Constraints.fixed(
+                    if (panes.split) panes.leadingWidth.roundToPx().coerceIn(0, left) else limits.maxWidth,
+                    if (panes.tabletop) panes.topHeight.roundToPx().coerceIn(0, top) else viewport,
+                ))
+                val width = minOf(cardWidth.roundToPx(), limits.maxWidth - left)
+                val stack = items[1].measure(Constraints.fixed(width, viewport - top))
+                return@Layout layout(limits.maxWidth, viewport) {
+                    header.placeRelative(0, 0)
+                    stack.placeRelative(left + (limits.maxWidth - left - width) / 2, top)
+                }
+            }
             val status = insets.getTop(this)
             val available = viewport - status - bottom.roundToPx()
             val childLimits = limits.copy(minHeight = 0)
@@ -94,6 +190,7 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
             val stack = items[1].measure(childLimits)
             // Measure before adding any space below the last row. Short lists scroll normally.
             val span = header.height - status
+            position.header = span
             val pin = span in 1 until available && stack.height - gap.roundToPx() >= available * .75f
             val height = header.height + if (pin) maxOf(stack.height, available) else stack.height
             layout(limits.maxWidth, maxOf(height, limits.minHeight)) {
@@ -112,7 +209,7 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
             }
         }
         // Keep cards passing behind the system clock legible up to the status bar edge.
-        Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(insets).drawWithCache {
+        if (!panes.tabletop) Spacer(Modifier.padding(start = start).fillMaxWidth().windowInsetsTopHeight(insets).drawWithCache {
             val end = size.height + 12.dp.toPx()
             val shade = Brush.verticalGradient(
                 0f to surface, size.height / end to surface.copy(alpha = .92f),
@@ -258,34 +355,47 @@ internal fun defaultDashboard(available: List<String>): List<String> {
         extra.take(rows * DASHBOARD_COLUMNS)
 }
 
-@Composable private fun Screen.DashboardRow(ids: List<String>, placeholders: List<String>) {
-    if (ids.first() in wideDashboardCards) {
-        val id = ids.first()
-        if (id == "anc" && id !in placeholders) NoiseCard()
-        else DashboardTile(id, Modifier.fillMaxWidth(), false, id in placeholders)
+@Composable private fun Screen.DashboardRow(
+    ids: List<String>, placeholders: List<String>, width: Dp, columns: Int, modifier: Modifier,
+) {
+    if (ids.any { it in wideDashboardCards }) {
+        val pitch = (width - cardMargin * 2 + cardGap) / columns
+        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(cardGap)) {
+            for (id in ids) {
+                val size = (pitch * dashboardSpan(id, columns) - cardGap).coerceAtLeast(0.dp)
+                if (id == "anc" && id !in placeholders) {
+                    Box(Modifier.width(size)) { NoiseCard(cardWidth = size) }
+                } else DashboardTile(id, Modifier.width(size), id !in wideDashboardCards, id in placeholders)
+            }
+        }
     } else {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(cardGap)) {
             ids.forEach { id -> DashboardTile(id, Modifier.weight(1f).fillMaxHeight(), true, id in placeholders) }
-            if (ids.size == 1) Spacer(Modifier.weight(1f))
+            repeat(columns - ids.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
 
-/** Wide controls break the grid at their saved position, including after reordering. */
+internal fun dashboardSpan(id: String, columns: Int) = when (id) {
+    "usage" -> columns
+    "anc", "dual" -> minOf(2, columns)
+    else -> 1
+}
+
+/** Place in saved order, just as LazyVerticalGrid does in the editor. */
 internal fun dashboardRows(cards: List<String>, columns: Int): List<List<String>> = buildList {
     val row = mutableListOf<String>()
+    var occupied = 0
     fun flush() {
         if (row.isNotEmpty()) add(row.toList())
         row.clear()
+        occupied = 0
     }
     for (id in cards) {
-        if (id in wideDashboardCards) {
-            flush()
-            add(listOf(id))
-        } else {
-            row.add(id)
-            if (row.size == columns) flush()
-        }
+        val span = dashboardSpan(id, columns)
+        if (occupied + span > columns) flush()
+        row.add(id)
+        occupied += span
     }
     flush()
 }

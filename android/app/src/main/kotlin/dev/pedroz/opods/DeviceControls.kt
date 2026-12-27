@@ -101,6 +101,7 @@ private val gameKeys = listOf("gaming", "game", "gameAudio", "gameSound", "gameE
 private val soundRows = listOf("spatial", "surround", "hires")
 internal val equalizerAudioKeys = audioKeys - (soundRows + gameKeys + listOf("eq", "golden")).toSet()
 private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conversation", "freeTalk", "dialogDelay", "personal")
+internal fun PodsState.defaultControlDetail() = if (noiseKeys.any(keys::contains)) Page.Noise else Page.Device
 
 @Composable internal fun Screen.Controls(page: Page, quick: String) {
     val keys = s.keys
@@ -113,7 +114,7 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
                 else Setting(quick)
             }
         }
-        Page.Noise -> NoiseSettings()
+        Page.Noise -> NoiseSettings(standalone = true)
         Page.Gestures -> DeviceGestures()
         Page.Peers -> Peers()
         Page.EQ -> Equalizer()
@@ -125,10 +126,14 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
     }
 }
 
-@Composable private fun Screen.NoiseSettings() {
+@Composable private fun Screen.NoiseSettings(standalone: Boolean = false) {
     val extras = (noiseKeys - "anc").filter(s.keys::contains)
     val rows: @Composable () -> Unit = { extras.forEach { Setting(it, icon = controlIcon(it)) } }
     when {
+        "anc" in s.keys && standalone -> BoxWithConstraints(Modifier.fillMaxWidth()) {
+            NoiseCard(compactHeading = false, cardWidth = maxWidth, standalone = true,
+                extra = rows.takeIf { extras.isNotEmpty() })
+        }
         "anc" in s.keys -> NoiseCard(compactHeading = false, extra = rows.takeIf { extras.isNotEmpty() })
         extras.isNotEmpty() -> kit.Panel { rows() }
     }
@@ -143,7 +148,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     if (s.deviceId.isBlank()) {
         kit.Panel {
             kit.Info(tr("尚未添加耳机", "No earbuds added yet"))
-            kit.Link(Page.Lobby.title, icon = R.drawable.ic_dash_bluetooth) { root(Page.Lobby) }
+            kit.DetailLink(Page.Lobby, icon = R.drawable.ic_dash_bluetooth) { root(Page.Lobby) }
         }
         return
     }
@@ -158,15 +163,18 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     val golden = s.device.has("golden") || s.device.optJSONArray("hearing") != null || "hearing" in keys || "golden" in keys
     val showSound = "eq" in keys || equalizer || golden || sound.isNotEmpty() || game.isNotEmpty()
     if (noise || showSound) Section(tr("声音", "Sound"))
-    NoiseSettings()
+    if (noise && LocalSelectedDetail.current != null) kit.Panel {
+        kit.DetailLink(Page.Noise, s.effective("anc")?.let { s.optionLabel("anc", it) },
+            icon = controlIcon("anc")) { go(Page.Noise) }
+    } else NoiseSettings()
 
     if (showSound) kit.Panel {
         if ("eq" in keys) MasterTuning()
         if (equalizer) {
             val current = s.effective("eq")?.takeIf { it !in s.options("eq") }
-            kit.Link(Page.EQ.title, current?.let { s.optionName("eq", it) }, enabled = s.online, icon = R.drawable.ic_dash_sliders) { go(Page.EQ) }
+            kit.DetailLink(Page.EQ, current?.let { s.optionName("eq", it) }, enabled = s.online, icon = R.drawable.ic_dash_sliders) { go(Page.EQ) }
         }
-        if (golden) kit.Link(Page.Golden.title, icon = R.drawable.ic_dash_stars, enabled = s.online) { go(Page.Golden) }
+        if (golden) kit.DetailLink(Page.Golden, icon = R.drawable.ic_dash_stars, enabled = s.online) { go(Page.Golden) }
         sound.forEach { Setting(it, icon = controlIcon(it)) }
         when {
             game.size == 1 && game.first() == "game" -> Setting("game", icon = R.drawable.ic_card_game)
@@ -178,7 +186,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
                     if (soundType != null) add(soundType)
                     else if (s.effective("gameAudio") == 1) add(tr("音效强化", "Enhanced audio"))
                 }.joinToString(" · ").ifEmpty { null }
-                kit.Link(Page.Game.title, summary, enabled = s.online, icon = R.drawable.ic_card_game) { go(Page.Game) }
+                kit.DetailLink(Page.Game, summary, enabled = s.online, icon = R.drawable.ic_card_game) { go(Page.Game) }
             }
         }
     }
@@ -195,10 +203,10 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     if (gestures || tones || voice || fit.isNotEmpty()) {
         Section(tr("操控与佩戴", "Controls and fit"))
         kit.Panel {
-            if (gestures) kit.Link(Page.Gestures.title, enabled = s.online, icon = R.drawable.ic_card_gestures) { go(Page.Gestures) }
-            if (tones) kit.Link(Page.Tones.title, enabled = s.online && toneKeys.any { s.value(it) != null },
+            if (gestures) kit.DetailLink(Page.Gestures, enabled = s.online, icon = R.drawable.ic_card_gestures) { go(Page.Gestures) }
+            if (tones) kit.DetailLink(Page.Tones, enabled = s.online && toneKeys.any { s.value(it) != null },
                 icon = R.drawable.ic_dash_bell) { go(Page.Tones) }
-            if (voice) kit.Link(Page.VoiceCommands.title, enabled = s.online && s.value("voiceCommand") != null,
+            if (voice) kit.DetailLink(Page.VoiceCommands, enabled = s.online && s.value("voiceCommand") != null,
                 icon = controlIcon("voiceCommand")) { go(Page.VoiceCommands) }
             fit.forEach { Setting(it, icon = controlIcon(it)) }
         }
@@ -207,7 +215,7 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     Section(tr("连接与查找", "Connect and find"))
     kit.Panel {
         BluetoothAudioLink()
-        if (peers) kit.Link(Page.Peers.title, enabled = s.online, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
+        if (peers) kit.DetailLink(Page.Peers, enabled = s.online, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
         connection.forEach { Setting(it, icon = controlIcon(it)) }
     }
 }

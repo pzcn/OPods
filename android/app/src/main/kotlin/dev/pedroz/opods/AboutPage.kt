@@ -7,6 +7,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
@@ -52,6 +53,8 @@ internal fun Screen.AboutScreen(scroll: ScrollState) {
 @Composable
 private fun Screen.AboutContent(scroll: ScrollState) {
     val c = colors
+    val layout = LocalPodsLayout.current
+    val divided = layout.split || layout.tabletop
     val plain = if (c.surface.luminance() < .35f) Color.Black else Color.White
     val haptic = LocalHapticFeedback.current
     var heroHeight by remember { mutableIntStateOf(0) }
@@ -71,7 +74,7 @@ private fun Screen.AboutContent(scroll: ScrollState) {
         derivedStateOf { scrollProgress >= 0.45f }
     }
     val topTitleAlpha by animateFloatAsState(
-        targetValue = if (showTopTitle) 1f else 0f,
+        targetValue = if (!divided && showTopTitle) 1f else 0f,
         animationSpec = tween(durationMillis = 200),
         label = "AboutTopTitleAlpha",
     )
@@ -99,10 +102,37 @@ private fun Screen.AboutContent(scroll: ScrollState) {
         compactBarColor = plain,
         overScroll = false,
     ) { innerPadding, scrollModifier ->
-        val topPad = innerPadding.calculateTopPadding()
+        val barHeight = innerPadding.calculateTopPadding()
+        val topPad = if (layout.tabletop) 12.dp else barHeight
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val bottomPad = navBottom + 28.dp
-        BoxWithConstraints(Modifier.fillMaxSize().background(c.surface), contentAlignment = Alignment.TopCenter) {
+        IntroPanels(
+            modifier = Modifier.fillMaxSize().background(c.surface),
+            leading = {
+                BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    // In tabletop posture the back button sits beside the centered wordmark.
+                    val top = if (layout.tabletop) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else barHeight
+                    val inset = if (layout.tabletop) 0.dp else navBottom
+                    val available = (maxHeight - top - inset).coerceAtLeast(0.dp)
+                    val brand = BrandSize.forHeight(available)
+                    val backdrop = rememberLayerBackdrop(backgroundColor = c.surface)
+                    Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+                        AboutBackground(top + available * .5f, active = true)
+                    }
+                    AboutHeader(
+                        version = version,
+                        brand = brand,
+                        backdrop = backdrop,
+                        topSpace = 0.dp,
+                        bottomSpace = 0.dp,
+                        modifier = Modifier.fillMaxWidth().padding(top = top, bottom = inset)
+                            .verticalScroll(rememberScrollState()),
+                        progress = { 0f },
+                        onVersion = ::tapVersion,
+                    )
+                }
+            },
+        ) {
             val density = LocalDensity.current
             val viewportHeight = maxHeight
             val viewportPx = with(density) { viewportHeight.roundToPx() }
@@ -111,19 +141,21 @@ private fun Screen.AboutContent(scroll: ScrollState) {
             val roomy = viewportHeight >= 560.dp && density.fontScale <= 1.3f
             val heroTop = if (roomy) 56.dp else 18.dp
             val heroBottom = if (roomy) 88.dp else 16.dp
-            val canPin = roomy && (heroHeight == 0 || heroHeight + topPx <= viewportPx)
+            val canPin = !divided && roomy && (heroHeight == 0 || heroHeight + topPx <= viewportPx)
             val contentMinHeight = if (canPin) (viewportHeight - topPad - bottomPad).coerceAtLeast(0.dp) else 0.dp
 
-            val signatureBackdrop = rememberLayerBackdrop(backgroundColor = c.surface)
-            val mistVisible by remember(scroll, scrollSpan) { derivedStateOf { scrollProgress < 1f } }
-            Box(
-                Modifier.fillMaxSize().layerBackdrop(signatureBackdrop).drawWithContent {
-                    val progress = scrollProgress
-                    if (progress < 1f) drawContent()
-                    if (progress > 0f) drawRect(plain, alpha = progress)
-                },
-            ) {
-                AboutBackground(topPad + heroTop + brand.icon + brand.gap, active = mistVisible)
+            val signatureBackdrop = if (!divided) rememberLayerBackdrop(backgroundColor = c.surface) else null
+            if (signatureBackdrop != null) {
+                val mistVisible by remember(scroll, scrollSpan) { derivedStateOf { scrollProgress < 1f } }
+                Box(
+                    Modifier.fillMaxSize().layerBackdrop(signatureBackdrop).drawWithContent {
+                        val progress = scrollProgress
+                        if (progress < 1f) drawContent()
+                        if (progress > 0f) drawRect(plain, alpha = progress)
+                    },
+                ) {
+                    AboutBackground(topPad + heroTop + brand.icon + brand.gap, active = mistVisible)
+                }
             }
 
             val miuixScrollMod = if (kit === MiuixKit) {
@@ -134,14 +166,15 @@ private fun Screen.AboutContent(scroll: ScrollState) {
             CompositionLocalProvider(LocalOverscrollFactory provides overscrollFactory) {
                 Column(
                     modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()
+                        .then(if (divided) Modifier.padding(top = topPad) else Modifier)
                         .then(miuixScrollMod)
                         .then(scrollModifier)
                         .verticalScroll(scroll)
-                        .padding(start = 16.dp, end = 16.dp, top = topPad, bottom = bottomPad),
+                        .padding(start = 16.dp, end = 16.dp, top = if (divided) 0.dp else topPad, bottom = bottomPad),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     // Keep the hero pinned behind the scrolling cards on normal screens; on short screens scroll naturally.
-                    AboutHeader(
+                    if (signatureBackdrop != null) AboutHeader(
                         version = version,
                         brand = brand,
                         backdrop = signatureBackdrop,

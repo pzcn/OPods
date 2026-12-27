@@ -167,6 +167,7 @@ internal object MiuixKit : PodsKit {
         dockPeekProgress: DockPeek?,
         body: @Composable (PaddingValues) -> Unit,
     ) {
+        val rail = LocalPodsLayout.current.rail
         val glassMode = LocalGlassMode.current
         val glassOn = glassMode != GlassMode.Off && glassAvailable
         val dark = colors.surface.luminance() < .35f
@@ -175,7 +176,7 @@ internal object MiuixKit : PodsKit {
             Box(Modifier.fillMaxSize()) {
                 Scaffold(
                     bottomBar = {
-                        if (tabs.isNotEmpty()) AnimatedDock(dockVisible, dockPeekProgress, floating, 10.dp, selected, select) { selectTab ->
+                        if (!rail && tabs.isNotEmpty()) AnimatedDock(dockVisible, dockPeekProgress, floating, 10.dp, selected, select) { selectTab ->
                             if (floating) {
                                 when {
                                     glassMode == GlassMode.Standard && backdrop != null -> {
@@ -216,6 +217,9 @@ internal object MiuixKit : PodsKit {
                     Box(mod) {
                         body(padding)
                     }
+                }
+                if (rail && tabs.isNotEmpty()) {
+                    TabletNavigationRail(tabs, selected, floating, select, dockVisible, dockPeekProgress)
                 }
                 GlassFloatingBanner(bannerText, backdrop, glassMode, dark, Modifier.align(Alignment.TopCenter))
             }
@@ -577,10 +581,26 @@ internal object MiuixKit : PodsKit {
         }
         val backdrop = LocalGlassBackdrop.current
         val choose: (Int) -> Unit = { if (enabled && it in items.indices) select(it) }
+        val list = style == ChoiceStyle.List || descriptions.isNotEmpty() || index !in items.indices
         when {
+            // WindowSpinnerPreference owns its dialog and cannot move it off a hinge.
+            list && LocalWindowPodsLayout.current.separating -> {
+                var open by remember { mutableStateOf(false) }
+                Link(title, items.getOrNull(index), enabled, icon) { open = true }
+                if (open) Dialog(title, null, { open = false }, actions = {
+                    Action(tr("取消", "Cancel"), Modifier.fillMaxWidth()) { open = false }
+                }) {
+                    items.forEachIndexed { i, text ->
+                        RadioRow(text, i == index, descriptions.getOrNull(i), enabled, null) {
+                            open = false
+                            choose(i)
+                        }
+                    }
+                }
+            }
             // A dialog gives long names and secondary descriptions their own lines.
             // A missing selection stays unselected instead of silently choosing row zero.
-            style == ChoiceStyle.List || descriptions.isNotEmpty() || index !in items.indices -> {
+            list -> {
                 val rows = remember(items, descriptions) {
                     items.mapIndexed { i, text -> DropdownItem(text, summary = descriptions.getOrNull(i)) }
                 }
@@ -764,10 +784,14 @@ internal object MiuixKit : PodsKit {
             }
         }
         val glassMode = LocalGlassMode.current
+        val centered = true.takeIf { LocalWindowPodsLayout.current.tablet }
+        val pane = Modifier.dialogPane()
         if (backdrop != null && glassMode == GlassMode.Ultra) {
             val stroke = rememberGravityRotatedStroke(iosSpecular, extraDegrees = -45f)
             GlassDialog(
                 show = true,
+                modifier = pane,
+                largeScreen = centered,
                 backdrop = backdrop,
                 title = title,
                 stroke = stroke.value,
@@ -777,13 +801,15 @@ internal object MiuixKit : PodsKit {
         } else if (backdrop != null) {
             GlassDialog(
                 show = true,
+                modifier = pane,
+                largeScreen = centered,
                 backdrop = backdrop,
                 title = title,
                 onDismissRequest = dismiss,
                 content = body,
             )
         } else {
-            WindowDialog(show = true, onDismissRequest = dismiss, content = body)
+            WindowDialog(show = true, modifier = pane, largeScreen = centered, onDismissRequest = dismiss, content = body)
         }
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlin.math.abs
@@ -39,6 +40,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
@@ -288,33 +290,43 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     onCta: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(
-            Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            DetailAction(R.drawable.ic_sub_back, tr("返回", "Back"), onBack)
-            kit.Label(title, Modifier.weight(1f).padding(start = 8.dp), 20, colors.text, bold = true)
-            kit.Label(
-                tr("跳过", "Skip"),
-                Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onSkip)
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                14,
-                colors.muted,
-                bold = true,
-            )
+    IntroPanels(leading = {
+        val backdrop = rememberLayerBackdrop(backgroundColor = colors.surface)
+        Box(Modifier.matchParentSize().layerBackdrop(backdrop).background(colors.surface)) {
+            MistLayer(style = 0, speed = .28f, active = true)
         }
+        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
+            WelcomeMark(maxHeight, backdrop, exit = 0f, animate = false, caption = false)
+        }
+    }) {
         Column(
-            Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth()
-                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            content = content,
-        )
-        Box(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
-            kit.Action(cta, Modifier.fillMaxWidth().heightIn(min = 52.dp), primary = true, click = onCta)
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(
+                Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DetailAction(R.drawable.ic_sub_back, tr("返回", "Back"), onBack)
+                kit.Label(title, Modifier.weight(1f).padding(start = 8.dp), 20, colors.text, bold = true)
+                kit.Label(
+                    tr("跳过", "Skip"),
+                    Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onSkip)
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    14,
+                    colors.muted,
+                    bold = true,
+                )
+            }
+            Column(
+                Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth()
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = content,
+            )
+            Box(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                kit.Action(cta, Modifier.fillMaxWidth().heightIn(min = 52.dp), primary = true, click = onCta)
+            }
         }
     }
 }
@@ -383,15 +395,75 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         env.merged(json("playbackEffects" to (shownMode != 0), "musicReactive" to (shownMode == 2)))
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val layout = LocalPodsLayout.current
+    val divided = layout.split || layout.tabletop
+    val signatureBackdrop = if (reveal < 1f) rememberLayerBackdrop(backgroundColor = colors.surface) else null
+    val visual: @Composable BoxScope.() -> Unit = {
+        val ground = if (shownMode == 0 && dock > 0f) colors.card else colors.surface
+        Box(
+            Modifier.matchParentSize()
+                .then(if (signatureBackdrop != null) Modifier.layerBackdrop(signatureBackdrop) else Modifier)
+                .background(ground),
+        ) {
+            if (shownMode != 0) Mist(mistEnv, true)
+        }
+        if (markReveal > 0f) {
+            val markScale = if (divided) 1f else 1f - .16f * dock
+            SoundMark(
+                reactive = shownMode == 2,
+                off = shownMode == 0,
+                intro = markReveal,
+                modifier = Modifier.size(210.dp, 120.dp).graphicsLayer {
+                    alpha = markReveal
+                    scaleX = markScale
+                    scaleY = markScale
+                },
+            )
+        }
+    }
+    val comparison: @Composable BoxScope.() -> Unit = {
+        if (compare > 0.01f) {
+            Column(
+                Modifier.align(if (divided) Alignment.Center else Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 48.dp)
+                    .widthIn(max = 320.dp)
+                    .graphicsLayer {
+                        alpha = compare
+                        translationY = (1f - compare) * 26f
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                SegmentedTabs(
+                    listOf(tr("自由流动", "Ambient"), tr("随声波动", "Sound waves")),
+                    selected = if (shownMode == 2) 1 else 0,
+                ) { idx -> onSelectEffect(if (idx == 1) 2 else 1) }
+                Spacer(Modifier.height(10.dp))
+                kit.Label(
+                    if (shownMode == 2) tr("示例节奏", "Sample beat")
+                    else tr("缓慢流动", "Gentle flow"),
+                    size = 13,
+                    color = colors.muted,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+    IntroPanels(leading = {
+        visual()
+        if (reveal < 1f) {
+            BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
+                WelcomeMark(maxHeight, signatureBackdrop, reveal, !reduced && !returning, caption = false)
+            }
+        }
+    }) {
         val fullW = maxWidth
         val fullH = maxHeight
-        val contentW = (fullW - 32.dp).coerceAtMost(540.dp)
+        val contentW = (fullW - 32.dp).coerceIn(0.dp, 540.dp)
         val dockedH = (fullH * .27f).coerceIn(168.dp, 236.dp)
-        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val statusTop = if (layout.tabletop) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val scroll = rememberScrollState()
-        val signatureBackdrop = if (reveal < 1f) rememberLayerBackdrop(backgroundColor = colors.surface) else null
 
         Column(
             Modifier.fillMaxSize()
@@ -399,61 +471,20 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                 .verticalScroll(scroll, enabled = ready),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height((statusTop + 56.dp) * dock))
-            val stageW = lerp(fullW, contentW, dock)
-            val stageH = lerp(fullH, dockedH, dock)
-            val radius = 24.dp * dock
-            Box(
-                Modifier.width(stageW).height(stageH)
-                    .clip(RoundedCornerShape(radius)),
-                contentAlignment = Alignment.Center,
-            ) {
-                val ground = if (shownMode == 0 && dock > 0f) colors.card else colors.surface
+            if (divided) {
+                Spacer(Modifier.height(statusTop + 56.dp))
+            } else {
+                Spacer(Modifier.height((statusTop + 56.dp) * dock))
+                val stageW = lerp(fullW, contentW, dock)
+                val stageH = lerp(fullH, dockedH, dock)
+                val radius = 24.dp * dock
                 Box(
-                    Modifier.matchParentSize()
-                        .then(if (signatureBackdrop != null) Modifier.layerBackdrop(signatureBackdrop) else Modifier)
-                        .background(ground),
+                    Modifier.width(stageW).height(stageH)
+                        .clip(RoundedCornerShape(radius)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    if (shownMode != 0) Mist(mistEnv, true)
-                }
-                if (markReveal > 0f) {
-                    val markScale = 1f - .16f * dock
-                    SoundMark(
-                        reactive = shownMode == 2,
-                        off = shownMode == 0,
-                        intro = markReveal,
-                        modifier = Modifier.size(210.dp, 120.dp).graphicsLayer {
-                            alpha = markReveal
-                            scaleX = markScale
-                            scaleY = markScale
-                        },
-                    )
-                }
-                if (compare > 0.01f) {
-                    Column(
-                        Modifier.align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(horizontal = 24.dp, vertical = 48.dp)
-                            .widthIn(max = 320.dp)
-                            .graphicsLayer {
-                                alpha = compare
-                                translationY = (1f - compare) * 26f
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        SegmentedTabs(
-                            listOf(tr("自由流动", "Ambient"), tr("随声波动", "Sound waves")),
-                            selected = if (shownMode == 2) 1 else 0,
-                        ) { idx -> onSelectEffect(if (idx == 1) 2 else 1) }
-                        Spacer(Modifier.height(10.dp))
-                        kit.Label(
-                            if (shownMode == 2) tr("示例节奏", "Sample beat")
-                            else tr("缓慢流动", "Gentle flow"),
-                            size = 13,
-                            color = colors.muted,
-                            maxLines = 1,
-                        )
-                    }
+                    visual()
+                    comparison()
                 }
             }
 
@@ -509,6 +540,8 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
             }
         }
 
+        if (divided) comparison()
+
         // Welcome hero overlay (fades & glides away as film starts)
         if (reveal < 1f) {
             val welcomeExit = reveal
@@ -517,33 +550,17 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     .padding(horizontal = 24.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    val available = maxHeight
-                    val brand = BrandSize.forHeight(available)
-                    Column(
-                        Modifier.graphicsLayer {
-                            alpha = (1f - welcomeExit * 1.25f).coerceIn(0f, 1f)
-                            translationY = -26f * welcomeExit
-                            val sc = 1f - .12f * welcomeExit
-                            scaleX = sc; scaleY = sc
-                        },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        if (available >= 170.dp) {
-                            BrandIcon(brand.icon)
-                            Spacer(Modifier.height(brand.gap))
-                        }
-                        GlassWordmark(
-                            width = brand.wordmark,
-                            durationMillis = 2000,
-                            backdrop = signatureBackdrop,
-                            visible = welcomeExit < .8f,
-                            animate = !reduced && !returning,
-                        )
-                        if (available >= 106.dp) {
-                            Spacer(Modifier.height(6.dp))
-                            kit.Label(tr("你的耳机，更多可能", "More from your earbuds"), size = 16, color = colors.muted)
-                        }
+                if (divided) {
+                    Spacer(Modifier.weight(1f))
+                    kit.Label(
+                        tr("你的耳机，更多可能", "More from your earbuds"),
+                        Modifier.alpha((1f - welcomeExit * 1.25f).coerceIn(0f, 1f)),
+                        size = 22, color = colors.text, bold = true,
+                    )
+                    Spacer(Modifier.height(28.dp))
+                } else {
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        WelcomeMark(maxHeight, signatureBackdrop, welcomeExit, !reduced && !returning, caption = true)
                     }
                 }
                 kit.Action(
@@ -556,6 +573,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     primary = true,
                     click = onStart,
                 )
+                if (divided) Spacer(Modifier.weight(1f))
             }
         }
 
@@ -611,6 +629,41 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     click = onContinue,
                 )
             }
+        }
+    }
+}
+
+@Composable private fun Screen.WelcomeMark(
+    available: Dp,
+    backdrop: Backdrop?,
+    exit: Float,
+    animate: Boolean,
+    caption: Boolean,
+) {
+    val brand = BrandSize.forHeight(available)
+    Column(
+        Modifier.graphicsLayer {
+            alpha = (1f - exit * 1.25f).coerceIn(0f, 1f)
+            translationY = -26f * exit
+            val sc = 1f - .12f * exit
+            scaleX = sc; scaleY = sc
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (available >= 170.dp) {
+            BrandIcon(brand.icon)
+            Spacer(Modifier.height(brand.gap))
+        }
+        GlassWordmark(
+            width = brand.wordmark,
+            durationMillis = 2000,
+            backdrop = backdrop,
+            visible = exit < .8f,
+            animate = animate,
+        )
+        if (caption && available >= 106.dp) {
+            Spacer(Modifier.height(6.dp))
+            kit.Label(tr("你的耳机，更多可能", "More from your earbuds"), size = 16, color = colors.muted)
         }
     }
 }
@@ -733,11 +786,15 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
     return art.str("modelPath").ifBlank { art.str("path") }
 }
 
-@Composable internal fun Screen.Lobby() {
+@Composable internal fun Screen.Lobby(
+    scroll: ScrollState? = null,
+    top: Dp = 0.dp,
+    bottom: Dp = 0.dp,
+    hasDock: Boolean = false,
+) {
     val saved = env.arr("savedDevices").objects()
     val connected = env.arr("connectedAddresses").strings()
     val allowed = env.optBoolean("allowed")
-    val radio = env.optBoolean("enabled")
     var removing by remember(saved.map { it.str("address") }.toSet()) { mutableStateOf<String?>(null) }
     var pairing by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable(saved.isEmpty()) { mutableStateOf(false) }
@@ -759,6 +816,74 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
             if (editing) scope.launch { edit.animateTo(1f, tween(160, easing = EaseOutCubic)) }
         }
     }
+    val list: @Composable () -> Unit = {
+        LobbyHeader(saved.isNotEmpty(), editing) {
+            pairing = false
+            editing = !editing
+        }
+        if (saved.isEmpty()) {
+            EmptyLobby()
+        } else {
+            kit.Label(tr("我的耳机", "My earbuds"), Modifier.padding(start = 4.dp, top = 4.dp), 19, colors.text, bold = true)
+            SavedEarbuds(saved, connected, editing, edit.value) { removing = it }
+        }
+    }
+    val actions: @Composable () -> Unit = {
+        LobbyPairing(saved, pairing, editing, edit.value, showBluetooth = scroll != null && saved.isEmpty()) {
+            pairing = !pairing
+            if (pairing) command(if (allowed) "status" else "authorize")
+        }
+    }
+    val layout = LocalPodsLayout.current
+    if (scroll == null || !(layout.split || layout.tabletop)) {
+        list()
+        actions()
+    } else {
+        val current = s.saved ?: saved.firstOrNull { device ->
+            connected.any { it.equals(device.str("address"), true) }
+        } ?: saved.firstOrNull()
+        val dockSpace = if (hasDock) 84.dp else 0.dp
+        IntroPanels(leading = {
+            Column(
+                Modifier.widthIn(max = 600.dp).fillMaxSize().padding(top = top).verticalScroll(scroll)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = if (layout.tabletop) 12.dp else bottom + dockSpace),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) { list() }
+        }) {
+            val insetTop = if (layout.tabletop) 12.dp else top
+            val insetBottom = if (layout.tabletop) bottom + dockSpace else bottom
+            val previewSize = minOf(maxWidth * .65f, (maxHeight - insetTop - insetBottom) * .48f)
+                .coerceIn(112.dp, 248.dp)
+            Column(
+                Modifier.align(Alignment.Center).widthIn(max = 520.dp).fillMaxWidth()
+                    .padding(top = insetTop, bottom = insetBottom)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (current != null && !pairing) {
+                    SavedEarbud(
+                        current, connected, edit.value,
+                        canOpen = !editing && edit.value == 0f, previewSize = previewSize,
+                    )
+                }
+                actions()
+            }
+        }
+    }
+    saved.firstOrNull { it.str("address") == removing }?.let { item ->
+        Confirm(
+            tr("移除耳机？", "Remove earbuds?"),
+            item.str("name") + "\n" + item.str("address") + "\n\n" +
+                tr("这副耳机的本地记录和档案也会被删除。", "This also deletes local history and profiles for these earbuds."),
+            { removing = null },
+            destructiveLabel = tr("移除", "Remove"),
+        ) { command("removeDevice", "address" to item.str("address")) }
+    }
+}
+
+@Composable private fun Screen.LobbyHeader(canEdit: Boolean, editing: Boolean, toggleEdit: () -> Unit) {
     val headerBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
         rememberLayerBackdrop(backgroundColor = colors.surface)
     } else null
@@ -777,49 +902,51 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
             )
             kit.Label("OPods", Modifier.weight(1f), size = 24, bold = true)
             HeaderIcon(R.drawable.ic_dash_settings, Page.Settings.title, headerBackdrop) { go(Page.Settings) }
-            if (saved.isNotEmpty()) {
+            if (canEdit) {
                 HeaderIcon(
                     if (editing) R.drawable.ic_card_check else R.drawable.ic_dash_edit,
                     if (editing) tr("完成编辑", "Done editing") else tr("编辑耳机列表", "Edit earbuds"),
                     headerBackdrop,
-                ) {
-                    pairing = false
-                    editing = !editing
-                }
+                ) { toggleEdit() }
             }
         }
     }
-    if (saved.isEmpty()) {
-        Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(88.dp).background(colors.primarySoft, CircleShape), contentAlignment = Alignment.Center) {
-                Glyph(R.drawable.ic_control_phones, colors.primary, 42.dp)
-            }
-            Spacer(Modifier.height(22.dp))
-            kit.Label(tr("添加你的第一副耳机", "Add your first earbuds"), size = 21, bold = true)
-            kit.Label(
-                tr("从系统蓝牙已配对的设备中选择", "Choose a device paired in Bluetooth settings"),
-                Modifier.padding(top = 8.dp),
-                14,
-                colors.muted,
-            )
+}
+
+@Composable private fun EmptyLobby() {
+    Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(88.dp).background(colors.primarySoft, CircleShape), contentAlignment = Alignment.Center) {
+            Glyph(R.drawable.ic_control_phones, colors.primary, 42.dp)
         }
-    } else {
-        kit.Label(tr("我的耳机", "My earbuds"), Modifier.padding(start = 4.dp, top = 4.dp), 19, colors.text, bold = true)
-        SavedEarbuds(saved, connected, editing, edit.value) { removing = it }
+        Spacer(Modifier.height(22.dp))
+        kit.Label(tr("添加你的第一副耳机", "Add your first earbuds"), size = 21, bold = true)
+        kit.Label(
+            tr("从系统蓝牙已配对的设备中选择", "Choose a device paired in Bluetooth settings"),
+            Modifier.padding(top = 8.dp),
+            14,
+            colors.muted,
+        )
     }
-    if (edit.value < 1f) {
-        val canAdd = !editing && edit.value == 0f
+}
+
+@Composable private fun Screen.LobbyPairing(
+    saved: List<JSONObject>, pairing: Boolean, editing: Boolean, progress: Float,
+    showBluetooth: Boolean, toggle: () -> Unit,
+) {
+    val allowed = env.optBoolean("allowed")
+    val radio = env.optBoolean("enabled")
+    if (progress < 1f) {
+        val canAdd = !editing && progress == 0f
         val add = Modifier.fillMaxWidth().padding(vertical = 8.dp).graphicsLayer {
-            alpha = 1f - edit.value
-            scaleX = 1f - .08f * edit.value
+            alpha = 1f - progress
+            scaleX = 1f - .08f * progress
             scaleY = scaleX
         }
         Box(if (canAdd) add else add.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
             Row(
-                Modifier.clip(CircleShape).background(colors.primary).clickable(enabled = canAdd, role = Role.Button) {
-                    pairing = !pairing
-                    if (pairing) command(if (allowed) "status" else "authorize")
-                }.heightIn(min = 48.dp).padding(horizontal = 22.dp, vertical = 11.dp),
+                Modifier.clip(CircleShape).background(colors.primary)
+                    .clickable(enabled = canAdd, role = Role.Button, onClick = toggle)
+                    .heightIn(min = 48.dp).padding(horizontal = 22.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Glyph(if (pairing) R.drawable.ic_dash_close else R.drawable.ic_detail_add, colors.onPrimary, 18.dp)
@@ -834,7 +961,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
         }
     }
     AnimatedVisibility(
-        visible = !editing && (pairing || !radio || !allowed),
+        visible = !editing && (pairing || !radio || !allowed || showBluetooth),
         enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = EaseOutCubic), expandFrom = Alignment.Top),
         exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = EaseInCubic), shrinkTowards = Alignment.Top),
     ) {
@@ -853,15 +980,6 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
             if (!allowed) kit.Link(tr("允许访问附近的设备", "Allow nearby devices"), icon = R.drawable.ic_dash_devices) { command("authorize") }
             BluetoothLink()
         }
-    }
-    saved.firstOrNull { it.str("address") == removing }?.let { item ->
-        Confirm(
-            tr("移除耳机？", "Remove earbuds?"),
-            item.str("name") + "\n" + item.str("address") + "\n\n" +
-                tr("这副耳机的本地记录和档案也会被删除。", "This also deletes local history and profiles for these earbuds."),
-            { removing = null },
-            destructiveLabel = tr("移除", "Remove"),
-        ) { command("removeDevice", "address" to item.str("address")) }
     }
 }
 
@@ -903,7 +1021,7 @@ private fun Modifier.editExpansion(progress: Float) = clipToBounds().layout { me
 }
 
 @Composable private fun Screen.SavedEarbud(
-    item: JSONObject, connected: List<String>, progress: Float, canOpen: Boolean,
+    item: JSONObject, connected: List<String>, progress: Float, canOpen: Boolean, previewSize: Dp? = null,
 ) {
     val addr = item.str("address")
     val live = s.online && !s.preview && s.address.equals(addr, true)
@@ -924,6 +1042,24 @@ private fun Modifier.editExpansion(progress: Float) = clipToBounds().layout { me
             root(Page.Home)
         }
     }
+    val tint = if (live || linked) colors.primary else colors.muted
+    if (previewSize != null) {
+        // Only the list thumbnail is a shared element when entering the dashboard.
+        Column(
+            Modifier.clip(RoundedCornerShape(kit.panelRadius)).then(open).padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier.size(previewSize).background(colors.primarySoft.copy(alpha = .46f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                key(addr, path) { ProductImage(null, item.str("product"), path, bundled = false, scaleIcon = true) }
+            }
+            kit.Label(item.str("name"), Modifier.padding(top = 16.dp), size = 22, bold = true)
+            kit.Label(summary, Modifier.padding(top = 4.dp), size = 14, color = tint)
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().then(open).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -934,7 +1070,6 @@ private fun Modifier.editExpansion(progress: Float) = clipToBounds().layout { me
         Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp * (1f - progress))) {
             kit.Label(item.str("name").removePrefix("OPPO "), size = 17, bold = true)
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                val tint = if (live || linked) colors.primary else colors.muted
                 Box(Modifier.size(7.dp).background(tint, CircleShape))
                 kit.Label(summary, Modifier.padding(start = 6.dp), 13, tint)
             }

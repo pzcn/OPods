@@ -2,6 +2,7 @@ package dev.pedroz.opods
 
 import android.animation.ValueAnimator
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseInOutCubic
 import androidx.compose.animation.core.EaseOutCubic
@@ -126,12 +127,22 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
         }
     }
 
-    Box(
-        Modifier.fillMaxSize().background(colors.surface).statusBarsPadding().blockStepInput(previewing),
-        contentAlignment = Alignment.TopCenter,
+    IntroPanels(
+        modifier = Modifier.fillMaxSize().background(colors.surface).blockStepInput(previewing),
+        leading = {
+            Crossfade(current, animationSpec = tween(if (reduced) 0 else 180), label = "GuideScene") { index ->
+                val t = guideAnimation(index, current, reduced, previewing)
+                BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
+                    GuideArt(index, t, Modifier.fillMaxSize(), maxWidth, maxHeight)
+                }
+            }
+        },
     ) {
+        val layout = LocalPodsLayout.current
+        val divided = layout.split || layout.tabletop
+        val tight = layout.tabletop && maxHeight < 340.dp
         Column(
-            Modifier.widthIn(max = 528.dp).fillMaxSize(),
+            Modifier.statusBarsPadding().widthIn(max = 528.dp).fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
@@ -166,18 +177,8 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
                 userScrollEnabled = !previewing,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { pageIndex ->
-                val anim = remember(pageIndex) { Animatable(if (reduced) 1f else 0f) }
-                LaunchedEffect(current == pageIndex, reduced) {
-                    if (current == pageIndex) {
-                        if (reduced || previewing) {
-                            anim.snapTo(1f)
-                        } else {
-                            anim.snapTo(0f)
-                            anim.animateTo(1f, tween(2100, easing = LinearEasing))
-                        }
-                    }
-                }
-                GuideSlidePage(pageIndex, slides[pageIndex], if (previewing && pageIndex < current) 1f else anim.value)
+                val t = if (divided) null else guideAnimation(pageIndex, current, reduced, previewing)
+                GuideSlidePage(pageIndex, slides[pageIndex], t)
             }
 
             val pageLabel = tr("第 ${current + 1} 页，共 ${slides.size} 页", "Page ${current + 1} of ${slides.size}")
@@ -202,7 +203,12 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
                 }
             }
 
-            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp)) {
+            Box(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(
+                    start = 24.dp, end = 24.dp,
+                    top = if (tight) 8.dp else 24.dp, bottom = if (tight) 8.dp else 20.dp,
+                ),
+            ) {
                 kit.Action(
                     if (last) tr("完成", "Done") else tr("下一步", "Next"),
                     Modifier.fillMaxWidth().heightIn(min = 54.dp),
@@ -215,12 +221,37 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
     }
 }
 
-@Composable private fun GuideSlidePage(pageIndex: Int, slide: GuideSlide, t: Float) {
+@Composable private fun guideAnimation(index: Int, current: Int, reduced: Boolean, previewing: Boolean): Float {
+    val anim = remember(index) { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(current == index, reduced) {
+        if (current == index) {
+            if (reduced || previewing) {
+                anim.snapTo(1f)
+            } else {
+                anim.snapTo(0f)
+                anim.animateTo(1f, tween(2100, easing = LinearEasing))
+            }
+        }
+    }
+    return if (previewing && index < current) 1f else anim.value
+}
+
+@Composable private fun GuideArt(pageIndex: Int, t: Float, modifier: Modifier, width: Dp, height: Dp) {
+    val scale = minOf(height / 232.dp, width / 304.dp).coerceIn(0f, 1.25f)
+    Box(modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        // Lay out the illustration at its design size before scaling the entire scene.
+        Box(Modifier.requiredSize(304.dp, 232.dp).graphicsLayer { scaleX = scale; scaleY = scale }) {
+            GuideIllustration(pageIndex, t)
+        }
+    }
+}
+
+@Composable private fun GuideSlidePage(pageIndex: Int, slide: GuideSlide, t: Float?) {
     val c = colors
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val pageHeight = maxHeight
         val artHeight = (pageHeight * 0.48f).coerceIn(128.dp, 306.dp)
-        val artScale = minOf(artHeight / 232.dp, (maxWidth - 56.dp) / 304.dp).coerceIn(0f, 1.25f)
+        val artWidth = maxWidth - 56.dp
         Column(
             Modifier
                 .fillMaxSize()
@@ -230,23 +261,10 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Box(
-                Modifier.height(artHeight).fillMaxWidth().clearAndSetSemantics {},
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier
-                        // Lay out the illustration at its design size before scaling the entire scene.
-                        .requiredSize(304.dp, 232.dp)
-                        .graphicsLayer {
-                            scaleX = artScale
-                            scaleY = artScale
-                        },
-                ) {
-                    GuideIllustration(pageIndex, t)
-                }
+            if (t != null) {
+                GuideArt(pageIndex, t, Modifier.height(artHeight).fillMaxWidth(), artWidth, artHeight)
+                Spacer(Modifier.height(28.dp))
             }
-            Spacer(Modifier.height(28.dp))
             BasicText(
                 text = slide.title,
                 modifier = Modifier.semantics { heading() },

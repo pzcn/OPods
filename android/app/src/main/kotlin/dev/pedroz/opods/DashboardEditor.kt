@@ -169,7 +169,8 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
     val latestCommit by rememberUpdatedState<(List<String>) -> Unit> { commit(it) }
     val bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 20.dp
 
-    Column(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 16.dp)) {
+    val maxWidth = if (columns > 2) dashboardMaxWidth else 600.dp
+    Column(Modifier.widthIn(max = maxWidth).fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             kit.Label(Page.Board.title, Modifier.weight(1f), 22, bold = true)
             if (s.ready) HeaderIcon(R.drawable.ic_dash_refresh, tr("恢复默认", "Reset to defaults")) {
@@ -189,7 +190,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(s.deviceId, s.ready) {
+                .pointerInput(s.deviceId, s.ready, columns) {
                     if (!s.ready) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -223,16 +224,14 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                         held = id
                         feedback.performHapticFeedback(HapticFeedbackType.LongPress)
 
-                        var cancelled = false
+                        // A fold can cancel the pointer coroutine. Commit only a completed drop.
+                        var dropped = false
                         try {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                if (change == null) {
-                                    cancelled = true
-                                    break
-                                }
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!change.pressed || change.changedToUpIgnoreConsumed()) {
+                                    dropped = true
                                     change.consume()
                                     break
                                 }
@@ -240,7 +239,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                                 pointer = change.position
                             }
                         } finally {
-                            if (!cancelled) {
+                            if (dropped) {
                                 applyPreview()
                                 val finalOrder = dragOrder
                                 held = null
@@ -294,7 +293,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                     items(
                         activeVisible,
                         key = { it },
-                        span = { GridItemSpan(if (it in wideDashboardCards) maxLineSpan else 1) },
+                        span = { GridItemSpan(dashboardSpan(it, maxLineSpan)) },
                     ) { id ->
                         EditorCard(id, visible = true, held = held == id,
                             modifier = Modifier.animateItem(placementSpec = tween(220))) { commit(order - id) }
@@ -356,7 +355,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
                 items(
                     activeHidden,
                     key = { it },
-                    span = { GridItemSpan(if (it in wideDashboardCards) maxLineSpan else 1) },
+                    span = { GridItemSpan(dashboardSpan(it, maxLineSpan)) },
                 ) { id ->
                     EditorCard(id, visible = false, held = held == id,
                         modifier = Modifier.animateItem(placementSpec = tween(220))) { commit(order + id) }
@@ -392,7 +391,7 @@ private fun LazyGridState.cardItemAt(point: Offset) = layoutInfo.visibleItemsInf
 private val badgeInset = 24.dp
 
 @Composable private fun Screen.EditorPreview(id: String) {
-    if (id == "anc") NoiseCard()
+    if (id == "anc") BoxWithConstraints(Modifier.fillMaxWidth()) { NoiseCard(cardWidth = maxWidth) }
     else DashboardTile(id, Modifier.fillMaxWidth(), compact = id !in wideDashboardCards, editPreview = true)
 }
 

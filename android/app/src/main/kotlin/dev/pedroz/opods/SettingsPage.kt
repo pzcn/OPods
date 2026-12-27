@@ -26,8 +26,8 @@ import androidx.compose.foundation.selection.selectableGroup
         Page.Settings -> {
             Section(tr("外观", "Appearance"))
             kit.Panel {
-                kit.Link(Page.Effects.title, icon = R.drawable.ic_dash_stars) { go(Page.Effects) }
-                kit.Link(Page.Theme.title, icon = R.drawable.ic_dash_theme) { go(Page.Theme) }
+                kit.DetailLink(Page.Effects, icon = R.drawable.ic_dash_stars) { go(Page.Effects) }
+                kit.DetailLink(Page.Theme, icon = R.drawable.ic_dash_theme) { go(Page.Theme) }
                 val langs = listOf("system", "zh", "en")
                 kit.Choice(tr("语言", "Language"), listOf(tr("跟随系统", "System"), "简体中文", "English"),
                     langs.indexOf(env.str("language", "system")), icon = R.drawable.ic_dash_language) { command("language", "value" to langs[it]) }
@@ -38,18 +38,18 @@ import androidx.compose.foundation.selection.selectableGroup
                     val liveSummary = if (env.optBoolean("live") && !env.optBoolean("promotable")) {
                         tr("需要权限", "Permission needed")
                     } else null
-                    kit.Link(Page.LiveSettings.title, liveSummary, icon = R.drawable.ic_dash_devices) { go(Page.LiveSettings) }
+                    kit.DetailLink(Page.LiveSettings, liveSummary, icon = R.drawable.ic_dash_devices) { go(Page.LiveSettings) }
                 }
-                kit.Link(tr("通知栏", "Notifications"), icon = R.drawable.ic_dash_bell) { go(Page.Notices) }
-                kit.Link(Page.Actions.title, icon = R.drawable.ic_dash_bolt) { go(Page.Actions) }
+                kit.DetailLink(Page.Notices, title = tr("通知栏", "Notifications"), icon = R.drawable.ic_dash_bell) { go(Page.Notices) }
+                kit.DetailLink(Page.Actions, icon = R.drawable.ic_dash_bolt) { go(Page.Actions) }
             }
             Section(tr("通用", "General"))
             kit.Panel {
-                kit.Link(Page.Connect.title, icon = R.drawable.ic_dash_bluetooth) { go(Page.Connect) }
-                kit.Link(Page.Backup.title, icon = R.drawable.ic_dash_backup) { go(Page.Backup) }
-                kit.Link(Page.Advanced.title, icon = R.drawable.ic_dash_sliders) { go(Page.Advanced) }
-                kit.Link(Page.Guide.title, icon = R.drawable.ic_dash_guide) { go(Page.Guide) }
-                kit.Link(Page.About.title, icon = R.drawable.ic_dash_info) { go(Page.About) }
+                kit.DetailLink(Page.Connect, icon = R.drawable.ic_dash_bluetooth) { go(Page.Connect) }
+                kit.DetailLink(Page.Backup, icon = R.drawable.ic_dash_backup) { go(Page.Backup) }
+                kit.DetailLink(Page.Advanced, icon = R.drawable.ic_dash_sliders) { go(Page.Advanced) }
+                kit.DetailLink(Page.Guide, icon = R.drawable.ic_dash_guide) { go(Page.Guide) }
+                kit.DetailLink(Page.About, icon = R.drawable.ic_dash_info) { go(Page.About) }
             }
         }
         Page.Theme -> ThemeSettings()
