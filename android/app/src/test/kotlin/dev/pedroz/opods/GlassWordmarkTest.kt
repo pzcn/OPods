@@ -45,6 +45,29 @@ class GlassWordmarkTest {
     @Test fun handwritingWithoutBackdrop() = checkSignature(MiuixKit, dark = false)
     @Test fun handwritingInDarkMaterialTheme() = checkSignature(Md3eKit, dark = true)
 
+    @Config(qualifiers = "w600dp-h960dp-xhdpi")
+    @Test fun tabletKeepsBothCapitalsWhileWritingLowercaseLetters() {
+        ui.mainClock.autoAdvance = false
+        ui.setContent {
+            MiuixKit.Theme(Appearance(true, Color(DEFAULT_SEED_COLOR), "", false, GlassMode.Off)) {
+                GlassWordmark(BrandSize.Regular.wordmark, 2000, Modifier.background(Color.Gray), animate = true)
+            }
+        }
+        // The final contour starts at about 41% of the path. Check the O, the P stem
+        // and its bowl separately, away from the lowercase o at their right edge.
+        for (time in listOf(1050L, 1350L, 1750L, 2250L, 3400L)) {
+            ui.mainClock.advanceTimeBy(time - ui.mainClock.currentTime)
+            val image = frame(0)
+            val pixels = image.neutralPixels()
+            for (region in listOf(5..72, 80..99, 111..137)) {
+                val highlights = pixels.indices.count {
+                    (it % image.width) * 328 / image.width in region && pixels[it] > 180
+                }
+                assertTrue("Missing stroke at $time ms in $region ($highlights highlights)", highlights > 20)
+            }
+        }
+    }
+
     @Test fun hidingTheHeaderPausesTheLightWithoutReplayingTheWriting() {
         val visible = mutableStateOf(true)
         ui.mainClock.autoAdvance = false

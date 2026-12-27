@@ -156,10 +156,12 @@ internal fun GlassWordmark(
             .semantics { text = AnnotatedString("OPods") }
             .drawWithCache {
                 val strokes = listOf(initial, stem, bowl, lower).map {
-                    PathMeasure().apply { setPath(PathParser().parsePathString(it).toPath(), false) }
+                    val path = PathParser().parsePathString(it).toPath()
+                    path to PathMeasure().apply { setPath(path, false) }
                 }
-                val length = strokes.fold(0f) { sum, stroke -> sum + stroke.length }
+                val length = strokes.fold(0f) { sum, (_, measure) -> sum + measure.length }
                 val ink = Path()
+                val partial = Path()
                 val edge = Stroke(StrokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val zoom = size.width / SignatureWidth
                 val toPixels = Matrix().apply { setScale(zoom, zoom) }
@@ -182,13 +184,22 @@ internal fun GlassWordmark(
                     if (drawnProgress != p) {
                         var remaining = length * p
                         ink.rewind()
-                        for (stroke in strokes) {
+                        for ((path, measure) in strokes) {
                             if (remaining <= 0f) break
-                            val end = minOf(remaining, stroke.length)
-                            stroke.getSegment(0f, end, ink, startWithMoveTo = true)
-                            tip = stroke.getPosition(end)
+                            val end = minOf(remaining, measure.length)
+                            if (p == 1f || end == measure.length) {
+                                ink.addPath(path)
+                            } else {
+                                // Some Android 16 builds replace the destination of getSegment.
+                                // Isolate the moving tip so it cannot erase earlier strokes.
+                                partial.rewind()
+                                measure.getSegment(0f, end, partial, startWithMoveTo = true)
+                                ink.addPath(partial)
+                            }
+                            if (p < 1f) tip = measure.getPosition(end)
                             remaining -= end
                         }
+                        mask.rewind()
                         pen.getFillPath(ink.asAndroidPath(), mask)
                         mask.transform(toPixels)
                         drawnProgress = p
