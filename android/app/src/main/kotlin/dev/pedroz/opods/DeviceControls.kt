@@ -80,6 +80,7 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
         Page.EQ -> Equalizer()
         Page.Game -> GameModePage()
         Page.Tones -> PromptTonesPage()
+        Page.VoiceCommands -> VoiceCommandsPage()
         Page.BluetoothAudio -> BluetoothAudioPage()
         else -> ControlSections()
     }
@@ -94,7 +95,7 @@ private val noiseKeys = listOf("anc", "wind", "windPlus", "personalized", "conve
     }
 }
 
-private val fitRows = listOf("wear", "adaptiveEar", "holdVolume", "tapLevel", "nod", "headAction", "voiceCommand", "answer", "voiceCall", "callMic",
+private val fitRows = listOf("wear", "adaptiveEar", "holdVolume", "tapLevel", "nod", "headAction", "answer", "voiceCall", "callMic",
     "sleep", "fit")
 private val toneKeys = listOf("prompt", "toneTheme")
 private val connectionRows = listOf("ring", "phone", "lost", "swift")
@@ -146,16 +147,20 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
     val gestures = s.value("camera") != null || keys.any { it.startsWith("gesture.") || it.startsWith("cycle") }
     val peers = "dual" in keys || "peers" in keys || s.device.arr("peers").length() > 0
     val known = audioKeys + noiseKeys + soundRows + gameKeys + fitRows + toneKeys + connectionRows + listOf("eco", "dual", "priority",
-        "camera", "offlineZen", "codec", "codecs", "earbudCodec", "fitLeft", "fitRight", "personalSaved", "peers", "bands", "curves", "hearing")
+        "camera", "offlineZen", "voiceCommand", "codec", "codecs", "earbudCodec", "fitLeft", "fitRight", "personalSaved", "peers", "bands", "curves", "hearing")
     // Keep new controls accessible even before they are assigned a dedicated position.
     val other = keys.filter { it !in known && !it.contains('.') && !it.startsWith("posture") && !it.startsWith("cycle") }
     val fit = fitRows.filter(keys::contains) + other.sorted()
     val tones = toneKeys.any(keys::contains)
-    if (gestures || tones || fit.isNotEmpty()) {
+    val voice = "voiceCommand" in keys
+    if (gestures || tones || voice || fit.isNotEmpty()) {
         Section(tr("操控与佩戴", "Controls and fit"))
         kit.Panel {
             if (gestures) kit.Link(Page.Gestures.title, enabled = s.online, icon = R.drawable.ic_card_gestures) { go(Page.Gestures) }
-            if (tones) PromptTonesLink()
+            if (tones) kit.Link(Page.Tones.title, enabled = s.online && toneKeys.any { s.value(it) != null },
+                icon = R.drawable.ic_dash_bell) { go(Page.Tones) }
+            if (voice) kit.Link(Page.VoiceCommands.title, enabled = s.online && s.value("voiceCommand") != null,
+                icon = controlIcon("voiceCommand")) { go(Page.VoiceCommands) }
             fit.forEach { Setting(it, icon = controlIcon(it)) }
         }
     }
@@ -224,7 +229,8 @@ internal fun controlIcon(key: String) = when (key) {
     "eq", "gameEq" -> R.drawable.ic_card_sound
     "game", "gaming" -> R.drawable.ic_card_game
     "windPlus" -> R.drawable.ic_tile_wind
-    "conversation", "freeTalk", "voiceCommand", "dialogDelay" -> R.drawable.ic_control_chat
+    "conversation", "freeTalk", "dialogDelay" -> R.drawable.ic_control_chat
+    "voiceCommand" -> R.drawable.ic_card_sound
     "personal", "personalized" -> R.drawable.ic_dash_stars
     "swift" -> R.drawable.ic_dash_bluetooth
     "phone" -> R.drawable.ic_card_phone
@@ -301,7 +307,6 @@ internal fun controlIcon(key: String) = when (key) {
             }
         }
     }
-    if (k == "voiceCommand" && actual != null) VoiceCommandGuide(s.device.arr("voiceCommandItems").ints())
 }
 
 @Composable internal fun Screen.FinderDialog(dismiss: () -> Unit) {

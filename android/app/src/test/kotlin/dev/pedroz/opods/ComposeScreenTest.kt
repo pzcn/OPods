@@ -2233,42 +2233,84 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals("custom_1", calls.single { it.first == "whiteNoiseDelete" }.second.getString("trackId")) }
     }
 
-    @Test fun voiceCommandsUseOneEarbudSwitchOnClip2() {
-        vm.environment(json(ONBOARDING_COMPLETE to true))
-        val frame = demoFrame(clip = true)
-        frame.obj("device").put("voiceCommandItems", org.json.JSONArray(listOf(1, 2, 3, 4, 5, 6, 9, 10)))
-        frame.obj("device").obj("controls").put("voiceCommand", json("value" to 0, "options" to listOf(0, 1)))
+    private fun openVoiceCommands(
+        renderer: PodsKit, frame: org.json.JSONObject, enabled: Boolean, ids: List<Int>, scale: Double = 1.0,
+    ) {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "textScale" to scale,
+            "theme" to if (renderer === Md3eKit) "dark" else "light"))
+        val device = frame.obj("device")
+        if (ids.isEmpty()) device.remove("voiceCommandItems") else device.put("voiceCommandItems", org.json.JSONArray(ids))
+        device.obj("controls").put("voiceCommand", json("value" to if (enabled) 1 else 0, "options" to listOf(0, 1)))
         vm.accept(frame)
-        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
-        ui.onNodeWithContentDescription("控制").performClick()
+        ui.setContent { OPodsApp(vm, dispatch, renderer) }
+        ui.onNodeWithContentDescription(Page.Control.title).performClick()
         ui.onRoot().performTouchInput { swipeUp() }
-        ui.onNodeWithText("语音口令说明").performScrollTo().performClick()
+        ui.onNodeWithText(tr("语音口令说明", "Voice command guide")).assertDoesNotExist()
+        val link = ui.onNodeWithText(Page.VoiceCommands.title).performScrollTo()
+        if (NativeLanguage.english) {
+            // At 150% text size a scroll-to can leave the item underneath the floating dock.
+            link.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        } else link.performClick()
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText(tr("启用语音指令", "Enable voice commands")).assertIsDisplayed()
+        ui.runOnIdle { assertEquals(0, writes.size) }
+    }
+
+    @Test fun voiceCommandsUseOneEarbudSwitchOnClip2() {
+        openVoiceCommands(MiuixKit, demoFrame(clip = true), false, listOf(1, 2, 3, 4, 5, 6, 9, 10))
         ui.onNodeWithText("“播放音乐”").assertExists()
         ui.onNodeWithText("“挂断电话”").assertExists()
         ui.onNodeWithText("来电时拒接电话").assertExists()
         ui.onNodeWithText("“降噪模式”").assertDoesNotExist()
-        capture("voice-guide")
-        ui.onNodeWithText("完成").assertIsDisplayed().performClick()
-        ui.runOnIdle { assertEquals(0, writes.size) }
-        ui.onNodeWithText("快捷语音指令").performScrollTo().performClick()
+        capture("voice-clip")
+        ui.onNodeWithText("启用语音指令").performClick()
         ui.runOnIdle { assertEquals(listOf("voiceCommand" to 1), writes) }
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText("启用语音指令").assertDoesNotExist()
+        ui.onNodeWithText("快捷语音指令").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun voiceCommandsEnabledInDarkMode() {
+        openVoiceCommands(Md3eKit, demoFrame(), true, (1..13).toList() + listOf(1, 99))
+        ui.onAllNodesWithText("“播放音乐”").assertCountEquals(1)
+        ui.onNodeWithText("“降噪模式”").assertExists()
+        capture("voice-dark")
+        ui.onNodeWithText("“降噪关闭” / “关闭模式”").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("来电时拒接电话").performScrollTo().assertIsDisplayed()
+        capture("voice-dark-phrases")
+        ui.onRoot().performTouchInput { swipeDown(startY = height * .25f, endY = height * .92f) }
+        ui.onNodeWithText("启用语音指令").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals(listOf("voiceCommand" to 0), writes) }
+    }
+
+    @Config(qualifiers = "w320dp-h560dp-xhdpi")
+    @Test fun voiceCommandsKeepChinesePhrasesInLargeEnglishLayout() {
+        NativeLanguage.resolve("en", "en")
+        try {
+            openVoiceCommands(Md3eKit, demoFrame(), true, (1..13).toList(), scale = 1.5)
+            capture("voice-narrow")
+            ui.onNodeWithText("“播放音乐”").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("“降噪关闭” / “关闭模式”").performScrollTo().assertIsDisplayed()
+            capture("voice-narrow-phrases")
+            ui.onNodeWithText("Decline an incoming call").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Enable voice commands").performScrollTo().assertIsEnabled()
+        } finally {
+            NativeLanguage.resolve("zh", "zh")
+        }
     }
 
     @Test fun voiceCommandsRequireConfirmationBeforeDisablingConversation() {
-        vm.environment(json(ONBOARDING_COMPLETE to true))
         val frame = demoFrame()
         frame.obj("device").put("voiceConversationMutex", true).obj("controls")
-            .put("voiceCommand", json("value" to 0, "options" to listOf(0, 1)))
             .put("conversation", json("value" to 1, "options" to listOf(0, 1)))
-        vm.accept(frame)
-        ui.setContent { OPodsApp(vm, dispatch, Md3eKit) }
-        ui.onNodeWithContentDescription("控制").performClick()
-        ui.onRoot().performTouchInput { swipeUp() }
-        ui.onNodeWithText("快捷语音指令").performScrollTo().performClick()
+        openVoiceCommands(Md3eKit, frame, false, emptyList())
+        ui.onNodeWithText("“播放音乐”").assertDoesNotExist()
+        ui.onNodeWithText("启用语音指令").performClick()
         ui.onNodeWithText("将同时关闭 对话感知").assertExists()
         ui.onNodeWithText("取消").performClick()
         ui.runOnIdle { assertEquals(0, writes.size) }
-        ui.onNodeWithText("快捷语音指令").performScrollTo().performClick()
+        ui.onNodeWithText("启用语音指令").performClick()
         ui.onNodeWithText("确认").performClick()
         ui.runOnIdle { assertEquals(listOf("conversation" to 0, "voiceCommand" to 1), writes) }
     }
@@ -2643,6 +2685,25 @@ class ComposeScreenTest {
         ui.onNodeWithText("耳机已断开").assertIsDisplayed()
     }
 
+    @Test fun promptToneNameAndVolumeOnlyAppearInsideThePage() {
+        val frame = demoFrame()
+        frame.obj("device").put("toneName", "小海豚").put("promptVolumePercent", true)
+            .obj("controls").put("toneTheme", json("value" to 16, "options" to listOf(1)))
+        vm.environment(json(ONBOARDING_COMPLETE to true))
+        vm.accept(frame)
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithContentDescription("控制").performClick()
+        ui.onNodeWithText("多设备连接").performScrollTo()
+        val entry = ui.onNodeWithText("耳机提示音").performScrollTo()
+        ui.onNodeWithText("小海豚", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("音量 40%", substring = true).assertDoesNotExist()
+        capture("tones-entry")
+        entry.performClick()
+        ui.onNodeWithText("40%").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("小海豚").performScrollTo().assertIsSelected()
+        ui.runOnIdle { assertEquals(0, writes.size) }
+    }
+
     @Test fun promptToneOnlyEarbudsCanRestoreTheirOwnTheme() {
         val frame = demoFrame()
         frame.getJSONObject("device").apply {
@@ -2657,6 +2718,7 @@ class ComposeScreenTest {
         ui.setContent { OPodsApp(vm, dispatch, Md3eKit) }
         ui.onNodeWithContentDescription("控制").performClick()
         ui.onNodeWithText("多设备连接").performScrollTo()
+        ui.onNodeWithText("小海豚").assertDoesNotExist()
         ui.onNodeWithText("耳机提示音").performScrollTo().performClick()
         ui.onNodeWithText("提示音音量").assertDoesNotExist()
         ui.onNodeWithText("默认").performScrollTo().performClick()
@@ -2705,6 +2767,7 @@ class ComposeScreenTest {
         ui.onNodeWithContentDescription("控制").performClick()
         ui.onNodeWithContentDescription("提示音音量").assertDoesNotExist()
         ui.onNodeWithText("多设备连接").performScrollTo()
+        ui.onNodeWithText("音量 4", substring = true).assertDoesNotExist()
         ui.onNodeWithText("耳机提示音").performScrollTo().performClick()
         ui.mainClock.advanceTimeBy(500)
         ui.onNodeWithText("提示音主题").assertDoesNotExist()
@@ -2853,26 +2916,18 @@ class ComposeScreenTest {
     }
 
     @Config(qualifiers = "w320dp-h560dp-xhdpi")
-    @Test fun largeEnglishDialogsKeepActionsAccessible() {
+    @Test fun largeEnglishEqCodeDialogKeepsActionsAccessible() {
         NativeLanguage.resolve("en", "en")
         try {
-            val codeOpen = mutableStateOf(false)
             ui.setContent {
                 CompositionLocalProvider(
                     androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(2f, 1.5f)
                 ) {
                     Md3eKit.Theme(Appearance(true, Color(DEFAULT_SEED_COLOR), "vivid", false)) {
-                        if (codeOpen.value) EqCodeInput(listOf(62, 250, 1000, 4000, 8000, 16000), true, {}) {}
-                        else VoiceCommandGuide((1..13).toList())
+                        EqCodeInput(listOf(62, 250, 1000, 4000, 8000, 16000), true, {}) {}
                     }
                 }
             }
-            ui.onNodeWithText("Voice command guide").performClick()
-            ui.onNodeWithText("Done").assertIsDisplayed()
-            captureDialog("voice-guide-narrow")
-            ui.onNodeWithText("Decline an incoming call").performScrollTo().assertIsDisplayed()
-            ui.onNodeWithText("Done").assertIsDisplayed().performClick()
-            ui.runOnIdle { codeOpen.value = true }
             ui.onNode(hasSetTextAction()).assertIsDisplayed().performTextReplacement("03vcqt")
             ui.onNodeWithText("Preview").assertIsDisplayed().assertIsEnabled()
             ui.onNodeWithText("Cancel").assertIsDisplayed()

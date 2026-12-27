@@ -42,16 +42,6 @@ private fun ToneInstall.status() = when (percent) {
     else -> tr("正在传输 · $percent%", "Transferring · $percent%")
 }
 
-@Composable internal fun Screen.PromptTonesLink() {
-    val job by vm.toneInstall.collectAsStateWithLifecycle()
-    val status = job?.takeIf { it.session == s.session }?.status()
-    val volume = s.effective("prompt")?.let { tr("音量 ", "Volume ") + s.optionName("prompt", it) }
-    val summary = status ?: listOfNotNull(s.toneName(), volume).joinToString(" · ").ifBlank { null }
-    kit.Link(Page.Tones.title, summary, enabled = s.online && summary != null, icon = R.drawable.ic_dash_bell) {
-        go(Page.Tones)
-    }
-}
-
 @Composable internal fun Screen.PromptTonesPage(
     catalog: (String, Int, String) -> List<Tone> = { product, color, language ->
         OfficialTones.catalog(product, color, language)

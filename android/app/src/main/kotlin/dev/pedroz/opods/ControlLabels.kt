@@ -113,7 +113,7 @@ internal fun controlName(key: String): String = when (key) {
     "surround" -> tr("环绕音效", "Surround sound")
     "answer" -> tr("自动接听", "Auto-answer")
     "voice" -> tr("人声增强", "Vocal enhancement")
-    "voiceCommand" -> tr("快捷语音指令", "Voice commands")
+    "voiceCommand" -> Page.VoiceCommands.title
     "personalized" -> tr("个性化降噪", "Personalized noise cancellation")
     "phone" -> tr("查找手机手势", "Find phone gesture")
     "autoVolume" -> tr("自适应音量", "Adaptive volume")
