@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -265,6 +266,11 @@ private fun rememberPagePositions(
     }
     // Keep this device's history across detail navigation, window changes and back previews.
     val dashboardData = remember(s.deviceId, s.saved != null, s.preview) { DashboardHistories() }
+    // Resizing moves Home between the animated stack and the persistent pane.
+    // Keep the same model renderer, rotation and fetch effect in both placements.
+    val liveDashboard = remember {
+        movableContentOf<Screen, ScrollState, Dp> { owner, scroll, bottom -> owner.Dashboard(scroll, bottom) }
+    }
     val screen = Screen(s, vm, dispatch, { p ->
         if (p == Page.Lobby) auto = false
         if (p.name != visibleStack.last()) stack = visibleStack + p.name
@@ -596,8 +602,10 @@ private fun rememberPagePositions(
                             }
                         }) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                if (dashboard) screen.Dashboard(scroll, bottom)
-                                else if (lobbyView && (panes.split || panes.tabletop)) {
+                                if (dashboard) {
+                                    if (screen.readOnly) screen.Dashboard(scroll, bottom)
+                                    else liveDashboard(screen, scroll, bottom)
+                                } else if (lobbyView && (panes.split || panes.tabletop)) {
                                     screen.Lobby(scroll, topPad, bottom, hasDock = primary && panes.split && !panes.rail)
                                 } else Column(
                                     Modifier.widthIn(max = 600.dp).fillMaxSize()
