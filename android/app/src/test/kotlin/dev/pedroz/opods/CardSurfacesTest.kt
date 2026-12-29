@@ -2,6 +2,7 @@ package dev.pedroz.opods
 
 import android.app.Application
 import android.app.Notification
+import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.widget.FrameLayout
@@ -73,6 +74,56 @@ class CardSurfacesTest {
         Live.session++
         assertNotEquals(original, Cards.monitor(app).actions.single().actionIntent)
         assertEquals(42L, shadowOf(original).savedIntent.getLongExtra("id", -1))
+    }
+
+    @Test fun handoffUpdatesOneSilentNotificationAndWidgetWithoutTheOldReadingsOrCommands() {
+        DeviceStore.upsertDevice(app, "AA", "Enco X3")
+        DeviceStore.upsertDevice(app, "BB", "Enco Air")
+        Live.address = "AA"
+        Live.snapshot.put("parts", JSONArray().put(json("percent" to 87)))
+        Cards.channels(app)
+        val manager = app.getSystemService(NotificationManager::class.java)!!
+        val channel = manager.getNotificationChannel(Cards.MAIN)!!
+        assertFalse(channel.shouldVibrate())
+        assertNull(channel.sound)
+        fun post(): Notification {
+            assertFalse(Cards.notify(app, false, null))
+            val posted = manager.activeNotifications.single()
+            assertEquals(Cards.SESSION, posted.id)
+            assertTrue(posted.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+            return posted.notification
+        }
+        fun widget() = BatteryWidget.snapshot(app, QuickActions.available(Live.snapshot), false)
+        val original = post().actions.single().actionIntent
+        assertEquals(87, widget().levels.first().percent)
+
+        DeviceStore.setSelectedAddress(app, "BB")
+        Live.address = "BB"
+        Live.status = "connecting"
+        Live.session = 0
+        Live.snapshot = JSONObject()
+        val connecting = post()
+        assertEquals("Enco Air", connecting.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertTrue(connecting.actions.isNullOrEmpty())
+        val waiting = widget()
+        assertEquals("Enco Air", waiting.title)
+        assertTrue(waiting.actions.isEmpty())
+        assertTrue(waiting.levels.all { it.percent == null })
+
+        Live.status = "connected"
+        Live.session = 43
+        Live.snapshot = json("model" to "Enco Air", "ready" to true, "verified" to true,
+            "controls" to json("anc" to anc), "parts" to JSONArray().put(json("percent" to 61)))
+        val updated = post()
+        assertTrue(updated.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("61%"))
+        val replacement = updated.actions.single().actionIntent
+        assertNotEquals(original, replacement)
+        assertEquals(42L, shadowOf(original).savedIntent.getLongExtra("id", -1))
+        assertEquals(43L, shadowOf(replacement).savedIntent.getLongExtra("id", -1))
+        val ready = widget()
+        assertEquals(61, ready.levels.first().percent)
+        assertEquals(43L, ready.session)
+        assertEquals("anc", ready.actions.single().key)
     }
 
     @Test fun widgetSkipsDuplicateUpdatesButRefreshesForNewHostsAndSessions() {

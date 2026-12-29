@@ -48,7 +48,10 @@ internal object NotificationArtwork {
     fun current(c: Context, savedKey: String? = null): Bitmap? {
         val wanted = if (savedKey != null) Request(0L, savedKey) else active() ?: return null
         if (request == wanted) return bitmap
+        // Keep the exact product/finish thumbnail when the new socket confirms it.
+        val reuse = request?.key == wanted.key && bitmap != null
         request = wanted
+        if (reuse) return bitmap
         bitmap = null
         val app = c.applicationContext
         worker.execute {
@@ -63,7 +66,10 @@ internal object NotificationArtwork {
                     return@post
                 }
                 bitmap = result
-                if (savedKey == null) Live.service?.render() else Cards.surfaces(app)
+                if (savedKey == null || (Live.status != "connected" && Live.service != null &&
+                    Live.address.equals(DeviceStore.selectedAddress(app), true))) {
+                    Live.service?.render()
+                } else Cards.surfaces(app)
             }
         }
         return null

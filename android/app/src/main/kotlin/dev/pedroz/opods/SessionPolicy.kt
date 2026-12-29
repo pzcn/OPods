@@ -8,10 +8,6 @@ internal object SessionPolicy {
     fun allowChange(target: String?, selected: String?, key: String, value: Int?) =
         (value == 0 && key in tasks) || currentSelection(target, selected, preview = false)
 
-    fun allowAuto(target: String, selected: String?, enabled: Boolean, busy: Boolean,
-                  onLaunch: Boolean = false) =
-        (onLaunch || enabled) && !busy && currentSelection(target, selected, preview = false)
-
     fun playing(address: String?, status: String, outputs: Set<String>) =
         status == "connected" && address != null && outputs.any { it.equals(address, true) }
 }
@@ -57,4 +53,86 @@ internal class LobbySelection(val automatic: Boolean) {
         attempted = target
         return target
     }
+}
+
+internal data class HeadsetRoutes(
+    val saved: Set<String>,
+    val connected: Set<String>,
+    val outputs: Set<String>,
+    val complete: Boolean,
+    val allowed: Boolean = true,
+    val enabled: Boolean = true,
+) {
+    // Broadcasts can arrive in either order, before profile proxies agree.
+    // Only a trusted companion callback can authorize a bounded fallback probe.
+    fun afterEvents(arrivals: Set<String>, departures: Set<String>, settled: Boolean, canProbe: Boolean): HeadsetRoutes {
+        val visible = connected.filterNotTo(mutableSetOf()) { it.uppercase() in departures }
+        val candidates = saved.filter { it.uppercase() in arrivals && it.uppercase() !in departures }
+        if (settled && canProbe && enabled && allowed && visible.isEmpty()) {
+            candidates.singleOrNull()?.let { visible.add(it) }
+        }
+        // Some phones never return all profile proxies. Once the old device
+        // has left, a single remaining connected pair is enough evidence.
+        val soleSurvivor = canProbe && departures.isNotEmpty() && visible.size == 1
+        return copy(connected = visible, outputs = outputs.intersect(visible),
+            complete = complete || settled && (soleSurvivor || visible.any { it in candidates }))
+    }
+}
+
+/** Select only among saved headsets. A manual choice survives arrival notifications,
+ * profile enumeration and pauses in playback until the route actually changes. */
+internal class FollowSelection {
+    private var manual: String? = null
+    private var pinnedOutput: String? = null
+    private var attempted: String? = null
+
+    fun select(address: String, output: String?) {
+        manual = address
+        pinnedOutput = output
+        attempted = address
+    }
+
+    fun lost(address: String) {
+        if (address.equals(manual, true)) manual = null
+        if (address.equals(attempted, true)) attempted = null
+    }
+
+    fun retry() { attempted = null }
+
+    fun target(
+        routes: HeadsetRoutes, current: String?, selected: String?, viewingOffline: Boolean = false,
+    ): String? {
+        val connected = routes.saved.intersect(routes.connected)
+        val output = routes.outputs.intersect(connected).singleOrNull()
+        val active = connected.firstOrNull { it.equals(current, true) }
+        if (routes.complete && connected.none { it.equals(attempted, true) }) attempted = null
+        manual?.let { pin ->
+            val routeChanged = output != null && !output.equals(pinnedOutput, true)
+            if (routeChanged || routes.saved.none { it.equals(pin, true) }) {
+                manual = null
+            } else {
+                if (current.equals(pin, true)) return null
+                val online = connected.firstOrNull { it.equals(pin, true) }
+                if (online != null) return online.takeUnless { it.equals(attempted, true) }
+                // Opening an offline device to view history should not immediately
+                // send the user back to the pair that was already playing.
+                if (viewingOffline && current == null) return null
+                manual = null
+            }
+        }
+        val candidate = output ?: active ?: connected.singleOrNull()?.takeIf { routes.complete }
+            ?: connected.firstOrNull { routes.complete && it.equals(selected, true) }
+        if (candidate == null || candidate.equals(current, true)) return null
+        if (candidate.equals(attempted, true)) return null
+        return candidate
+    }
+
+    fun attempting(address: String) { attempted = address }
+}
+
+internal data class FollowRequest(
+    val id: Long, val address: String, val previous: String?, val onLaunch: Boolean,
+) {
+    fun valid(selected: String?, enabled: Boolean, preview: Boolean) =
+        !preview && (onLaunch || enabled) && previous.equals(selected, true)
 }

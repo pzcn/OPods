@@ -34,8 +34,8 @@ internal fun Screen.PrivacyPage() {
             "Opening Earbud information can retrieve serial numbers, production dates, voltage, temperature and inter-earbud signal strength. These details are used temporarily on that page and excluded from backups and protocol logs.",
         ),
         tr(
-            "OPods 会读取手机品牌和系统版本，适配连接和通知功能。授权后台伴随并开启自动连接后，系统可在所选耳机连接时唤醒 OPods 同步状态。关闭自动连接后，打开应用时仍可能同步耳机状态。",
-            "OPods checks the phone brand and Android version to adapt connection and notification features. With companion access granted and auto-connect enabled, Android can wake OPods to sync status when the selected earbuds connect. Even with auto-connect off, opening the app can trigger a sync.",
+            "OPods 会读取手机品牌和系统版本，适配连接和通知功能。授权后台伴随并开启自动连接后，已授权的耳机连接时，系统可唤醒 OPods 同步状态。关闭自动连接后，打开应用时仍可能同步耳机状态。",
+            "OPods checks the phone brand and Android version to adapt connection and notification features. With companion access granted and auto-connect enabled, Android can wake OPods to sync status when any associated earbuds connect. Even with auto-connect off, opening the app can trigger a sync.",
         ),
         tr(
             "通知、桌面小组件和快捷磁贴可能显示耳机名称、电量或提醒。你可以在系统通知设置中限制锁屏显示。",

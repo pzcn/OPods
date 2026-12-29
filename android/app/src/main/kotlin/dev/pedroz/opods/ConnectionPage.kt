@@ -714,7 +714,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         kit.Toggle(
             tr("自动连接", "Auto-connect"),
             env.optBoolean("autoConnect"),
-            tr("耳机连接系统蓝牙后自动同步状态", "Sync automatically when earbuds connect via Bluetooth"),
+            tr("自动跟随系统当前使用的耳机并同步状态", "Automatically switch to the earbuds your phone is using and sync their status"),
             icon = R.drawable.ic_dash_bluetooth,
         ) { command("companionSync", "autoConnect" to it) }
         kit.Divider(66)
@@ -794,6 +794,10 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
 ) {
     val saved = env.arr("savedDevices").objects()
     val connected = env.arr("connectedAddresses").strings()
+    // The picker can receive a new selection before the live session switches.
+    val inUse = if (s.phase == "connected" && s.session != 0L && s.address.isNotBlank()) {
+        saved.firstOrNull { it.str("address").equals(s.address, true) }
+    } else null
     val allowed = env.optBoolean("allowed")
     var removing by remember(saved.map { it.str("address") }.toSet()) { mutableStateOf<String?>(null) }
     var pairing by rememberSaveable { mutableStateOf(false) }
@@ -825,7 +829,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
             EmptyLobby()
         } else {
             kit.Label(tr("我的耳机", "My earbuds"), Modifier.padding(start = 4.dp, top = 4.dp), 19, colors.text, bold = true)
-            SavedEarbuds(saved, connected, editing, edit.value) { removing = it }
+            SavedEarbuds(saved, connected, inUse, editing, edit.value) { removing = it }
         }
     }
     val actions: @Composable () -> Unit = {
@@ -839,7 +843,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
         list()
         actions()
     } else {
-        val current = s.saved ?: saved.firstOrNull { device ->
+        val current = inUse ?: s.saved ?: saved.firstOrNull { device ->
             connected.any { it.equals(device.str("address"), true) }
         } ?: saved.firstOrNull()
         val dockSpace = if (hasDock) 84.dp else 0.dp
@@ -864,7 +868,7 @@ internal fun PodsState.lobbyThumbnail(item: JSONObject): String {
             ) {
                 if (current != null && !pairing) {
                     SavedEarbud(
-                        current, connected, edit.value,
+                        current, connected, edit.value, live = current === inUse,
                         canOpen = !editing && edit.value == 0f, previewSize = previewSize,
                     )
                 }
@@ -992,7 +996,7 @@ private fun Modifier.editExpansion(progress: Float) = clipToBounds().layout { me
 
 // Keep a single shared image per address, even when editing is reversed halfway through.
 @Composable private fun Screen.SavedEarbuds(
-    saved: List<JSONObject>, connected: List<String>, editing: Boolean, progress: Float,
+    saved: List<JSONObject>, connected: List<String>, inUse: JSONObject?, editing: Boolean, progress: Float,
     remove: (String) -> Unit,
 ) {
     val radius = kit.panelRadius
@@ -1003,9 +1007,12 @@ private fun Modifier.editExpansion(progress: Float) = clipToBounds().layout { me
             key(address) {
                 val top = if (index == 0) radius else radius * progress
                 val bottom = if (index == saved.lastIndex) radius else radius * progress
-                kit.Panel(shape = RoundedCornerShape(top, top, bottom, bottom)) {
+                val live = item === inUse
+                val shape = RoundedCornerShape(top, top, bottom, bottom)
+                val outline = if (live) Modifier.border(1.dp, colors.primary.copy(alpha = .42f), shape) else Modifier
+                kit.Panel(modifier = outline, shape = shape) {
                     if (index > 0 && progress < 1f) Box(Modifier.alpha(1f - progress)) { kit.Divider(100) }
-                    SavedEarbud(item, connected, progress, canOpen = !editing && settled)
+                    SavedEarbud(item, connected, progress, live, canOpen = !editing && settled)
                     if (progress > 0f) {
                         val interactive = editing && settled
                         val actions = Modifier.editExpansion(progress)
@@ -1021,14 +1028,13 @@ private fun Modifier.editExpansion(progress: Float) = clipToBounds().layout { me
 }
 
 @Composable private fun Screen.SavedEarbud(
-    item: JSONObject, connected: List<String>, progress: Float, canOpen: Boolean, previewSize: Dp? = null,
+    item: JSONObject, connected: List<String>, progress: Float, live: Boolean, canOpen: Boolean, previewSize: Dp? = null,
 ) {
     val addr = item.str("address")
-    val live = s.online && !s.preview && s.address.equals(addr, true)
     val linked = connected.any { it.equals(addr, true) }
     val needsPairing = !live && !linked && !item.optBoolean("paired", true)
     val summary = when {
-        live -> tr("正在使用", "Active")
+        live -> tr("使用中", "In use")
         linked -> tr("蓝牙已连接", "Bluetooth connected")
         needsPairing -> tr("需在系统蓝牙配对", "Pair in Bluetooth settings")
         else -> tr("未连接", "Disconnected")
@@ -1038,7 +1044,7 @@ private fun Modifier.editExpansion(progress: Float) = clipToBounds().layout { me
         if (needsPairing) {
             system("bluetooth")
         } else {
-            if (!live) command("selectDevice", "address" to addr)
+            if (!live || !s.online) command("selectDevice", "address" to addr)
             root(Page.Home)
         }
     }

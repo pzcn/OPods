@@ -61,13 +61,33 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
         else -> 0.dp
     }
     val localPlaying = s.online && s.frame.optBoolean("playing")
-    val playing = localPlaying || s.device.arr("peers").objects().any {
+    val playing = (s.preview || !s.syncingControls) && (localPlaying || s.device.arr("peers").objects().any {
         !it.optBoolean("local") && it.optBoolean("connected") && it.optBoolean("playing")
-    }
-    val choose = s.artwork.str("status") == "choose" && s.artwork.arr("choices").length() > 0
+    })
+    val artwork = s.artwork
+    val choose = artwork.str("status") == "choose" && artwork.arr("choices").length() > 0
     val thumbnail = LocalLobbyThumbnail.current
+    // Fade only the title and one model. Battery, actions and cards always follow the live device.
+    // The lobby already owns the shared element during navigation and predictive back.
+    val skipFade = thumbnail != null || readOnly || LocalPageLeaving.current
+    val current = key(s.deviceId) { rememberUpdatedState(this) }
+    var displayed by remember(skipFade) { mutableStateOf(current) }
+    val opacity = remember(skipFade) { Animatable(1f) }
+    val exiting = !skipFade && displayed.value.s.deviceId != s.deviceId
+    val hero = if (exiting) displayed.value else this
+    LaunchedEffect(s.deviceId, skipFade) {
+        if (exiting) opacity.animateTo(0f, tween(120))
+        displayed = current
+        if (opacity.value < 1f) opacity.animateTo(1f, tween(180))
+    }
+    if (exiting && !s.preview) {
+        val still = artwork.str("modelPath").ifBlank { artwork.str("path") }
+        LaunchedEffect(still) { ProductBitmapCache.load(still) }
+    }
+    val fade = Modifier.graphicsLayer { alpha = opacity.value }
+    val heroArt = hero.s.artwork
     val hasVisual = if (thumbnail != null) thumbnail.isNotBlank()
-        else s.preview || s.artwork.str("path").isNotBlank() || s.artwork.str("modelPath").isNotBlank()
+        else hero.s.preview || heroArt.str("path").isNotBlank() || heroArt.str("modelPath").isNotBlank()
     val accent = secondaryAccent(colors.primary)
     val heroBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
         rememberLayerBackdrop(backgroundColor = colors.surface)
@@ -87,7 +107,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
         Column(Modifier.align(Alignment.TopCenter).widthIn(max = dashboardMaxWidth).fillMaxWidth()
             .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom)) {
-            DeviceHeader(playing, accent, heroBackdrop)
+            DeviceHeader(playing, accent, heroBackdrop, hero.s.name, fade.clickable(enabled = !exiting) { go(Page.Device) })
             Spacer(Modifier.height(if (hasVisual) 2.dp else 10.dp))
             val stage = if (fixed) Modifier.weight(1f) else Modifier
             BoxWithConstraints(stage.align(Alignment.CenterHorizontally).widthIn(max = 568.dp).fillMaxWidth(),
@@ -102,12 +122,14 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
                 val model = preferred.coerceAtMost((maxHeight - caseBand).coerceAtLeast(0.dp))
                 val breathingRoom = if (fixed) ((maxHeight - model - caseBand) / 2).coerceIn(0.dp, 72.dp) else 0.dp
                 Box(Modifier.fillMaxWidth().height(model + caseBand + breathingRoom)) {
-                    key(s.deviceId) {
+                    key(hero.s.deviceId) {
                         Box(Modifier.align(Alignment.TopCenter).size(model)
                             .onGloballyPositioned { modelCenterY = it.positionInRoot().y + it.size.height / 2f }
-                            .earbudHero(s.deviceId.lowercase(), dashboard = true)) {
-                            ProductStage(hasVisual, choose)
+                            .earbudHero(hero.s.deviceId.lowercase(), dashboard = true).then(fade)) {
+                            hero.ProductStage(hasVisual, choose, exiting)
                         }
+                    }
+                    key(s.deviceId) {
                         BatteryRing(0, Modifier.align(Alignment.BottomStart).width(side))
                         BatteryRing(1, Modifier.align(Alignment.BottomEnd).width(side))
                     }
@@ -150,9 +172,13 @@ private fun secondaryAccent(primary: Color): Color {
         }
     }
     val alpha = (if (c.surface.luminance() < .35f) .28f else .20f) * intensity
-    val left by animateColorAsState(lerp(c.primary, secondary, tint * .32f).copy(alpha),
+    // Only some artwork records carry an actual color. A protocol color ID is not an RGB value.
+    val swatch = s.artwork.takeUnless { it.optBoolean("defaultImage") }?.str("colorHex")
+        ?.takeIf { s.color != null && it.length == 7 && it.startsWith('#') }?.drop(1)?.toIntOrNull(16)
+    val glow = if (swatch == null) secondary else lerp(secondary, Color(swatch or 0xFF000000.toInt()), .35f)
+    val left by animateColorAsState(lerp(c.primary, glow, tint * .32f).copy(alpha),
         tween(520, easing = EaseOutCubic), label = "Left glow")
-    val right by animateColorAsState(lerp(secondary, c.primary, (1f - tint) * .30f).copy(alpha),
+    val right by animateColorAsState(lerp(glow, c.primary, (1f - tint) * .30f).copy(alpha),
         tween(520, easing = EaseOutCubic), label = "Right glow")
     Canvas(Modifier.fillMaxSize()) {
         val radius = size.minDimension * .78f
@@ -175,7 +201,7 @@ private fun secondaryAccent(primary: Color): Color {
         .72f to c.surface.copy(0f), 1f to c.surface)))
 }
 
-@Composable private fun Screen.ProductStage(hasVisual: Boolean, choose: Boolean) {
+@Composable private fun Screen.ProductStage(hasVisual: Boolean, choose: Boolean, exiting: Boolean) {
     val dark = colors.surface.luminance() < .35f
     val inspector = LocalModelInspect.current
     val inspecting = inspector?.active == true
@@ -198,13 +224,15 @@ private fun secondaryAccent(primary: Color): Color {
         }
         .graphicsLayer {
             alpha = if (inspecting) 0f else opacity
-        }, paused = inspecting) { yaw, paths, snapshot ->
+        }, paused = inspecting || exiting) { yaw, paths, snapshot ->
         if (choose || (s.color == null && !s.preview)) go(Page.Device)
         else inspector?.show(heroBounds, yaw, paths, snapshot)
     }
 }
 
-@Composable private fun Screen.DeviceHeader(playing: Boolean, secondary: Color, heroBackdrop: Backdrop?) {
+@Composable private fun Screen.DeviceHeader(
+    playing: Boolean, secondary: Color, heroBackdrop: Backdrop?, name: String, titleModifier: Modifier,
+) {
     val c = colors
     val working = !s.online && s.phase in connectingPhases
     val charging = (0..2).any { s.parts.optJSONObject(it)?.optBoolean("charging") == true }
@@ -238,7 +266,7 @@ private fun secondaryAccent(primary: Color): Color {
         }
     Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            BasicText(s.name.removePrefix("OPPO "), Modifier.clickable { go(Page.Device) },
+            BasicText(name.removePrefix("OPPO "), titleModifier,
                 style = TextStyle(color = c.text, fontSize = 23.sp, lineHeight = 30.sp,
                     fontWeight = FontWeight.ExtraBold, letterSpacing = (-.6).sp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -92,8 +92,7 @@ class BatteryWidget : AppWidgetProvider() {
             val address = DeviceStore.selectedAddress(app)
             val selected = address != null && address.equals(Live.address, true)
             val online = selected && Live.status == "connected" && Live.session != 0L
-            val saved = if (online || address == null) null else DeviceStore.savedDevices(app).objects()
-                .firstOrNull { it.str("address").equals(address, true) }
+            val saved = if (online || address == null) null else Cards.savedDevice(app, address)
             val history = WidgetHistory.read(app, address.orEmpty(), force) { Cards.surfaces(app) }
             val parts = if (online) Live.snapshot.optJSONArray("parts") else null
             val levels = List(3) { i ->

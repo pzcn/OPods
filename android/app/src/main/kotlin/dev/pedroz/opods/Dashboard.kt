@@ -70,7 +70,7 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
         SessionBar(showStatus = false)
         DashboardDay(enabled = !s.preview && shown.any { it == "usage" || it == "posture" || it in separateHistoryCards }) {
             dashboardRows(shown, columns).forEach { ids ->
-                key(ids) { DashboardRow(ids, plan.placeholders, width, columns, position.row(ids)) }
+                key(s.deviceId, ids) { DashboardRow(ids, plan.placeholders, width, columns, position.row(ids)) }
             }
         }
         if (shown.isEmpty() && s.ready) kit.Panel { kit.Link(Page.Board.title) { go(Page.Board) } }

@@ -174,6 +174,12 @@ internal data class PodsState(val env: JSONObject = JSONObject(), val frame: JSO
         val full = event.has("phase")
         if (!full && event.optLong("id", -1) != session) return this
         var settings = env
+        // Commit a handoff and its empty, new-device frame in one state update.
+        val next = event.str("selectedDevice")
+        if (event.str("phase") == "connecting" && next.isNotBlank() && next.equals(event.str("address"), true) &&
+            next != selected && env.arr("savedDevices").objects().any { it.str("address").equals(next, true) }) {
+            settings = env.shallowCopy().put("selectedDevice", next)
+        }
         // A service sync can be followed immediately by a disconnect. Carry the persisted
         // record into the current screen without re-querying Bluetooth or the artwork cache.
         val record = event.optJSONObject("savedDevice")

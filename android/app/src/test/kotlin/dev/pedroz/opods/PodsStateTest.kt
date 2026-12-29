@@ -49,6 +49,21 @@ class PodsStateTest {
         assertFalse(ready(bud(1), bud(5, charging = true)))
     }
 
+    @Test fun handoffPublishesTheNewSelectionAndClearsPreviousReadingsTogether() {
+        val old = PodsState(env, frame(extra = json("parts" to listOf(json("percent" to 77)))))
+        val next = old.update(json("phase" to "connecting", "id" to 0L, "address" to "BB", "selectedDevice" to "BB"))
+        assertEquals("BB", next.selected)
+        assertEquals("Other buds", next.name)
+        assertEquals(0, next.parts.length())
+        assertFalse(next.online)
+        assertEquals("AA", old.selected)
+        val live = next.update(frame(id = 2L, address = "BB"))
+        assertTrue(live.online)
+        assertSame(live, live.update(json("id" to 1L, "endurance" to json("minutes" to 30))))
+        assertEquals("BB", live.update(json("phase" to "connecting", "address" to "CC",
+            "selectedDevice" to "CC")).selected)
+    }
+
     @Test fun offlineRecordsNeverImplyLiveValues() {
         val s = PodsState(env, frame(address = "BB"))
         assertEquals("Saved buds", s.name)

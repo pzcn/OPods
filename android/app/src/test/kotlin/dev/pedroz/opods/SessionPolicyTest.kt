@@ -84,25 +84,97 @@ class SessionPolicyTest {
         assertEquals("BB", lobby.target(setOf("BB"), setOf("BB"), emptySet(), true, false))
     }
 
-    @Test fun launchCanTryTheSelectedHeadsetWithBackgroundDetectionOff() {
-        assertTrue(SessionPolicy.allowAuto("AA", "aa", false, false, onLaunch = true))
-        assertTrue(SessionPolicy.allowAuto("AA", "aa", true, false, onLaunch = true))
-        assertFalse(SessionPolicy.allowAuto("AA", "aa", false, false))
+    @Test fun queuedFollowRequiresOriginalSelectionAndPermissionToFollow() {
+        val request = FollowRequest(7, "BB", "AA", onLaunch = false)
+        assertTrue(request.valid("aa", enabled = true, preview = false))
+        assertFalse(request.valid("BB", enabled = true, preview = false))
+        assertFalse(request.valid(null, enabled = true, preview = false))
+        assertFalse(request.valid("AA", enabled = false, preview = false))
+        assertFalse(request.valid("AA", enabled = true, preview = true))
+        assertTrue(request.copy(onLaunch = true).valid("AA", enabled = false, preview = false))
     }
 
-    @Test fun launchNeverTakesOverOrConnectsAStaleTarget() {
-        assertFalse(SessionPolicy.allowAuto("AA", "AA", true, true, onLaunch = true))
-        assertFalse(SessionPolicy.allowAuto("AA", "BB", true, false, onLaunch = true))
-        assertFalse(SessionPolicy.allowAuto("AA", null, true, false, onLaunch = true))
-        assertFalse(SessionPolicy.allowAuto("", "", true, false, onLaunch = true))
+    private fun routes(connected: Set<String>, outputs: Set<String> = emptySet(), complete: Boolean = true) =
+        HeadsetRoutes(pairs, connected, outputs, complete)
+
+    @Test fun arrivalBeforeDepartureRetainsTheNewDeviceAndRejectsTheStaleRoute() {
+        val following = FollowSelection()
+        val stale = routes(pairs, setOf("AA"))
+        assertNull(following.target(stale, "AA", "AA"))
+        following.lost("AA")
+        val next = stale.afterEvents(setOf("BB"), setOf("AA"), settled = false, canProbe = true)
+        assertEquals(setOf("BB"), next.connected)
+        assertTrue(next.outputs.isEmpty())
+        assertEquals("BB", following.target(next, "AA", "AA"))
+        following.attempting("BB")
+        assertNull(following.target(next, null, "AA"))
+        assertNull(following.target(next, "BB", "BB"))
     }
 
-    @Test fun presenceNeverOverridesSelectionOrAnExistingSession() {
-        assertTrue(SessionPolicy.allowAuto("AA", "aa", true, false))
-        assertFalse(SessionPolicy.allowAuto("BB", "AA", true, false))
-        assertFalse(SessionPolicy.allowAuto("AA", "AA", false, false))
-        assertFalse(SessionPolicy.allowAuto("AA", "AA", true, true))
-        assertFalse(SessionPolicy.allowAuto("AA", null, true, false))
+    @Test fun departureBeforeArrivalOrColdWakeCanSelectADifferentSavedPair() {
+        val following = FollowSelection()
+        assertNull(following.target(routes(emptySet()), null, "AA"))
+        assertEquals("BB", following.target(routes(setOf("BB")), null, "AA"))
+        assertNull(following.target(routes(setOf("BB"), complete = false), null, "AA"))
+        val waiting = routes(emptySet(), complete = false)
+        fun probe(arrivals: Set<String>, settled: Boolean, canProbe: Boolean = true) =
+            following.target(waiting.afterEvents(arrivals, setOf(), settled, canProbe), null, "AA")
+        assertNull(probe(setOf("BB"), false))
+        assertNull(probe(setOf("BB"), true, canProbe = false))
+        assertNull(probe(setOf("other"), true))
+        assertNull(probe(pairs, true))
+        assertEquals("BB", probe(setOf("BB"), true))
+    }
+
+    @Test fun departureCanLeaveOneConfirmedPairEvenIfAProfileProxyNeverArrives() {
+        val following = FollowSelection()
+        val partial = routes(pairs, complete = false)
+        fun target(settled: Boolean) = following.target(
+            partial.afterEvents(emptySet(), setOf("AA"), settled, canProbe = true), null, "AA")
+        assertNull(target(false))
+        assertEquals("BB", target(true))
+    }
+
+    @Test fun ambiguousOutputKeepsCurrentAndOnlyRealRouteCanTakeOver() {
+        val following = FollowSelection()
+        assertNull(following.target(routes(pairs), "AA", "AA"))
+        assertNull(following.target(routes(pairs, pairs), "AA", "AA"))
+        assertNull(following.target(routes(setOf("AA", "other"), setOf("other")), "AA", "AA"))
+        assertEquals("BB", following.target(routes(pairs, setOf("BB")), "AA", "AA"))
+        assertNull(following.target(routes(pairs, setOf("BB")), "BB", "BB"))
+    }
+
+    @Test fun manualChoiceSurvivesUnchangedOutputUntilItDisconnectsOrTheRouteChanges() {
+        val following = FollowSelection()
+        following.select("aa", "BB")
+        assertNull(following.target(routes(pairs, setOf("BB")), "AA", "AA"))
+        assertNull(following.target(routes(pairs), "AA", "AA"))
+        assertNull(following.target(routes(pairs, setOf("AA")), "AA", "AA"))
+        assertEquals("BB", following.target(routes(pairs, setOf("BB")), "AA", "AA"))
+        following.select("aa", "BB")
+        following.lost("AA")
+        assertEquals("BB", following.target(routes(setOf("BB")), "AA", "AA"))
+        following.select("AA", null)
+        assertEquals("BB", following.target(routes(pairs, setOf("BB")), "AA", "AA"))
+    }
+
+    @Test fun unchangedMediaOutputDoesNotCloseOfflineHistoryButCanResumeInBackground() {
+        val following = FollowSelection()
+        val playing = routes(setOf("BB"), setOf("BB"))
+        following.select("AA", "BB")
+        assertNull(following.target(playing, null, "AA", viewingOffline = true))
+        assertEquals("BB", following.target(playing, null, "AA"))
+    }
+
+    @Test fun sameDeviceCanReconnectAfterARealDeparture() {
+        val following = FollowSelection()
+        following.attempting("BB")
+        val fresh = routes(setOf("BB"))
+        assertNull(following.target(fresh, null, "BB"))
+        following.lost("bb")
+        val stale = fresh.afterEvents(emptySet(), setOf("BB"), settled = true, canProbe = true)
+        assertNull(following.target(stale, null, "BB"))
+        assertEquals("BB", following.target(fresh, null, "BB"))
     }
 
     @Test fun onlyActiveHeadsetCanIndicateLocalPlayback() {

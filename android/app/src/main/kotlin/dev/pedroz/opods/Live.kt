@@ -8,12 +8,6 @@ import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal fun Context.canAutoConnect(target: String, onLaunch: Boolean = false) =
-    SessionPolicy.allowAuto(target, DeviceStore.selectedAddress(this),
-        prefs().getBoolean("autoConnect", true),
-        Live.preview || Live.service != null || (!onLaunch && Live.lobbyVisible), onLaunch) &&
-        btGranted()
-
 object Native {
     init { System.loadLibrary("opods") }
     @JvmStatic external fun exchange(id: Long, request: String, bytes: ByteArray, timeMs: Long): String
@@ -31,7 +25,6 @@ internal const val FEATURE_UNLOCK_ACCEPTED = "featureUnlockAccepted"
 object Live {
     var appVisible = false
     internal var music: MusicMeter? = null
-    var lobbyVisible = false
     internal var sink: ((JSONObject) -> Unit)? = null
     var service: MonitorService? = null
     var session = 0L
@@ -88,7 +81,7 @@ object Live {
     }
     val playing get() = SessionPolicy.playing(address, status, outputs)
     val preview get() = status == "preview"
-    fun publish(artwork: JSONObject? = null, savedDevice: JSONObject? = null) {
+    fun publish(artwork: JSONObject? = null, savedDevice: JSONObject? = null, selection: String? = null) {
         music?.sync()
         if (sink == null) return
         val model = snapshot.optString("model")
@@ -100,6 +93,7 @@ object Live {
         sink?.invoke(JSONObject().put("phase", status).put("id", session)
             .also { LivePromotion.append(it) }
             .put("address", address ?: JSONObject.NULL)
+            .put("selectedDevice", selection)
             .put("playing", playing)
             .put("powerRevision", powerRevision)
             .put("postureRevision", postureRevision)
@@ -122,7 +116,7 @@ object Live {
             service?.command(req)
         }
     }
-    fun clear(phase: String = "idle", keepAddress: Boolean = false) {
+    fun clear(phase: String = "idle", keepAddress: Boolean = false, selection: String? = null) {
         // The final sample can be queued before the first estimate reaches us.
         if (status == "connected" || endurance != null) powerRevision++
         endurance = null
@@ -137,7 +131,7 @@ object Live {
         snapshot = JSONObject()
         if (!keepAddress) address = null
         status = phase
-        publish()
+        publish(selection = selection)
     }
     fun send(request: JSONObject, bytes: ByteArray = byteArrayOf()): JSONObject {
         val out = JSONObject(Native.exchange(session, request.put("v", 1).toString(),

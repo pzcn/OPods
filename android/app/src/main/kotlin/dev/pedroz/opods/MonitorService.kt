@@ -255,8 +255,8 @@ class MonitorService : Service() {
                         @Suppress("DEPRECATION")
                         intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
                     }
-                    if (dev?.address.equals(endpoint?.address, ignoreCase = true)) {
-                        end("idle")
+                    if (dev != null && dev.address.equals(endpoint?.address, ignoreCase = true)) {
+                        DeviceFollow.disconnected(this@MonitorService, dev.address)
                     }
                 }
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
@@ -299,7 +299,8 @@ class MonitorService : Service() {
         val action = intent?.action
         if (action != null) {
             if (Live.service === this && active && Live.status == "connected" &&
-                intent.getLongExtra("id", -1) == Live.session) {
+                intent.getLongExtra("id", -1) == Live.session &&
+                SessionPolicy.currentSelection(Live.address, DeviceStore.selectedAddress(this), Live.preview)) {
                 val input = if (action.startsWith("widget.")) {
                     QuickActions.widgetCommand(Live.snapshot, action)
                 } else {
@@ -313,37 +314,57 @@ class MonitorService : Service() {
         val incomingSilent = intent?.getBooleanExtra("silent", false) == true
         // The user may have switched devices while Android queued the request.
         val fromPresence = incomingSilent && intent.getBooleanExtra("presence", false)
-        val onLaunch = !fromPresence && intent?.getBooleanExtra("onLaunch", false) == true
         val stillWanted = if (incomingSilent) {
-            address != null && !active && canAutoConnect(address, onLaunch)
+            address != null && DeviceFollow.consume(this, address, intent.getLongExtra("follow", -1)) && !active
         } else {
             SessionPolicy.currentSelection(address, DeviceStore.selectedAddress(this), Live.preview)
         }
-        if (!stillWanted) {
+        if (!stillWanted || address == null) {
             if (fromPresence && address != null) Diagnostics.record(this, address, "skipped")
             if (!active) stopSelfResult(startId)
             return START_NOT_STICKY
         }
-        if (active && Live.service === this && address != null && endpoint?.address.equals(address, ignoreCase = true)) {
+        connect(address, incomingSilent, fromPresence)
+        return START_NOT_STICKY
+    }
+
+    // Reuse the existing foreground notification and service when changing outputs.
+    internal fun follow(address: String, fromPresence: Boolean) {
+        if (DeviceFollow.consume(this, address) && active && Live.service === this)
+            connect(address, incomingSilent = true, fromPresence)
+    }
+
+    @Suppress("MissingPermission")
+    private fun connect(address: String, incomingSilent: Boolean, fromPresence: Boolean) {
+        if (active && Live.service === this && endpoint?.address.equals(address, ignoreCase = true)) {
             if (!incomingSilent) silent = false
             render()
-            return START_NOT_STICKY
+            return
         }
         try {
+            if (!btGranted()) return end("permission")
+            val adapter = getSystemService(BluetoothManager::class.java)?.adapter
+            val device = adapter?.bondedDevices?.firstOrNull { it.address.equals(address, ignoreCase = true) }
+            if (device == null || !adapter.isEnabled) {
+                if (fromPresence) Diagnostics.record(this, address, "bluetooth", error = true)
+                if (!active || !incomingSilent) end(if (incomingSilent) "idle" else "bluetooth")
+                return
+            }
             finishPresence("switched")
-            if (fromPresence && address != null) {
+            if (fromPresence) {
                 presenceTarget = address
                 Diagnostics.record(this, address, "connecting")
             }
-            if (!btGranted() || address == null) { end(if (incomingSilent) "idle" else "permission"); return START_NOT_STICKY }
             if (active) {
                 haltSignals()
+                BluetoothAudio.detach(this)
                 Cards.cancelAlert(this)
             }
             releaseLink()
             silent = incomingSilent
+            if (incomingSilent) DeviceStore.setSelectedAddress(this, address)
             Live.address = address
-            Live.clear("connecting", keepAddress = true)
+            Live.clear("connecting", keepAddress = true, selection = address)
             Live.service = this
             active = true
             failures = 0
@@ -352,14 +373,10 @@ class MonitorService : Service() {
             syncedDevice = null
             liveDisplay = null
             capsule = null
+            liveHidden = null
+            lastPublished = 0L
             startForeground(Cards.SESSION, Cards.monitor(this))
-            val adapter = getSystemService(BluetoothManager::class.java)?.adapter
-            val device = adapter?.bondedDevices?.firstOrNull { it.address.equals(address, ignoreCase = true) }
-            if (device == null || !adapter.isEnabled) {
-                finishPresence("bluetooth", true)
-                end(if (silent) "idle" else "bluetooth")
-                return START_NOT_STICKY
-            }
+            DeviceFollow.monitorChanged(this)
             endpoint = device
             BluetoothAudio.attach(this, device, privilege)
             pairedName = device.name.orEmpty()
@@ -375,7 +392,6 @@ class MonitorService : Service() {
             dial()
         } catch (_: SecurityException) { end("permission") }
           catch (_: RuntimeException) { end("failed") }
-        return START_NOT_STICKY
     }
 
     private fun releaseLink() {
@@ -729,6 +745,7 @@ class MonitorService : Service() {
         val now = SystemClock.elapsedRealtime()
         updateCapsule(now)
         Live.publish(savedDevice = savedDevice)
+        DeviceFollow.taskFinished()
         Cards.surfaces(this)
         loop.removeCallbacks(redraw)
         if (now - lastPublished < 450) {
@@ -771,6 +788,7 @@ class MonitorService : Service() {
             Live.service = null
             Live.address = null
             Live.clear(reason)
+            DeviceFollow.monitorChanged(this)
             Cards.surfaces(this)
         }
         stopForeground(STOP_FOREGROUND_REMOVE)

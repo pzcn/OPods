@@ -8,14 +8,11 @@ import android.Manifest
 import android.app.NotificationManager
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothProfile
-import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -38,13 +35,7 @@ class MainActivity : ComponentActivity() {
     private var firstResume = true
     private var pendingShortcut: String? = null
     private var taskIconId: String? = null
-    private val lobby by lazy {
-        DeviceLobby(this) { target ->
-            DeviceStore.setSelectedAddress(this, target)
-            if (!startMonitor(target, silent = true, onLaunch = true)) Cards.surfaces(this, forceWidget = true)
-        }
-    }
-    private var routeCheckToken = 0L
+    private val lobby by lazy { DeviceLobby(this) }
     private var navigationReady = false
     private var launchPending = true
 
@@ -53,11 +44,8 @@ class MainActivity : ComponentActivity() {
         if (!prefs().getBoolean(ONBOARDING_COMPLETE, false)) return
         val onLaunch = launchPending
         launchPending = false
-        if (lobby.visible) {
-            lobby.resume()
-            return
-        }
-        if (Live.preview) return
+        lobby.resume(onLaunch)
+        if (lobby.visible || Live.preview) return
         val service = Live.service
         if (service != null) {
             Live.publish()
@@ -67,52 +55,6 @@ class MainActivity : ComponentActivity() {
                 QuickActions.pendingKeys(device).isEmpty()) {
                 service.command(JSONObject().put("op", "refresh"))
             }
-            return
-        }
-        val target = DeviceStore.selectedAddress(this) ?: return
-        if (!canAutoConnect(target, onLaunch = onLaunch)) return
-        // A single saved pair can be probed before Android has populated its profile lists.
-        if ((onLaunch && DeviceStore.savedDevices(this).length() == 1) ||
-            getSystemService(AudioManager::class.java).bluetoothOutputs().any { it.equals(target, true) }) {
-            startMonitor(target, silent = true, onLaunch = onLaunch)
-        } else {
-            connectIfRouted(target, onLaunch)
-        }
-    }
-
-    @Suppress("MissingPermission")
-    private fun connectIfRouted(target: String, onLaunch: Boolean) {
-        val adapter = getSystemService(BluetoothManager::class.java)?.adapter ?: return
-        if (!runCatching { adapter.isEnabled }.getOrDefault(false)) return
-        val token = ++routeCheckToken
-        val profiles = buildList {
-            add(BluetoothProfile.A2DP)
-            add(BluetoothProfile.HEADSET)
-            if (Build.VERSION.SDK_INT >= 33 &&
-                runCatching { adapter.isLeAudioSupported == BluetoothStatusCodes.FEATURE_SUPPORTED }.getOrDefault(false)
-            ) {
-                add(BluetoothProfile.LE_AUDIO)
-            }
-        }
-        for (profileId in profiles) {
-            val callback = object : BluetoothProfile.ServiceListener {
-                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-                    try {
-                        if (routeCheckToken != token) return
-                        val matched = runCatching {
-                            proxy.connectedDevices.any { it.address.equals(target, true) }
-                        }.getOrDefault(false)
-                        if (matched && canAutoConnect(target, onLaunch = onLaunch)) {
-                            routeCheckToken++
-                            startMonitor(target, silent = true, onLaunch = onLaunch)
-                        }
-                    } finally {
-                        runCatching { adapter.closeProfileProxy(profile, proxy) }
-                    }
-                }
-                override fun onServiceDisconnected(profile: Int) = Unit
-            }
-            runCatching { adapter.getProfileProxy(this, callback, profileId) }
         }
     }
 
@@ -143,7 +85,6 @@ class MainActivity : ComponentActivity() {
         resumed = false
         Live.music?.resumed = false
         lobby.pause()
-        routeCheckToken++
         super.onPause()
     }
 
@@ -205,9 +146,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Suppress("MissingPermission")
-    private fun startMonitor(
-        address: String, silent: Boolean = false, onLaunch: Boolean = false,
-    ): Boolean = runCatching {
+    private fun startMonitor(address: String): Boolean = runCatching {
         if (!btGranted()) return false
         val adapter = getSystemService(BluetoothManager::class.java)?.adapter ?: return false
         if (!adapter.isEnabled) return false
@@ -215,10 +154,7 @@ class MainActivity : ComponentActivity() {
         if (!bonded) return false
         if (Live.preview) Live.clear()
         startForegroundService(
-            Intent(this, MonitorService::class.java)
-                .putExtra("address", address)
-                .putExtra("silent", silent)
-                .putExtra("onLaunch", onLaunch),
+            Intent(this, MonitorService::class.java).putExtra("address", address),
         ) != null
     }.getOrDefault(false)
 
@@ -293,7 +229,6 @@ class MainActivity : ComponentActivity() {
                 "completeOnboarding" -> prefs().edit().putBoolean(ONBOARDING_COMPLETE, true).apply()
                 "featureUnlockDisclaimer" -> prefs().edit().putBoolean(FEATURE_UNLOCK_ACCEPTED, j.getBoolean("accepted")).apply()
                 "lobby" -> {
-                    routeCheckToken++
                     val showLobby = j.getBoolean("visible")
                     lobby.show(showLobby, j.optBoolean("automatic", true), resumed && navigationReady)
                     if (!navigationReady) {
@@ -326,6 +261,7 @@ class MainActivity : ComponentActivity() {
                     Live.service?.syncFastPair()
                     Live.music?.sync()
                     CompanionBridge.syncPresence(this)
+                    DeviceFollow.preferencesChanged(this)
                     // Restoring can replace history even when the selected address is unchanged.
                     Cards.surfaces(this, forceWidget = true)
                 }
@@ -523,7 +459,10 @@ class MainActivity : ComponentActivity() {
                         return
                     }
                 }
-                "endPreview" -> if (Live.preview) Live.clear()
+                "endPreview" -> if (Live.preview) {
+                    Live.clear()
+                    DeviceFollow.refresh()
+                }
                 "preview" -> {
                     Live.service?.end("idle")
                     val isClip = j.optBoolean("clip")
@@ -569,6 +508,7 @@ class MainActivity : ComponentActivity() {
                         prefs().edit().putBoolean("autoConnect", j.getBoolean("autoConnect")).apply()
                     }
                     CompanionBridge.syncPresence(this)
+                    DeviceFollow.preferencesChanged(this)
                 }
                 "change", "refresh", "case", "silence", "vendorProbe", "postureProbe", "syncPosture", "clearLog", "earbudBatteryHistory", "earbudInfo",
                 "goldenScan", "goldenTest", "goldenTone", "goldenStopTone", "goldenApply", "goldenClear" -> {
@@ -902,7 +842,6 @@ class MainActivity : ComponentActivity() {
         }
         backup.dispose()
         lobby.pause()
-        routeCheckToken++
         if (Live.sink === listener) Live.sink = null
         permission = null
         companionResult = null

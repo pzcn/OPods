@@ -31,6 +31,9 @@ object Cards {
     private fun lastCase(c: Context): Int? =
         Live.address?.let { DeviceStore.lastCaseBattery(c, it) }
 
+    internal fun savedDevice(c: Context, address: String) = DeviceStore.savedDevices(c).objects()
+        .firstOrNull { it.str("address").equals(address, true) }
+
     private fun caseLabel(c: Context): String =
         percent(2)?.let { "$it%" } ?: lastCase(c)?.let { tr("上次$it%", "last $it%") } ?: "—"
 
@@ -93,10 +96,15 @@ object Cards {
     internal fun monitor(
         c: Context, chip: LiveChip? = null, cfg: NotifConfig = config(c), current: LiveReadings? = readings(),
     ): Notification {
+        // The first foreground update precedes the new socket's identity and battery reports.
+        val saved = if (connected) null else Live.address?.let { savedDevice(c, it) }
         val content = if (current != null) {
             val history = if (cfg.showCase && current.power.box.percent == null) lastCase(c) else null
             CardLogic.content(model, current, cfg, history, chip)
-        } else CardContent(model, status(c), null, LiveIcon.BUDS, null)
+        } else {
+            val name = NativeLanguage.model(saved?.str("name").orEmpty()).ifBlank { model }
+            CardContent(name, status(c), null, LiveIcon.BUDS, null)
+        }
         val promote = Build.VERSION.SDK_INT >= 36 && chip != null && manager(c).canPostPromotedNotifications()
         val smallIcon = if (promote) chip.icon else content.icon
         val seed = c.prefs().getInt("seedColor", DEFAULT_SEED_COLOR.toInt())
@@ -118,6 +126,8 @@ object Cards {
             for (action in QuickActions.resolve(Live.snapshot, cfg.actions)) {
                 n.addAction(Notification.Action.Builder(null, action.label, pending(c, action.token)).build())
             }
+        } else {
+            saved?.let(NotificationArtwork::key)?.let { NotificationArtwork.current(c, it) }?.let { n.setLargeIcon(it) }
         }
 
         if (Build.VERSION.SDK_INT >= 36 && promote) {

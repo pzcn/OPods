@@ -11,7 +11,6 @@ import android.companion.CompanionDeviceService
 import android.companion.DevicePresenceEvent
 import android.companion.ObservingDevicePresenceRequest
 import android.content.Context
-import android.content.Intent
 import android.content.IntentSender
 import android.os.Build
 import org.json.JSONArray
@@ -47,6 +46,8 @@ object DeviceStore {
         index = DeviceIndex(raw, entries)
         return entries
     }
+
+    internal fun addresses(c: Context) = entries(c).mapTo(linkedSetOf()) { it.address }
 
     fun hasDevice(c: Context, address: String) = entries(c).any { it.address.equals(address, true) }
 
@@ -357,34 +358,6 @@ class OPodsCompanionService : CompanionDeviceService() {
         handleDisappeared(address.uppercase())
     }
 
-    private fun handleAppeared(mac: String) {
-        if (!canAutoConnect(mac)) {
-            val reason = when {
-                !prefs().getBoolean("autoConnect", true) -> "disabled"
-                !DeviceStore.selectedAddress(this).equals(mac, true) -> "other"
-                Live.preview -> "preview"
-                !btGranted() -> "permission"
-                else -> "busy"
-            }
-            Diagnostics.record(this, mac, reason, wake = true, error = reason == "permission")
-            return
-        }
-        Diagnostics.record(this, mac, "requested", wake = true)
-        runCatching {
-            startForegroundService(
-                Intent(this, MonitorService::class.java)
-                    .putExtra("address", mac)
-                    .putExtra("silent", true)
-                    .putExtra("presence", true),
-            ) ?: error("Service unavailable")
-        }.onFailure {
-            Diagnostics.record(this, mac, "startFailed", error = true)
-        }
-    }
-
-    private fun handleDisappeared(mac: String) {
-        if (Live.service != null && Live.address.equals(mac, ignoreCase = true)) {
-            Live.service?.end("idle")
-        }
-    }
+    private fun handleAppeared(mac: String) = DeviceFollow.presence(this, mac)
+    private fun handleDisappeared(mac: String) = DeviceFollow.disconnected(this, mac)
 }
