@@ -185,7 +185,11 @@ internal object MiuixKit : PodsKit {
                                             selectedIndex = selected,
                                             onSelect = selectTab,
                                             backdrop = backdrop,
-                                            modifier = Modifier.widthIn(max = 320.dp),
+                                            // AnimatedDock owns navigation bar insets and the floating margin.
+                                            defaultWindowInsetsPadding = false,
+                                            modifier = Modifier.windowInsetsPadding(
+                                                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                                            ).widthIn(max = 320.dp),
                                             style = bionicGlassStyle,
                                             material = null,
                                             selectedColor = colors.primary,
