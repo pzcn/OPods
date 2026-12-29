@@ -65,7 +65,7 @@ private fun PodsState.dashboardPlan(): DashboardPlan {
         command("artworkFetch", "product" to s.product, "color" to s.color)
     }
     val position = remember(scroll, s.deviceId, shown) { DashboardPosition() }
-    DashboardFeed(scroll, bottom, overview = { EarbudOverview() }, position = position) { width ->
+    DashboardWithOverview(scroll, bottom, position) { width ->
         val columns = dashboardColumns(width - cardMargin * 2, LocalDensity.current.fontScale)
         SessionBar(showStatus = false)
         DashboardDay(enabled = !s.preview && shown.any { it == "usage" || it == "posture" || it in separateHistoryCards }) {
@@ -119,7 +119,8 @@ internal class DashboardPosition {
 
 @Composable internal fun DashboardFeed(
     scroll: ScrollState, bottom: Dp, overview: @Composable () -> Unit,
-    position: DashboardPosition = remember(scroll) { DashboardPosition() }, cards: @Composable (Dp) -> Unit,
+    position: DashboardPosition = remember(scroll) { DashboardPosition() },
+    background: @Composable BoxScope.() -> Unit = {}, cards: @Composable (Dp) -> Unit,
 ) {
     val panes = LocalPodsLayout.current
     val fixed = panes.split || panes.tabletop
@@ -146,6 +147,13 @@ internal class DashboardPosition {
             }
         }
         val start = if (panes.split) panes.leadingWidth + panes.gutter else 0.dp
+        // Only the background reaches under the card stack. The model stays inside its pane.
+        val backgroundWidth = if (panes.split) start + minOf(panes.leadingWidth * .5f, cardWidth * .55f) else maxWidth
+        val foreground = if (panes.split) Modifier.width(panes.leadingWidth).fillMaxHeight().clipToBounds()
+            else Modifier.fillMaxWidth()
+        val sheet = if (panes.split) Modifier else Modifier.background(
+            surface, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        )
         // Keep one composition for the model when a fold moves the scroll container.
         val feed = if (fixed) Modifier else Modifier.verticalScroll(scroll).padding(bottom = bottom)
         val list = if (fixed) Modifier.verticalScroll(scroll)
@@ -155,11 +163,14 @@ internal class DashboardPosition {
         Layout(
             modifier = Modifier.fillMaxSize().then(feed),
             content = {
-                Box(if (fixed) Modifier.fillMaxSize().clipToBounds() else Modifier.fillMaxWidth()) { overview() }
+                Box(if (fixed) Modifier.fillMaxSize().clipToBounds() else Modifier.fillMaxWidth()) {
+                    background()
+                    Box(foreground, contentAlignment = Alignment.TopCenter) { overview() }
+                }
                 Box(Modifier.fillMaxWidth().then(list)) {
                     Column(
                         Modifier.fillMaxWidth()
-                            .background(surface, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                            .then(sheet)
                             // Cover gaps between cards as well. The parent still owns vertical drags.
                             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
                             .padding(horizontal = cardMargin).padding(top = gap),
@@ -173,7 +184,7 @@ internal class DashboardPosition {
                 val left = start.roundToPx().coerceIn(0, limits.maxWidth)
                 val top = if (panes.tabletop) (panes.topHeight + panes.gutter).roundToPx().coerceIn(0, viewport) else 0
                 val header = items[0].measure(Constraints.fixed(
-                    if (panes.split) panes.leadingWidth.roundToPx().coerceIn(0, left) else limits.maxWidth,
+                    backgroundWidth.roundToPx().coerceIn(0, limits.maxWidth),
                     if (panes.tabletop) panes.topHeight.roundToPx().coerceIn(0, top) else viewport,
                 ))
                 val width = minOf(cardWidth.roundToPx(), limits.maxWidth - left)

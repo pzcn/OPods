@@ -14,8 +14,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.junit.Assert.assertTrue
@@ -36,7 +38,7 @@ class AdaptiveNavigationTest {
     private val folded = mutableStateOf(false)
     private lateinit var dispatcher: OnBackPressedDispatcher
 
-    private fun launch(renderer: PodsKit, floating: Boolean = true) {
+    private fun launch(renderer: PodsKit, floating: Boolean = true, direction: LayoutDirection = LayoutDirection.Ltr) {
         NativeLanguage.resolve("zh", "zh")
         val vm = PodsViewModel {}
         vm.environment(json(ONBOARDING_COMPLETE to true, "floatingBar" to floating))
@@ -50,7 +52,7 @@ class AdaptiveNavigationTest {
                 screenWidthDp = 390
                 smallestScreenWidthDp = 390
             } else config
-            CompositionLocalProvider(LocalConfiguration provides active) {
+            CompositionLocalProvider(LocalConfiguration provides active, LocalLayoutDirection provides direction) {
                 Box(Modifier.width(active.screenWidthDp.dp).fillMaxSize()) { OPodsApp(vm, dispatch, renderer) }
             }
         }
@@ -68,20 +70,28 @@ class AdaptiveNavigationTest {
         File(dir, "$name.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun foldDashboardGlowReachesTheOuterEdgeButFadesIntoTheGutter() {
-        launch(MiuixKit)
+    @Test fun foldGlowCrossesTheGutter() = checkFoldGlow(MiuixKit, LayoutDirection.Ltr)
+    @Test fun foldGlowCrossesTheGutterInRtl() = checkFoldGlow(Md3eKit, LayoutDirection.Rtl)
+
+    private fun checkFoldGlow(renderer: PodsKit, direction: LayoutDirection) {
+        launch(renderer, direction = direction)
         val frame = ui.onRoot().captureToImage().asAndroidBitmap()
-        // This square profile is mdpi. Sample clear background on either side of the product.
-        val edge = podsLayout(frame.width.dp, frame.height.dp).leadingWidth.value.toInt()
-        val y = frame.height / 2
-        val surface = frame.getPixel(frame.width / 2, y)
-        fun tint(x: Int): Int {
-            val color = frame.getPixel(x, y)
-            return maxOf(abs(RGB.red(color) - RGB.red(surface)), abs(RGB.green(color) - RGB.green(surface)),
-                abs(RGB.blue(color) - RGB.blue(surface)))
+        // This profile is mdpi. Sample both pane boundaries and the 16 dp margin inside the list.
+        val panes = podsLayout(frame.width.dp, frame.height.dp)
+        val edge = panes.leadingWidth.value.toInt()
+        val stack = edge + panes.gutter.value.toInt()
+        fun pixel(x: Int) = frame.getPixel(
+            if (direction == LayoutDirection.Rtl) frame.width - 1 - x else x, frame.height / 2,
+        )
+        fun delta(a: Int, b: Int) = maxOf(abs(RGB.red(a) - RGB.red(b)), abs(RGB.green(a) - RGB.green(b)),
+            abs(RGB.blue(a) - RGB.blue(b)))
+        val surface = pixel(frame.width - 8)
+        assertTrue("Glow missing at the outside edge", delta(pixel(8), surface) > 8)
+        assertTrue("Empty gutter", delta(pixel(frame.width / 2), surface) > 5)
+        assertTrue("Opaque sheet under the cards", delta(pixel(stack + 8), surface) > 4)
+        for (boundary in listOf(edge, stack)) {
+            assertTrue("Hard seam at $boundary", delta(pixel(boundary - 1), pixel(boundary)) <= 3)
         }
-        assertTrue("Glow missing at the outer edge", tint(8) > 8)
-        assertTrue("Hard seam beside the cards", tint(edge - 2) <= 2)
     }
 
     @Test fun squareSettingsKeepsListWhileOpeningAndReturningFromNestedDetails() {
