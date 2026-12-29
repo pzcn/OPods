@@ -165,6 +165,8 @@ internal class Screen(
 }
 
 internal val LocalPageLeaving = staticCompositionLocalOf { false }
+// Only a live detail in the dashboard's trailing pane replaces the card list.
+internal val LocalDashboardDetail = compositionLocalOf { false }
 internal val MiuixNavEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
 private class PagePosition(
@@ -229,11 +231,16 @@ private fun rememberPagePositions(
     val listIndex = stack.indexOfLast { it == Page.Settings.name || it == Page.Control.name }
     val list = if (listIndex >= 0 && stack.drop(listIndex + 1).none { Page.valueOf(it).fullWindow } &&
         (stack[listIndex] != Page.Control.name || s.deviceId.isNotBlank())) Page.valueOf(stack[listIndex]) else null
+    // A dashboard detail uses the same width, hinge and rail as its parent, even
+    // when the device stops reporting the crease as separating after unfolding.
+    val dashboardRoute = s.deviceId.isNotBlank() && stack.first() == Page.Home.name && listIndex < 0 &&
+        stack.none { Page.valueOf(it).fullWindow }
     val layout = viewport.layout(listDetail = list != null,
-        allowRail = main || current == Page.Board || listIndex == 0 && list != null)
+        allowRail = main || dashboardRoute || current == Page.Board || listIndex == 0 && list != null)
+    val splitDashboard = dashboardRoute && layout.split
     val master = list.takeIf { layout.split || layout.tabletop }
     val masterDepth = listIndex + 1
-    val dockVisible = main || master != null && masterDepth == 1
+    val dockVisible = main || splitDashboard || master != null && masterDepth == 1
     fun defaultPage(parent: Page?) = when (parent) {
         Page.Control -> s.defaultControlDetail()
         Page.Settings -> Page.Theme
@@ -256,8 +263,7 @@ private fun rememberPagePositions(
         else if (backStack.isNotEmpty()) stack = backStack
         else if (page != Page.Home) root(Page.Home)
     }
-    // The dashboard itself is disposed while a detail page is on top. Keep only this
-    // device's history here, outside both the animated destination and its back preview.
+    // Keep this device's history across detail navigation, window changes and back previews.
     val dashboardData = remember(s.deviceId, s.saved != null, s.preview) { DashboardHistories() }
     val screen = Screen(s, vm, dispatch, { p ->
         if (p == Page.Lobby) auto = false
@@ -614,12 +620,11 @@ private fun rememberPagePositions(
                 }
             }
 
-            // Dashboard shortcuts and the editor have no list pane. On a separating hinge
-            // keep the controls together and use the other half for the current product.
+            // Only standalone destinations without a persistent pane need the product fallback.
             @Composable
             fun ShowPage(screen: Screen, destination: Page, depth: Int, leaving: Boolean, position: PagePosition) {
                 val panes = LocalPodsLayout.current
-                val isolated = master == null && panes.separating && destination !in tabs &&
+                val isolated = !splitDashboard && master == null && panes.separating && destination !in tabs &&
                     (!destination.fullWindow || destination == Page.Board)
                 if (isolated) {
                     Box(panes.listPane().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
@@ -630,7 +635,8 @@ private fun rememberPagePositions(
                     }
                 }
                 Box(if (isolated) panes.detailPane() else Modifier.fillMaxSize()) {
-                    CompositionLocalProvider(LocalPodsLayout provides if (isolated) PodsLayout(tablet = true) else panes) {
+                    val singlePane = isolated || splitDashboard
+                    CompositionLocalProvider(LocalPodsLayout provides if (singlePane) PodsLayout(tablet = true) else panes) {
                         DestinationContent(screen, destination, depth, leaving, position)
                     }
                 }
@@ -639,9 +645,21 @@ private fun rememberPagePositions(
             SharedTransitionLayout(Modifier.fillMaxSize().padding(edgeInsets).imePadding()) {
                 val snap = peeking
                 val returning = snap?.modelReturn?.takeIf { it.device == s.deviceId.lowercase() }
+                val detailOverDashboard = splitDashboard && page != Page.Home && snap?.page != Page.Home &&
+                    navTransition.currentState.first != Page.Home
                 CompositionLocalProvider(LocalSharedScope provides this, LocalModelReturn provides returning,
-                    LocalPodsLayout provides layout) {
-                    if (master != null) {
+                    LocalPodsLayout provides layout, LocalDashboardDetail provides detailOverDashboard) {
+                    if (splitDashboard) {
+                        // Keep one live model and backdrop outside the animated detail, including
+                        // during predictive back. A header action starts at the dashboard root.
+                        val home = screen.withNavigation({ target ->
+                            if (target != page && snap == null && !backCommitting) {
+                                if (target == Page.Lobby) auto = false
+                                stack = listOf(Page.Home.name, target.name)
+                            }
+                        }, ::back)
+                        DestinationContent(home, Page.Home, 1, false, positions.getValue(Page.Home to 1))
+                    } else if (master != null) {
                         val listScreen = screen.withNavigation({ target ->
                             if (target != page && !backCommitting) {
                                 if (target == Page.Lobby) auto = false
@@ -655,10 +673,10 @@ private fun rememberPagePositions(
                             }
                         }
                     }
-                    val detailBounds = if (master == null) Modifier.fillMaxSize() else layout.detailPane()
+                    val detailBounds = if (splitDashboard || master != null) layout.detailPane() else Modifier.fillMaxSize()
                     Box(detailBounds) {
                         // Keep the preview's scroll and top bar independent of the live destination.
-                        if (snap != null) {
+                        if (snap != null && !(splitDashboard && snap.page == Page.Home)) {
                             val underlay = Modifier.fillMaxSize().clearAndSetSemantics {}
                             val preview = when {
                                 returning != null -> underlay.graphicsLayer {
@@ -750,6 +768,11 @@ private fun rememberPagePositions(
                                 )
                             },
                         ) { (destination, depth) ->
+                            if (splitDashboard && destination == Page.Home) {
+                                // The cards already occupy this pane in the live dashboard.
+                                Spacer(Modifier.fillMaxSize())
+                                return@AnimatedContent
+                            }
                             val leaving = destination != page
                             val (fromPage, fromDepth) = navTransition.currentState
                             val (toPage, toDepth) = navTransition.targetState
@@ -850,6 +873,7 @@ private fun rememberPagePositions(
                                             drawRect(Color.Black.copy(alpha = scrimAlpha))
                                         }
                                     }
+                                detailOverDashboard && !navTransition.isRunning -> Modifier.fillMaxSize()
                                 else -> Modifier.fillMaxSize().background(colors.surface)
                             }
 

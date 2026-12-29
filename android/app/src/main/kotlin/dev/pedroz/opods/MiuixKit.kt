@@ -279,8 +279,10 @@ internal object MiuixKit : PodsKit {
         val barState = LocalPageBarState.current ?: rememberTopAppBarState()
         val scrollBehavior = MiuixScrollBehavior(state = barState, canScroll = { compactTitleAlpha == null })
         val scrollModifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
+        // The dashboard already paints the surface and the glow across the fold.
+        val pageSurface = if (LocalDashboardDetail.current) Color.Transparent else colors.surface
         val pageBackdrop = if (LocalGlassMode.current != GlassMode.Off && glassAvailable) {
-            rememberLayerBackdrop(backgroundColor = colors.surface)
+            rememberLayerBackdrop(backgroundColor = pageSurface)
         } else null
         val navIcon: @Composable () -> Unit = {
             if (back != null) {
@@ -294,6 +296,7 @@ internal object MiuixKit : PodsKit {
             }
         }
         Scaffold(
+            containerColor = pageSurface,
             topBar = {
                 if (pageBackdrop != null) {
                     CompositionLocalProvider(LocalPageBackdrop provides pageBackdrop) {

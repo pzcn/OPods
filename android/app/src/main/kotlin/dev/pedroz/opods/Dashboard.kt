@@ -124,6 +124,7 @@ internal class DashboardPosition {
 ) {
     val panes = LocalPodsLayout.current
     val fixed = panes.split || panes.tabletop
+    val showCards = !panes.split || !LocalDashboardDetail.current
     val bounds = when {
         fixed -> Modifier
         panes.tablet -> Modifier.widthIn(max = dashboardMaxWidth)
@@ -167,7 +168,9 @@ internal class DashboardPosition {
                     background()
                     Box(foreground, contentAlignment = Alignment.TopCenter) { overview() }
                 }
-                Box(Modifier.fillMaxWidth().then(list)) {
+                // Detach the list when covered so its controls and scroll gestures cannot
+                // receive input through the detail. The dashboard still owns its ScrollState.
+                if (showCards) Box(Modifier.fillMaxWidth().then(list)) {
                     Column(
                         Modifier.fillMaxWidth()
                             .then(sheet)
@@ -188,10 +191,10 @@ internal class DashboardPosition {
                     if (panes.tabletop) panes.topHeight.roundToPx().coerceIn(0, top) else viewport,
                 ))
                 val width = minOf(cardWidth.roundToPx(), limits.maxWidth - left)
-                val stack = items[1].measure(Constraints.fixed(width, viewport - top))
+                val stack = items.getOrNull(1)?.measure(Constraints.fixed(width, viewport - top))
                 return@Layout layout(limits.maxWidth, viewport) {
                     header.placeRelative(0, 0)
-                    stack.placeRelative(left + (limits.maxWidth - left - width) / 2, top)
+                    stack?.placeRelative(left + (limits.maxWidth - left - width) / 2, top)
                 }
             }
             val status = insets.getTop(this)
@@ -220,7 +223,7 @@ internal class DashboardPosition {
             }
         }
         // Keep cards passing behind the system clock legible up to the status bar edge.
-        if (!panes.tabletop) Spacer(Modifier.padding(start = start).fillMaxWidth().windowInsetsTopHeight(insets).drawWithCache {
+        if (showCards && !panes.tabletop) Spacer(Modifier.padding(start = start).fillMaxWidth().windowInsetsTopHeight(insets).drawWithCache {
             val end = size.height + 12.dp.toPx()
             val shade = Brush.verticalGradient(
                 0f to surface, size.height / end to surface.copy(alpha = .92f),
