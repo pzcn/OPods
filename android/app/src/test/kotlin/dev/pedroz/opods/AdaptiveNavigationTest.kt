@@ -2,6 +2,7 @@ package dev.pedroz.opods
 
 import android.app.Application
 import android.content.res.Configuration
+import android.graphics.Color as RGB
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -25,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = "w738dp-h754dp-mdpi")
@@ -64,6 +66,22 @@ class AdaptiveNavigationTest {
         val dir = System.getenv("OPODS_CAPTURE_DIR") ?: return
         val image = ui.onRoot().captureToImage().asAndroidBitmap()
         File(dir, "$name.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun foldDashboardGlowReachesTheOuterEdgeButFadesIntoTheGutter() {
+        launch(MiuixKit)
+        val frame = ui.onRoot().captureToImage().asAndroidBitmap()
+        // This square profile is mdpi. Sample clear background on either side of the product.
+        val edge = podsLayout(frame.width.dp, frame.height.dp).leadingWidth.value.toInt()
+        val y = frame.height / 2
+        val surface = frame.getPixel(frame.width / 2, y)
+        fun tint(x: Int): Int {
+            val color = frame.getPixel(x, y)
+            return maxOf(abs(RGB.red(color) - RGB.red(surface)), abs(RGB.green(color) - RGB.green(surface)),
+                abs(RGB.blue(color) - RGB.blue(surface)))
+        }
+        assertTrue("Glow missing at the outer edge", tint(8) > 8)
+        assertTrue("Hard seam beside the cards", tint(edge - 2) <= 2)
     }
 
     @Test fun squareSettingsKeepsListWhileOpeningAndReturningFromNestedDetails() {

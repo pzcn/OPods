@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -103,7 +105,10 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
         heroTop = it.positionInRoot().y
     }) {
         val bgMod = if (heroBackdrop != null) Modifier.matchParentSize().layerBackdrop(heroBackdrop) else Modifier.matchParentSize()
-        Box(bgMod) { HeroGlow(accent, localPlaying, mistShiftY) }
+        Box(bgMod) {
+            HeroGlow(accent, localPlaying, mistShiftY)
+            if (panes.split) HeroPaneFade()
+        }
         Column(Modifier.align(Alignment.TopCenter).widthIn(max = dashboardMaxWidth).fillMaxWidth()
             .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom)) {
@@ -157,6 +162,22 @@ private fun secondaryAccent(primary: Color): Color {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(primary.toArgb(), hsv)
     return Color.hsv((hsv[0] + 35f) % 360f, hsv[1] * .72f, hsv[2])
+}
+
+// Blend both the static glow and the moving mist into the gutter inside the glass backdrop.
+// Keep the product, battery rings and header outside this fade.
+@Composable private fun BoxScope.HeroPaneFade() {
+    val surface = colors.surface
+    Spacer(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.36f).drawWithCache {
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        val fade = Brush.horizontalGradient(
+            0f to surface.copy(0f), .2f to surface.copy(.08f), .48f to surface.copy(.5f),
+            .76f to surface.copy(.92f), .96f to surface,
+            startX = if (rtl) size.width else 0f,
+            endX = if (rtl) 0f else size.width,
+        )
+        onDrawBehind { drawRect(fade) }
+    })
 }
 
 @Composable private fun Screen.HeroGlow(secondary: Color, localPlaying: Boolean, mistShiftY: Float) {
