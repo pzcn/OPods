@@ -714,14 +714,12 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         kit.Toggle(
             tr("自动连接", "Auto-connect"),
             env.optBoolean("autoConnect"),
-            tr("自动跟随系统当前使用的耳机并同步状态", "Automatically switch to the earbuds your phone is using and sync their status"),
             icon = R.drawable.ic_dash_bluetooth,
         ) { command("companionSync", "autoConnect" to it) }
         kit.Divider(66)
         kit.Toggle(
             tr("系统蓝牙电量补充", "Supplement battery readings"),
             env.optBoolean("fast"),
-            tr("同步前先显示系统上报的电量", "Show the system battery reading before sync"),
             icon = R.drawable.ic_dash_power,
         ) { command("fastPair", "value" to it) }
     }
@@ -731,7 +729,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         kit.Divider(66)
         BluetoothLink()
         kit.Divider(66)
-        kit.Link(tr("电池优化设置", "Battery optimization"), tr("避免后台服务被系统休眠中断", "Keep background sync alive"), icon = R.drawable.ic_dash_power) {
+        kit.Link(tr("电池优化设置", "Battery optimization"), icon = R.drawable.ic_dash_power) {
             system("battery")
         }
         kit.Divider(66)
@@ -760,8 +758,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
         kit.Divider(66)
         kit.Link(
             tr("录音权限", "Microphone"),
-            if (audioAllowed) tr("已允许 · 用于随声波动频谱", "Allowed · For sound wave effects")
-            else tr("未授权 · 用于随声波动动效", "Not allowed · For sound wave effects"),
+            if (audioAllowed) tr("已允许", "Allowed") else tr("未授权", "Not allowed"),
             icon = R.drawable.ic_card_sound,
         ) {
             if (audioAllowed) system("app") else request("requestMusicAccess") { granted ->

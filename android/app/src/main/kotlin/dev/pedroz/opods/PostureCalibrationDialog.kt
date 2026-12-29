@@ -97,14 +97,14 @@ private suspend fun Screen.awaitCalibration(previous: Long): String {
         running && seconds > 0 -> tr("$seconds 秒后开始", "Starting in $seconds s")
         running && !s.device.obj("posture").optBoolean("calibrating") -> tr("等待耳机响应", "Waiting for earbuds")
         running -> tr("正在校准", "Calibrating")
-        s.worn -> tr("已佩戴双耳", "Both earbuds in")
-        else -> tr("请佩戴双耳", "Wear both earbuds")
+        else -> null
     }
     val guide = when {
         success -> null
         failed -> result?.let(::resultLabel)
             ?: failureLabel("postureCalibrationFailed")
         running -> tr("平视前方，保持头部静止。", "Look straight ahead and hold your head still.")
+        !s.worn && s.accepts(calibrationKey, 1) -> wearRequirement()
         else -> tr("坐直并平视前方，倒计时 3 秒后开始校准。", "Sit upright and look straight ahead. Calibration begins after a 3-second countdown.")
     }
     kit.Dialog(controlName(calibrationKey), null, ::cancel, actions = {
@@ -131,11 +131,13 @@ private suspend fun Screen.awaitCalibration(previous: Long): String {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             TaskIllustration(calibrationKey, active = running || success, height = 150.dp)
             Spacer(Modifier.height(12.dp))
-            val tint = if (failed) colors.error else colors.primary
-            kit.Label(status, Modifier.background(tint.copy(.1f), CircleShape)
-                .padding(horizontal = 12.dp, vertical = 5.dp), size = 14, color = tint, bold = true)
+            if (status != null) {
+                val tint = if (failed) colors.error else colors.primary
+                kit.Label(status, Modifier.background(tint.copy(.1f), CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 5.dp), size = 14, color = tint, bold = true)
+            }
             if (guide != null) {
-                Spacer(Modifier.height(10.dp))
+                if (status != null) Spacer(Modifier.height(10.dp))
                 kit.Label(guide, size = 14, color = colors.muted)
             }
         }

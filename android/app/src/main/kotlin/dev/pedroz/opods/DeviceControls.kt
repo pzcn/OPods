@@ -1,8 +1,6 @@
 package dev.pedroz.opods
 
-import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -404,11 +402,7 @@ internal fun controlIcon(key: String) = when (key) {
         }
     }
     val title = controlName(k)
-    val info = when {
-        active -> tr("停止", "Stop")
-        k == "ring" || s.worn -> null
-        else -> tr("请佩戴双耳", "Wear both earbuds")
-    }
+    val info = if (active) tr("停止", "Stop") else null
     kit.Link(title, info, active || s.canEdit(k), icon = icon) {
         if (active) write(k, 0) else asking = true
     }
@@ -417,8 +411,6 @@ internal fun controlIcon(key: String) = when (key) {
     } else if (asking && k == "postureCalibrate") {
         PostureCalibrationDialog { asking = false }
     } else if (asking) {
-        val statusPill = if (s.worn) tr("已佩戴双耳", "Both earbuds in")
-        else tr("请佩戴双耳", "Wear both earbuds")
         val guide = when (k) {
             "personal" -> tr("请保持安静，校准时不要说话或调整耳机。", "Stay in a quiet place. Avoid talking or adjusting the earbuds during calibration.")
             else -> tr("轻旋耳塞使其贴合耳道，保持安静。", "Twist the earbuds gently for a snug seal and stay quiet.")
@@ -432,17 +424,6 @@ internal fun controlIcon(key: String) = when (key) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 TaskIllustration(task = k, active = false, height = 150.dp)
                 Spacer(Modifier.height(12.dp))
-                kit.Label(
-                    statusPill,
-                    Modifier.background(
-                        if (s.worn) colors.primarySoft else colors.text.copy(.07f),
-                        RoundedCornerShape(14.dp),
-                    ).padding(horizontal = 12.dp, vertical = 5.dp),
-                    size = 12,
-                    color = if (s.worn) colors.primary else colors.muted,
-                    bold = true,
-                )
-                Spacer(Modifier.height(10.dp))
                 kit.Label(guide, size = 14, color = colors.muted)
             }
         }

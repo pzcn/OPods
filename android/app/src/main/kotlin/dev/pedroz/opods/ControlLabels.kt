@@ -200,6 +200,8 @@ internal fun knownControlName(key: String): String? = when (key) {
     else -> null
 }
 
+internal fun wearRequirement() = tr("需要同时佩戴左右耳机", "Both earbuds must be in.")
+
 internal fun failureLabel(key: String) = resultLabel(key) ?: tr("操作未完成，请重试", "Action failed. Try again.")
 
 internal fun resultLabel(key: String): String? = when (key) {

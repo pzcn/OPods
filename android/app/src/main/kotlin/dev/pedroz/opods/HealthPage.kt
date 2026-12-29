@@ -99,7 +99,7 @@ internal fun mobilityCount(record: JSONObject) =
         val empty = when {
             !s.online -> tr("连接耳机后可同步记录。", "Connect your earbuds to sync records.")
             s.value("postureMonitor") == 0 -> tr("开启实时姿态监测后可查看记录。", "Enable posture monitoring to start tracking.")
-            posture?.opt("calibrated") == false -> tr("请先佩戴双耳并校准姿态。", "Wear both earbuds and calibrate your posture.")
+            posture?.opt("calibrated") == false -> tr("先完成水平校准。", "Calibrate your neutral position first.")
             else -> tr("佩戴耳机一段时间后可同步记录。", "Wear the earbuds for a while, then sync your records.")
         }
         HealthTrend(buckets, false, empty)
@@ -112,31 +112,25 @@ internal fun mobilityCount(record: JSONObject) =
     var exercising by remember { mutableStateOf(false) }
     Section(tr("颈椎活动度", "Neck mobility"))
     kit.Panel {
-        kit.Link(
-            tr("颈椎健康操", "Neck exercises"),
-            tr("3 分钟 · 跟随动画转头和侧屈", "3 min · Guided turns and side tilts"),
-            icon = R.drawable.ic_card_play,
-        ) { exercising = true }
+        kit.Link(tr("颈椎健康操", "Neck exercises"), icon = R.drawable.ic_card_play) { exercising = true }
         if (detect) {
             kit.Divider(66)
             kit.Link(
                 Page.MobilityFull.title,
-                tr("依次检测六个方向，比较活动范围", "Compare your range in all six directions"),
-                s.ready,
-                R.drawable.ic_health_target,
+                enabled = s.ready,
+                icon = R.drawable.ic_health_target,
             ) { go(Page.MobilityFull) }
             kit.Divider(66)
             kit.Link(
                 tr("单项检测", "Single direction"),
-                tr("选择方向，测量活动角度", "Measure your range in one direction"),
-                s.ready,
-                R.drawable.ic_health_rotate,
+                enabled = s.ready,
+                icon = R.drawable.ic_health_rotate,
             ) { go(Page.Mobility) }
         }
         if (detect || records.isNotEmpty() || s.saved != null) {
             kit.Divider(66)
             val record = records.firstOrNull()
-            val detail = if (record == null) tr("暂无记录", "No records") else mobilityDate(record) + " · " + mobilityCount(record)
+            val detail = record?.let { mobilityDate(it) + " · " + mobilityCount(it) }
             kit.Link(Page.MobilityHistory.title, detail, icon = R.drawable.ic_dash_history) { go(Page.MobilityHistory) }
         }
     }
@@ -478,12 +472,14 @@ private fun motionIssue(code: Int): String = when (code) {
                 MobilityIllustration(retry ?: preview, MobilityPhase.Preview, 144.dp)
                 Spacer(Modifier.height(12.dp))
                 kit.Label(
-                    issue ?: if (guided) tr("双耳佩戴，平视前方。各项检测会自动衔接，以舒适为限。",
-                        "Wear both earbuds and look straight ahead. The next movement starts automatically. Stay within a comfortable range.")
-                    else if (supportsCalibration && !prepared) tr("选择方向后先做水平校准。戴好双耳，平视前方。",
-                        "Choose a direction to calibrate first. Wear both earbuds and look straight ahead.")
-                    else tr("戴好双耳，平视前方后选择方向。缓慢活动，以舒适为限。结果仅供参考。",
-                        "Wear both earbuds and look straight ahead before choosing a direction. Move slowly within a comfortable range. Results are for reference only."),
+                    issue ?: when {
+                        !s.worn && s.canEdit("postureDetect") -> wearRequirement()
+                        guided -> tr("平视前方，各项检测会自动衔接。动作以舒适为限。",
+                            "Look straight ahead. Movements follow automatically. Stay within a comfortable range.")
+                        supportsCalibration && !prepared -> tr("选择方向后先做水平校准。", "Calibration starts after you choose a direction.")
+                        else -> tr("平视前方，缓慢活动，以舒适为限。结果仅供参考。",
+                            "Look straight ahead and move slowly within a comfortable range. Results are for reference only.")
+                    },
                     size = 13, color = if (issue == null) colors.muted else colors.error,
                 )
                 (retry ?: next?.takeIf { guided })?.let { item ->

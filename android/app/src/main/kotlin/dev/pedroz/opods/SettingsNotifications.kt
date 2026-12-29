@@ -412,8 +412,7 @@ private val actionReflow = BoundsTransform { _, _ -> tween(210) }
     val enabled = supported && env.optBoolean("live")
     val statusDetail = when {
         !supported -> tr("当前系统版本不支持", "Not supported on this Android version")
-        !enabled -> tr("关闭后仍保留普通耳机通知", "Regular notifications stay active when off")
-        !granted -> tr("尚未授权", "Permission required")
+        enabled && !granted -> tr("尚未授权", "Permission required")
         else -> null
     }
 

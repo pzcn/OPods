@@ -496,7 +496,6 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
 
         kit.Toggle(
             tr("背景声模式", "Background sound"), backgroundMode,
-            summary = tr("与其他应用的音乐或视频同时播放", "Play alongside music or videos in other apps"),
         ) { command("whiteNoiseBackground", "enabled" to it) }
         val minVolume = if (backgroundMode) 0 else 5
         key(backgroundMode) {
@@ -715,7 +714,7 @@ internal fun formatWhiteNoiseCountdown(ms: Long): String {
             val canConfigure = s.keys.any { it.startsWith("gesture.") }
             val gestureSummary = when {
                 binding != null && !canConfigure -> binding
-                binding != null || s.hasFocusTrigger -> tr("锁屏时也可使用", "Works with the screen off")
+                binding != null || s.hasFocusTrigger -> null
                 else -> tr("需将手势设为「耳机专注」", "Assign a gesture to Zen Mode Air first")
             }
             kit.Toggle(
@@ -811,7 +810,7 @@ private val scanErrors = setOf(
 @Composable private fun Screen.GoldenPageContent() {
     if (!s.online) {
         kit.Panel {
-            EmptyHealth(R.drawable.ic_dash_stars, tr("耳机未连接", "Earbuds disconnected"), tr("连接并佩戴双耳后可进行黄金听感检测。", "Connect and wear both earbuds to run Golden Sound."))
+            EmptyHealth(R.drawable.ic_dash_stars, tr("耳机未连接", "Earbuds disconnected"))
         }
         return
     }
@@ -913,7 +912,7 @@ private val scanErrors = setOf(
                         bold = true,
                     )
                     kit.Label(
-                        tr("请佩戴好双耳并保持周围安静", "Wear both earbuds and stay quiet"),
+                        tr("保持周围安静", "Stay in a quiet place."),
                         Modifier.padding(top = 6.dp),
                         13,
                         colors.muted,
@@ -1028,23 +1027,13 @@ private val scanErrors = setOf(
                         height = 152.dp,
                     )
                     Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            g.str("recordName").takeIf { it.isNotBlank() }?.let { kit.Label(it, size = 19, bold = true) }
-                            kit.Label(
-                                tr("根据耳道扫描和听阈测试生成补偿曲线", "Tune the sound using an ear canal scan and hearing test"),
-                                Modifier.padding(top = 3.dp),
-                                13,
-                                colors.muted,
-                            )
-                        }
+                    g.str("recordName").takeIf { it.isNotBlank() }?.let { kit.Label(it, size = 19, bold = true) }
+                    if (g.optBoolean("canTest") && s.ready && s.task == null && !canTest) {
+                        kit.Label(wearRequirement(), size = 13, color = colors.muted)
+                    } else if (g.str("recordName").isBlank() && g.optBoolean("canTest")) {
                         kit.Label(
-                            if (s.worn) tr("双耳佩戴", "Worn") else tr("请佩戴双耳", "Wear both"),
-                            Modifier.background(if (s.worn) colors.primarySoft else colors.text.copy(.07f), CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            size = 12,
-                            color = if (s.worn) colors.primary else colors.muted,
-                            bold = true,
+                            tr("根据耳道扫描和听阈测试生成补偿曲线", "Tune the sound using an ear canal scan and hearing test"),
+                            size = 13, color = colors.muted,
                         )
                     }
                     if (s.device.optJSONArray("hearing") != null) {

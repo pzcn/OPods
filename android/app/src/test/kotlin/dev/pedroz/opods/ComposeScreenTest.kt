@@ -445,6 +445,38 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals(listOf("spatial" to 0), writes) }
     }
 
+    @Test fun miuixFitMenuShowsOnlyUsefulTaskState() = checkFitMenu(MiuixKit)
+    @Test fun md3eFitMenuShowsOnlyUsefulTaskState() = checkFitMenu(Md3eKit)
+
+    private fun checkFitMenu(renderer: PodsKit) {
+        fun state(active: Boolean = false): PodsState {
+            val control = json("value" to 0, "options" to listOf(0, 1))
+            val device = json("verified" to true, "ready" to true, "controlsReady" to true,
+                "controls" to json("fit" to json("value" to if (active) 1 else 0, "options" to listOf(0, 1)),
+                    "personal" to control, "postureCalibrate" to control))
+            vm.accept(json("id" to 13L, "phase" to "connected", "address" to "AA", "device" to device))
+            return vm.state.value
+        }
+        val current = mutableStateOf(state())
+        ui.setContent {
+            renderer.Theme(liquidAppearance.copy(glass = GlassMode.Off)) {
+                val screen = Screen(current.value, vm, dispatch, {}, {}, {})
+                Column {
+                    screen.Setting("fit")
+                    screen.Setting("personal")
+                    screen.Setting("postureCalibrate")
+                }
+            }
+        }
+        ui.onAllNodesWithText("请佩戴双耳").assertCountEquals(0)
+        ui.onNodeWithText("耳塞贴合度检测").assertIsEnabled().performClick()
+        ui.onNodeWithText("请佩戴双耳").assertDoesNotExist()
+        ui.onNodeWithText("轻旋耳塞使其贴合耳道，保持安静。").assertExists()
+        ui.onNodeWithText("取消").performClick()
+        ui.runOnIdle { current.value = state(active = true) }
+        ui.onNode(hasText("耳塞贴合度检测") and hasText("停止")).assertIsEnabled()
+    }
+
     @Test fun customFinderCardConfirmsAndStopsWhenLeaving() {
         vm.environment(json(ONBOARDING_COMPLETE to true, "dashboards" to json("preview:x3" to listOf("finder", "fit"))))
         vm.accept(demoFrame())
@@ -1198,7 +1230,7 @@ class ComposeScreenTest {
         ui.onNodeWithText("录音权限").performScrollTo().performClick()
         ui.onNodeWithText("录音权限未授予，可在应用权限详情中开启").assertExists()
         ui.runOnIdle { vm.environment(env.merged(json("audioAllowed" to true))) }
-        ui.onNodeWithText("已允许 · 用于随声波动频谱").performScrollTo().performClick()
+        ui.onNode(hasText("录音权限") and hasText("已允许")).performScrollTo().performClick()
         ui.runOnIdle { assertEquals(listOf("requestMusicAccess", "app"), calls) }
     }
 

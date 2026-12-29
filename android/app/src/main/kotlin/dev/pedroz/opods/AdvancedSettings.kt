@@ -96,7 +96,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
     ))
 }
 
-private fun PrivilegeState.nativeSummary(): String = when (nativeControlStatus) {
+private fun PrivilegeState.nativeSummary(): String? = when (nativeControlStatus) {
     NativeControlStatus.PENDING_REMOVAL -> tr("恢复 Shizuku 授权后将移除系统控件", "Restore Shizuku access to remove the controls")
     NativeControlStatus.REMOVING -> tr("正在恢复系统布局…", "Restoring the system layout…")
     NativeControlStatus.NEEDS_SHIZUKU -> tr("需要 Shizuku 授权", "Shizuku access required")
@@ -105,10 +105,7 @@ private fun PrivilegeState.nativeSummary(): String = when (nativeControlStatus) 
     NativeControlStatus.REGISTERED -> tr("已注册，重新打开系统蓝牙详情页查看", "Registered. Reopen Bluetooth device details to check support")
     NativeControlStatus.CONFLICT -> tr("其他服务已配置蓝牙详情页，保留原设置", "Another service already manages this page")
     NativeControlStatus.FAILED -> tr("注册失败，保留原有入口", "Registration failed. Existing shortcuts remain available")
-    NativeControlStatus.OFF -> if (batterySync) tr(
-        "在系统蓝牙详情页直接控制耳机，适用于支持此功能的类原生系统",
-        "Control your earbuds in Bluetooth device details on supported AOSP-based systems",
-    ) else tr("请先开启耳机信息同步", "Turn on earbud sync first")
+    NativeControlStatus.OFF -> if (batterySync) null else tr("请先开启耳机信息同步", "Turn on earbud sync first")
 }
 
 private fun PrivilegeState.batterySyncSummary() = when (batteryStatus) {

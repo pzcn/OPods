@@ -20,9 +20,7 @@ internal fun Screen.GameAudioAutomation() {
     val access by vm.privileges(context).state.collectAsStateWithLifecycle()
     val authorized = access.status == AccessStatus.READY
     var enabled by remember(s.address) { mutableStateOf(gameAudioEnabled(context, s.address)) }
-    val summary = if (authorized)
-        tr("根据前台应用切换音效，退出支持的游戏后恢复原设置。",
-            "Switch sound effects for supported games and restore the previous setting on exit.")
+    val summary = if (authorized) null
     else tr("需要在高级设置中授权 Shizuku 或 Root。", "Authorize Shizuku or root in Advanced settings.")
     kit.Toggle(tr("自动切换游戏音效", "Automatic game sound"), enabled, summary = summary,
         enabled = !readOnly && (authorized || enabled), icon = R.drawable.ic_card_game) { value ->

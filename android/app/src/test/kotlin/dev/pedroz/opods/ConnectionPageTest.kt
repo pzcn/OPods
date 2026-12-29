@@ -89,8 +89,13 @@ class ConnectionPageTest {
         ui.onAllNodesWithText("Bluetooth connected").assertCountEquals(2)
     }
 
-    @Test fun autoConnectExplainsFollowingTheSystemDevice() {
+    @Test fun connectionMenuKeepsStatusWithoutInstructionalSubtitles() {
         show(MiuixKit, "zh", Page.Connect)
-        ui.onNodeWithText("自动跟随系统当前使用的耳机并同步状态").assertIsDisplayed()
+        ui.onNodeWithText("自动连接").assertIsDisplayed()
+        ui.onNodeWithText("系统蓝牙电量补充").assertIsDisplayed()
+        ui.onNodeWithText("自动跟随系统当前使用的耳机并同步状态").assertDoesNotExist()
+        ui.onNodeWithText("同步前先显示系统上报的电量").assertDoesNotExist()
+        ui.onNodeWithText("避免后台服务被系统休眠中断").assertDoesNotExist()
+        ui.onNode(hasText("录音权限") and hasText("未授权")).assertExists()
     }
 }

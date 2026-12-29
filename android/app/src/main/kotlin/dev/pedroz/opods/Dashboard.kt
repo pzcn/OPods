@@ -286,7 +286,7 @@ internal class DashboardPosition {
             s.syncingControls -> tr("正在同步…", "Syncing…")
             !s.ready -> tr("暂不支持", "Unavailable")
             count > 0 -> tr("已启用 $count 项", "$count enabled")
-            else -> tr("默认", "Default")
+            else -> null
         }
         kit.Link(Page.Unlock.title, status, enabled = s.ready, icon = R.drawable.ic_dash_sliders) { go(Page.Unlock) }
     }
@@ -300,9 +300,9 @@ internal class DashboardPosition {
     val summary = when {
         !allowed -> tr("请先允许 OPods 访问附近设备", "Allow access to nearby devices first")
         associated && !autoConnect -> tr("已授权 · 自动连接已关闭", "Access granted · Auto-connect is off")
-        associated -> tr("已授权，耳机连接时可唤醒 OPods", "Access granted. These earbuds can wake OPods when they connect")
+        associated -> tr("已授权", "Access granted")
         !bluetooth -> tr("请先打开蓝牙，再授权后台伴随", "Turn on Bluetooth to grant companion access")
-        autoConnect -> tr("耳机连接时，允许系统唤醒 OPods", "Let these earbuds wake OPods when they connect")
+        autoConnect -> tr("未授权", "Not authorized")
         else -> tr("授权后需开启自动连接，才能在后台同步", "After granting access, turn on auto-connect to sync in the background")
     }
     // Only animate labels and the trailing glyph. The entire row always acts on current system state.

@@ -117,10 +117,10 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
             if (!state.waitingForRoute && state.access != AudioAccess.SHIZUKU) kit.Panel {
                 if (state.access == AudioAccess.BASIC && env.optBoolean("companionSupported") &&
                     s.saved?.optBoolean("companion") == false) {
-                    kit.Link(tr("后台伴随", "Companion access"), Page.Device.title,
+                    kit.Link(tr("后台伴随", "Companion access"),
                         enabled = active, icon = R.drawable.ic_dash_devices) { go(Page.Device) }
                 }
-                kit.Link("Shizuku", Page.Advanced.title, enabled = active, icon = R.drawable.ic_dash_sliders) { go(Page.Advanced) }
+                kit.Link("Shizuku", enabled = active, icon = R.drawable.ic_dash_sliders) { go(Page.Advanced) }
             }
         }
     }
