@@ -94,6 +94,77 @@ class AdaptiveNavigationTest {
         }
     }
 
+    @Test fun dashboardKeepsTheSameOverviewThroughDetailsAndPredictiveBack() {
+        launch(MiuixKit)
+        fun overview() = listOf("切换耳机", "左耳", "右耳").map { name ->
+            val node = ui.onNodeWithContentDescription(name, useUnmergedTree = true)
+                .assertIsDisplayed().fetchSemanticsNode()
+            node.id to node.boundsInRoot
+        }
+        val original = overview()
+        val card = ui.onNodeWithText("LHDC V5").performScrollTo()
+        val cardTop = card.fetchSemanticsNode().boundsInRoot.top
+        val before = ui.onRoot().captureToImage().asAndroidBitmap()
+        card.performClick()
+        settle()
+        val info = ui.onNodeWithText("产品 ID").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(info.boundsInRoot.left > before.width / 2)
+        assertTrue(overview() == original)
+        ui.onNodeWithContentDescription("设置").assertIsDisplayed()
+        ui.onNodeWithText("降噪强度").assertDoesNotExist()
+        val after = ui.onRoot().captureToImage().asAndroidBitmap()
+        // Compare clear background beside the hinge, away from the rotating model.
+        for (x in listOf(8, before.width / 2 - 12, before.width / 2)) {
+            assertTrue(before.getPixel(x, before.height / 2) == after.getPixel(x, after.height / 2))
+        }
+        capture("fold-dashboard-earbud-info")
+        ui.onNodeWithText("功能解锁").performScrollTo().performClick()
+        settle()
+        ui.onNodeWithText("我已知晓风险并自愿承担后果").assertExists()
+        assertTrue(overview() == original)
+        ui.runOnIdle { dispatcher.onBackPressed() }
+        settle()
+        val gesture = BackEventCompat(738f, 320f, .65f, BackEventCompat.EDGE_RIGHT)
+        fun peek() {
+            ui.runOnIdle {
+                dispatcher.dispatchOnBackStarted(gesture)
+                dispatcher.dispatchOnBackProgressed(gesture)
+            }
+            ui.mainClock.advanceTimeBy(100)
+            assertTrue(overview() == original)
+        }
+        peek()
+        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        settle()
+        ui.onNodeWithText("功能解锁").assertIsDisplayed()
+        assertTrue(overview() == original)
+        peek()
+        ui.runOnIdle { dispatcher.onBackPressed() }
+        settle()
+        assertTrue(overview() == original)
+        assertTrue(abs(card.fetchSemanticsNode().boundsInRoot.top - cardTop) <= 1f)
+    }
+
+    @Test fun materialDashboardDetailSurvivesFoldingAndReturnsToTheCardPane() {
+        launch(Md3eKit)
+        ui.onNodeWithText("LHDC V5").performScrollTo().performClick()
+        settle()
+        ui.onNodeWithText("产品 ID").assertIsDisplayed()
+        ui.onNodeWithContentDescription("切换耳机").assertIsDisplayed()
+        ui.runOnIdle { folded.value = true }
+        settle()
+        ui.onNodeWithText("产品 ID").assertIsDisplayed()
+        ui.onNodeWithContentDescription("切换耳机").assertDoesNotExist()
+        ui.runOnIdle { folded.value = false }
+        settle()
+        ui.onNodeWithContentDescription("切换耳机").assertIsDisplayed()
+        ui.onNodeWithText("产品 ID").assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回").performClick()
+        settle()
+        ui.onNodeWithText("白噪音").assertExists()
+        ui.onNodeWithText("产品 ID").assertDoesNotExist()
+    }
+
     @Test fun squareSettingsKeepsListWhileOpeningAndReturningFromNestedDetails() {
         launch(MiuixKit)
         capture("fold-dashboard")
