@@ -17,14 +17,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -479,7 +485,22 @@ internal class TurntableFrames(private val data: ByteArray) {
     }
 }
 
-@Composable internal fun Mist(env: JSONObject, preview: Boolean, address: String? = null) {
+// Use the model pane as the coordinate space even when painting beyond it. Inset
+// translates the origin without clipping, so the shader can sample past the fold.
+internal inline fun DrawScope.inModelPane(width: Dp, paint: DrawScope.(Offset, Size) -> Unit) {
+    val canvasSize = size
+    val extra = if (width.isSpecified) (size.width - width.roundToPx()).coerceAtLeast(0f) else 0f
+    if (extra == 0f) {
+        paint(Offset.Zero, canvasSize)
+        return
+    }
+    val left = if (layoutDirection == LayoutDirection.Rtl) extra else 0f
+    inset(left, 0f, extra - left, 0f) { paint(Offset(-left, 0f), canvasSize) }
+}
+
+@Composable internal fun Mist(
+    env: JSONObject, preview: Boolean, address: String? = null, modelWidth: Dp = Dp.Unspecified,
+) {
     val reactive = env.optBoolean("musicReactive")
     var spectrum by remember(address) { mutableStateOf(emptyList<Double>()) }
     DisposableEffect(reactive, address) {
@@ -487,7 +508,7 @@ internal class TurntableFrames(private val data: ByteArray) {
         meter?.listen(address) { spectrum = it }
         onDispose { meter?.listen(null, null) }
     }
-    MistLayer(style = env.optInt("mistStyle")) { t ->
+    MistLayer(style = env.optInt("mistStyle"), modelWidth = modelWidth) { t ->
         when {
             !reactive -> emptyList()
             preview -> List(4) { (sin(t * 4.0 + it * 0.8) + 1) / 2 }
@@ -520,6 +541,7 @@ internal fun rememberAmbientTime(enabled: Boolean = true, speed: Float = 1f): Fl
     style: Int,
     speed: Float = 1f,
     active: Boolean = true,
+    modelWidth: Dp = Dp.Unspecified,
     bands: (Float) -> List<Double> = { emptyList() },
 ) {
     val context = LocalContext.current
@@ -531,21 +553,26 @@ internal fun rememberAmbientTime(enabled: Boolean = true, speed: Float = 1f): Fl
     Canvas(Modifier.fillMaxSize()) {
         val t = time
         val levels = bands(t)
-        if (mist != null) {
-            mist.draw(this, primary, dark, style, t, levels)
-        } else {
-            val sizeBase = size.minDimension * (0.52f + (levels.maxOrNull()?.toFloat() ?: 0f) * .2f)
-            for (i in 0..2) {
-                val a = t * (.6f + style * .15f) + i * 2.09f
-                val pos = center + Offset(cos(a) * size.width * .19f, sin(a) * size.height * .12f)
-                drawCircle(Brush.radialGradient(gradient, pos, sizeBase), sizeBase, pos)
+        inModelPane(modelWidth) { origin, canvasSize ->
+            if (mist != null) {
+                mist.draw(this, origin.x, canvasSize.width, primary, dark, style, t, levels)
+            } else {
+                val sizeBase = size.minDimension * (0.52f + (levels.maxOrNull()?.toFloat() ?: 0f) * .2f)
+                for (i in 0..2) {
+                    val a = t * (.6f + style * .15f) + i * 2.09f
+                    val pos = center + Offset(cos(a) * size.width * .19f, sin(a) * size.height * .12f)
+                    drawCircle(Brush.radialGradient(gradient, pos, sizeBase), sizeBase, pos)
+                }
             }
         }
     }
 }
 
 private fun interface MistPainter {
-    fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, primary: Color, dark: Boolean, style: Int, time: Float, levels: List<Double>)
+    fun draw(
+        scope: DrawScope, left: Float, width: Float, primary: Color, dark: Boolean, style: Int,
+        time: Float, levels: List<Double>,
+    )
 }
 
 internal fun mistTint(color: Color, hueShift: Float, dark: Boolean): Color {
@@ -571,7 +598,7 @@ private fun createMist(context: android.content.Context): MistPainter? = runCatc
     var previousDark = false
     var previousStyle = Int.MIN_VALUE
     var previousCount = -1
-    MistPainter { scope, primary, dark, style, time, bands ->
+    MistPainter { scope, left, width, primary, dark, style, time, bands ->
         if (scope.size != previousSize) {
             previousSize = scope.size
             shader.setFloatUniform("uSize", scope.size.width, scope.size.height)
@@ -614,6 +641,6 @@ private fun createMist(context: android.content.Context): MistPainter? = runCatc
             shader.setFloatUniform("uRadius0", radius)
             shader.setFloatUniform("uPower0", power)
         }
-        scope.drawContext.canvas.nativeCanvas.drawRect(0f, 0f, scope.size.width, scope.size.height, paint)
+        scope.drawContext.canvas.nativeCanvas.drawRect(left, 0f, left + width, scope.size.height, paint)
     }
 }.getOrNull()

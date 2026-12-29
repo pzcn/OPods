@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,10 +54,12 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 
-@Composable internal fun Screen.EarbudOverview() {
+@Composable internal fun Screen.DashboardWithOverview(
+    scroll: ScrollState, bottom: Dp, position: DashboardPosition, cards: @Composable (Dp) -> Unit,
+) {
     val panes = LocalPodsLayout.current
     val fixed = panes.split || panes.tabletop
-    val bottom = when {
+    val overviewBottom = when {
         panes.tabletop -> 10.dp
         panes.split -> WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
             if (panes.rail) 20.dp else 100.dp
@@ -100,18 +103,19 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
     val mistShiftY = if (heroHeight > 0f && !modelCenterY.isNaN()) {
         (modelCenterY - heroTop) - heroHeight * 0.505f
     } else 0f
-    Box(Modifier.fillMaxWidth().onGloballyPositioned {
-        heroHeight = it.size.height.toFloat()
-        heroTop = it.positionInRoot().y
-    }) {
-        val bgMod = if (heroBackdrop != null) Modifier.matchParentSize().layerBackdrop(heroBackdrop) else Modifier.matchParentSize()
-        Box(bgMod) {
-            HeroGlow(accent, localPlaying, mistShiftY)
-            if (panes.split) HeroPaneFade()
+    DashboardFeed(scroll, bottom, position = position, cards = cards, background = {
+        val layer = if (heroBackdrop != null) Modifier.layerBackdrop(heroBackdrop) else Modifier
+        Box(Modifier.matchParentSize().then(layer).onGloballyPositioned {
+            heroHeight = it.size.height.toFloat()
+            heroTop = it.positionInRoot().y
+        }) {
+            HeroGlow(accent, localPlaying, mistShiftY, if (panes.split) panes.leadingWidth else Dp.Unspecified)
+            if (panes.split) HeroPaneFade(panes.leadingWidth)
         }
-        Column(Modifier.align(Alignment.TopCenter).widthIn(max = dashboardMaxWidth).fillMaxWidth()
+    }, overview = {
+        Column(Modifier.widthIn(max = dashboardMaxWidth).fillMaxWidth()
             .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom)) {
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = overviewBottom)) {
             DeviceHeader(playing, accent, heroBackdrop, hero.s.name, fade.clickable(enabled = !exiting) { go(Page.Device) })
             Spacer(Modifier.height(if (hasVisual) 2.dp else 10.dp))
             val stage = if (fixed) Modifier.weight(1f) else Modifier
@@ -150,7 +154,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
                 }
             }
         }
-    }
+    })
 }
 
 private val chargingColor = Color(0xFFE59819)
@@ -164,11 +168,10 @@ private fun secondaryAccent(primary: Color): Color {
     return Color.hsv((hsv[0] + 35f) % 360f, hsv[1] * .72f, hsv[2])
 }
 
-// Blend both the static glow and the moving mist into the gutter inside the glass backdrop.
-// Keep the product, battery rings and header outside this fade.
-@Composable private fun BoxScope.HeroPaneFade() {
+// The fade starts behind the inner battery ring and finishes under the cards.
+@Composable private fun BoxScope.HeroPaneFade(leadingWidth: Dp) {
     val surface = colors.surface
-    Spacer(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.36f).drawWithCache {
+    Spacer(Modifier.fillMaxSize().padding(start = leadingWidth * .8f).drawWithCache {
         val rtl = layoutDirection == LayoutDirection.Rtl
         val fade = Brush.horizontalGradient(
             0f to surface.copy(0f), .2f to surface.copy(.08f), .48f to surface.copy(.5f),
@@ -180,7 +183,9 @@ private fun secondaryAccent(primary: Color): Color {
     })
 }
 
-@Composable private fun Screen.HeroGlow(secondary: Color, localPlaying: Boolean, mistShiftY: Float) {
+@Composable private fun Screen.HeroGlow(
+    secondary: Color, localPlaying: Boolean, mistShiftY: Float, modelWidth: Dp,
+) {
     val c = colors
     val (intensity, tint) = when {
         !s.online -> .36f to .28f
@@ -202,11 +207,13 @@ private fun secondaryAccent(primary: Color): Color {
     val right by animateColorAsState(lerp(glow, c.primary, (1f - tint) * .30f).copy(alpha),
         tween(520, easing = EaseOutCubic), label = "Right glow")
     Canvas(Modifier.fillMaxSize()) {
-        val radius = size.minDimension * .78f
-        drawRect(Brush.radialGradient(listOf(left, left.copy(0f)),
-            Offset(.21f * size.width, .50f * size.height), radius))
-        drawRect(Brush.radialGradient(listOf(right, right.copy(0f)),
-            Offset(.82f * size.width, .62f * size.height), radius))
+        inModelPane(modelWidth) { origin, canvasSize ->
+            val radius = size.minDimension * .78f
+            drawRect(Brush.radialGradient(listOf(left, left.copy(0f)),
+                Offset(.21f * size.width, .50f * size.height), radius), origin, canvasSize)
+            drawRect(Brush.radialGradient(listOf(right, right.copy(0f)),
+                Offset(.82f * size.width, .62f * size.height), radius), origin, canvasSize)
+        }
     }
     var inView by remember { mutableStateOf(true) }
     Box(Modifier.fillMaxSize().onGloballyPositioned { inView = it.boundsInWindow().height > 0f }
@@ -214,7 +221,7 @@ private fun secondaryAccent(primary: Color): Color {
         if (inView && android.animation.ValueAnimator.areAnimatorsEnabled()) {
             AnimatedVisibility(localPlaying && env.optBoolean("playbackEffects", true),
                 enter = fadeIn(tween(720)), exit = fadeOut(tween(520))) {
-                Mist(env, false, s.address)
+                Mist(env, false, s.address, modelWidth)
             }
         }
     }
