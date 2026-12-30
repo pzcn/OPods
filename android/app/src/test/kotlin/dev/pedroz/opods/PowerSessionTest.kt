@@ -114,6 +114,18 @@ class PowerSessionTest {
         assertEquals("normal", mode())
     }
 
+    @Test fun catalogWithoutAncModesCanLearnDespiteTheGenericCapabilityBit() {
+        snap.getJSONObject("controls").remove("anc")
+        fun profile() = session.sample(snap, "playing", 1000L, 1000L, frame())!!.getString("target")
+        assertEquals("unknown", profile())
+        snap.put("hasAncModes", false)
+        assertEquals("normal", profile())
+        snap.put("hasAncModes", true)
+        assertEquals("unknown", profile())
+        snap.getJSONObject("controls").put("anc", JSONObject().put("value", 5))
+        assertEquals("anc", profile())
+    }
+
     @Test fun noAncDeviceAndMissingEarPreserveIndependentSources() {
         snap.put("capabilities", JSONArray("[4]")).remove("controls")
         snap.getJSONArray("parts").put(1, JSONObject())

@@ -416,6 +416,7 @@ impl Oplus {
         self.state.override_features.clear();
         self.state.voice_conversation_mutex = self.has("voiceConversationMutex");
         self.state.prompt_volume_percent = self.has("promptVolumePercent");
+        self.state.has_anc_modes = self.profile.as_ref().map(|p| !p.modes.is_empty());
         self.state.custom_eq_max = self.profile.as_ref().and_then(|p| p.extras.eq_limit);
         self.state.voice_command_items.clear();
         self.state.game_packages.clear();

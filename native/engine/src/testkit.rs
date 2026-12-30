@@ -530,6 +530,8 @@ fn simulated_reports_finish_synchronously_including_timeouts() {
         let mut preview = Preview::new(clip);
         preview.update(Event::Poll, 0);
         assert!(preview.current().firmware_checked);
+        assert!(preview.current().capabilities.contains(&8));
+        assert_eq!(preview.current().has_anc_modes, Some(!clip));
         let result = preview.update(Event::Discover(vec![]), 1);
         let report = result.snapshot.unwrap().discovery.unwrap();
         assert!(!report.running && result.frames.is_empty());

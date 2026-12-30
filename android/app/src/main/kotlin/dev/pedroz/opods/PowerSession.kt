@@ -11,6 +11,9 @@ private fun playbackProfile(snapshot: JSONObject, anc: Int?): String = when (anc
         val bits = snapshot.optJSONArray("capabilities")
         when {
             snapshot.optJSONObject("controls")?.has("anc") == true -> "unknown"
+            // Match the engine's core reads. Without catalog modes an ANC query
+            // is never sent, even on firmware advertising the generic bit.
+            snapshot.opt("hasAncModes") == false -> "normal"
             bits != null && bits.length() > 0 ->
                 if ((0 until bits.length()).any { bits.optInt(it) == 8 }) "unknown" else "normal"
             snapshot.optBoolean("controlsReady") && snapshot.has("controls") -> "normal"

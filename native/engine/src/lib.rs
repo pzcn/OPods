@@ -255,6 +255,9 @@ pub struct Device {
     pub eq_modes: BTreeMap<i32, i32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<u16>,
+    /// The resolved product profile may define no ANC modes even if bit 8 is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_anc_modes: Option<bool>,
     /// Features enabled natively by L1/L2 official whitelist for this earbud.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub default_features: Vec<String>,
