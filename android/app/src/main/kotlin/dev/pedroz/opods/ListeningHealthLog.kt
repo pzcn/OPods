@@ -22,6 +22,17 @@ internal fun listeningVolumePct(current: Int, max: Int, muted: Boolean): Int {
     return (current * 100.0 / max).roundToInt().coerceIn(1, 100)
 }
 
+// Keep the same order as the listening chart and its three colors.
+internal enum class ListeningVolumeBand(val range: IntRange, val column: String) {
+    LOW(1..20, "safe_secs"),
+    MODERATE(21..50, "moderate_secs"),
+    HIGH(51..100, "loud_secs");
+
+    companion object {
+        fun fromPercent(pct: Int): ListeningVolumeBand? = entries.firstOrNull { pct in it.range }
+    }
+}
+
 // Match the local hour used by the chart, including half-hour time zones.
 internal fun listeningHours(startSec: Long, endSec: Long, zone: ZoneId, add: (Long, Int) -> Unit) {
     var cursor = startSec
@@ -89,8 +100,7 @@ internal object ListeningHealthLog {
         volumePct: Int,
     ) {
         if (endMs <= startMs) return
-        if (volumePct !in 1..100) return
-        val pct = volumePct
+        val column = ListeningVolumeBand.fromPercent(volumePct)?.column ?: return
         val zone = ZoneId.systemDefault()
         val device = address.uppercase()
         val startSec = startMs / 1000L
@@ -108,18 +118,13 @@ internal object ListeningHealthLog {
                             "VALUES(?,?,0,0,0,0,0)",
                         arrayOf<Any>(device, hour),
                     )
-                    val column = when {
-                        pct < 60 -> "safe_secs"
-                        pct < 80 -> "moderate_secs"
-                        else -> "loud_secs"
-                    }
                     // Bound the combined duration and its weighted sum together on clock rollback.
                     val accepted = "MIN(?, 3600 - safe_secs - moderate_secs - loud_secs)"
                     db.execSQL(
                         "UPDATE buckets SET $column = $column + $accepted, " +
                             "peak_pct = MAX(peak_pct, ?), sum_pct_secs = sum_pct_secs + ? * $accepted " +
                             "WHERE device=? AND utc=? AND safe_secs + moderate_secs + loud_secs < 3600",
-                        arrayOf<Any>(secs, pct, pct, secs, device, hour),
+                        arrayOf<Any>(secs, volumePct, volumePct, secs, device, hour),
                     )
                 }
                 db.execSQL("DELETE FROM buckets WHERE utc < ?", arrayOf<Any>(cutoff))

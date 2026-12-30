@@ -127,6 +127,23 @@ class BackupArchiveTest {
         assertFalse(pending.exists())
     }
 
+    @Test fun listeningBackupPreservesLegacyMixedAndCurrentHours() {
+        val data = HealthBackup.export(app)
+        val rows = data.getJSONArray("listening")
+        val hour = now / 3_600_000L * 3600L
+        rows.put(JSONArray(listOf(first, hour - 7200, 1, 1, 1, 100, 238))) // 59 + 79 + 100
+        // Two seconds at 79% before updating and one at 21% afterwards, all moderate.
+        rows.put(JSONArray(listOf(first, hour - 3600, 0, 3, 0, 79, 179)))
+        rows.put(JSONArray(listOf(first, hour, 1, 1, 1, 51, 73))) // 1 + 21 + 51
+        HealthBackup.restore(app, data, replace = true)
+        assertEquals(rows.toString(), HealthBackup.export(app).getJSONArray("listening").toString())
+
+        rows.getJSONArray(2).put(6, 72)
+        assertThrows(IllegalArgumentException::class.java) { HealthBackup.validate(data) }
+        rows.getJSONArray(2).put(6, 73).put(5, 50)
+        assertThrows(IllegalArgumentException::class.java) { HealthBackup.validate(data) }
+    }
+
     @Test fun interruptedAndFailedImportsRestoreSettingsDevicesAndHistoryTogether() {
         app.prefs().edit().putString("theme", "dark").commit()
         DeviceStore.upsertDevice(app, first, "Original")

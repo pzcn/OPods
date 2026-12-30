@@ -270,12 +270,7 @@ private fun IntArray.tracked() = this[0] + this[1] + this[2]
 
 @Composable internal fun ListeningLive(volume: Int?, mode: String) {
     val palette = healthColors()
-    val zone = when {
-        volume == null -> null
-        volume < 60 -> 0
-        volume < 80 -> 1
-        else -> 2
-    }
+    val zone = volume?.let { ListeningVolumeBand.fromPercent(it) }?.ordinal
     val tint = zone?.let { palette[it] } ?: colors.muted
     kit.Panel {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {

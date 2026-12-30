@@ -200,9 +200,15 @@ internal object HealthBackup {
                         val duration = safe + moderate + loud
                         require(duration in 1L..3600)
                         val peak = row.get(5).integer(1L..100)
-                        val minSum = safe + 60 * moderate + 80 * loud
-                        val maxSum = 59 * safe + 79 * moderate + 100 * loud
-                        row.get(6).integer(minSum..minOf(maxSum, peak * duration))
+                        // One hour can span an upgrade. The old bands (1–59, 60–79, 80–100)
+                        // and the current bands share the same three duration columns.
+                        val midMin = ListeningVolumeBand.MODERATE.range.first
+                        val highMin = ListeningVolumeBand.HIGH.range.first
+                        require(moderate == 0L || peak >= midMin)
+                        require(loud == 0L || peak >= highMin)
+                        val minSum = safe + midMin * moderate + highMin * loud
+                        val maxSum = minOf(59L, peak) * safe + minOf(79L, peak) * moderate + peak * loud
+                        row.get(6).integer(minSum..maxSum)
                     }
                     posture -> {
                         require(timestamp in PostureLog.MIN_VALID_UTC..(latest / 1000))

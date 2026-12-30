@@ -78,10 +78,14 @@ internal fun mobilityCount(record: JSONObject) =
     }
     if (hearing) {
         val live = s.frame.obj("listeningLive")
-        val volume = live.number("volumePct")?.takeIf { s.online && live.optBoolean("active") && it in 0..100 }
+        val volume = live.number("volumePct")?.takeIf { s.online && live.optBoolean("active") && it in 1..100 }
         ListeningLive(volume, live.str("mode"))
         HealthTrend(buckets, true, tr("连接耳机播放音频后，这里会显示听音时长。", "Listen with your earbuds to see the duration here."))
-        Hint(tr("记录系统音量和时长，无法推算实际声压。", "Records system volume and duration. Actual sound pressure is unknown."))
+        val (low, moderate, high) = ListeningVolumeBand.entries.map { "${it.range.first}%–${it.range.last}%" }
+        Hint(tr(
+            "当前按系统音量分档，较低 $low，中等 $moderate，较高 $high。无法据此推算实际声压。",
+            "Current system volume bands are $low (lower), $moderate (moderate) and $high (higher). Actual sound pressure is unknown.",
+        ))
         var clear by remember { mutableStateOf(false) }
         kit.Panel {
             kit.CommandRow(

@@ -3,6 +3,7 @@ package dev.pedroz.opods
 import java.time.Instant
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ListeningHealthLogTest {
@@ -11,6 +12,13 @@ class ListeningHealthLogTest {
         assertEquals(0, listeningVolumePct(1, 5, true))
         assertEquals(0, listeningVolumePct(0, 15, false))
         assertEquals(0, listeningVolumePct(5, 0, false))
+    }
+
+    @Test fun systemVolumeUsesInclusiveUpperLimitsAndIgnoresSilence() {
+        for (pct in 1..20) assertEquals(ListeningVolumeBand.LOW, ListeningVolumeBand.fromPercent(pct))
+        for (pct in 21..50) assertEquals(ListeningVolumeBand.MODERATE, ListeningVolumeBand.fromPercent(pct))
+        for (pct in 51..100) assertEquals(ListeningVolumeBand.HIGH, ListeningVolumeBand.fromPercent(pct))
+        for (pct in listOf(-1, 0, 101)) assertNull(ListeningVolumeBand.fromPercent(pct))
     }
 
     @Test fun localMidnightSplitsPlaybackEvenWithFractionalOffset() {
