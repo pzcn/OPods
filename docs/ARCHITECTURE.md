@@ -48,7 +48,7 @@ flowchart TD
 | [wire.rs](../native/engine/src/wire.rs) | 编解码协议帧，处理分包与粘包 |
 | [catalog.rs](../native/engine/src/catalog.rs) | 合并内置配置、在线白名单和项目覆盖项，按产品 ID 核对型号和别名 |
 | [oplus/](../native/engine/src/oplus/) | 识别设备、安排查询、解析应答和主动上报，校验写入条件并跟踪确认结果 |
-| [endurance.rs](../native/engine/src/endurance.rs) | 按左右耳及播放模式保留最近的有效掉电区间，估算满电听音时长。由 Android 按设备保存模型 |
+| [endurance.rs](../native/engine/src/endurance.rs) | 按左右耳和播放模式估算满电听音时长，结合连续掉电速率预测剩余时间。由 Android 按设备保存模型 |
 | [testkit.rs](../native/engine/src/testkit.rs) | 用内存中的模拟外设生成演示快照，供界面和协议测试使用 |
 | [bridge/src/lib.rs](../native/bridge/src/lib.rs) | 通过 JNI 同步接收会话编号、请求、字节和单调时钟，返回序列化的处理结果 |
 
@@ -82,6 +82,8 @@ JNI 层同时只管理一个活动的 `Driver`。真机使用 `Oplus`，演示�
 Rust 按设备和连接会话保存状态。每次重连分配新的会话标识，快照携带递增版本。切换耳机时，丢弃旧会话迟到的响应，避免把前一副耳机的电量或设置显示到当前设备上。
 
 [仪表盘](../android/app/src/main/kotlin/dev/pedroz/opods/Dashboard.kt)按设备保存自定义布局。默认布局在可用的降噪和多设备连接卡之后放置全宽的「听音与电量」，再并排显示编码与固件、白噪音，其余功能按优先级成对加入。已保存的布局可继续显示独立的听音和电量小卡。用户主动隐藏全部卡片时保存空列表，恢复默认时移除该设备的布局记录。
+
+[续航预测](../android/app/src/main/kotlin/dev/pedroz/opods/PlaybackForecast.kt)由仪表盘和电量详情共用。PowerSession 分别累计两耳在同一电量读数下的播放时间。前台只读取会话快照，按单调时钟在一格电量内估算进度，不发起额外查询，也不把推算值写回训练数据。
 
 [历史卡片](../android/app/src/main/kotlin/dev/pedroz/opods/DashboardHealth.kt)在页面切换期间复用当前设备的听音、姿态和电量记录。详情页返回动画和预测性返回预览可直接读取缓存，切换设备或恢复备份时清理旧数据。
 

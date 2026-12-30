@@ -62,6 +62,25 @@ class PowerSessionTest {
         assertEquals(1L, session.diagnostics().getJSONArray("lastRead").getLong(0))
     }
 
+    @Test fun interpolationOnlyAccumulatesPlaybackUntilEachEarChangesLevel() {
+        val right = snap.getJSONArray("parts").getJSONObject(1)
+        right.put("charging", false).put("wear", 3)
+        fun sample(min: Int, audio: String, report: Boolean = true): List<Long> {
+            session.sample(snap, audio, min * 60_000L, min * 60_000L, if (report) frame() else null)
+            val played = session.diagnostics().getJSONArray("playedMs")
+            return List(2) { played.getLong(it) / 60_000L }
+        }
+        assertEquals(listOf(0L, 0L), sample(0, "playing"))
+        assertEquals(listOf(6L, 6L), sample(6, "playing"))
+        assertEquals(listOf(9L, 9L), sample(9, "idle", false))
+        assertEquals(listOf(9L, 9L), sample(15, "playing", false))
+        right.put("percent", 69)
+        assertEquals(listOf(12L, 0L), sample(18, "playing"))
+        assertEquals(listOf(14L, 2L), sample(20, "call", false))
+        assertEquals(listOf(14L, 2L), sample(26, "playing", false))
+        assertEquals(listOf(0L, 0L), sample(40, "playing"))
+    }
+
     @Test fun stalePredictionsExpireWithoutInventingNewSamples() {
         val estimate = JSONObject("""{"minutes":[180,95],"diagnostics":{"lastRead":[1,600001]}}""")
         assertFalse(expireMinutes(estimate, 900001))

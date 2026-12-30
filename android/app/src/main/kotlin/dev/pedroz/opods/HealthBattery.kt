@@ -232,6 +232,18 @@ internal fun batteryHistory(window: BatteryWindow): BatteryHistory {
     if (!s.ready || s.preview) return
     val compare = "anc" in s.keys
     val mode = s.playbackProfile
+    val forecast = currentForecast()
+    if (forecast != null) {
+        Section(tr("续航预测", "Playback estimate"))
+        kit.Panel {
+            RemainingPlayback(forecast)
+            if (compare) {
+                DeviceDivider()
+                ModeComparison(forecast)
+            }
+        }
+        if (compare) return
+    }
     Section(tr("满电听音时长", "Playback on a full charge"))
     kit.Panel {
         if (compare) {
@@ -242,6 +254,78 @@ internal fun batteryHistory(window: BatteryWindow): BatteryHistory {
             if (compare) tr("降噪关闭", "ANC off") else null,
             s.fullPlayback("normal"), compare && mode == "normal",
         )
+    }
+}
+
+@Composable private fun Screen.RemainingPlayback(forecast: PlaybackForecast) {
+    val left = forecast.left
+    val right = forecast.right
+    val subject = when {
+        left == null -> tr("右耳", "Right") + " · ${right?.percent}%"
+        right == null -> tr("左耳", "Left") + " · ${left.percent}%"
+        else -> tr("双耳佩戴", "Both earbuds")
+    }
+    val mode = when {
+        "anc" !in s.keys -> null
+        forecast.profile == "normal" -> tr("降噪关闭", "ANC off")
+        s.value("anc") in transparencyModes -> tr("通透模式", "Transparency")
+        else -> tr("降噪开启", "ANC on")
+    }
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        kit.Label(tr("预计还能听", "Estimated playback left"), size = 14, color = colors.muted)
+        kit.Label(healthDuration(forecast.minutes * 60), size = 28, bold = true)
+        kit.Label(listOfNotNull(subject, mode).joinToString(" · "), size = 13, color = colors.muted)
+        if (left != null && right != null) {
+            FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((name, ear) in listOf(tr("左耳", "Left") to left, tr("右耳", "Right") to right)) {
+                    Column {
+                        kit.Label("$name ${ear.percent}%", size = 13, color = colors.muted)
+                        kit.Label(healthDuration(ear.minutes * 60), size = 16, bold = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun Screen.ModeComparison(forecast: PlaybackForecast) {
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            kit.Label(tr("播放模式", "Mode"), Modifier.weight(1f), 12, colors.muted)
+            kit.Label(tr("预计剩余", "Remaining"), Modifier.weight(1f), 12, colors.muted)
+            kit.Label(tr("满电续航", "Full charge"), Modifier.weight(1f), 12, colors.muted)
+        }
+        for (mode in listOf("anc", "normal")) {
+            val full = s.fullPlayback(mode)
+            val current = mode == forecast.profile
+            val tint = if (current) colors.primary else colors.text
+            val remaining = forecast.minutesFor(mode)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    kit.Label(if (mode == "anc") tr("降噪或通透", "ANC or transparency") else tr("降噪关闭", "ANC off"),
+                        size = 13, color = tint, bold = current)
+                    if (current) kit.Label(tr("当前", "Current"), size = 11, color = tint)
+                }
+                kit.Label(remaining?.let { healthDuration(it * 60) } ?: tr("记录中", "Collecting data"),
+                    Modifier.weight(1f), 13, if (remaining == null) colors.muted else tint, bold = current)
+                val fullMinutes = when {
+                    forecast.left == null -> full?.right
+                    forecast.right == null -> full?.left
+                    full?.left != null && full.right != null -> full.minutes
+                    else -> null
+                }
+                kit.Label(fullMinutes?.let { healthDuration(it * 60) } ?: "—",
+                    Modifier.weight(1f), 13, tint, bold = current)
+            }
+        }
+        forecast.gainWithoutAnc?.let { minutes ->
+            val extra = healthDuration(minutes * 60)
+            val hint = if (s.value("anc") in transparencyModes)
+                tr("关闭通透预计可多听 $extra", "Turning transparency off could add $extra of playback")
+            else tr("关闭降噪预计可多听 $extra", "Turning ANC off could add $extra of playback")
+            kit.Label(hint, size = 13, color = colors.primary)
+        }
     }
 }
 

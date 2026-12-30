@@ -58,10 +58,15 @@ private data class PowerState(
     val game: Int?,
 )
 
+internal const val POWER_FRESH_MS = 15 * 60_000L
+
 internal class PowerSession(val address: String, val id: Long) {
     private var previous: PowerState? = null
     private val supplemental = BooleanArray(2)
     private val lastRead = LongArray(2) { -1 }
+    private val lastLevel = arrayOfNulls<Int>(2)
+    private var sampledAt = 0L
+    private val playedMs = LongArray(2)
     private val intervals = arrayOfNulls<Long>(2)
     private val queries = IntArray(2)
     private val pushes = IntArray(2)
@@ -89,9 +94,11 @@ internal class PowerSession(val address: String, val id: Long) {
         val playing = audio == "playing" || remote || onboard
         val caps = snapshot.optJSONArray("capabilities")
         val hasWear = caps == null || caps.length() == 0 || (0 until caps.length()).any { caps.optInt(it) == 4 }
+        val old = previous
         val active = List(2) {
             val ear = parts[it]
-            ear.worn || (!hasWear && playing && !ear.docked && ear.percent != null)
+            val paused = audio == "idle" && old?.active?.get(it) == true
+            ear.worn || (!hasWear && (playing || paused) && !ear.docked && ear.percent != null)
         }
         val mode = when {
             audio == "end" -> "end"
@@ -103,7 +110,19 @@ internal class PowerSession(val address: String, val id: Long) {
         }
         val state = PowerState(parts.map { it.percent }, parts.map { it.charging }, parts.map { it.wear },
             active, target, mode, anc, value("codec"), value("spatial"), value("game") ?: value("gaming"))
-        if (reading == null && previous == state) return null
+        if (reading == null && old == state) return null
+        // Integrate playback between readings, not time since the last poll. Equal
+        // readings keep progress within a step. Each ear resyncs independently.
+        for (i in 0..1) {
+            if (old == null || !active[i] || !old.active[i] || old.levels[i] != state.levels[i] ||
+                elapsed < sampledAt || lastRead[i] < 0 || elapsed - lastRead[i] > POWER_FRESH_MS ||
+                (fresh[i] && supplemental[i] != (source == "fast"))) {
+                playedMs[i] = 0L
+            } else if (old.mode == "normal" || old.mode == "anc") {
+                playedMs[i] += elapsed - sampledAt
+            }
+        }
+        sampledAt = elapsed
         previous = state
         for (i in 0..1) if (fresh[i]) {
             supplemental[i] = source == "fast"
@@ -111,6 +130,7 @@ internal class PowerSession(val address: String, val id: Long) {
             if (source == "query") queries[i]++
             if (lastRead[i] >= 0 && elapsed > lastRead[i]) intervals[i] = elapsed - lastRead[i]
             lastRead[i] = elapsed
+            lastLevel[i] = parts[i].percent
         }
         return JSONObject()
             .put("time", time).put("elapsed", elapsed).put("session", id)
@@ -124,6 +144,11 @@ internal class PowerSession(val address: String, val id: Long) {
     // Freeze diagnostics before handing a sample to the database thread.
     fun diagnostics() = JSONObject()
         .put("lastRead", JSONArray(lastRead.toList()))
+        .put("sampledAt", sampledAt)
+        .put("playedMs", JSONArray(playedMs.toList()))
+        .put("levels", JSONArray(lastLevel.toList()))
+        .put("mode", previous?.mode)
+        .put("target", previous?.target)
         .put("intervals", JSONArray(intervals.toList()))
         .put("queries", JSONArray(queries.toList()))
         .put("pushes", JSONArray(pushes.toList()))
@@ -136,7 +161,7 @@ internal fun expireMinutes(estimate: JSONObject?, now: Long): Boolean {
     val seen = estimate.optJSONObject("diagnostics")?.optJSONArray("lastRead") ?: return false
     var changed = false
     for (i in 0..1) {
-        if (!minutes.isNull(i) && now - seen.optLong(i) > 15 * 60_000L) {
+        if (!minutes.isNull(i) && now - seen.optLong(i) > POWER_FRESH_MS) {
             minutes.put(i, JSONObject.NULL)
             changed = true
         }

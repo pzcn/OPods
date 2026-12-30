@@ -243,6 +243,63 @@ class PodsStateTest {
         assertEquals(FullPlayback(null, 330), estimate(2, "anc", 0, 330))
     }
 
+    private fun forecastState(): PodsState {
+        val state = session(json(
+            "controls" to json("anc" to control(5)),
+            "parts" to listOf(json("percent" to 60, "wear" to 3), json("percent" to 50, "wear" to 3),
+                json("percent" to 90, "charging" to true))))
+        return state.update(json("id" to 1, "endurance" to json(
+            "active" to listOf(true, true), "steps" to listOf(10, 10),
+            "fullMinutes" to json("anc" to listOf(375, 390), "normal" to listOf(450, 480)),
+            "diagnostics" to json("mode" to "anc", "target" to "anc", "sampledAt" to 0L,
+                "levels" to listOf(60, 50), "lastRead" to listOf(0L, 0L), "playedMs" to listOf(0L, 0L)))))
+    }
+
+    @Test fun playbackUsesFullChargeThenLiveRatesAndComparesTheSameEars() {
+        val s = forecastState()
+        val baseline = requireNotNull(s.playbackForecast(0))
+        assertEquals(EarForecast(60, 225, 270), baseline.left)
+        assertEquals(EarForecast(50, 195, 240), baseline.right)
+        assertEquals(195, baseline.minutes)
+        assertEquals(45, baseline.gainWithoutAnc)
+        assertEquals(190, s.playbackForecast(5 * 60_000L)?.minutes)
+
+        val estimate = s.frame.obj("endurance")
+        estimate.put("minutes", org.json.JSONArray("[180,210]"))
+        assertEquals(180, s.playbackForecast(0)?.minutes)
+        assertEquals(60, s.playbackForecast(0)?.gainWithoutAnc)
+        // A confirmed mode change can arrive ahead of its corresponding model update.
+        s.controls.obj("anc").put("value", 1)
+        assertEquals(240, s.playbackForecast(0)?.minutes)
+        assertNull(s.playbackForecast(0)?.gainWithoutAnc)
+        estimate.obj("diagnostics").put("target", "normal").put("mode", "idle")
+            .put("playedMs", org.json.JSONArray("[120000,120000]"))
+        assertEquals(178, s.playbackForecast(10 * 60_000L)?.minutes)
+        assertNull(s.playbackForecast(POWER_FRESH_MS + 1))
+    }
+
+    @Test fun playbackRequiresFreshHistoryForEveryActiveEarAndNeverCountsTheCase() {
+        val s = forecastState()
+        val estimate = s.frame.obj("endurance")
+        estimate.obj("fullMinutes").getJSONArray("anc").put(1, JSONObject.NULL)
+        assertNull(s.playbackForecast(0))
+        estimate.getJSONArray("active").put(1, false)
+        assertEquals(225, s.playbackForecast(0)?.minutes)
+        assertNull(s.playbackForecast(0)?.right)
+        estimate.obj("fullMinutes").remove("normal")
+        assertNull(s.playbackForecast(0)?.gainWithoutAnc)
+        estimate.obj("diagnostics").getJSONArray("playedMs").put(0, 60 * 60_000L)
+        assertEquals(188, s.playbackForecast(0)?.minutes) // At most one 10% step.
+        s.parts.getJSONObject(0).put("charging", true)
+        assertNull(s.playbackForecast(0))
+        assertEquals(375, s.fullPlayback()?.minutes)
+        s.parts.getJSONObject(0).put("charging", false).put("percent", 50)
+        assertNull(s.playbackForecast(0))
+        estimate.getJSONArray("active").put(0, false)
+        assertNull(s.playbackForecast(0))
+        assertNull(forecastState().update(json("id" to 0, "phase" to "idle")).playbackForecast(0))
+    }
+
     @Test fun eqOnlyTargetsExistingCurvesOrNewPresets() {
         val s = session(json("bands" to listOf(250, 500), "curves" to listOf(json("id" to 8))))
         assertTrue(s.accepts("curve", -1))

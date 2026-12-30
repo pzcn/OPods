@@ -122,7 +122,8 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
             BoxWithConstraints(stage.align(Alignment.CenterHorizontally).widthIn(max = 568.dp).fillMaxWidth(),
                 contentAlignment = Alignment.Center) {
                 val side = (maxWidth * .21f).coerceIn(54.dp, 72.dp)
-                val caseBand = 26.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
+                // The two lines share a fixed baseline with the L/R percentages and wear state.
+                val caseBand = 36.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
                 val preferred = when {
                     !hasVisual -> 116.dp
                     fixed || panes.tablet -> (maxWidth * .78f).coerceAtMost(352.dp)
@@ -142,9 +143,12 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
                         BatteryRing(0, Modifier.align(Alignment.BottomStart).width(side))
                         BatteryRing(1, Modifier.align(Alignment.BottomEnd).width(side))
                     }
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .padding(horizontal = side + 4.dp).padding(bottom = 2.dp),
-                        contentAlignment = Alignment.Center) { CaseCharge() }
+                    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .padding(horizontal = side + 4.dp).padding(bottom = 2.dp)
+                        .clickable { go(Page.Power) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        key(s.deviceId, s.session) { RemainingCharge() }
+                        CaseCharge()
+                    }
                 }
             }
             if (choose && s.phase !in connectingPhases) {
@@ -395,6 +399,19 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
     }
 }
 
+@Composable private fun Screen.RemainingCharge() {
+    val minutes = currentForecast()?.minutes
+    var last by remember { mutableStateOf(minutes) }
+    if (minutes != null) SideEffect { last = minutes }
+    AnimatedVisibility(minutes != null, enter = fadeIn(tween(180)), exit = fadeOut(tween(120))) {
+        val duration = healthDuration((minutes ?: last ?: return@AnimatedVisibility) * 60)
+        Row(Modifier.fitWidth(), verticalAlignment = Alignment.CenterVertically) {
+            kit.Label(tr("预计还能听 ", "Est. playback "), size = 12, color = colors.muted)
+            kit.Label(duration, size = 13, bold = true, color = colors.text)
+        }
+    }
+}
+
 @Composable private fun Screen.CaseCharge() {
     val part = s.parts.optJSONObject(2)
     val current = part?.number("percent")?.takeIf { it in 0..100 }
@@ -405,7 +422,7 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
     val cached = current == null && percent != null
     val c = colors
     val labelColor = if (charging) chargingColor else c.muted
-    Row(Modifier.clickable { go(Page.Power) }.fitWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fitWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (charging || cached) {
             Glyph(if (charging) R.drawable.ic_dash_bolt else R.drawable.ic_dash_history, labelColor, 15.dp)
             Spacer(Modifier.width(2.dp))

@@ -2596,6 +2596,49 @@ class ComposeScreenTest {
         }
     }
 
+    @Test @Config(qualifiers = "w332dp-h704dp-xhdpi")
+    fun dashboardForecastOpensTheSameLiveEstimateWithoutMovingTheCase() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA",
+            "savedDevices" to listOf(json("address" to "AA")),
+            "dashboards" to json("AA" to listOf("white"))))
+        fun connected(clip: Boolean) = demoFrame(clip).put("phase", "connected").put("address", "AA").also {
+            val device = it.getJSONObject("device")
+            if (!clip) device.obj("controls").obj("anc").put("value", 5)
+            device.put("parts", org.json.JSONArray(
+                """[{"percent":60,"wear":3},{"percent":50,"wear":3},{"percent":90}]"""))
+        }
+        vm.accept(connected(false))
+        val history: Dispatch = { method, _, done ->
+            done(if (method.endsWith("History")) HealthHistory() else true)
+        }
+        ui.setContent { OPodsApp(vm, history, MiuixKit) }
+        fun caseTop() = ui.onNodeWithText("充电盒", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        val top = caseTop()
+        ui.onNodeWithText("预计还能听", substring = true).assertDoesNotExist()
+        val now = android.os.SystemClock.elapsedRealtime()
+        val estimate = json("active" to listOf(true, true), "steps" to listOf(10, 10),
+            "fullMinutes" to json("anc" to listOf(375, 390), "normal" to listOf(450, 480)),
+            "diagnostics" to json("sampledAt" to now, "lastRead" to listOf(now, now),
+                "levels" to listOf(60, 50), "mode" to "idle", "target" to "anc"))
+        ui.runOnIdle { vm.accept(json("id" to 13L, "endurance" to estimate)) }
+        ui.mainClock.advanceTimeBy(450)
+        assertEquals(top, caseTop(), 1f)
+        val line = ui.onNodeWithText("预计还能听", substring = true, useUnmergedTree = true)
+        org.junit.Assert.assertTrue(line.fetchSemanticsNode().boundsInRoot.bottom <= top + 1f)
+        ui.onNodeWithText("3 小时 15 分").assertHasClickAction().performClick()
+        ui.onNodeWithText("续航预测").assertIsDisplayed()
+        ui.onAllNodesWithText("3 小时 15 分").onFirst().assertIsDisplayed()
+        ui.onNodeWithText("关闭降噪预计可多听 45 分钟").assertExists()
+        ui.onNodeWithText("降噪或通透").assertExists()
+        capture("playback-forecast")
+
+        ui.runOnIdle { vm.accept(connected(true).put("endurance", estimate)) }
+        ui.onNodeWithText("续航预测").assertExists()
+        ui.onNodeWithText("满电听音时长").assertExists()
+        ui.onNodeWithText("播放模式").assertDoesNotExist()
+        ui.onNodeWithText("关闭降噪预计可多听", substring = true).assertDoesNotExist()
+    }
+
     @Test fun fullBatteryLifeLight() = checkFullBatteryLife(MiuixKit)
 
     @Test @Config(qualifiers = "w332dp-h704dp-xhdpi")

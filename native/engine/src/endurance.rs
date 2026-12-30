@@ -142,7 +142,10 @@ impl History {
     // Preview this update during the session but commit it exactly once at the end.
     fn blend(&self, fit: &Fit) -> f64 {
         let weight = 0.5 * fit.hours.min(1.0);
+        // Several short sessions may already give a reliable full-charge
+        // baseline even though no individual session supported a regression.
         self.rate
+            .or_else(|| self.full_minutes(None).map(|m| 6000. / f64::from(m)))
             .map_or(fit.rate, |old| old + weight * (fit.rate - old))
     }
 
@@ -228,11 +231,12 @@ impl Ear {
     fn finish(&mut self) {
         if let Some(segment) = self.segment.take() {
             let history = &mut self.history[segment.mode as usize];
-            if let Some(span) = segment.playback_span() {
-                history.record(span);
-            }
+            // Blend against the same prior spans used for the live preview.
             if let Some(fit) = segment.fit() {
                 history.learn(&fit);
+            }
+            if let Some(span) = segment.playback_span() {
+                history.record(span);
             }
         }
         self.displayed = None;
@@ -440,6 +444,30 @@ mod tests {
             assert_eq!(p.full_minutes.anc, [None; 2]);
             assert_eq!(p.full_minutes.normal, [Some(300), Some(450)]);
         }
+    }
+
+    #[test]
+    fn first_live_fit_blends_with_short_session_history() {
+        let mut history = History::default();
+        for _ in 0..3 {
+            history.record(PlaybackSpan {
+                ms: 30 * MINUTE,
+                loss: 10,
+                intervals: 1,
+            });
+        }
+        assert_eq!(history.full_minutes(None), Some(300));
+        let mut fit = Fit {
+            hours: 0.5,
+            loss: 15.,
+            rate: 30.,
+        };
+        near(Some(history.blend(&fit)), 22.5);
+        fit.hours = 1.;
+        fit.loss = 30.;
+        history.learn(&fit);
+        near(history.rate, 25.);
+        assert_eq!(history.samples, 1);
     }
 
     #[test]
