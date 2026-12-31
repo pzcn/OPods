@@ -506,15 +506,16 @@ internal fun rememberAmbientTime(enabled: Boolean = true, speed: Float = 1f, fps
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val initial = time.floatValue
             val start = withInfiniteAnimationFrameNanos { it }
-            val interval = if (fps == 0) 0L else 1_000_000_000L / fps - 1_000_000L
+            // Sleep between capped frames instead of continually requesting vsync and
+            // discarding frames. Leave a small window for the next display callback.
+            val pause = if (fps > 0) (1000L / fps - 7L).coerceAtLeast(1L) else 0L
             var last = start
             while (true) {
-                withInfiniteAnimationFrameNanos { now ->
-                    if (now - last >= interval) {
-                        time.floatValue = initial + (now - start) / 1_000_000_000f * speed
-                        last = now
-                    }
-                }
+                val now = withInfiniteAnimationFrameNanos { it }
+                if (now > last) time.floatValue = initial + (now - start) / 1_000_000_000f * speed
+                // A paused frame clock can deliver the same timestamp repeatedly.
+                if (pause > 0L || now <= last) delay(maxOf(1L, pause))
+                last = now
             }
         }
     }
