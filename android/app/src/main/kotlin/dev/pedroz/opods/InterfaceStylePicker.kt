@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -42,7 +41,7 @@ internal enum class InterfaceStyle(val id: String, val label: String, val render
     }
 }
 
-@Composable internal fun InterfaceStylePicker(select: (String) -> Unit) {
+@Composable internal fun InterfaceStylePicker(appearance: Appearance, select: (String) -> Unit) {
     val fontScale = LocalDensity.current.fontScale
     val styles = InterfaceStyle.available.values
     BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
@@ -50,13 +49,13 @@ internal enum class InterfaceStyle(val id: String, val label: String, val render
         if (maxWidth < (40.dp + 44.dp * fontScale) * styles.size + 8.dp * (styles.size - 1)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (style in styles) {
-                    StyleCard(style, Modifier.fillMaxWidth(), horizontal = true, select)
+                    StyleCard(style, appearance, Modifier.fillMaxWidth(), horizontal = true, select)
                 }
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (style in styles) {
-                    StyleCard(style, Modifier.weight(1f), horizontal = false, select)
+                    StyleCard(style, appearance, Modifier.weight(1f), horizontal = false, select)
                 }
             }
         }
@@ -64,12 +63,13 @@ internal enum class InterfaceStyle(val id: String, val label: String, val render
 }
 
 @Composable private fun StyleCard(
-    style: InterfaceStyle, modifier: Modifier, horizontal: Boolean, select: (String) -> Unit,
+    style: InterfaceStyle, appearance: Appearance, modifier: Modifier,
+    horizontal: Boolean, select: (String) -> Unit,
 ) {
     val active = kit === style.renderer
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(kit.panelRadius)
     val edge by animateColorAsState(if (active) colors.primary else colors.divider.copy(alpha = .28f))
-    val fill by animateColorAsState(if (active) colors.primarySoft else colors.card)
+    val fill by animateColorAsState(if (active) lerp(colors.card, colors.primary, .075f) else colors.card)
     val card = modifier.clip(shape).background(fill).border(if (active) 2.dp else 1.dp, edge, shape)
         .radioChoice(active) { select(style.id) }
     val indicator: @Composable () -> Unit = {
@@ -82,21 +82,25 @@ internal enum class InterfaceStyle(val id: String, val label: String, val render
             if (active) Glyph(R.drawable.ic_card_check, colors.onPrimary, 13.dp)
         }
     }
+    val artwork: @Composable (Modifier) -> Unit = { area ->
+        if (active) StyleArtwork(style, area)
+        else style.renderer.Theme(appearance.copy(glass = GlassMode.Off)) { StyleArtwork(style, area) }
+    }
     if (horizontal) {
         Row(card.padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            StyleArtwork(style, Modifier.size(72.dp))
+            artwork(Modifier.size(78.dp, 66.dp))
             kit.Label(style.label, Modifier.weight(1f), size = 15, bold = active)
             indicator()
         }
     } else {
-        Column(card.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            StyleArtwork(style, Modifier.fillMaxWidth().height(120.dp))
-            Row(Modifier.padding(top = 10.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(card.padding(8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp, end = 6.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                kit.Label(style.label, Modifier.weight(1f), size = 15, bold = true)
                 indicator()
-                kit.Label(style.label, size = 14, bold = active)
             }
+            artwork(Modifier.fillMaxWidth().height(94.dp))
         }
     }
 }
@@ -110,18 +114,13 @@ internal enum class InterfaceStyle(val id: String, val label: String, val render
         painterResource(R.drawable.ic_dash_sliders),
         painterResource(R.drawable.ic_dash_settings),
     )
-    val dark = colors.surface.luminance() < .5f
-    val accent = when (style) {
-        InterfaceStyle.Prism -> if (dark) Color(0xFFB7AFFF) else Color(0xFF6350DE)
-        InterfaceStyle.Material -> if (dark) Color(0xFFD8B9FF) else Color(0xFF7041A4)
-        InterfaceStyle.Miuix -> if (dark) Color(0xFF409AFF) else Color(0xFF087AFC)
-    }
-    val paper = if (dark) Color(0xFF242530) else Color.White
-    val base = lerp(paper, accent, if (style == InterfaceStyle.Material) .15f else .09f)
-    val ink = if (dark) Color(0xFFE1E2F3) else Color(0xFF47465A)
+    val accent = colors.primary
+    val paper = colors.card
+    val base = lerp(colors.surface, accent, .055f)
+    val ink = colors.text
     Canvas(modifier.clip(RoundedCornerShape(15.dp)).background(base)) {
-        // A 100 × 100 design grid keeps the samples proportional in either layout.
-        val unit = size.minDimension / 100f
+        // A 144 × 100 design grid keeps the samples proportional in either layout.
+        val unit = minOf(size.width / 144f, size.height / 100f)
         withTransform({
             translate(center.x - 50f * unit, center.y - 50f * unit)
             scale(unit, unit, Offset.Zero)
@@ -140,15 +139,16 @@ internal enum class InterfaceStyle(val id: String, val label: String, val render
             }
         }
         val material = style == InterfaceStyle.Material
-        icon(buds, 27f, 25f, 25f, if (material) paper else accent)
-        if (material) icon(check, 79f, 25f, 10f, accent)
+        val spread = if (style == InterfaceStyle.Prism) 0f else 20f
+        icon(buds, 27f - spread, 25f, 25f, if (material) paper else accent)
+        if (material) icon(check, 79f + spread, 25f, 10f, accent)
         icons.forEachIndexed { i, painter ->
             val tint = when {
                 i != 1 -> ink.copy(.8f)
                 style == InterfaceStyle.Prism -> paper
                 else -> accent
             }
-            icon(painter, 50f + (i - 1) * 27f, 59f, 13f, tint)
+            icon(painter, 50f + (i - 1) * (27f + spread * .7f), 59f, 13f, tint)
         }
     }
 }
@@ -176,39 +176,46 @@ private fun DrawScope.prismSample(accent: Color, paper: Color) {
 }
 
 private fun DrawScope.materialSample(accent: Color, paper: Color, ink: Color) {
-    val center = Offset(27f, 25f)
-    repeat(8) { i -> rotate(45f * i, center) { drawCircle(accent, 8f, Offset(27f, 14f)) } }
+    sampleText(ink)
+    val center = Offset(7f, 25f)
+    repeat(8) { i -> rotate(45f * i, center) { drawCircle(accent, 8f, Offset(7f, 14f)) } }
     drawCircle(accent, 12f, center)
     // Material's checked thumb carries a tick. Its button group has shared outlines.
-    pill(52f, 13f, 39f, 24f, accent)
-    drawCircle(paper, 9f, Offset(79f, 25f))
+    pill(72f, 13f, 39f, 24f, accent)
+    drawCircle(paper, 9f, Offset(99f, 25f))
     val outline = ink.copy(.8f)
-    drawRect(accent.copy(.24f), Offset(36f, 48f), Size(28f, 22f))
-    drawRoundRect(outline, Offset(8f, 48f), Size(84f, 22f), CornerRadius(11f), style = Stroke(1.2f))
-    for (x in listOf(36f, 64f)) drawLine(outline, Offset(x, 48f), Offset(x, 70f), 1.2f)
-    splitTrack(accent, paper, 64f)
+    drawRect(accent.copy(.24f), Offset(30f, 48f), Size(40f, 22f))
+    drawRoundRect(outline, Offset(-11f, 48f), Size(122f, 22f), CornerRadius(11f), style = Stroke(1.2f))
+    for (x in listOf(30f, 70f)) drawLine(outline, Offset(x, 48f), Offset(x, 70f), 1.2f)
+    splitTrack(accent, paper, 64f, 20f)
 }
 
-private fun DrawScope.splitTrack(accent: Color, paper: Color, thumb: Float) {
-    pill(9f, 82f, thumb - 13f, 7f, accent)
-    pill(thumb + 4f, 82f, 87f - thumb, 7f, accent.copy(.24f))
+private fun DrawScope.splitTrack(accent: Color, paper: Color, thumb: Float, spread: Float = 0f) {
+    pill(9f - spread, 82f, thumb - 13f + spread, 7f, accent)
+    pill(thumb + 4f, 82f, 87f + spread - thumb, 7f, accent.copy(.24f))
     pill(thumb - 1.25f, 76.5f, 2.5f, 18f, accent)
     for (i in 0..4) {
-        val x = 13f + i * 18.5f
+        val x = 13f - spread + i * (18.5f + spread / 2)
         if (kotlin.math.abs(x - thumb) > 6f) drawCircle(if (x < thumb) paper else accent, 1f, Offset(x, 85.5f))
     }
 }
 
+private fun DrawScope.sampleText(ink: Color) {
+    pill(32f, 17f, 31f, 5f, ink.copy(.66f))
+    pill(32f, 28f, 22f, 4f, ink.copy(.24f))
+}
+
 private fun DrawScope.miuixSample(accent: Color, paper: Color, ink: Color) {
-    drawRoundRect(paper, Offset(9f, 7f), Size(36f, 36f), CornerRadius(12f))
+    sampleText(ink)
+    drawRoundRect(paper, Offset(-11f, 7f), Size(36f, 36f), CornerRadius(12f))
     // The liquid switch and slider have elongated white thumbs at rest.
-    pill(52f, 13.75f, 40.5f, 22.5f, accent)
-    pill(66.25f, 16f, 24f, 18f, Color.White)
-    pill(7f, 47f, 86f, 24f, lerp(paper, ink, .1f))
-    pill(35f, 50f, 30f, 20f, Color.Black.copy(.09f))
-    pill(35f, 49f, 30f, 20f, lerp(paper, Color.White, .14f))
-    pill(10f, 83.5f, 80f, 4f, ink.copy(.16f))
-    pill(10f, 83.5f, 46f, 4f, accent)
+    pill(72f, 13.75f, 40.5f, 22.5f, accent)
+    pill(86.25f, 16f, 24f, 18f, Color.White)
+    pill(-12f, 47f, 124f, 24f, lerp(paper, ink, .1f))
+    pill(30f, 50f, 40f, 20f, Color.Black.copy(.09f))
+    pill(30f, 49f, 40f, 20f, lerp(paper, Color.White, .14f))
+    pill(-10f, 83.5f, 120f, 4f, ink.copy(.16f))
+    pill(-10f, 83.5f, 66f, 4f, accent)
     pill(44f, 79f, 24f, 16f, Color.Black.copy(.11f))
     pill(44f, 77.5f, 24f, 16f, Color.White)
 }

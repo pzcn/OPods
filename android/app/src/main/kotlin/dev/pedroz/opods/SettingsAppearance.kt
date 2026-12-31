@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.AdaptiveIconDrawable
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -28,7 +29,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -59,112 +60,38 @@ private val presets get() = linkedMapOf(
     0xFF2E7D32L to tr("森绿", "Forest"), 0xFFD95D1EL to tr("琥珀橙", "Amber"),
     0xFFC8324BL to tr("绯红", "Crimson"), 0xFF546E7AL to tr("岩灰", "Slate"),
 )
+private val hueSpectrum = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
 private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 
 @Composable internal fun Screen.ThemeSettings() {
-    fun theme(k: String, v: Any) = command("theme", k to v)
-    val modes = listOf("system", "light", "dark")
-    val styles = listOf("vivid", "tinted", "soft", "monochrome")
-    val names = listOf(tr("鲜明", "Vivid"), tr("着色", "Tinted"), tr("轻柔", "Soft"), tr("单色", "Mono"))
-    val style = styles.indexOf(env.str("colorStyle")).coerceAtLeast(0)
-    val floating = env.optBoolean("floatingBar", true)
     val seed = env.optLong("seedColor", DEFAULT_SEED_COLOR) and 0xFFFFFFFFL
     val dynamic = env.optBoolean("dynamic") && env.optInt("accent") != 0
-    val active = Color(if (dynamic) env.optInt("accent") else seed.toInt())
+    val appearance = Appearance(
+        dark = colors.surface.luminance() < .5f,
+        seed = Color(if (dynamic) env.optInt("accent") else seed.toInt()),
+        style = env.str("colorStyle", "vivid"),
+        black = env.optBoolean("pureBlack"),
+        glass = parseGlassMode(env.str("liquidGlass")),
+    )
 
-    Section(tr("界面风格", "Interface style"))
-    InterfaceStylePicker { theme("uiStyle", it) }
-    kit.Panel {
-        val icon = currentIcon()
-        Row(
-            Modifier.fillMaxWidth().clickable(role = Role.Button) { go(Page.Icons) }
-                .heightIn(min = 62.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BrandIcon(34.dp)
-            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                kit.Label(Page.Icons.title, Modifier.padding(end = 8.dp), size = 16, bold = true)
-                kit.Label(tr(icon.zh, icon.en), size = 14, color = colors.muted)
-            }
-            Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
-        }
-    }
+    ThemeHeading()
+    InterfaceStylePicker(appearance) { command("theme", "uiStyle" to it) }
 
     Section(tr("外观模式", "Appearance"))
-    kit.Panel {
-        Column(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 6.dp)) {
-            SegmentedTabs(
-                listOf(tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")),
-                modes.indexOf(env.str("theme")).coerceAtLeast(0),
-            ) { theme("value", modes[it]) }
-        }
-        kit.Toggle(tr("纯黑模式", "Pure black"), env.optBoolean("pureBlack"), icon = R.drawable.ic_dash_theme) {
-            theme("pureBlack", it)
-        }
-        if (kit.supportsGlass) {
-            kit.Divider()
-            val glassModes = listOf("off", "standard", "ultra")
-            val selected = glassModes.indexOf(env.str("liquidGlass")).takeIf { it >= 0 } ?: glassModes.lastIndex
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                kit.Label(tr("液态玻璃", "Liquid glass"), size = 16, bold = true)
-                SegmentedTabs(
-                    listOf(tr("关闭", "Off"), tr("轻量", "Light"), tr("极致", "Ultra")),
-                    selected,
-                ) { theme("liquidGlass", glassModes[it]) }
-            }
-        }
-    }
-
+    AppearanceModes(appearance)
     Section(tr("主题色", "Accent color"))
     kit.Panel {
         if (env.optInt("accent") != 0) {
-            kit.Toggle(tr("跟随系统配色", "Use system colors"), dynamic, icon = R.drawable.ic_dash_theme) {
-                theme("dynamic", it)
-            }
+            kit.Toggle(tr("跟随系统配色", "Use system colors"), dynamic) { command("theme", "dynamic" to it) }
+            kit.Divider()
         }
         AccentGrid(seed, dynamic)
     }
 
     Section(tr("色彩风格", "Color style"))
-    val dark = colors.surface.luminance() < .5f
-    val compactColors = LocalDensity.current.fontScale > 1.2f
-    styles.indices.chunked(if (compactColors) 1 else 2).forEach { row ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            row.forEach { i ->
-                val checked = style == i
-                val shape = RoundedCornerShape(20.dp)
-                val edge by animateColorAsState(if (checked) colors.primary else Color.Transparent)
-                kit.Panel(Modifier.weight(1f).clip(shape).border(1.5.dp, edge, shape)
-                    .radioChoice(checked) { theme("style", styles[i]) }) {
-                    Row(Modifier.padding(horizontal = 14.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        kit.Theme(Appearance(dark, active, styles[i], false)) {
-                            Swatch(colors.primary, checked, Modifier.size(36.dp))
-                        }
-                        kit.Label(names[i], size = 14, bold = checked)
-                    }
-                }
-            }
-        }
-    }
-
+    ColorStyles(appearance)
     Section(tr("界面与排版", "Layout & scale"))
-    ThemePreview(names[style], floating)
-    kit.Panel {
-        kit.Toggle(tr("悬浮底栏", "Floating navigation"), floating, icon = R.drawable.ic_card_phone) { theme("floatingBar", it) }
-        kit.Divider(66)
-        kit.Toggle(tr("列表图标底色", "Tint icon backgrounds"), env.optBoolean("filledIcons", true),
-            icon = R.drawable.ic_dash_grid) { theme("filledIcons", it) }
-        kit.Divider(16)
-        val scaleSteps = (85..135 step 5).toList()
-        val scaleLabels = scaleSteps.map { if (it == 100) tr("标准", "Default") else "$it%" }
-        val scaleIdx = ((env.optDouble("textScale", 1.0) * 100 - 85) / 5).roundToInt().coerceIn(scaleSteps.indices)
-        kit.Range(tr("字体缩放", "Text scale"), scaleIdx, scaleLabels, true) {
-            theme("textScale", scaleSteps[it] / 100.0)
-        }
-    }
+    LayoutSettings()
 
     kit.Action(tr("恢复默认主题", "Reset theme"), Modifier.fillMaxWidth()) {
         command(
@@ -183,6 +110,128 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     }
 }
 
+@Composable private fun Screen.ThemeHeading() {
+    val icon = currentIcon()
+    FlowRow(
+        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Section(tr("界面风格", "Interface style"))
+        Row(
+            Modifier.padding(top = 8.dp).clip(CircleShape).clickable(role = Role.Button) { go(Page.Icons) }
+                .semantics { if (icon.id == "default") stateDescription = tr(icon.zh, icon.en) }
+                .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BrandIcon(24.dp)
+            Column {
+                kit.Label(Page.Icons.title, size = 14, bold = true)
+                if (icon.id != "default") kit.Label(tr(icon.zh, icon.en), size = 12, color = colors.muted)
+            }
+            Glyph(R.drawable.ic_card_go, colors.muted, 14.dp)
+        }
+    }
+}
+
+@Composable private fun Screen.AppearanceModes(appearance: Appearance) {
+    val modes = listOf("system", "light", "dark")
+    kit.Panel {
+        SegmentedTabs(
+            listOf(tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")),
+            modes.indexOf(env.str("theme")).coerceAtLeast(0),
+            modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 4.dp),
+            compactLabels = listOf(tr("系统", "Auto"), tr("浅色", "Light"), tr("深色", "Dark")),
+        ) { command("theme", "value" to modes[it]) }
+        kit.Toggle(tr("纯黑模式", "Pure black"), appearance.black) { command("theme", "pureBlack" to it) }
+        if (kit.supportsGlass) {
+            kit.Divider()
+            val options = listOf("off", "standard", "ultra")
+            val selected = options.indexOfFirst { parseGlassMode(it) == appearance.glass }
+            val labels = listOf(tr("关闭", "Off"), tr("轻量", "Light"), tr("极致", "Ultra"))
+            val title = tr("液态玻璃", "Liquid glass")
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                val picker: @Composable () -> Unit = {
+                    SegmentedTabs(labels, selected) {
+                        command("theme", "liquidGlass" to options[it])
+                    }
+                }
+                val controlWidth = maxWidth * .62f
+                if (controlWidth >= 144.dp && segmentsFit(labels, controlWidth, 16.dp) &&
+                    segmentsFit(listOf(title), maxWidth - controlWidth, 12.dp, size = 16)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        kit.Label(title, Modifier.weight(1f), size = 16)
+                        Box(Modifier.width(controlWidth)) { picker() }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        kit.Label(title, size = 16)
+                        picker()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun Screen.ColorStyles(appearance: Appearance) {
+    val styles = listOf(
+        "vivid" to tr("鲜明", "Vivid"), "tinted" to tr("着色", "Tinted"),
+        "soft" to tr("轻柔", "Soft"), "monochrome" to tr("单色", "Mono"),
+    )
+    kit.Panel {
+        SettingsGrid(styles, minCellWidth = if (NativeLanguage.english) 56.dp else 46.dp, evenColumns = true) { (id, label) ->
+            val checked = appearance.style == id
+            val shape = RoundedCornerShape(14.dp)
+            val fill by animateColorAsState(if (checked) colors.primarySoft else Color.Transparent)
+            Column(
+                Modifier.fillMaxWidth().clip(shape).background(fill).radioChoice(checked) {
+                    command("theme", "style" to id)
+                }.padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (checked) PaletteSample(colors)
+                else kit.Theme(appearance.copy(style = id, glass = GlassMode.Off)) {
+                    PaletteSample(colors)
+                }
+                kit.Label(label, size = 13, color = if (checked) colors.primary else colors.text, bold = checked)
+            }
+        }
+    }
+}
+
+@Composable private fun PaletteSample(palette: Palette) {
+    Canvas(Modifier.size(48.dp, 26.dp)) {
+        val radius = size.height * .46f
+        listOf(palette.text, palette.primarySoft, palette.primary).forEachIndexed { index, color ->
+            val at = center.copy(x = center.x + (1 - index) * (center.x - size.height / 2))
+            drawCircle(palette.card, size.height / 2, at)
+            drawCircle(color, radius, at)
+        }
+    }
+}
+
+@Composable private fun Screen.LayoutSettings() {
+    val floating = env.optBoolean("floatingBar", true)
+    kit.Panel {
+        LayoutPreview(floating)
+        kit.Toggle(tr("悬浮底栏", "Floating navigation"), floating, icon = R.drawable.ic_card_phone) {
+            command("theme", "floatingBar" to it)
+        }
+        kit.Divider(66)
+        kit.Toggle(tr("列表图标底色", "Tint icon backgrounds"), env.optBoolean("filledIcons", true),
+            icon = R.drawable.ic_dash_grid) { command("theme", "filledIcons" to it) }
+        kit.Divider()
+        val scaleSteps = (85..135 step 5).toList()
+        val scaleLabels = scaleSteps.map { if (it == 100) tr("标准", "Default") else "$it%" }
+        val scaleIdx = ((env.optDouble("textScale", 1.0) * 100 - 85) / 5).roundToInt().coerceIn(scaleSteps.indices)
+        kit.Range(tr("字体缩放", "Text scale"), scaleIdx, scaleLabels, true) {
+            command("theme", "textScale" to scaleSteps[it] / 100.0)
+        }
+    }
+}
+
 @Composable private fun Screen.AccentGrid(seed: Long, dynamic: Boolean) {
     val haptics = LocalHapticFeedback.current
     val fixed = presets
@@ -195,33 +244,59 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
         if (seed !in fixed) add(seed)
     }
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
-    val swatches = fixed.keys + custom + 0L
-    SettingsGrid(swatches.toList()) { value ->
+    val cellWidth = if (NativeLanguage.english || custom.isNotEmpty()) 56.dp else 46.dp
+    SettingsGrid((fixed.keys + custom).toList(), minCellWidth = cellWidth) { value ->
         val checked = !dynamic && value == seed
-        val shape = RoundedCornerShape(16.dp)
-        val fill by animateColorAsState(if (checked) colors.primary.copy(.11f) else Color.Transparent)
-        Column(Modifier.fillMaxWidth().clip(shape).background(fill).semantics { selected = checked }
-            .combinedClickable(
-                role = if (value == 0L) Role.Button else Role.RadioButton,
-                onLongClickLabel = tr("编辑或删除", "Edit or delete"),
-                onLongClick = if (value in custom) ({ editing = value }) else null,
-                onClick = {
-                    if (value == 0L) editing = 0L
-                    else if (!checked) {
-                        haptics.tick()
-                        command("theme", "seed" to value, "dynamic" to false)
-                    }
-                }
-            ).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (value == 0L) {
-                Box(Modifier.size(46.dp).background(colors.surface, CircleShape), contentAlignment = Alignment.Center) {
-                    Glyph(R.drawable.ic_detail_add, colors.primary, 24.dp)
-                }
-            } else Swatch(Color(value.toInt()), checked, Modifier.size(46.dp))
-            val name = fixed[value] ?: if (value == 0L) tr("自定义", "Custom") else "#" + hexColor(value)
-            kit.Label(name, size = if (value in custom) 11 else 13, color = if (checked) colors.primary else colors.text, bold = checked)
+        val tint = Color(value.toInt())
+        val edge by animateColorAsState(if (checked) tint else Color.Transparent)
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).semantics { selected = checked }
+                .combinedClickable(
+                    role = Role.RadioButton,
+                    onLongClickLabel = tr("编辑或删除", "Edit or delete"),
+                    onLongClick = if (value in custom) ({ editing = value }) else null,
+                    onClick = {
+                        if (!checked) {
+                            haptics.tick()
+                            command("theme", "seed" to value, "dynamic" to false)
+                        }
+                    },
+                ).padding(vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                Modifier.size(42.dp).border(2.dp, edge, CircleShape).padding(4.dp)
+                    .background(tint, CircleShape).border(.6.dp, colors.text.copy(.10f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (checked) Glyph(R.drawable.ic_card_check, if (tint.luminance() > .3f) Color.Black else Color.White, 20.dp)
+            }
+            kit.Label(fixed[value] ?: "#" + hexColor(value), size = if (value in custom) 11 else 13,
+                color = if (checked) colors.primary else colors.text, bold = checked)
         }
+    }
+    kit.Divider()
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button) { editing = 0L }
+            .heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val ink = colors.text
+        Box(Modifier.size(26.dp).border(3.dp, Brush.sweepGradient(hueSpectrum), CircleShape),
+            contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(10.dp)) {
+                val stroke = 1.6.dp.toPx()
+                drawLine(ink, center.copy(x = 0f), center.copy(x = size.width), stroke)
+                drawLine(ink, center.copy(y = 0f), center.copy(y = size.height), stroke)
+            }
+        }
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            kit.Label(tr("自定义", "Custom"), Modifier.padding(end = 8.dp), size = 15)
+            if (custom.isNotEmpty()) kit.Label(tr("长按色块编辑", "Hold to edit"), size = 13, color = colors.muted)
+        }
+        Glyph(R.drawable.ic_card_go, colors.muted, 15.dp)
     }
     editing?.let { original ->
         var hex by rememberSaveable(original) { mutableStateOf(hexColor(if (original == 0L) seed else original)) }
@@ -253,7 +328,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Swatch(previewColor, false, Modifier.size(48.dp).border(1.dp, colors.divider, CircleShape))
+                    Spacer(Modifier.size(48.dp).background(previewColor, CircleShape).border(1.dp, colors.divider, CircleShape))
                     Box(Modifier.weight(1f)) {
                         kit.Input(tr("色值 (HEX)", "Hex color"), hex) { raw ->
                             val clean = raw.trim().removePrefix("#")
@@ -274,7 +349,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                 HsvGradientSlider(
                     label = tr("色相", "Hue"), degrees = true,
                     fraction = (hue / 360f).coerceIn(0f, 1f),
-                    gradient = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red),
+                    gradient = hueSpectrum,
                     onFractionChange = { applyHsv(it * 360f, sat, value) },
                 )
                 HsvGradientSlider(
@@ -367,22 +442,13 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     }
 }
 
-@Composable private fun Swatch(tint: Color, checked: Boolean, modifier: Modifier) {
-    Box(modifier.clip(CircleShape).background(tint), contentAlignment = Alignment.Center) {
-        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.5f)) {
-            Spacer(Modifier.weight(1f).fillMaxHeight().background(lerp(tint, Color.White, .65f)))
-            Spacer(Modifier.weight(1f).fillMaxHeight().background(lerp(tint, Color.Black, .4f)))
-        }
-        if (checked) Box(Modifier.fillMaxSize(.53f).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
-            Glyph(R.drawable.ic_card_check, lerp(tint, Color.Black, .25f), 15.dp)
-        }
-    }
-}
-
-@Composable private fun <T> SettingsGrid(items: List<T>, minCellWidth: Dp = 64.dp, cell: @Composable (T) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp)) {
-        val columnWidth = minCellWidth * LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val columns = ((maxWidth + 4.dp) / (columnWidth + 4.dp)).toInt().coerceIn(1, 4)
+@Composable private fun <T> SettingsGrid(
+    items: List<T>, minCellWidth: Dp, evenColumns: Boolean = false, cell: @Composable (T) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup().padding(10.dp)) {
+        val columnWidth = (minCellWidth * LocalDensity.current.fontScale.coerceAtLeast(1f)).coerceAtLeast(48.dp)
+        val capacity = ((maxWidth + 4.dp) / (columnWidth + 4.dp)).toInt().coerceIn(1, 4)
+        val columns = if (evenColumns && capacity == 3) 2 else capacity
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items.chunked(columns).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -394,80 +460,56 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     }
 }
 
-@Composable private fun ThemePreview(style: String, floating: Boolean) {
-    val scale = LocalDensity.current.fontScale
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-        val stack = maxWidth < 146.dp + 138.dp * scale
-        val summaryWidth = maxWidth - 150.dp
-        val summary: @Composable () -> Unit = {
-            Column(Modifier.widthIn(max = 196.dp),
-                horizontalAlignment = if (stack) Alignment.CenterHorizontally else Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    kit.Label("Aa", Modifier.alignByBaseline(), size = 38, bold = true)
-                    kit.Label("${(scale * 100).roundToInt()}%", Modifier.alignByBaseline(), size = 13, color = colors.muted)
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PreviewBadge(style, R.drawable.ic_dash_theme)
-                    PreviewBadge(if (floating) tr("悬浮", "Floating") else tr("固定", "Docked"), R.drawable.ic_card_phone)
-                }
-            }
-        }
-        if (stack) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            PreviewPhone(floating)
-            summary()
-        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            PreviewPhone(floating)
-            Box(Modifier.widthIn(max = summaryWidth)) { summary() }
-        }
-    }
-}
-
-@Composable private fun PreviewBadge(label: String, icon: Int) {
-    Row(Modifier.background(colors.card, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Glyph(icon, colors.primary, 16.dp)
-        kit.Label(label, size = 13, bold = true)
-    }
-}
-
-/** A local miniature. Its tab selection never changes the app navigation stack. */
-@Composable private fun PreviewPhone(floating: Boolean) {
+/** A local sample. Selecting a tab here never changes app navigation. */
+@Composable private fun LayoutPreview(floating: Boolean) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf(R.drawable.ic_pods_buds to tr("预览仪表盘", "Preview dashboard"),
+    val tabs = listOf(
+        R.drawable.ic_dash_grid to tr("预览仪表盘", "Preview dashboard"),
         R.drawable.ic_dash_sliders to tr("预览控制", "Preview controls"),
-        R.drawable.ic_dash_settings to tr("预览设置", "Preview settings"))
-    val shape = RoundedCornerShape(20.dp)
-    val inset by animateDpAsState(if (floating) 8.dp else 0.dp)
-    Box(Modifier.size(126.dp, 232.dp).shadow(6.dp, shape).background(colors.surface)
-        .border(1.dp, colors.muted.copy(.2f), shape)) {
-        Crossfade(tab, Modifier.fillMaxSize().padding(10.dp), label = "Appearance preview") { page ->
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Spacer(Modifier.width(42.dp).height(5.dp).background(colors.text, CircleShape))
-                if (page == 0) Box(Modifier.fillMaxWidth().height(78.dp)
-                    .background(colors.primary.copy(.1f), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
-                    Glyph(R.drawable.ic_pods_buds, colors.primary, 42.dp)
-                }
-                repeat(if (page == 0) 2 else 4) { i ->
-                    Row(Modifier.fillMaxWidth().height(32.dp).background(colors.card, RoundedCornerShape(10.dp)).padding(7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (page == 2) Glyph(tabs[i % 3].first, colors.primary, 12.dp)
-                        Spacer(Modifier.weight(1f).height(4.dp).background(colors.muted.copy(.35f), CircleShape))
-                        Box(Modifier.size(21.dp, 12.dp).background(if (i % 2 == 0) colors.primary else colors.muted.copy(.35f), CircleShape)
-                            .padding(2.dp), contentAlignment = if (i % 2 == 0) Alignment.CenterEnd else Alignment.CenterStart) {
-                            Spacer(Modifier.size(8.dp).background(colors.card, CircleShape))
-                        }
-                    }
+        R.drawable.ic_dash_settings to tr("预览设置", "Preview settings"),
+    )
+    val samples = listOf(
+        R.drawable.ic_card_listening to tr("今日听音", "Listening today"),
+        R.drawable.ic_card_gestures to tr("手势控制", "Gestures"),
+        R.drawable.ic_dash_stars to tr("播放动效", "Playback effects"),
+    )
+    val floatProgress by animateFloatAsState(if (floating) 1f else 0f, tween(220))
+    val inset = 12.dp * floatProgress
+    val scale = (LocalDensity.current.fontScale * 100).roundToInt()
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        Modifier.fillMaxWidth().padding(12.dp).clip(shape).background(colors.surface)
+            .border(1.dp, colors.text.copy(.07f), shape),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Crossfade(tab, label = "Layout sample") { page ->
+            Row(
+                Modifier.fillMaxWidth().padding(12.dp).background(colors.card, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DetailIcon(samples[page].first)
+                FlowRow(
+                    Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    kit.Label(samples[page].second, Modifier.padding(end = 8.dp), size = 16, bold = true)
+                    kit.Label("Aa  $scale%", size = 14, color = colors.muted)
                 }
             }
         }
-        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = inset, end = inset, bottom = inset)
-            .background(colors.card, RoundedCornerShape(inset * 3)).padding(3.dp)) {
+        val barShape = RoundedCornerShape(inset * 3)
+        Row(
+            Modifier.padding(bottom = inset).fillMaxWidth(1f - .26f * floatProgress)
+                .shadow(inset / 5, barShape, clip = true).background(colors.card).padding(3.dp).selectableGroup(),
+        ) {
             tabs.forEachIndexed { i, (glyph, label) ->
-                val fill by animateColorAsState(if (i == tab) colors.primary.copy(.14f) else Color.Transparent)
-                Box(Modifier.weight(1f).height(32.dp).clip(CircleShape).background(fill)
-                    .semantics { contentDescription = label }.selectable(i == tab, role = Role.Tab) { tab = i },
-                    contentAlignment = Alignment.Center) { Glyph(glyph, if (i == tab) colors.primary else colors.muted, 16.dp) }
+                val fill by animateColorAsState(if (i == tab) colors.primarySoft else Color.Transparent)
+                Box(
+                    Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(fill)
+                        .semantics { contentDescription = label }.selectable(i == tab, role = Role.Tab) { tab = i },
+                    contentAlignment = Alignment.Center,
+                ) { Glyph(glyph, if (i == tab) colors.primary else colors.muted, 21.dp) }
             }
         }
     }

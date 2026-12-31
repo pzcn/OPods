@@ -2491,6 +2491,87 @@ class ComposeScreenTest {
         capture("gestures-focus")
     }
 
+    @Test fun themeColorsFollowTheActiveSourceAndKeepCustomSwatchesEditable() {
+        var env = json(ONBOARDING_COMPLETE to true, "dynamic" to true, "accent" to 0xFFAA5588.toInt(),
+            "customColors" to listOf(0xFF235789L))
+        val changes = mutableListOf<org.json.JSONObject>()
+        val edit: Dispatch = { method, args, done ->
+            if (method == "theme") {
+                changes += args
+                env = env.merged(args)
+                if (args.has("seed")) env.put("seedColor", args.getLong("seed"))
+                if (args.has("style")) env.put("colorStyle", args.getString("style"))
+                vm.environment(env)
+            }
+            done(true)
+        }
+        vm.environment(env)
+        ui.setContent { OPodsApp(vm, edit, MiuixKit) }
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("主题与外观").performScrollTo().performClick()
+        ui.onNodeWithText("晴空蓝").performScrollTo().assertIsNotSelected()
+        ui.onNodeWithText("翠青").performScrollTo().performClick()
+        ui.onNodeWithText("翠青").assertIsSelected().performClick()
+        ui.runOnIdle {
+            assertEquals(false, changes.single().getBoolean("dynamic"))
+            assertEquals(0xFF006D61L, changes.single().getLong("seed"))
+        }
+        ui.onNodeWithText("轻柔").performScrollTo().performClick()
+        ui.onNodeWithText("轻柔").assertIsSelected()
+        ui.onNodeWithText("鲜明").assertIsNotSelected()
+        ui.onNodeWithText("#235789").performScrollTo().performClick()
+        ui.onNodeWithText("#235789").assertIsSelected().performTouchInput { longClick() }
+        ui.onNodeWithText("删除主题色").performClick()
+        ui.onNodeWithText("#235789").assertDoesNotExist()
+        ui.onNodeWithText("晴空蓝").assertIsSelected()
+        ui.onNodeWithText("轻柔").assertIsSelected()
+        ui.runOnIdle { assertEquals(0, changes.last().getJSONArray("customColors").length()) }
+    }
+
+    @Test fun layoutSampleTabsStayLocalAndReflectAppearanceChanges() {
+        var env = json(ONBOARDING_COMPLETE to true, "theme" to "dark", "textScale" to 1.15,
+            "seedColor" to 0xFF006D61L)
+        val changes = mutableListOf<org.json.JSONObject>()
+        val edit: Dispatch = { method, args, done ->
+            if (method == "theme") {
+                changes += args
+                env = env.merged(args)
+                vm.environment(env)
+            }
+            done(true)
+        }
+        vm.environment(env)
+        ui.setContent { OPodsApp(vm, edit, MiuixKit) }
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("主题与外观").performScrollTo().performClick()
+        capture("theme-dark")
+        ui.onNodeWithText("恢复默认主题").performScrollTo()
+        ui.onNodeWithContentDescription("预览仪表盘").assertIsSelected()
+        val sample = ui.onNodeWithContentDescription("预览控制").performScrollTo()
+        sample.performClick()
+        sample.assertIsSelected()
+        ui.onNodeWithText("手势控制").assertIsDisplayed()
+        ui.onNodeWithText("Aa  115%").assertIsDisplayed()
+        capture("theme-layout")
+        ui.runOnIdle { assertEquals(0, changes.size) }
+        ui.onNodeWithText("悬浮底栏").performScrollTo().performClick()
+        ui.onNodeWithText("列表图标底色").performScrollTo().performClick()
+        sample.assertIsSelected()
+        ui.runOnIdle {
+            assertEquals(2, changes.size)
+            assertEquals(false, changes[0].getBoolean("floatingBar"))
+            assertEquals(false, changes[1].getBoolean("filledIcons"))
+        }
+        capture("theme-docked")
+        ui.onNodeWithText("恢复默认主题").performScrollTo().performClick()
+        ui.runOnIdle {
+            val reset = changes.last()
+            assertEquals(true, reset.getBoolean("floatingBar"))
+            assertEquals(true, reset.getBoolean("filledIcons"))
+            assertEquals(1.0, reset.getDouble("textScale"), 0.0)
+        }
+    }
+
     @Test fun settingsHidesLiveEnabledSummaryAndCustomColorOpensMiuixDialog() {
         vm.environment(json(
             ONBOARDING_COMPLETE to true,
