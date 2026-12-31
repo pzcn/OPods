@@ -2,10 +2,8 @@ package dev.pedroz.opods
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.RuntimeShader
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -42,7 +40,6 @@ import kotlin.math.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
-import org.json.JSONObject
 
 internal object ProductBitmapCache {
     // Catalog downloads have unique paths and ModelStill names include the model revision.
@@ -498,149 +495,28 @@ internal inline fun DrawScope.inModelPane(width: Dp, paint: DrawScope.(Offset, S
     inset(left, 0f, extra - left, 0f) { paint(Offset(-left, 0f), canvasSize) }
 }
 
-@Composable internal fun Mist(
-    env: JSONObject, preview: Boolean, address: String? = null, modelWidth: Dp = Dp.Unspecified,
-) {
-    val reactive = env.optBoolean("musicReactive")
-    var spectrum by remember(address) { mutableStateOf(emptyList<Double>()) }
-    DisposableEffect(reactive, address) {
-        val meter = Live.music?.takeIf { reactive && !preview && address != null }
-        meter?.listen(address) { spectrum = it }
-        onDispose { meter?.listen(null, null) }
-    }
-    MistLayer(style = env.optInt("mistStyle"), modelWidth = modelWidth) { t ->
-        when {
-            !reactive -> emptyList()
-            preview -> List(4) { (sin(t * 4.0 + it * 0.8) + 1) / 2 }
-            else -> spectrum
-        }
-    }
-}
-
 /** Read in the draw phase. Pause off screen and continue from the same phase on return. */
 @Composable
-internal fun rememberAmbientTime(enabled: Boolean = true, speed: Float = 1f): FloatState {
+internal fun rememberAmbientTime(enabled: Boolean = true, speed: Float = 1f, fps: Int = 30): FloatState {
     val owner = LocalLifecycleOwner.current
     val time = remember { mutableFloatStateOf(0f) }
     val leaving = LocalPageLeaving.current
-    LaunchedEffect(owner, leaving, enabled, speed) {
+    LaunchedEffect(owner, leaving, enabled, speed, fps) {
         if (!enabled || leaving || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val initial = time.floatValue
-            val start = withFrameMillis { it }
+            val start = withInfiniteAnimationFrameNanos { it }
+            val interval = if (fps == 0) 0L else 1_000_000_000L / fps - 1_000_000L
+            var last = start
             while (true) {
-                withFrameMillis { time.floatValue = initial + (it - start) * speed / 1000f }
-                kotlinx.coroutines.delay(26)
+                withInfiniteAnimationFrameNanos { now ->
+                    if (now - last >= interval) {
+                        time.floatValue = initial + (now - start) / 1_000_000_000f * speed
+                        last = now
+                    }
+                }
             }
         }
     }
     return time
 }
-
-@Composable internal fun MistLayer(
-    style: Int,
-    speed: Float = 1f,
-    active: Boolean = true,
-    modelWidth: Dp = Dp.Unspecified,
-    bands: (Float) -> List<Double> = { emptyList() },
-) {
-    val context = LocalContext.current
-    val time by rememberAmbientTime(enabled = active, speed = speed)
-    val primary = colors.primary
-    val dark = colors.surface.luminance() < 0.35f
-    val mist = remember { if (Build.VERSION.SDK_INT >= 33) createMist(context) else null }
-    val gradient = remember(primary) { listOf(primary.copy(.24f), Color.Transparent) }
-    Canvas(Modifier.fillMaxSize()) {
-        val t = time
-        val levels = bands(t)
-        inModelPane(modelWidth) { origin, canvasSize ->
-            if (mist != null) {
-                mist.draw(this, origin.x, canvasSize.width, primary, dark, style, t, levels)
-            } else {
-                val sizeBase = size.minDimension * (0.52f + (levels.maxOrNull()?.toFloat() ?: 0f) * .2f)
-                for (i in 0..2) {
-                    val a = t * (.6f + style * .15f) + i * 2.09f
-                    val pos = center + Offset(cos(a) * size.width * .19f, sin(a) * size.height * .12f)
-                    drawCircle(Brush.radialGradient(gradient, pos, sizeBase), sizeBase, pos)
-                }
-            }
-        }
-    }
-}
-
-private fun interface MistPainter {
-    fun draw(
-        scope: DrawScope, left: Float, width: Float, primary: Color, dark: Boolean, style: Int,
-        time: Float, levels: List<Double>,
-    )
-}
-
-internal fun mistTint(color: Color, hueShift: Float, dark: Boolean): Color {
-    val hsl = FloatArray(3)
-    androidx.core.graphics.ColorUtils.colorToHSL(color.toArgb(), hsl)
-    hsl[0] = (hsl[0] + hueShift + 360f) % 360f
-    hsl[1] = (hsl[1] * 1.8f).coerceIn(0f, 0.78f)
-    hsl[2] = if (dark) 0.45f else 0.56f
-    return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
-}
-
-@RequiresApi(33)
-private fun createMist(context: android.content.Context): MistPainter? = runCatching {
-    val shader = RuntimeShader(context.resources.openRawResource(R.raw.mist).bufferedReader().use { it.readText() })
-    val paint = android.graphics.Paint().apply { this.shader = shader }
-    val x = FloatArray(4)
-    val y = FloatArray(4)
-    val radius = FloatArray(4)
-    val power = FloatArray(4)
-    shader.setFloatUniform("uFocus0", FloatArray(4) { 6f })
-    var previousSize = androidx.compose.ui.geometry.Size.Unspecified
-    var previousColor = Color.Unspecified
-    var previousDark = false
-    var previousStyle = Int.MIN_VALUE
-    var previousCount = -1
-    MistPainter { scope, left, width, primary, dark, style, time, bands ->
-        if (scope.size != previousSize) {
-            previousSize = scope.size
-            shader.setFloatUniform("uSize", scope.size.width, scope.size.height)
-        }
-        if (style != previousStyle) {
-            previousStyle = style
-            shader.setFloatUniform("uStyle", style.toFloat())
-        }
-        if (primary != previousColor || dark != previousDark) {
-            previousColor = primary
-            previousDark = dark
-            val key = mistTint(primary, -8f, dark)
-            val fill = mistTint(primary, 32f, dark)
-            shader.setFloatUniform("uDark", if (dark) 1f else 0f)
-            shader.setFloatUniform("uKey", key.red, key.green, key.blue)
-            shader.setFloatUniform("uFill", fill.red, fill.green, fill.blue)
-        }
-        shader.setFloatUniform("uTime", time)
-        val count = if (bands.isEmpty()) 0 else 4
-        if (count != previousCount) {
-            previousCount = count
-            shader.setFloatUniform("uCount", count.toFloat())
-        }
-        if (bands.isNotEmpty()) {
-            // The meter reports 16 bands, the preview 4. Group in place without per-frame lists.
-            val step = max(1, bands.size / 4)
-            for (i in 0..3) {
-                val angle = time * .34f + i * 1.57f
-                x[i] = cos(angle)
-                y[i] = sin(angle)
-                radius[i] = .12f + ((time + i * .22f) % .9f) * .46f
-                val first = i * step
-                val end = min(bands.size, first + step)
-                var sum = 0.0
-                for (j in first until end) sum += bands[j]
-                power[i] = if (end > first) (sum / (end - first)).toFloat() else 0f
-            }
-            shader.setFloatUniform("uX0", x)
-            shader.setFloatUniform("uY0", y)
-            shader.setFloatUniform("uRadius0", radius)
-            shader.setFloatUniform("uPower0", power)
-        }
-        scope.drawContext.canvas.nativeCanvas.drawRect(left, 0f, left + width, scope.size.height, paint)
-    }
-}.getOrNull()

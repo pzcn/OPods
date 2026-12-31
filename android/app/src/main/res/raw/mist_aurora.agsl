@@ -1,0 +1,30 @@
+uniform shader uField;
+uniform float2 uGrid;
+uniform float uBlend;
+
+float silk(float x, float y, float phase, float lift, float direction) {
+    float t = uTime * .69 + phase;
+    float curve = .105 * sin(5.8 * x + t) + .047 * sin(10.4 * x - .78 * t);
+    float ripple = sin(21. * x + t + 2.3 * sin(6.2 * x - .83 * t));
+    float hem = y - direction * (curve + ripple * (.011 + .012 * uBands.y)) + lift;
+    float width = .05 + .025 * (.5 + .5 * cos(x * 11. + t));
+    float d = hem / width;
+    float strand = field(float2(58. * x + 1.7 * d + .6 * t, 3.1 + t * .51));
+    float body = exp2(-d * d * .45) * (.63 + .28 * strand);
+    float seam = exp2(-d * d * 6.) * (.31 + .16 * strand);
+    float curtain = exp2(-d * d * .092) * (.24 + (.18 + .16 * uBands.z) * strand);
+    return body + seam + curtain;
+}
+
+half4 main(float2 coord) {
+    float2 p = pointAt(coord);
+    if (abs(p.y) >= .41 || abs(p.x) >= .81) return half4(0.);
+    float2 pair = uField.eval(float2((p.x / 1.6 + .5) * uGrid.x, .5)).rg;
+    float lift = (mix(pair.x, pair.y, uBlend) - .5) * .31;
+    float x = p.x + .065 * p.y;
+    float nearBand = silk(x, p.y + .125 * x - .027, 0., lift, 1.);
+    float farBand = silk(x + .05, p.y - .09 * x + .057, 1.47, lift * .62, -1.);
+    float edge = 1. - smoothstep(.25, .73, abs(p.x));
+    float hue = .45 + .22 * sin(5.5 * x + .42 * uTime) + .32 * (nearBand - farBand);
+    return tint(p, (nearBand + .69 * farBand) * edge, hue, .19 * nearBand * nearBand);
+}

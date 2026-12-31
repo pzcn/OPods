@@ -293,7 +293,7 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
     IntroPanels(leading = {
         val backdrop = rememberLayerBackdrop(backgroundColor = colors.surface)
         Box(Modifier.matchParentSize().layerBackdrop(backdrop).background(colors.surface)) {
-            MistLayer(style = 0, speed = .28f, active = true)
+            MistLayer(speed = .28f)
         }
         BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
             WelcomeMark(maxHeight, backdrop, exit = 0f, animate = false, caption = false)
@@ -513,9 +513,9 @@ private fun interval(t: Float, start: Float, end: Float, easing: Easing = FastOu
                     if (effectMode != 0) {
                         Section(tr("动效样式", "Style"))
                         SegmentedTabs(
-                            listOf(tr("漫雾", "Drift"), tr("潮汐", "Tide"), tr("旋流", "Swirl")),
-                            env.optInt("mistStyle").coerceIn(0, 2),
-                        ) { command("playbackEffect", "mistStyle" to it) }
+                            MistStyle.entries.map { it.label() },
+                            MistStyle.entries.indexOf(env.mistStyle()),
+                        ) { command("playbackEffect", "mistStyle" to MistStyle.entries[it].id) }
                     }
                     Section(tr("主题模式", "Appearance"))
                     val modes = listOf("system" to tr("跟随系统", "System"), "light" to tr("浅色", "Light"), "dark" to tr("深色", "Dark"))

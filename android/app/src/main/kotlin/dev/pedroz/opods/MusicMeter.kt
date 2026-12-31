@@ -38,8 +38,11 @@ internal class MusicMeter(private val app: Application) : AutoCloseable {
             app.prefs().getBoolean("musicReactive", false) &&
             app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (!active) {
-            capture?.close()
-            capture = null
+            if (capture != null) {
+                capture?.close()
+                capture = null
+                sink?.invoke(emptyList())
+            }
         } else if (capture == null) {
             capture = Capture { source, levels ->
                 // A late sample from the previous route must not animate its successor.
@@ -118,7 +121,7 @@ internal class MusicMeter(private val app: Application) : AutoCloseable {
 /** One capture sends 16 independent levels in 0..1, from bass to treble. */
 internal class MusicSpectrum(captureRateMilliHz: Int = 24_000) {
     // Give the first four FFT bins at 44.1/48 kHz (1024 samples) their own
-    // directions. Above them, each band spans approximately half an octave.
+    // bands. Above them, each band spans approximately half an octave.
     private val upperHz = intArrayOf(
         65, 110, 155, 210, 300, 420, 600, 850,
         1200, 1700, 2400, 3400, 4800, 6800, 9600, 14000,

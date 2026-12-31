@@ -1,0 +1,20 @@
+uniform shader uField;
+uniform float2 uGrid;
+uniform float uBlend;
+
+half4 main(float2 coord) {
+    float2 p = pointAt(coord);
+    if (abs(p.y) >= .41 || abs(p.x) >= .81) return half4(0.);
+    float2 wind = float2(.12, .19) * uTime;
+    float2 flow = float2(field(3.1 * p + wind + 5.23), field(3.5 * p - wind.yx + 8.72)) - .5;
+    float2 uv = (p + flow * .052) / float2(1.6, .9) + .5;
+    float2 pair = uField.eval(uv * uGrid).rg;
+    float body = mix(pair.x, pair.y, uBlend);
+    // The advected density carries the silhouettes. Noise only adds small folds and wisps.
+    float2 air = p + flow * (.17 + uBands.y * .042);
+    float detail = vapor(air * float2(7.6, 9.4) + body * float2(.95, -.55) + wind + 7.75, uTime);
+    float cloud = smoothstep(.13, .85, body + (detail - .5) * (.8 + .26 * uBands.z));
+    float density = (1.02 * body + .78 * cloud) * mix(1., 1.18, uDark);
+    float hue = smoothstep(-.52, .5, air.x + .25 * (body - detail));
+    return tint(p, density, hue, .13 * density);
+}

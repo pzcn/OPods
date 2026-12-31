@@ -32,6 +32,18 @@ class ConfigBackupTest {
         assertFalse(restored.containsKey("floatingBar"))
     }
 
+    @Test fun eachMotionKeepsItsOwnTuningAndOldStyleTwoBecomesAurora() {
+        val settings = mutableMapOf("mistStyle" to 3)
+        for (style in MistStyle.entries) {
+            settings[style.strengthKey] = style.id
+            settings[style.inertiaKey] = 10 - style.id
+        }
+        assertEquals(9, settings.size)
+        assertEquals(settings, BackupCodec.decode(BackupCodec.encode(settings)))
+        val old = BackupCodec.decode(json("mistStyle" to 2))
+        assertEquals(MistStyle.Aurora, MistStyle.from(old["mistStyle"] as Int))
+    }
+
     @Test fun exportUsesCurrentStyleAndNeverIncludesArtworkAccessKeys() {
         val settings = BackupCodec.encode(mapOf("uiStyle" to "prism", "whitelistAuto" to false,
             "artworkAuto" to false, "artworkKey" to "secret", "artworkSource" to "private-url"))
@@ -56,7 +68,8 @@ class ConfigBackupTest {
     @Test fun invalidFieldRejectsTheEntireDocument() {
         for ((key, value) in listOf(
             "haptics" to 1, "language" to "de", "theme" to "red", "autoConnect" to "true", "low" to 1,
-            "lowThreshold" to 31, "lowThreshold" to 9, "textScale" to 0.75,
+            "mistStyle" to 4, "mistStyle" to -1, "mistStrength0" to 11, "mistInertia3" to -1,
+            "mistStrength4" to 2, "mistInertia0" to "1", "lowThreshold" to 31, "lowThreshold" to 9, "textScale" to 0.75,
             "fontFamily" to "../font", "seedColor" to 4294967296L, "customColors" to JSONArray("[0]"),
             "notifActions" to JSONArray("""["game","game"]"""),
             "notifActions" to JSONArray("""["refresh"]"""),

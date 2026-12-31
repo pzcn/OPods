@@ -330,6 +330,6 @@ private fun AboutBackground(wordmarkTop: Dp, active: Boolean) {
             .wrapContentHeight(Alignment.Top, unbounded = true).height(440.dp)
             .graphicsLayer(),
     ) {
-        MistLayer(style = 0, speed = .28f, active = active)
+        MistLayer(speed = .28f, active = active)
     }
 }

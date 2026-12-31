@@ -224,7 +224,7 @@ private fun secondaryAccent(primary: Color): Color {
         .graphicsLayer { translationY = mistShiftY }) {
         if (inView && android.animation.ValueAnimator.areAnimatorsEnabled()) {
             AnimatedVisibility(localPlaying && env.optBoolean("playbackEffects", true),
-                enter = fadeIn(tween(720)), exit = fadeOut(tween(520))) {
+                enter = fadeIn(tween(720)), exit = fadeOut(tween(if (env.optBoolean("musicReactive")) 1250 else 520))) {
                 Mist(env, false, s.address, modelWidth)
             }
         }

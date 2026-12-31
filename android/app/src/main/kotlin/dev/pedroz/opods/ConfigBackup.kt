@@ -24,7 +24,7 @@ internal object BackupCodec {
         "colorStyle" to setOf("vivid", "tinted", "soft", "monochrome"),
         "liquidGlass" to setOf("off", "standard", "ultra"),
     )
-    val keys = switches + choices.keys + setOf(
+    val keys = switches + choices.keys + MistStyle.tuningKeys + setOf(
         "seedColor", "customColors", "textScale", "fontFamily", "mistStyle", "lowThreshold", "notifActions", "liveOptions",
     )
 
@@ -60,7 +60,8 @@ internal object BackupCodec {
         in choices -> (value as String).also { require(it in choices.getValue(key)) }
         "seedColor" -> color(value).toInt()
         "lowThreshold" -> (value as Int).also { require(it in 10..30) }
-        "mistStyle" -> (value as Int).also { require(it in 0..2) }
+        "mistStyle" -> (value as Int).also { id -> require(MistStyle.entries.any { it.id == id }) }
+        in MistStyle.tuningKeys -> (value as Int).also { require(it in MistTuning.steps) }
         "textScale" -> (value as Number).toFloat().also { require(it in 0.85f..1.35f) }
         "fontFamily" -> (value as String).also { name ->
             require(name.length <= 128 && name.none { it.isISOControl() || it in ":/\\[{" })

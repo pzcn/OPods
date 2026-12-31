@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.selection.selectableGroup
@@ -106,21 +107,7 @@ import androidx.compose.foundation.selection.selectableGroup
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Section(tr("样式", "Style"))
-                    val styles = listOf(R.drawable.ic_dash_stars to tr("漫雾", "Drift"),
-                        R.drawable.ic_tile_noise to tr("潮汐", "Tide"), R.drawable.ic_tile_wind to tr("旋流", "Swirl"))
-                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        styles.forEachIndexed { index, (icon, label) ->
-                            val active = env.optInt("mistStyle") == index
-                            val fill by animateColorAsState(if (active) colors.primary.copy(.13f) else colors.card)
-                            Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(fill)
-                                .radioChoice(active) { command("playbackEffect", "mistStyle" to index) }
-                                .padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                                Glyph(icon, if (active) colors.primary else colors.muted, 30.dp)
-                                kit.Label(label, color = if (active) colors.primary else colors.text, bold = true)
-                            }
-                        }
-                    }
+                    MistStylePicker(reactive = mode == 2)
                 }
             }
         }
@@ -142,5 +129,56 @@ import androidx.compose.foundation.selection.selectableGroup
             }
         }
         else -> Unit
+    }
+}
+
+internal fun MistStyle.label() = when (this) {
+    MistStyle.Drift -> tr("漫雾", "Drift")
+    MistStyle.Tide -> tr("潮汐", "Tide")
+    MistStyle.Aurora -> tr("极光", "Aurora")
+    MistStyle.Nebula -> tr("星云", "Nebula")
+}
+
+@Composable private fun Screen.MistStylePicker(reactive: Boolean) {
+    val selected = env.mistStyle()
+    val shape = RoundedCornerShape(kit.panelRadius)
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        MistStyle.entries.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (style in pair) {
+                    val active = style == selected
+                    val fill by animateColorAsState(if (active) colors.primarySoft else colors.card)
+                    Column(
+                        Modifier.weight(1f).clip(shape).background(fill)
+                            .border(1.5.dp, if (active) colors.primary else Color.Transparent, shape)
+                            .radioChoice(active) { command("playbackEffect", "mistStyle" to style.id) }
+                            .padding(bottom = 12.dp),
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(78.dp)) {
+                            MistLayer(style, tuning = env.tuning(style), sample = reactive, thumbnail = true)
+                        }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                            kit.Label(style.label(), Modifier.weight(1f), size = 14,
+                                color = if (active) colors.primary else colors.text, bold = active)
+                            if (active) Glyph(R.drawable.ic_card_check, colors.primary, 18.dp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (reactive) key(selected) {
+        val tuning = env.tuning(selected)
+        val labels = MistTuning.steps.map { if (it == MistTuning.DEFAULT) tr("标准", "Default") else "${it * 10}%" }
+        Section(tr("${selected.label()} · 随声波动", "${selected.label()} · Sound waves"))
+        kit.Panel {
+            kit.Range(tr("响应强度", "Response strength"), tuning.strength, labels, true) {
+                command("playbackEffect", selected.strengthKey to it)
+            }
+            kit.Divider()
+            kit.Range(tr("惯性", "Inertia"), tuning.inertia, labels, true) {
+                command("playbackEffect", selected.inertiaKey to it)
+            }
+        }
     }
 }

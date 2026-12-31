@@ -596,7 +596,10 @@ class MainActivity : ComponentActivity() {
                 }
                 "playbackEffect" -> {
                     val editor = prefs().edit()
-                    if (j.has("mistStyle")) editor.putInt("mistStyle", j.getInt("mistStyle").coerceIn(0, 2))
+                    if (j.has("mistStyle")) editor.putInt("mistStyle", MistStyle.from(j.getInt("mistStyle")).id)
+                    for (key in MistStyle.tuningKeys) {
+                        if (j.has(key)) editor.putInt(key, j.getInt(key).coerceIn(MistTuning.steps))
+                    }
                     if (j.has("playbackEffects")) {
                         val enabled = j.getBoolean("playbackEffects")
                         editor.putBoolean("playbackEffects", enabled)

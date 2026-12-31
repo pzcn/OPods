@@ -1,0 +1,22 @@
+uniform float2 uTide;
+
+half4 main(float2 coord) {
+    float2 p = pointAt(coord);
+    if (abs(p.y) >= .41 || abs(p.x) >= .81) return half4(0.);
+    float2 wind = float2(.085, .12) * uTime;
+    float2 q = p * float2(.84, 1.19);
+    float r = length(q);
+    float2 dir = q / max(r, .001);
+    float surface = field(dir * 1.84 + wind) - .5;
+    float foam = vapor(p * 9.6 + wind + surface * .6, uTime);
+    float breath = sin(uTime * 1.38);
+    float front = r + .061 * surface + (.042 + .018 * uBands.y) * (foam - .5);
+    float inner = front - .211 - .018 * breath - .067 * uTide.x;
+    float outer = front - .31 - .022 * sin(uTime * 1.38 - .94) - .077 * uTide.y;
+    float crest = exp2(-inner * inner * 510.);
+    float wake = exp2(-outer * outer * 236.);
+    float rim = exp2(-outer * outer * 4250.) * (.35 + .5 * uBands.z);
+    float density = (.16 + 1.14 * crest + .70 * wake + rim) * (.42 + 1.08 * foam);
+    density *= 1. - smoothstep(.42, .63, r);
+    return tint(p, density, smoothstep(.18, .42, front + .08 * surface), .12 * crest + .36 * rim);
+}

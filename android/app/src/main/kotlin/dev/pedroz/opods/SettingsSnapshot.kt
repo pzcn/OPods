@@ -44,7 +44,10 @@ internal fun Context.appendAppearance(out: JSONObject) {
 internal fun Context.appendPlayback(out: JSONObject) {
     val p = prefs()
     val allowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    out.put("mistStyle", p.getInt("mistStyle", 0))
+    out.put("mistStyle", MistStyle.from(p.getInt("mistStyle", 0)).id)
+    for (key in MistStyle.tuningKeys) {
+        out.put(key, p.getInt(key, MistTuning.DEFAULT).coerceIn(MistTuning.steps))
+    }
     out.put("audioAllowed", allowed)
     out.put("playbackEffects", p.getBoolean("playbackEffects", true))
     out.put("musicReactive", p.getBoolean("musicReactive", false) && allowed)
