@@ -47,7 +47,14 @@ private enum class NoisePicker { All, Strength }
     cardWidth: Dp? = null,
     standalone: Boolean = false,
     extra: (@Composable () -> Unit)? = null,
-) = key(s.deviceId, s.session) {
+) = key(s.deviceId) {
+    val card = Modifier.deviceReadiness(s.controlReady("anc"))
+    key(s.session) { NoiseCardContent(card, compactHeading, cardWidth, standalone, extra) }
+}
+
+@Composable private fun Screen.NoiseCardContent(
+    card: Modifier, compactHeading: Boolean, cardWidth: Dp?, standalone: Boolean, extra: (@Composable () -> Unit)?,
+) {
     val mode = s.effective("anc")
     val options = s.visibleOptions("anc")
     val group = mode?.takeIf(::isKnownNoiseMode)?.let(::noiseFamily)
@@ -79,8 +86,7 @@ private enum class NoisePicker { All, Strength }
     val width = if (cardWidth != null && LocalPodsLayout.current.tablet) cardWidth
         else with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
     val narrow = width < 380.dp || density.fontScale > 1.21f
-    val opacity by animateFloatAsState(if (s.controlReady("anc")) 1f else .48f, tween(200), label = "Noise readiness")
-    kit.Panel(Modifier.alpha(opacity)) {
+    kit.Panel(card) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp,
             top = if (compactHeading) 16.dp else 12.dp, bottom = if (extra == null) 16.dp else 6.dp)) {
             Row(Modifier.fillMaxWidth().clickable(enabled = enabled && options.isNotEmpty(),

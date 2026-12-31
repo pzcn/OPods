@@ -1,7 +1,9 @@
 package dev.pedroz.opods
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutCubic
@@ -9,6 +11,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -158,8 +161,10 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .padding(horizontal = side + 4.dp).padding(bottom = 2.dp)
                         .clickable { go(Page.Power) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        key(s.deviceId, s.session) { RemainingCharge() }
-                        CaseCharge()
+                        key(s.deviceId) {
+                            RemainingCharge()
+                            CaseCharge()
+                        }
                     }
                 }
             }
@@ -252,7 +257,6 @@ private fun secondaryAccent(primary: Color): Color {
     val dark = colors.surface.luminance() < .35f
     val inspector = LocalModelInspect.current
     val inspecting = inspector?.active == true
-    val fromLobby = LocalLobbyThumbnail.current != null
     var heroBounds by remember { mutableStateOf<Rect?>(null) }
     var pendingZoom by remember(inspector, scroll, exiting, onFront != null) { mutableStateOf<(() -> Unit)?>(null) }
     BackHandler(enabled = pendingZoom != null) { pendingZoom = null }
@@ -268,7 +272,6 @@ private fun secondaryAccent(primary: Color): Color {
             }
         }
     }
-    val opacity by animateFloatAsState(if (s.online || fromLobby) 1f else .76f, tween(260), label = "Device opacity")
     if (hasVisual) Canvas(Modifier.fillMaxSize()) {
         val position = Offset(center.x, size.height * .95f - 2.dp.toPx())
         scale(1f, .14f, position) {
@@ -284,7 +287,7 @@ private fun secondaryAccent(primary: Color): Color {
             if (inspecting && !readOnly) inspector.updateOrigin(bounds)
         }
         .graphicsLayer {
-            alpha = if (inspecting) 0f else opacity
+            alpha = if (inspecting) 0f else 1f
         }, paused = inspecting || exiting || pendingZoom != null, onFront = onFront) { yaw, paths, snapshot ->
         if (choose || (s.color == null && !s.preview)) go(Page.Device)
         else if (inspector != null) {
@@ -295,20 +298,36 @@ private fun secondaryAccent(primary: Color): Color {
     }
 }
 
+@Composable private fun <T> OverviewFade(
+    value: T, modifier: Modifier = Modifier, alignment: Alignment = Alignment.Center,
+    content: @Composable (T) -> Unit,
+) {
+    AnimatedContent(value, modifier, contentAlignment = alignment, transitionSpec = {
+        (fadeIn(tween(180, delayMillis = 80)) togetherWith fadeOut(tween(120)))
+            .using(SizeTransform(clip = false) { _, _ -> tween(260) })
+    }, label = "Overview status") { content(it) }
+}
+
 @Composable private fun Screen.DeviceHeader(
     playing: Boolean, secondary: Color, heroBackdrop: Backdrop?, name: String, titleModifier: Modifier, openLobby: () -> Unit,
 ) {
     val c = colors
     val working = !s.online && s.phase in connectingPhases
     val charging = (0..2).any { s.parts.optJSONObject(it)?.optBoolean("charging") == true }
-    val led by animateColorAsState(when {
+    val lightColor = when {
         playing && (s.effective("anc") in listOf(2, 6) || s.product == "06E010") -> secondary
         playing -> c.primary
         charging -> chargingColor
         s.preview -> secondary
         s.online -> c.primary
         else -> c.muted
-    }, tween(260), label = "Connection light")
+    }
+    val led by animateColorAsState(lightColor, tween(260), label = "Connection light")
+    val statusColor by animateColorAsState(when {
+        playing -> lightColor
+        s.online -> c.text.copy(.82f)
+        else -> c.muted
+    }, tween(260), label = "Connection text")
     val status = when {
         playing -> tr("正在播放", "Playing")
         s.preview -> tr("模拟预览", "Demo")
@@ -337,13 +356,16 @@ private fun secondaryAccent(primary: Color): Color {
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
             Row(tap, verticalAlignment = Alignment.CenterVertically) {
-                if (playing) Glyph(R.drawable.ic_card_sound, led, 14.dp)
-                else Box(Modifier.size(7.5.dp).background(led, CircleShape))
+                OverviewFade(playing) { showSound ->
+                    if (showSound) Glyph(R.drawable.ic_card_sound, led, 14.dp)
+                    else Box(Modifier.size(7.5.dp).background(led, CircleShape))
+                }
                 Spacer(Modifier.width(5.dp))
                 val autoOff = !s.preview && !s.online && !working && !env.optBoolean("autoConnect", true)
-                kit.Label(if (autoOff) status + tr(" · 自动连接已关闭", " · Auto-connect off") else status,
-                    Modifier.weight(1f, fill = false), size = 12, bold = true,
-                    color = when { playing -> led; s.online -> c.text.copy(.82f); else -> c.muted })
+                val text = if (autoOff) status + tr(" · 自动连接已关闭", " · Auto-connect off") else status
+                OverviewFade(text, Modifier.weight(1f, fill = false), Alignment.CenterStart) {
+                    kit.Label(it, size = 12, bold = true, color = statusColor)
+                }
                 if (s.preview) {
                     Spacer(Modifier.width(4.dp))
                     Glyph(R.drawable.ic_dash_close, c.muted, 12.dp)
@@ -415,20 +437,31 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
                     if (charge.value > 0f) drawArc(tint, -90f, charge.value, false, style = stroke)
                 }
             }
-            val fill = if (state.worn) c.primary.copy(.14f) else c.card.copy(if (dark) .78f else .90f)
+            val fill by animateColorAsState(if (state.worn) c.primary.copy(.14f) else c.card.copy(if (dark) .78f else .90f),
+                tween(260), label = "Earbud fill")
+            val letter by animateColorAsState(when { !s.online -> c.muted; state.worn -> c.primary; else -> c.text },
+                tween(260), label = "Earbud letter")
             Box(Modifier.size(34.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
                 BasicText(if (index == 0) "L" else "R", Modifier.semantics { contentDescription = side },
                     style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold,
-                        color = when { !s.online -> c.muted; state.worn -> c.primary; else -> c.text }))
+                        color = letter))
             }
-            if (charging) Box(Modifier.align(Alignment.TopEnd).size(16.dp).background(chargingColor, CircleShape),
-                contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_dash_bolt, Color.White, 10.dp) }
+            androidx.compose.animation.AnimatedVisibility(charging, Modifier.align(Alignment.TopEnd),
+                enter = fadeIn(tween(180)), exit = fadeOut(tween(120))) {
+                Box(Modifier.size(16.dp).background(chargingColor, CircleShape),
+                    contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_dash_bolt, Color.White, 10.dp) }
+            }
         }
         Spacer(Modifier.height(4.dp))
-        if (s.online) kit.Label(percent?.let { "$it%" } ?: "—", Modifier.fitWidth(), 13, bold = true,
-            color = when { percent == null -> c.muted; charging || percent <= 15 -> tint; else -> c.text })
-        kit.Label(status, Modifier.fitWidth(), 11, bold = state.worn || charging,
-            color = when { charging -> chargingColor; state.worn -> c.primary; else -> c.muted })
+        val reading = if (s.online) percent?.let { "$it%" } ?: "—" else null
+        OverviewFade(reading, Modifier.fitWidth()) { value ->
+            if (value != null) kit.Label(value, size = 13, bold = true,
+                color = when { percent == null -> c.muted; charging || percent <= 15 -> tint; else -> c.text })
+        }
+        OverviewFade(status, Modifier.fitWidth()) { caption ->
+            kit.Label(caption, size = 11, bold = state.worn || charging,
+                color = when { charging -> chargingColor; state.worn -> c.primary; else -> c.muted })
+        }
     }
 }
 
@@ -445,6 +478,8 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
     }
 }
 
+private data class CaseReading(val percent: Int?, val charging: Boolean, val cached: Boolean, val online: Boolean)
+
 @Composable private fun Screen.CaseCharge() {
     val part = s.parts.optJSONObject(2)
     val current = part?.number("percent")?.takeIf { it in 0..100 }
@@ -453,9 +488,14 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
     val percent = current ?: lastCase ?: s.saved?.number("lastCasePercent")?.takeIf { it in 1..100 }
     val charging = current != null && part.optBoolean("charging")
     val cached = current == null && percent != null
+    OverviewFade(CaseReading(percent, charging, cached, s.online), Modifier.fitWidth()) { CaseLabel(it) }
+}
+
+@Composable private fun CaseLabel(reading: CaseReading) {
+    val (percent, charging, cached, online) = reading
     val c = colors
     val labelColor = if (charging) chargingColor else c.muted
-    Row(Modifier.fitWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         if (charging || cached) {
             Glyph(if (charging) R.drawable.ic_dash_bolt else R.drawable.ic_dash_history, labelColor, 15.dp)
             Spacer(Modifier.width(2.dp))
@@ -466,12 +506,12 @@ private fun Modifier.fitWidth() = layout { measurable, constraints ->
             kit.Label(if (charging) tr("充电中", "Charging") else tr("上次", "Last known"),
                 size = 12, color = labelColor, bold = charging)
         }
-        if (percent != null || s.online) {
+        if (percent != null || online) {
             Spacer(Modifier.width(6.dp))
             kit.Label(percent?.let { "$it%" } ?: "—", size = 14, bold = true, color = when {
-                current == null -> c.muted
+                cached || percent == null -> c.muted
                 charging -> chargingColor
-                current <= 15 -> if (c.surface.luminance() < .35f) Color(0xFFFF8783) else Color(0xFFC82E28)
+                percent <= 15 -> if (c.surface.luminance() < .35f) Color(0xFFFF8783) else Color(0xFFC82E28)
                 else -> c.text
             })
         }

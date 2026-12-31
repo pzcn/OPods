@@ -1379,6 +1379,49 @@ class ComposeScreenTest {
         }
     }
 
+    @Test fun dashboardCardFadesAcrossConnectionSessions() {
+        val env = json("selectedDevice" to "AA")
+        fun connected(id: Long) = PodsState(env, json("id" to id, "address" to "AA", "phase" to "connected",
+            "device" to json("verified" to true, "ready" to true, "controlsReady" to true)))
+        val state = mutableStateOf(connected(7))
+        ui.setContent {
+            MiuixKit.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "vivid", false)) {
+                Column(Modifier.fillMaxSize().background(Color.Black)) {
+                    Screen(state.value, vm, dispatch, {}, {}, {}).DashboardTile("game", Modifier, compact = true)
+                }
+            }
+        }
+        // Sample the plain card background away from text, switches and rounded corners.
+        fun brightness(): Int {
+            ui.waitForIdle()
+            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            return android.graphics.Color.red(image.getPixel(image.width / 2, 12))
+        }
+        ui.waitForIdle()
+        ui.mainClock.autoAdvance = false
+        try {
+            val online = brightness()
+            ui.runOnUiThread { state.value = PodsState(env) }
+            ui.mainClock.advanceTimeByFrame()
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(120)
+            val fading = brightness()
+            ui.mainClock.advanceTimeBy(300)
+            val offline = brightness()
+            ui.runOnUiThread { state.value = connected(8) }
+            ui.mainClock.advanceTimeByFrame()
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(120)
+            val returning = brightness()
+            ui.mainClock.advanceTimeBy(300)
+            assertEquals(online, brightness())
+            org.junit.Assert.assertTrue("Disconnect: $online -> $fading -> $offline", fading in (offline + 1) until online)
+            org.junit.Assert.assertTrue("Reconnect: $offline -> $returning -> $online", returning in (offline + 1) until online)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun offlineControlPageDisablesUnavailableControlsWithoutDashes() {
         vm.environment(json(
             ONBOARDING_COMPLETE to true,
@@ -1622,6 +1665,18 @@ class ComposeScreenTest {
             assertEquals(end, modelBounds())
             header.assertDoesNotExist()
             ui.onNodeWithContentDescription("切换耳机").assertIsDisplayed()
+
+            // The same model must stay fully opaque offline, including after the shared overlay leaves.
+            ui.runOnUiThread { vm.accept(json("phase" to "idle", "id" to 0L)) }
+            ui.mainClock.advanceTimeBy(120)
+            assertEquals(end, modelBounds())
+            ui.mainClock.advanceTimeBy(500)
+            assertEquals(end, modelBounds())
+            ui.onNodeWithContentDescription("切换耳机").performClick()
+            ui.mainClock.advanceTimeBy(650)
+            ui.onNodeWithText("Second").performClick()
+            ui.mainClock.advanceTimeBy(950)
+            assertEquals(end, modelBounds())
         } finally {
             ui.mainClock.autoAdvance = true
             file.delete()

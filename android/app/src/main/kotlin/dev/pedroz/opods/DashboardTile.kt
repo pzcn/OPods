@@ -176,16 +176,22 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
         }
         return
     }
-    key(s.deviceId, s.session, id) {
+    key(s.deviceId, id) {
         when (id) {
-            "usage" -> UsageCard(modifier, editPreview)
-            "listening" -> ListeningCard(modifier, compact, editPreview)
-            "batteryTrend" -> BatteryTrendCard(modifier, editPreview)
-            "codec" -> EarbudInfoCard(modifier, compact, editPreview)
-            "white" -> DashboardWhiteNoise(modifier, editPreview)
+            "usage" -> key(s.session) { UsageCard(modifier, editPreview) }
+            "listening" -> key(s.session) { ListeningCard(modifier, compact, editPreview) }
+            "batteryTrend" -> key(s.session) { BatteryTrendCard(modifier, editPreview) }
+            "codec" -> key(s.session) { EarbudInfoCard(modifier, compact, editPreview) }
+            "white" -> key(s.session) { DashboardWhiteNoise(modifier, editPreview) }
             else -> EarbudTile(id, modifier, compact, editPreview)
         }
     }
+}
+
+// Keep the fade across reconnects, while controls and dialogs reset with the session.
+@Composable internal fun Modifier.deviceReadiness(enabled: Boolean): Modifier {
+    val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(260), label = "Device readiness")
+    return graphicsLayer { alpha = opacity }
 }
 
 @Composable private fun Screen.EarbudTile(id: String, modifier: Modifier, compact: Boolean, editPreview: Boolean) {
@@ -199,12 +205,13 @@ private fun PodsState.cardStatus(id: String, key: String, active: Boolean): Stri
     }
     val enabled = s.controlReady(control) || id == "posture" && s.saved != null ||
         id == "finder" && s.canStop(control)
-    val opacity by animateFloatAsState(if (enabled) 1f else .48f, tween(200), label = "Device readiness")
-    val card = modifier.graphicsLayer { alpha = opacity }
-    when (id) {
-        "dual" -> MultipointCard(card, editPreview)
-        "posture" -> PostureCard(card, compact, enabled, editPreview)
-        else -> QuickCard(card, id, control, compact, enabled, editPreview)
+    val card = modifier.deviceReadiness(enabled)
+    key(s.session) {
+        when (id) {
+            "dual" -> MultipointCard(card, editPreview)
+            "posture" -> PostureCard(card, compact, enabled, editPreview)
+            else -> QuickCard(card, id, control, compact, enabled, editPreview)
+        }
     }
 }
 
