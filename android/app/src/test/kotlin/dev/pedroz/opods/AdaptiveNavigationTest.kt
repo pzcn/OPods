@@ -107,7 +107,7 @@ class AdaptiveNavigationTest {
         val before = ui.onRoot().captureToImage().asAndroidBitmap()
         card.performClick()
         settle()
-        val info = ui.onNodeWithText("产品 ID").assertIsDisplayed().fetchSemanticsNode()
+        val info = ui.onNodeWithText("固件版本").assertIsDisplayed().fetchSemanticsNode()
         assertTrue(info.boundsInRoot.left > before.width / 2)
         assertTrue(overview() == original)
         ui.onNodeWithContentDescription("设置").assertIsDisplayed()
@@ -149,20 +149,20 @@ class AdaptiveNavigationTest {
         launch(Md3eKit)
         ui.onNodeWithText("LHDC V5").performScrollTo().performClick()
         settle()
-        ui.onNodeWithText("产品 ID").assertIsDisplayed()
+        ui.onNodeWithText("固件版本").assertIsDisplayed()
         ui.onNodeWithContentDescription("切换耳机").assertIsDisplayed()
         ui.runOnIdle { folded.value = true }
         settle()
-        ui.onNodeWithText("产品 ID").assertIsDisplayed()
+        ui.onNodeWithText("固件版本").assertIsDisplayed()
         ui.onNodeWithContentDescription("切换耳机").assertDoesNotExist()
         ui.runOnIdle { folded.value = false }
         settle()
         ui.onNodeWithContentDescription("切换耳机").assertIsDisplayed()
-        ui.onNodeWithText("产品 ID").assertIsDisplayed()
+        ui.onNodeWithText("固件版本").assertIsDisplayed()
         ui.onNodeWithContentDescription("返回").performClick()
         settle()
         ui.onNodeWithText("白噪音").assertExists()
-        ui.onNodeWithText("产品 ID").assertDoesNotExist()
+        ui.onNodeWithText("固件版本").assertDoesNotExist()
     }
 
     @Test fun squareSettingsKeepsListWhileOpeningAndReturningFromNestedDetails() {

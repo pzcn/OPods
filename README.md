@@ -41,7 +41,7 @@ The [device catalog](docs/DEVICES.md) lists 92 candidate product IDs. Controls d
 - **Bluetooth audio** · On Android 13 and later, view the negotiated A2DP codec and save per-device settings where available. OPods checks authorized Shizuku access first, then companion access. Reapplying settings on reconnect is optional.
 - **Android integration** · Use Quick Settings tiles, widgets and notification actions. With Shizuku 13+, Android 13 and later can display earbud and case battery levels. Compatible Android 16+ systems can also show native controls in Bluetooth device details.
 - **Listening and posture** · Review listening history, play white noise with a timer and track posture on supported models.
-- **Appearance** · Choose Material 3 Expressive, Miuix or Prism, with light and dark themes, custom colors and app icons.
+- **Appearance** · Choose Material 3 Expressive or Miuix, with light and dark themes, custom colors and app icons.
 
 ## Data and backups
 

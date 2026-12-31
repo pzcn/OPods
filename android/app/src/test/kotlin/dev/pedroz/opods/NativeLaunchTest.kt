@@ -9,12 +9,20 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import org.json.JSONArray
 import org.json.JSONObject
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = App::class)
 class NativeLaunchTest {
+    private fun launchActivity() = Robolectric.buildActivity(MainActivity::class.java).apply {
+        // Allow window attachment and recreation without waiting for the looping welcome animation.
+        ReflectionHelpers.callStaticMethod<Unit>(android.animation.ValueAnimator::class.java, "setDurationScale",
+            ReflectionHelpers.ClassParameter.from(Float::class.javaPrimitiveType, 0f))
+        setup()
+    }
+
     @Test fun liveCatalogReusesOnlyDetachedStatusBetweenChanges() {
         val app: Application = RuntimeEnvironment.getApplication()
         WhitelistStore.setAutoEnabled(app, false)
@@ -61,7 +69,7 @@ class NativeLaunchTest {
         val artwork = json("image" to "current")
         val env = json("savedDevices" to devices, "artwork" to artwork, "shortcut" to "find",
             "selectedDevice" to "AA", "theme" to "light")
-        assertTrue(requireNotNull(app.updatedSettings(env, "theme")).getBoolean("haptics"))
+        assertFalse(requireNotNull(app.updatedSettings(env, "theme")).has("haptics"))
         app.prefs().edit().putString("theme", "dark").putBoolean("dynamic", true)
             .putBoolean("haptics", false)
             .putFloat("textScale", 1.2f).putBoolean("textScaleEnabled", false)
@@ -72,7 +80,7 @@ class NativeLaunchTest {
         assertEquals("dark", appearance.str("theme"))
         assertEquals(1.0, appearance.getDouble("textScale"), 0.0)
         assertTrue(appearance.getBoolean("dynamic"))
-        assertFalse(appearance.getBoolean("haptics"))
+        assertFalse(appearance.has("haptics"))
         assertEquals("light", env.str("theme"))
         assertFalse(appearance.has("shortcut"))
         assertSame(devices, appearance.arr("savedDevices"))
@@ -129,7 +137,7 @@ class NativeLaunchTest {
         val b = "AA:BB:CC:DD:EE:02"
         DeviceStore.upsertDevice(app, a, "First")
         DeviceStore.upsertDevice(app, b, "Second")
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = launchActivity()
         val service = Robolectric.buildService(MonitorService::class.java).create()
         try {
             Live.service = service.get()
@@ -156,7 +164,7 @@ class NativeLaunchTest {
         val app: Application = RuntimeEnvironment.getApplication()
         WhitelistStore.setAutoEnabled(app, false)
         assertFalse(app.prefs().getBoolean(ONBOARDING_COMPLETE, true))
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val controller = launchActivity()
         try {
             assertTrue(ComponentActivity::class.java.isInstance(controller.get()))
             assertNotNull(Live.sink)

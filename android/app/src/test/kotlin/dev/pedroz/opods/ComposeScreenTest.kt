@@ -152,7 +152,7 @@ class ComposeScreenTest {
         ui.onNodeWithContentDescription("返回").performClick()
         ui.onNodeWithText("应用图标").assertDoesNotExist()
         ui.onNodeWithText("主题与外观").performScrollTo().performClick()
-        ui.onNodeWithText("震动反馈").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("震动反馈").assertDoesNotExist()
         ui.onNodeWithText("应用图标").performScrollTo().performClick()
         ui.onNodeWithText("科技").assertExists()
         ui.onNodeWithText("节日").assertExists()
@@ -251,7 +251,8 @@ class ComposeScreenTest {
         org.junit.Assert.assertTrue(info.x < white.x && position("电量变化").y < info.y)
         capture("minimal-dashboard")
         ui.onNodeWithText("耳机信息").performClick()
-        ui.onNodeWithText("产品 ID").assertIsDisplayed()
+        ui.onNodeWithText("型号").assertIsDisplayed()
+        ui.onNodeWithText("蓝牙协议").assertIsDisplayed()
     }
 
     @Test fun x3DashboardKeepsNeckHealthFirstAmongPairedExtras() {
@@ -670,6 +671,8 @@ class ComposeScreenTest {
         }
         ui.onNodeWithContentDescription("控制").performClick()
         ui.onNodeWithText("Enco X3").performClick()
+        ui.onNodeWithText("蓝牙地址").assertIsDisplayed()
+        capture("earbud-info-$style")
         val entry = ui.onNodeWithText("后台伴随")
         entry.performScrollTo().assertIsDisplayed()
         capture("companion-$style")
@@ -708,8 +711,8 @@ class ComposeScreenTest {
         }
         ui.onNodeWithContentDescription("控制").performClick()
         ui.onNodeWithText("Enco X3").performClick()
-        ui.onNodeWithText("产品 ID").assertIsDisplayed()
-        ui.onNodeWithText("音频编码").assertExists()
+        ui.onNodeWithText("产品 ID").assertExists()
+        ui.onNodeWithText("蓝牙协议").assertIsDisplayed()
         capture("earbud-info")
         ui.onNodeWithText("功能解锁").performScrollTo().performClick()
         ui.onNodeWithText("重置手动选项").performScrollTo().assertIsDisplayed()
@@ -764,11 +767,10 @@ class ComposeScreenTest {
 
     private fun checkSwitchFeedback(renderer: PodsKit, glass: GlassMode) {
         val checked = mutableStateOf(false)
-        val enabled = mutableStateOf(true)
         val recorded = RecordedFeedback()
         ui.setContent {
             CompositionLocalProvider(LocalHapticFeedback provides recorded) {
-                CompositionLocalProvider(LocalHapticFeedback provides rememberAppHaptics(enabled.value)) {
+                CompositionLocalProvider(LocalHapticFeedback provides rememberAppHaptics()) {
                     renderer.Theme(liquidAppearance.copy(glass = glass)) {
                         kit.Toggle("Switch", checked.value) { checked.value = it }
                     }
@@ -781,7 +783,7 @@ class ComposeScreenTest {
         ui.onAllNodes(isToggleable(), useUnmergedTree = true).onLast().performTouchInput { click() }
         ui.runOnIdle {
             assertEquals(false, checked.value)
-            enabled.value = false
+            recorded.enabled = false
         }
         label.performTouchInput { click() }
         ui.runOnIdle {
@@ -2513,6 +2515,31 @@ class ComposeScreenTest {
         ui.onNodeWithText("取消").performClick()
     }
 
+    @Config(qualifiers = "w320dp-h620dp-xhdpi")
+    @Test fun styleCardsFitLargeTextAndKeepTheWholePreviewClickable() {
+        val changes = mutableListOf<String>()
+        vm.environment(json(ONBOARDING_COMPLETE to true, "uiStyle" to "prism",
+            "theme" to "dark", "textScale" to 1.35))
+        ui.setContent {
+            OPodsApp(vm, { method, args, done ->
+                if (method == "theme") changes += args.getString("uiStyle")
+                done(true)
+            }, MiuixKit)
+        }
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("主题与外观").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(600)
+        ui.onNodeWithText("Prism").assertDoesNotExist()
+        val material = ui.onNodeWithText("M3E").assertIsDisplayed().assertIsNotSelected()
+        val miuix = ui.onNodeWithText("Miuix").assertIsDisplayed().assertIsSelected()
+        org.junit.Assert.assertTrue(material.fetchSemanticsNode().boundsInRoot.right <
+            miuix.fetchSemanticsNode().boundsInRoot.left)
+        capture("style-cards-compact")
+        miuix.performClick()
+        material.performTouchInput { click(center) }
+        ui.runOnIdle { assertEquals(listOf("md3e"), changes) }
+    }
+
     @Test fun md3eThemeSwitchesLiveHidesGlassAndRendersPages() {
         var env = json(ONBOARDING_COMPLETE to true, "uiStyle" to "miuix", "liquidGlass" to "ultra")
         vm.environment(env)
@@ -2530,6 +2557,11 @@ class ComposeScreenTest {
         ui.onNodeWithContentDescription("设置").performClick()
         ui.onNodeWithText("主题与外观").performScrollTo().performClick()
         ui.onNodeWithText("界面风格").assertExists()
+        ui.onNodeWithText("Miuix").assertIsSelected()
+        ui.onNodeWithText("Prism").assertDoesNotExist()
+        ui.onNodeWithText("M3E").assertIsNotSelected()
+        capture("style-cards-miuix")
+        capture("style-cards", node = ui.onNodeWithText("M3E").onParent())
         ui.onNodeWithText("晴空蓝").performScrollTo().assertIsSelected()
         ui.onNodeWithText("系统字体").assertDoesNotExist()
         ui.onNodeWithText("自定义字号").assertDoesNotExist()
@@ -2540,10 +2572,19 @@ class ComposeScreenTest {
 
         ui.onRoot().performTouchInput { swipeDown(startY = height * .25f, endY = height * .92f) }
         ui.onRoot().performTouchInput { swipeDown(startY = height * .25f, endY = height * .92f) }
-        ui.onNodeWithText("MD3E").performClick()
+        ui.onNodeWithText("M3E").performScrollTo().performClick()
         ui.mainClock.advanceTimeBy(300)
+        ui.onNodeWithText("M3E").assertIsSelected()
         ui.onNodeWithText("液态玻璃").assertDoesNotExist()
         capture("theme-md3e")
+
+        ui.onNodeWithText("Prism").assertDoesNotExist()
+        ui.onNodeWithText("Miuix").performClick()
+        ui.mainClock.advanceTimeBy(300)
+        ui.onNodeWithText("Miuix").assertIsSelected()
+        ui.onNodeWithText("液态玻璃").assertExists()
+        ui.onNodeWithText("M3E").performClick()
+        ui.mainClock.advanceTimeBy(300)
 
         ui.onNodeWithContentDescription("返回").performClick()
         ui.mainClock.advanceTimeBy(450)

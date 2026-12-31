@@ -5,7 +5,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -15,12 +14,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
 // Keep the platform implementation so Android's system touch-feedback setting still applies.
-@Composable internal fun rememberAppHaptics(enabled: Boolean): HapticFeedback {
+@Composable internal fun rememberAppHaptics(): HapticFeedback {
     val platform = LocalHapticFeedback.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val current = rememberUpdatedState(enabled)
     return remember(platform, lifecycle) {
-        AppHaptics(platform) { current.value && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+        AppHaptics(platform) { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
     }
 }
 

@@ -14,7 +14,7 @@ internal object BackupCodec {
     private val switches = setOf(
         "autoConnect", "fast", "dynamic", "pureBlack", "textScaleEnabled", "floatingBar", "filledIcons",
         "low", "fallAlert", "postureAlert", "live", "notifTitleAnc", "notifBuds", "notifCase", "notifWear", "notifAnc",
-        "notifCodec", "notifProgress", "playbackEffects", "musicReactive", "haptics",
+        "notifCodec", "notifProgress", "playbackEffects", "musicReactive",
         "whitelistAuto", "artworkAuto",
     )
     private val choices = mapOf(
@@ -47,8 +47,14 @@ internal object BackupCodec {
         return settings
     }
 
-    fun decode(settings: JSONObject): Map<String, Any> =
-        settings.keys().asSequence().associateWith { validate(it, settings.get(it)) }
+    fun decode(settings: JSONObject): Map<String, Any> = buildMap {
+        for (key in settings.keys()) {
+            val value = settings.get(key)
+            // Older backups included an app override for Android's touch feedback.
+            if (key == "haptics" && value is Boolean) continue
+            put(key, validate(key, value))
+        }
+    }
 
     private fun color(value: Any): Long {
         require(value is Int || value is Long)

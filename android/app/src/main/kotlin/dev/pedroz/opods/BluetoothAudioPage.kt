@@ -17,7 +17,7 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
     online && !preview && deviceId.equals(it.address, ignoreCase = true)
 }
 
-@Composable private fun Screen.audioState(): AudioPanelState? {
+@Composable internal fun Screen.audioState(): AudioPanelState? {
     val live by BluetoothAudio.state.collectAsStateWithLifecycle()
     return s.audioForDevice(live)
 }
@@ -31,12 +31,6 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
     }
 }
 
-@Composable internal fun Screen.BluetoothAudioLink() {
-    kit.DetailLink(Page.BluetoothAudio, enabled = s.online, icon = R.drawable.ic_card_codec) {
-        go(Page.BluetoothAudio)
-    }
-}
-
 @Composable internal fun Screen.AudioRefreshAction() {
     if (readOnly || Build.VERSION.SDK_INT < 33) return
     val state = audioState() ?: return
@@ -47,17 +41,14 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
     }
 }
 
-@Composable private fun Screen.EarbudCodecPicker(available: Boolean) {
+@Composable private fun Screen.EarbudCodecPicker(current: Int, options: List<Int>, available: Boolean) {
     val k = "earbudCodec"
-    val current = s.value(k)
-    val options = s.visibleOptions(k)
-    if (current == null || current !in options || options.size < 2) return
     var requested by remember(s.deviceId, s.session, current, options) { mutableStateOf<Int?>(null) }
     val spatial = listOf("spatial", "surround").any { (s.effective(it) ?: 0) > 0 }
     val enabled = !readOnly && available && !spatial && s.canEdit(k)
     kit.Panel {
         kit.Choice(controlName(k), options.map(::codec), options.indexOf(current),
-            enabled, R.drawable.ic_card_codec, ChoiceStyle.Menu) { requested = options[it].takeUnless { it == current } }
+            enabled, R.drawable.ic_control_phones, ChoiceStyle.Menu) { requested = options[it].takeUnless { it == current } }
     }
     if (spatial) Hint(tr("请先关闭空间音频，再切换耳机编码。", "Turn off spatial audio before changing the earbud codec."))
     requested?.let { target ->
@@ -71,20 +62,27 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
     }
 }
 
-@Composable internal fun Screen.BluetoothAudioPage() {
+@Composable internal fun Screen.BluetoothAudioSection(state: AudioPanelState?) {
+    Section(tr("蓝牙协议", "Bluetooth audio"))
     if (!s.online) {
         Hint(tr("耳机未连接", "Disconnected"))
         return
     }
-    val state = audioState()
     val active = !readOnly && !LocalPageLeaving.current && state != null
     if (active && Build.VERSION.SDK_INT >= 33) key(s.session, s.deviceId) {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { BluetoothAudio.refresh(s.deviceId) }
     }
 
     AudioFormatCard(state, codec(s.value("codec")))
-    if (!s.preview && state?.le != true && s.value("earbudCodec") != null) {
-        EarbudCodecPicker(state?.result != AudioResult.APPLYING)
+    val options = if (!s.preview && state?.le != true) s.visibleOptions("earbudCodec") else emptyList()
+    val earbudCodec = s.value("earbudCodec")?.takeIf { options.size >= 2 && it in options }
+    val canCustomize = Build.VERSION.SDK_INT >= 33 && state != null && state.connected &&
+        !state.le && state.canWrite && state.choices.isNotEmpty()
+    if (earbudCodec != null || canCustomize) {
+        Section(tr("自定义蓝牙协议", "Codec preferences"))
+    }
+    if (earbudCodec != null) {
+        EarbudCodecPicker(earbudCodec, options, state?.result != AudioResult.APPLYING)
     }
     when {
         s.preview -> Hint(tr("连接真实耳机后可查看系统音频参数。", "Connect your earbuds to view system audio details."))
@@ -97,7 +95,7 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
                 tr("请确认已连接媒体音频", "Check that media audio is connected"),
                 enabled = !readOnly, icon = R.drawable.ic_dash_bluetooth) { system("bluetooth") }
         }
-        state.canWrite && state.choices.isNotEmpty() -> key(s.session, state.address) {
+        canCustomize -> key(s.session, state.address) {
             AudioPreferenceEditor(state, active,
                 apply = { if (active) BluetoothAudio.apply(state.address, it) },
                 reset = { if (active) BluetoothAudio.reset(state.address) })
@@ -115,17 +113,11 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
                 Hint(audioResultHint(state.result) ?: tr("当前仅可查看音频参数。", "Audio settings are currently read-only."))
             }
             if (!state.waitingForRoute && state.access != AudioAccess.SHIZUKU) kit.Panel {
-                if (state.access == AudioAccess.BASIC && env.optBoolean("companionSupported") &&
-                    s.saved?.optBoolean("companion") == false) {
-                    kit.Link(tr("后台伴随", "Companion access"),
-                        enabled = active, icon = R.drawable.ic_dash_devices) { go(Page.Device) }
-                }
                 kit.Link("Shizuku", enabled = active, icon = R.drawable.ic_dash_sliders) { go(Page.Advanced) }
             }
         }
     }
-    if (state != null && (!state.canWrite || state.choices.isEmpty() || state.le || !state.connected) &&
-        state.preference.codec.isNotBlank()) {
+    if (state != null && !canCustomize && state.preference.codec.isNotBlank()) {
         kit.Panel {
             kit.CommandRow(tr("清除音频偏好", "Clear audio preferences"),
                 enabled = active && state.result != AudioResult.APPLYING) {
@@ -168,7 +160,8 @@ internal fun AudioFormatInfo.capabilitySummary(): String? = with(AudioParameters
                 }
                 Column(Modifier.weight(1f)) {
                     kit.Label(title, size = 13, color = colors.muted)
-                    kit.Label(if (le) "LE Audio" else current?.name ?: reported, size = 24, bold = true)
+                    kit.Label(if (le) "LE Audio" else current?.name ?: reported,
+                        size = 26, color = colors.primary, bold = true)
                 }
             }
             if (details.isNotEmpty()) {
@@ -205,10 +198,9 @@ internal fun AudioFormatInfo.capabilitySummary(): String? = with(AudioParameters
     val formats = choices.distinctBy { it.key }
     val index = formats.indexOfFirst { it.key == draft.codec }
     val selected = formats.getOrNull(index)
-    Section(tr("音频偏好", "Audio preferences"))
     kit.Panel {
-        kit.Choice(tr("编码", "Codec"), listOf(tr("跟随系统", "System default")) + formats.map { it.name },
-            index + 1, enabled = editable, style = ChoiceStyle.CompactMenu) { choice ->
+        kit.Choice(tr("手机端编码", "Phone codec"), listOf(tr("跟随系统", "System default")) + formats.map { it.name },
+            index + 1, enabled = editable, icon = R.drawable.ic_card_phone, style = ChoiceStyle.CompactMenu) { choice ->
             draft = if (choice == 0) AudioPreference() else AudioPreference(codec = formats[choice - 1].key, auto = draft.auto)
         }
         if (selected != null) {

@@ -56,14 +56,57 @@ class BluetoothAudioPageTest {
         val vm = PodsViewModel {}
         vm.environment(json(ONBOARDING_COMPLETE to true, "floatingBar" to false))
         vm.accept(json("id" to 1L, "phase" to "preview",
-            "device" to json("controls" to json("codec" to json("value" to 8)))))
+            "device" to json("model" to "OPPO Enco X3", "controls" to json("codec" to json("value" to 8)))))
         ui.setContent { OPodsApp(vm, { _, _, done -> done(true) }, MiuixKit) }
         ui.onNodeWithText("控制").performClick()
-        ui.onNodeWithText("蓝牙音频").performScrollTo().performClick()
+        ui.onNodeWithText("蓝牙音频").assertDoesNotExist()
+        ui.onNodeWithText("连接与查找").assertDoesNotExist()
+        ui.onNodeWithText("Enco X3").performClick()
+        ui.onNodeWithText("蓝牙协议").assertIsDisplayed()
+        ui.onNodeWithText("蓝牙地址").assertDoesNotExist()
         ui.onNodeWithText("耳机上报").assertIsDisplayed()
         ui.onNodeWithText("LHDC V5").assertIsDisplayed()
-        ui.onNodeWithText("音频偏好").assertDoesNotExist()
+        ui.onNodeWithText("自定义蓝牙协议").assertDoesNotExist()
         ui.onNodeWithContentDescription("刷新音频参数").assertDoesNotExist()
+    }
+
+    @Test fun earbudInfoGroupsActiveFormatAndBothCodecControlsAboveAdvanced() {
+        val state = mutableStateOf(live.copy(current = ldac))
+        val device = json("model" to "OPPO Enco X3", "firmware" to "123.4.5", "product" to "060001",
+            "ready" to true, "verified" to true, "controlsReady" to true,
+            "controls" to json("earbudCodec" to json("value" to 3, "options" to listOf(2, 3))))
+        val pods = PodsState(frame = json("id" to 1L, "phase" to "connected", "address" to live.address, "device" to device))
+        val screen = Screen(pods, PodsViewModel {}, { _, _, done -> done(true) }, {}, {}, {})
+        ui.setContent {
+            MiuixKit.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "vivid", false, GlassMode.Off)) {
+                Column(Modifier.fillMaxSize().background(colors.surface).verticalScroll(rememberScrollState())
+                    .padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    screen.EarbudInfo(pods.audioForDevice(state.value))
+                }
+            }
+        }
+        val labels = listOf("型号", "固件版本", "蓝牙地址", "蓝牙协议", "当前编码 · A2DP", "96 kHz",
+            "自定义蓝牙协议", "耳机端编码", "手机端编码", "硬件信息", "进阶配置", "功能解锁")
+        val positions = labels.map { ui.onNodeWithText(it).fetchSemanticsNode().positionInRoot.y }
+        assertTrue(positions.zipWithNext().all { (a, b) -> a < b })
+        ui.onNodeWithText(live.address).assertIsDisplayed()
+        capture("earbud-info-ldac")
+        ui.runOnIdle { state.value = live.copy(le = true) }
+        ui.onNodeWithText("LE Audio").assertIsDisplayed()
+        for (label in listOf("自定义蓝牙协议", "耳机端编码", "跟随系统")) ui.onNodeWithText(label).assertDoesNotExist()
+        ui.runOnIdle { state.value = live.copy(canWrite = false, access = AudioAccess.BASIC) }
+        ui.onNodeWithText("耳机端编码").assertExists()
+        ui.onNodeWithText("可选编码").assertExists()
+        ui.onNodeWithText("跟随系统").assertDoesNotExist()
+    }
+
+    private fun capture(name: String) {
+        val path = System.getenv("OPODS_CAPTURE_DIR") ?: return
+        ui.mainClock.advanceTimeBy(450)
+        val bitmap = ui.onRoot().captureToImage().asAndroidBitmap()
+        java.io.File(path, "$name.png").outputStream().use {
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
     }
 
     @Test fun leMediaHidesClassicCodecAndPreferences() {
@@ -113,7 +156,7 @@ class BluetoothAudioPageTest {
         ui.onNodeWithText("Shizuku").assertIsDisplayed()
         ui.onNodeWithText("跟随系统").assertExists()
         ui.onNodeWithText("应用").assertDoesNotExist()
-        choose("编码", "LDAC")
+        choose("手机端编码", "LDAC")
         choose("采样率", "96 kHz")
         choose("位深", "24 位")
         choose("LDAC 音质", "自适应")
@@ -123,15 +166,8 @@ class BluetoothAudioPageTest {
         ui.runOnIdle { assertEquals(AudioPreference("ldac", rate = 8, bits = 2, quality = 1003, auto = true), requests.single()) }
         ui.onNodeWithText("系统采用了其他参数", substring = true).assertExists()
         ui.onNodeWithText("AAC").performScrollTo().assertIsDisplayed()
-        System.getenv("OPODS_CAPTURE_DIR")?.let { path ->
-            ui.mainClock.advanceTimeBy(450)
-            val name = if (renderer === Md3eKit) "audio-md3e" else "audio-miuix"
-            val bitmap = ui.onRoot().captureToImage().asAndroidBitmap()
-            java.io.File(path, "$name.png").outputStream().use {
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
-            }
-        }
-        choose("编码", "跟随系统")
+        capture(if (renderer === Md3eKit) "audio-md3e" else "audio-miuix")
+        choose("手机端编码", "跟随系统")
         ui.onNodeWithText("清除偏好").performScrollTo().performClick()
         ui.runOnIdle {
             assertEquals(1, requests.size)

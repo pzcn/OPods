@@ -29,20 +29,23 @@ private fun productDate(raw: String): String? {
 }
 
 @Composable internal fun Screen.EarbudDetails() {
-    if (!s.ready || s.preview || s.task != null) return
-    if (!readOnly) LifecycleResumeEffect(s.session) {
+    val canRead = s.ready && !s.preview && s.task == null
+    if (canRead && !readOnly) LifecycleResumeEffect(s.session) {
         command("earbudInfo", "active" to true)
         onPauseOrDispose { command("earbudInfo", "active" to false) }
     }
-    val details = s.device.optJSONObject("earbudInfo") ?: return
+    val details = if (canRead) s.device.optJSONObject("earbudInfo") else null
     key(s.session) {
-        details.optJSONObject("identity")?.let { HardwareIdentity(it) }
-        details.optJSONObject("readings")?.let { HardwareReadings(it) }
+        HardwareIdentity(details?.optJSONObject("identity") ?: JSONObject())
+        details?.optJSONObject("readings")?.let { HardwareReadings(it) }
     }
 }
 
 @Composable private fun Screen.HardwareIdentity(id: JSONObject) {
     val rows = listOfNotNull(
+        s.product.takeIf { it.isNotBlank() }?.let { tr("产品 ID", "Product ID") to it },
+        s.artwork.str("colorName").trim().takeIf { s.color != null && it.isNotEmpty() }
+            ?.let { tr("耳机配色", "Earbud color") to it },
         id.str("model").takeIf { it.isNotBlank() && it != s.name }?.let { tr("硬件型号", "Hardware model") to it },
         id.number("brand")?.takeIf { it in 0..254 }?.let { tr("品牌编号", "Brand ID") to it.toString() },
         productDate(id.str("productDate"))?.let { tr("生产日期", "Manufactured") to it },

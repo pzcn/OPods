@@ -48,7 +48,7 @@ internal enum class Page(val zh: String, val en: String) {
     Unlock("功能解锁", "Feature unlock"), Features("隐藏功能", "Hidden features"), Device("耳机信息", "Earbud information"), Board("编辑仪表盘", "Edit dashboard"),
     Noise("降噪控制", "Noise control"), Gestures("耳机手势", "Gestures"), EQ("均衡器与音效", "Equalizer"),
     EqEditor("编辑均衡器", "Edit EQ"), LicenseText("开源许可", "License"),
-    Game("游戏模式", "Game mode"), Tones("耳机提示音", "Earbud tones"), BluetoothAudio("蓝牙音频", "Bluetooth audio"),
+    Game("游戏模式", "Game mode"), Tones("耳机提示音", "Earbud tones"),
     VoiceCommands("快捷语音指令", "Voice commands"),
     Peers("多设备连接", "Multipoint"), Power("电量与续航", "Battery history"), Listening("听音健康", "Listening health"),
     PowerDay("电量变化", "Battery levels"),
@@ -112,12 +112,7 @@ internal class Screen(
     val density = LocalDensity.current
     val customScale = env.optDouble("textScale", 1.0).toFloat().coerceIn(0.85f, 1.50f)
     val scale = if (kotlin.math.abs(customScale - 1.0f) > 0.01f) customScale else density.fontScale
-    val activeRenderer = when (env.str("uiStyle")) {
-        "md3e" -> Md3eKit
-        "prism" -> PrismKit
-        "miuix" -> MiuixKit
-        else -> renderer
-    }
+    val activeRenderer = InterfaceStyle.available[env.str("uiStyle")]?.renderer ?: renderer
     var bannerText by remember { mutableStateOf<String?>(null) }
     var bannerSeq by remember { mutableLongStateOf(0L) }
     if (window != null) {
@@ -149,7 +144,7 @@ internal class Screen(
     }
     CompositionLocalProvider(
         LocalDensity provides Density(density.density, scale),
-        LocalHapticFeedback provides rememberAppHaptics(env.optBoolean("haptics", true)),
+        LocalHapticFeedback provides rememberAppHaptics(),
         LocalFilledIcons provides env.optBoolean("filledIcons", true),
     ) {
         activeRenderer.Theme(
@@ -541,7 +536,7 @@ private fun rememberPagePositions(
                     back = if (!primary && !lobbyView && destCanBack) screen.back else null,
                     overScroll = !(destination == Page.Home && s.deviceId.isNotBlank()),
                     actions = {
-                        if (destination == Page.BluetoothAudio && !leaving) screen.AudioRefreshAction()
+                        if (destination == Page.Device && !leaving) screen.AudioRefreshAction()
                         if (destination == Page.Actions) {
                             Box(Modifier.padding(end = 6.dp)) {
                                 DetailAction(R.drawable.ic_dash_refresh, tr("恢复默认", "Reset")) {
@@ -946,7 +941,7 @@ private fun rememberPagePositions(
         Page.BackupServer -> BackupServerPage()
         Page.Quick -> if (expired) Hint(tr("耳机连接已变化", "Earbuds changed")) else Controls(page, shortcut)
         Page.Control, Page.Noise, Page.Gestures, Page.EQ, Page.Game, Page.Tones, Page.VoiceCommands,
-        Page.Peers, Page.BluetoothAudio -> Controls(page, shortcut)
+        Page.Peers -> Controls(page, shortcut)
         Page.Unlock, Page.Features, Page.Debug -> DebugPage(page)
         Page.Golden -> GoldenPage()
         Page.White -> WhitePage()

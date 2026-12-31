@@ -60,7 +60,7 @@ class BackupArchiveTest {
             "color" to 2, "lastCasePercent" to 83, "controlKeys" to privateMarker, "companion" to true)
         app.prefs().edit()
             .putString(DeviceStore.KEY_DEVICES, JSONArray().put(cached).toString())
-            .putString("theme", "dark").putBoolean("haptics", false)
+            .putString("theme", "dark").putBoolean("floatingBar", false)
             .putString("artworkKey", privateMarker).putBoolean(ONBOARDING_COMPLETE, true)
             .putString(FeatureDiscovery.storageKey(first), privateMarker).commit()
         DeviceStore.upsertDevice(app, second, "耳机二")
@@ -97,7 +97,7 @@ class BackupArchiveTest {
         savePosture(16)
         repeat(2) { BackupArchive.restore(app, incoming, replace = false) }
         assertEquals("light", app.prefs().getString("theme", null))
-        assertFalse(app.prefs().getBoolean("haptics", true))
+        assertFalse(app.prefs().getBoolean("floatingBar", true))
         assertEquals(3, DeviceStore.savedDevices(app).length())
         assertEquals("本机", DeviceStore.savedDevices(app).getJSONObject(0).getString("name"))
         assertEquals(third, DeviceStore.selectedAddress(app))

@@ -63,10 +63,6 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 
 @Composable internal fun Screen.ThemeSettings() {
     fun theme(k: String, v: Any) = command("theme", k to v)
-    val uiStyles = listOf("miuix", "md3e", "prism")
-    val uiShortLabels = listOf("Miuix", "MD3E", "Prism")
-    val currentUi = uiStyles.indexOf(env.str("uiStyle", "miuix")).coerceAtLeast(0)
-
     val modes = listOf("system", "light", "dark")
     val styles = listOf("vivid", "tinted", "soft", "monochrome")
     val names = listOf(tr("鲜明", "Vivid"), tr("着色", "Tinted"), tr("轻柔", "Soft"), tr("单色", "Mono"))
@@ -76,14 +72,9 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     val dynamic = env.optBoolean("dynamic") && env.optInt("accent") != 0
     val active = Color(if (dynamic) env.optInt("accent") else seed.toInt())
 
-    ThemePreview(uiShortLabels[currentUi], names[style], floating)
-
     Section(tr("界面风格", "Interface style"))
+    InterfaceStylePicker { theme("uiStyle", it) }
     kit.Panel {
-        Box(Modifier.padding(16.dp)) {
-            SegmentedTabs(uiShortLabels, currentUi) { theme("uiStyle", uiStyles[it]) }
-        }
-        kit.Divider()
         val icon = currentIcon()
         Row(
             Modifier.fillMaxWidth().clickable(role = Role.Button) { go(Page.Icons) }
@@ -99,11 +90,6 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
             }
             Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
         }
-        kit.Divider(64)
-        kit.Toggle(
-            tr("震动反馈", "Haptic feedback"), env.optBoolean("haptics", true),
-            icon = R.drawable.ic_card_gestures,
-        ) { theme("haptics", it) }
     }
 
     Section(tr("外观模式", "Appearance"))
@@ -165,6 +151,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     }
 
     Section(tr("界面与排版", "Layout & scale"))
+    ThemePreview(names[style], floating)
     kit.Panel {
         kit.Toggle(tr("悬浮底栏", "Floating navigation"), floating, icon = R.drawable.ic_card_phone) { theme("floatingBar", it) }
         kit.Divider(66)
@@ -407,7 +394,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     }
 }
 
-@Composable private fun ThemePreview(uiStyle: String, style: String, floating: Boolean) {
+@Composable private fun ThemePreview(style: String, floating: Boolean) {
     val scale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         val stack = maxWidth < 146.dp + 138.dp * scale
@@ -418,12 +405,11 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     kit.Label("Aa", Modifier.alignByBaseline(), size = 38, bold = true)
-                    kit.Label(uiStyle, Modifier.alignByBaseline(), size = 13, color = colors.muted, maxLines = 1)
+                    kit.Label("${(scale * 100).roundToInt()}%", Modifier.alignByBaseline(), size = 13, color = colors.muted)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PreviewBadge(style, R.drawable.ic_dash_theme)
                     PreviewBadge(if (floating) tr("悬浮", "Floating") else tr("固定", "Docked"), R.drawable.ic_card_phone)
-                    PreviewBadge("${(scale * 100).roundToInt()}%", R.drawable.ic_dash_sliders)
                 }
             }
         }

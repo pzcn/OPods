@@ -238,34 +238,22 @@ internal class DashboardPosition {
     }
 }
 
-@Composable internal fun Screen.EarbudInfo() {
+@Composable internal fun Screen.EarbudInfo(audio: AudioPanelState? = audioState()) {
     val art = s.artwork
     kit.Panel {
         kit.Info(tr("型号", "Model"), value = s.name.removePrefix("OPPO "), icon = R.drawable.ic_control_phones)
-        kit.Divider(66)
-        kit.Info(tr("产品 ID", "Product ID"), value = s.product.ifBlank { "—" }, icon = R.drawable.ic_card_chip)
-        val colorName = art.str("colorName").trim()
-        if (s.color != null && colorName.isNotEmpty()) {
-            kit.Divider(66)
-            kit.Info(
-                tr("耳机配色", "Earbud color"),
-                value = colorName,
-                icon = R.drawable.ic_dash_theme,
-            )
-        }
         kit.Divider(66)
         kit.Info(
             tr("固件版本", "Firmware"),
             value = s.device.str("firmware").ifBlank { tr("未上报", "Not reported") },
             icon = R.drawable.ic_dash_info,
         )
-        kit.Divider(66)
-        kit.Info(tr("音频编码", "Audio codec"), value = currentCodecLabel(), icon = R.drawable.ic_card_codec)
         if (!s.preview && s.selected.isNotBlank()) {
             kit.Divider(66)
-            kit.Info(tr("蓝牙地址", "Bluetooth address"), summary = s.selected, icon = R.drawable.ic_dash_bluetooth)
+            kit.Info(tr("蓝牙地址", "Bluetooth address"), value = s.selected, icon = R.drawable.ic_dash_bluetooth)
         }
     }
+    BluetoothAudioSection(audio)
     EarbudDetails()
     val choices = art.arr("choices").objects()
     if (choices.isNotEmpty()) {

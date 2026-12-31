@@ -119,7 +119,6 @@ internal fun PodsState.defaultControlDetail() = if (noiseKeys.any(keys::contains
         Page.Game -> GameModePage()
         Page.Tones -> PromptTonesPage()
         Page.VoiceCommands -> VoiceCommandsPage()
-        Page.BluetoothAudio -> BluetoothAudioPage()
         else -> ControlSections()
     }
 }
@@ -210,11 +209,12 @@ private val connectionRows = listOf("ring", "phone", "lost", "swift")
         }
     }
     val connection = connectionRows.filter(keys::contains)
-    Section(tr("连接与查找", "Connect and find"))
-    kit.Panel {
-        BluetoothAudioLink()
-        if (peers) kit.DetailLink(Page.Peers, enabled = s.online, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
-        connection.forEach { Setting(it, icon = controlIcon(it)) }
+    if (peers || connection.isNotEmpty()) {
+        Section(tr("连接与查找", "Connect and find"))
+        kit.Panel {
+            if (peers) kit.DetailLink(Page.Peers, enabled = s.online, icon = R.drawable.ic_card_dual) { go(Page.Peers) }
+            connection.forEach { Setting(it, icon = controlIcon(it)) }
+        }
     }
 }
 

@@ -5,7 +5,6 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -37,11 +36,10 @@ class BottomNavigationFeedbackTest {
 
     private fun checkDock(renderer: PodsKit, floating: Boolean, glass: GlassMode = GlassMode.Off) {
         val selected = mutableIntStateOf(0)
-        val enabled = mutableStateOf(true)
         val actions = mutableListOf<Int>()
         ui.setContent {
             CompositionLocalProvider(LocalHapticFeedback provides recorded) {
-                CompositionLocalProvider(LocalHapticFeedback provides rememberAppHaptics(enabled.value)) {
+                CompositionLocalProvider(LocalHapticFeedback provides rememberAppHaptics()) {
                     renderer.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "vivid", false, glass)) {
                         val tabs = listOf(
                             Tab("Home", ImageVector.vectorResource(R.drawable.ic_dash_grid)),
@@ -70,7 +68,7 @@ class BottomNavigationFeedbackTest {
         ui.mainClock.advanceTimeBy(500)
         ui.runOnIdle {
             assertEquals(1, recorded.events.size)
-            enabled.value = false
+            recorded.enabled = false
         }
         tap("Settings")
         ui.runOnIdle {
@@ -82,7 +80,7 @@ class BottomNavigationFeedbackTest {
     @Test fun liquidDragOnlyTicksOnCommitAndBackIsSilent() {
         NativeLanguage.resolve("zh", "zh")
         val vm = PodsViewModel {}
-        vm.environment(json(ONBOARDING_COMPLETE to true, "liquidGlass" to "ultra"))
+        vm.environment(json(ONBOARDING_COMPLETE to true, "liquidGlass" to "ultra", "haptics" to false))
         vm.accept(json("phase" to "preview", "id" to 1L))
         lateinit var back: OnBackPressedDispatcher
         ui.setContent {

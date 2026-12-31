@@ -90,16 +90,11 @@ class PrismKitTest {
         ui.onNodeWithContentDescription("设置").performClick()
         ui.onNodeWithText("主题与外观").performScrollTo().performClick()
 
-        // Verify Prism option (shown in both ThemePreview and Interface style SegmentedControl)
-        // and Liquid Glass section are displayed under PrismKit
-        val prismNodes = ui.onAllNodesWithText("Prism")
-        assertEquals(2, prismNodes.fetchSemanticsNodes().size)
-        prismNodes[0].assertIsDisplayed()
-        prismNodes[1].assertIsDisplayed()
+        ui.onNodeWithText("Prism").assertDoesNotExist()
+        ui.runOnIdle { assertTrue(themeUpdates.isEmpty()) }
         ui.onNodeWithText("液态玻璃").performScrollTo().assertIsDisplayed()
 
-        // Tap MD3E segment inside PrismUI SegmentedControl and verify dispatch
-        ui.onNodeWithText("MD3E").performScrollTo().performClick()
+        ui.onNodeWithText("M3E").performScrollTo().performClick()
         ui.runOnIdle {
             assertTrue(themeUpdates.contains("uiStyle" to "md3e"))
         }

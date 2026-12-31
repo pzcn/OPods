@@ -631,7 +631,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (j.has("uiStyle")) {
                         val ui = j.getString("uiStyle")
-                        require(ui in setOf("miuix", "md3e", "prism"))
+                        require(ui in InterfaceStyle.available)
                         editor.putString("uiStyle", ui)
                     }
                     if (j.has("textScale")) {
@@ -639,7 +639,7 @@ class MainActivity : ComponentActivity() {
                         editor.putFloat("textScale", scale)
                         editor.putBoolean("textScaleEnabled", kotlin.math.abs(scale - 1.0f) > 0.01f)
                     }
-                    for (key in listOf("floatingBar", "filledIcons", "haptics"))
+                    for (key in listOf("floatingBar", "filledIcons"))
                         if (j.has(key)) editor.putBoolean(key, j.getBoolean(key))
                     if (j.has("customColors")) editor.putString("customColors", j.getJSONArray("customColors").toString())
                     if (j.has("liquidGlass")) {

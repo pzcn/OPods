@@ -6,9 +6,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 internal class RecordedFeedback : HapticFeedback {
+    var enabled = true
     val events = mutableListOf<HapticFeedbackType>()
     override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
-        events += hapticFeedbackType
+        if (enabled) events += hapticFeedbackType
     }
 }
 
@@ -31,7 +32,7 @@ class InteractionHapticsTest {
         assertEquals(List(4) { HapticFeedbackType.SegmentTick }, recorded.events)
     }
 
-    @Test fun switchAndResultFeedbackFollowTheCurrentPreferenceEvenInRetainedCallbacks() {
+    @Test fun switchAndResultFeedbackFollowTheCurrentLifecycleEvenInRetainedCallbacks() {
         val recorded = RecordedFeedback()
         var enabled = true
         val feedback = AppHaptics(recorded, now = { 0L }) { enabled }

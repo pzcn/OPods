@@ -119,7 +119,7 @@ Rust 按设备和连接会话保存状态。每次重连分配新的会话标识
 
 ### 替换 Compose 组件库
 
-页面入口 [OPodsApp.kt](../android/app/src/main/kotlin/dev/pedroz/opods/OPodsApp.kt) 按 `uiStyle` 选择 [MiuixKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/MiuixKit.kt)、[Md3eKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/Md3eKit.kt) 或 [PrismKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/PrismKit.kt)。各套实现通过 [PodsKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/PodsKit.kt) 提供颜色、标题栏、导航、卡片、选项、输入框、滑块和对话框。
+页面入口 [OPodsApp.kt](../android/app/src/main/kotlin/dev/pedroz/opods/OPodsApp.kt) 和风格选择卡片共用 [InterfaceStyle.available](../android/app/src/main/kotlin/dev/pedroz/opods/InterfaceStylePicker.kt)。目前开放 [Md3eKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/Md3eKit.kt) 和 [MiuixKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/MiuixKit.kt)，[PrismKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/PrismKit.kt) 保留供调试。各套实现通过 [PodsKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/PodsKit.kt) 提供颜色、标题栏、导航、卡片、选项、输入框、滑块和对话框。
 
 新增组件时先定义页面所需的行为，避免让页面依赖某个库的状态对象。系统通知、磁贴和桌面组件由 Android 原生接口绘制。
 
