@@ -4,13 +4,21 @@
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 最近的稳定标签 | [v0.16.0](https://github.com/pzcn/OPods/tree/v0.16.0) |
-| 1.0 候选版 | [v1.0.0-rc5](https://github.com/pzcn/OPods/releases/tag/v1.0.0-rc5)，使用正式包名和签名 |
+| 最新正式版 | [v1.0.0](https://github.com/pzcn/OPods/releases/tag/v1.0.0) · [下载 ARM64 APK](https://github.com/pzcn/OPods/releases/download/v1.0.0/OPods-1.0.0-arm64.apk) |
 | 构建产物 | [Android Build](https://github.com/pzcn/OPods/actions/workflows/android.yml?query=branch%3Amain) 中的 ARM64 APK，开发包文件名含提交短哈希 |
 | 支持环境 | Android 8.0 及以上，ARM64，简体中文和英文 |
 | 技术栈 | Kotlin、Jetpack Compose、Material 3 Expressive / Miuix / PrismUI、Rust 和 JNI |
 | 设备范围 | [92 个 OPPO 和一加候选产品 ID](DEVICES.md)，重点验证 Enco X3 和 Enco Clip2 |
 | 验证范围 | 自动化覆盖模拟协议、配置和界面。固件差异、系统权限、通知提升、模型渲染和长期后台行为需要真机复核 |
+
+## 1.0.0 正式版
+
+1.0.0 沿用 RC5 的应用代码，使用正式包名和签名。已安装官方 1.0 候选版的用户可直接覆盖安装，建议升级前备份数据。
+
+- 在仪表盘查看耳机电量和预计剩余听音时间，为每副耳机单独排列卡片。折叠屏和平板支持分栏浏览。
+- 在「耳机信息」查看当前音频编码，按设备能力调整耳机端和手机端参数。开启自动连接后，OPods 会跟随系统当前使用的已保存耳机。
+- 通过通知、桌面小组件和快捷设置磁贴控制耳机。部分系统支持将耳机电量和常用控件接入系统蓝牙页面，详见[使用指南](GUIDE.zh-CN.md#高级设置)。
+- 首次使用时可预览 M3E 和 Miuix，选择配色和播放动效。支持本地文件备份和加密的 WebDAV 备份。
 
 ## 1.0.0-rc5 更新
 

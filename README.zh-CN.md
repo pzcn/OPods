@@ -26,7 +26,7 @@ OPods 通过蓝牙直接连接耳机。你可以在手机上调整降噪与音�
 
 **Android 8.0 及以上 · ARM64**，支持简体中文和英语。
 
-1. 打开 [Releases](https://github.com/pzcn/OPods/releases)，在 **Assets** 下下载并安装 ARM64 APK。标有 **Pre-release** 的版本供尝鲜测试。
+1. 打开[最新正式版](https://github.com/pzcn/OPods/releases/latest)，在 **Assets** 下下载并安装 ARM64 APK。[发布列表](https://github.com/pzcn/OPods/releases)中标有 **Pre-release** 的版本供尝鲜测试。
 2. 在手机的系统蓝牙设置中配对并连接耳机。
 3. 打开 OPods 的「我的耳机」，点「添加耳机」，按提示允许访问附近的设备，选择已配对的耳机。
 

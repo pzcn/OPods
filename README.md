@@ -26,7 +26,7 @@ OPods lets you switch noise control modes, tune the sound and manage multipoint 
 
 **Android 8.0 or later · ARM64**. Available in English and Simplified Chinese.
 
-1. Open [Releases](https://github.com/pzcn/OPods/releases) and install the ARM64 APK under **Assets**. Versions marked **Pre-release** are for testing.
+1. Open the [latest stable release](https://github.com/pzcn/OPods/releases/latest) and install the ARM64 APK under **Assets**. [Pre-releases](https://github.com/pzcn/OPods/releases) are available for testing.
 2. Pair and connect your earbuds in Android's Bluetooth settings.
 3. Open **My earbuds** in OPods, tap **Add earbuds** and select the paired device. Allow **Nearby devices** if prompted.
 
