@@ -222,6 +222,19 @@ private enum class NoisePicker { All, Strength }
     title: String, modes: List<Int>, labels: List<String>, selected: Int, enabled: Boolean, tonal: Boolean,
     labelSize: Int, commit: (Int) -> Unit,
 ) {
+    if (kit === PrismKit) {
+        val pairs = remember(modes, labels) { modes.indices.map { i -> i to labels[i] } }
+        com.prismui.SegmentedControl(
+            segments = pairs,
+            value = selected,
+            onChanged = { idx -> if (enabled && idx in modes.indices && idx != selected) commit(modes[idx]) },
+            tonal = tonal,
+            enabled = enabled,
+            semanticLabel = title,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        return
+    }
     if (LocalGlassMode.current == GlassMode.Ultra && glassAvailable) {
         IosLiquidSegmentedControl(
             labels = labels,

@@ -45,11 +45,13 @@ class ConfigBackupTest {
     }
 
     @Test fun exportUsesCurrentStyleAndNeverIncludesArtworkAccessKeys() {
-        val settings = BackupCodec.encode(mapOf("uiStyle" to "prism", "whitelistAuto" to false,
+        val prism = BackupCodec.encode(mapOf("uiStyle" to "prism", "whitelistAuto" to false,
             "artworkAuto" to false, "artworkKey" to "secret", "artworkSource" to "private-url"))
-        assertEquals(mapOf("uiStyle" to "miuix", "whitelistAuto" to false, "artworkAuto" to false),
-            BackupCodec.decode(settings))
-        assertThrows(IllegalArgumentException::class.java) { BackupCodec.decode(json("uiStyle" to "prism")) }
+        assertEquals(mapOf("uiStyle" to "prism", "whitelistAuto" to false, "artworkAuto" to false),
+            BackupCodec.decode(prism))
+        val retired = BackupCodec.encode(mapOf("uiStyle" to "retired"))
+        assertEquals(mapOf("uiStyle" to "miuix"), BackupCodec.decode(retired))
+        assertThrows(IllegalArgumentException::class.java) { BackupCodec.decode(json("uiStyle" to "retired")) }
     }
 
     @Test fun appSettingsDoNotLeakPrivatePreferencesOrDuplicateDeviceRecords() {

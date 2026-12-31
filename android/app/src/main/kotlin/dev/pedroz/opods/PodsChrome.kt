@@ -77,6 +77,19 @@ internal enum class BrandSize(val icon: Dp, val gap: Dp, val wordmark: Dp) {
     backdrop: Backdrop? = LocalPageBackdrop.current,
     click: () -> Unit,
 ) {
+    if (kit === PrismKit) {
+        com.prismui.TonalButtonTheme(size = com.prismui.TonalButtonSize.Bar) {
+            com.prismui.ElasticPress {
+                com.prismui.IconButton(
+                    onPressed = click,
+                    tooltip = label,
+                    modifier = Modifier.semantics { contentDescription = label },
+                    icon = { Glyph(icon, colors.text.copy(.90f), 19.dp) },
+                )
+            }
+        }
+        return
+    }
     val glassMode = LocalGlassMode.current
     val dark = colors.surface.luminance() < .35f
     if (backdrop != null && glassMode == GlassMode.Ultra && glassAvailable) {

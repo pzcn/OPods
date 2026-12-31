@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 internal fun licenseTitle(file: String) = when (file) {
     "LICENSE" -> "OPods · GPL-3.0"
     "android.txt" -> "Android · Compose · Miuix"
+    "prismui.txt" -> "PrismUI"
     "filament.txt" -> "Filament"
     "rust.txt" -> "Rust"
     else -> file.ifBlank { Page.LicenseText.title }

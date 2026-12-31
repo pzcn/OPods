@@ -63,8 +63,8 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 
 @Composable internal fun Screen.ThemeSettings() {
     fun theme(k: String, v: Any) = command("theme", k to v)
-    val uiStyles = listOf("miuix", "md3e")
-    val uiShortLabels = listOf("Miuix", "MD3E")
+    val uiStyles = listOf("miuix", "md3e", "prism")
+    val uiShortLabels = listOf("Miuix", "MD3E", "Prism")
     val currentUi = uiStyles.indexOf(env.str("uiStyle", "miuix")).coerceAtLeast(0)
 
     val modes = listOf("system", "light", "dark")

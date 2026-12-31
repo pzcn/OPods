@@ -41,7 +41,7 @@ The [device catalog](docs/DEVICES.md) lists 92 candidate product IDs. Controls d
 - **Bluetooth audio** · On Android 13 and later, view the negotiated A2DP codec and save per-device settings where available. OPods checks authorized Shizuku access first, then companion access. Reapplying settings on reconnect is optional.
 - **Android integration** · Use Quick Settings tiles, widgets and notification actions. With Shizuku 13+, Android 13 and later can display earbud and case battery levels. Compatible Android 16+ systems can also show native controls in Bluetooth device details.
 - **Listening and posture** · Review listening history, play white noise with a timer and track posture on supported models.
-- **Appearance** · Choose Material 3 Expressive or Miuix, with light and dark themes, custom colors and app icons.
+- **Appearance** · Choose Material 3 Expressive, Miuix or Prism, with light and dark themes, custom colors and app icons.
 
 ## Data and backups
 
@@ -65,4 +65,4 @@ When [reporting a problem](https://github.com/pzcn/OPods/issues), include your e
 
 © PedroZ · [GPL-3.0-only](LICENSE). [Android](licenses/android.txt), [Rust](licenses/rust.txt) and [Filament](licenses/filament.txt) dependencies retain their respective licenses.
 
-Thanks to [HeyMelody for Windows](https://github.com/swift-lee/heymelody-windows) and [Miuix](https://github.com/compose-miuix-ui/miuix). OPods is an independent project unaffiliated with OPPO or OnePlus. Trademarks and product imagery belong to their respective owners.
+Thanks to [HeyMelody for Windows](https://github.com/swift-lee/heymelody-windows), [Miuix](https://github.com/compose-miuix-ui/miuix), [PrismUI](https://github.com/chen08209/prism_ui) and its [Compose port](https://github.com/xiaomianguan/prismui-compose). OPods is an independent project unaffiliated with OPPO or OnePlus. Trademarks and product imagery belong to their respective owners.

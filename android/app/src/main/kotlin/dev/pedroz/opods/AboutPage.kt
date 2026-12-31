@@ -224,6 +224,11 @@ private fun Screen.AboutContent(scroll: ScrollState) {
                                         icon = R.drawable.ic_dash_theme,
                                     ) { open("compose-miuix-ui/miuix") }
                                     kit.Link(
+                                        "PrismUI",
+                                        "chen08209/prism_ui · xiaomianguan/prismui-compose",
+                                        icon = R.drawable.ic_dash_stars,
+                                    ) { open("chen08209/prism_ui") }
+                                    kit.Link(
                                         "HeyMelody for Windows",
                                         "swift-lee/heymelody-windows",
                                         icon = R.drawable.ic_card_laptop,

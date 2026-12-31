@@ -1,4 +1,5 @@
 /app/build/
+/prismui/build/
 /.gradle
 /captures/
 /local.properties

@@ -631,7 +631,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (j.has("uiStyle")) {
                         val ui = j.getString("uiStyle")
-                        require(ui in setOf("miuix", "md3e"))
+                        require(ui in setOf("miuix", "md3e", "prism"))
                         editor.putString("uiStyle", ui)
                     }
                     if (j.has("textScale")) {

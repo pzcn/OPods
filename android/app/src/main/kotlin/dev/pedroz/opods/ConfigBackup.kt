@@ -20,7 +20,7 @@ internal object BackupCodec {
     private val choices = mapOf(
         "language" to setOf("system", "zh", "en"),
         "theme" to setOf("system", "light", "dark"),
-        "uiStyle" to setOf("miuix", "md3e"),
+        "uiStyle" to setOf("miuix", "md3e", "prism"),
         "colorStyle" to setOf("vivid", "tinted", "soft", "monochrome"),
         "liquidGlass" to setOf("off", "standard", "ultra"),
     )
@@ -34,7 +34,7 @@ internal object BackupCodec {
             val value = prefs[key] ?: continue
             val item = when (key) {
                 // Match the renderer fallback for installations with a retired UI style.
-                "uiStyle" -> if (value == "md3e") value else "miuix"
+                "uiStyle" -> if (value == "md3e" || value == "prism") value else "miuix"
                 "seedColor" -> (value as Int).toLong() and 0xffffffffL
                 "notifActions" -> JSONArray(QuickActions.clean(JSONArray(value as String)))
                 "customColors" -> JSONArray(value as String)

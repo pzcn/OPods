@@ -114,6 +114,7 @@ internal class Screen(
     val scale = if (kotlin.math.abs(customScale - 1.0f) > 0.01f) customScale else density.fontScale
     val activeRenderer = when (env.str("uiStyle")) {
         "md3e" -> Md3eKit
+        "prism" -> PrismKit
         "miuix" -> MiuixKit
         else -> renderer
     }

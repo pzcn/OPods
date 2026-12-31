@@ -104,6 +104,19 @@ internal fun Modifier.earbudHero(key: String, dashboard: Boolean = false): Modif
 }
 
 @Composable internal fun DetailAction(@DrawableRes icon: Int, label: String, click: () -> Unit) {
+    if (kit === PrismKit) {
+        com.prismui.TonalButtonTheme(size = com.prismui.TonalButtonSize.Bar) {
+            com.prismui.ElasticPress {
+                com.prismui.IconButton(
+                    onPressed = click,
+                    tooltip = label,
+                    modifier = Modifier.semantics { contentDescription = label },
+                    icon = { Glyph(icon, colors.text, 20.dp) },
+                )
+            }
+        }
+        return
+    }
     Box(
         Modifier.size(48.dp).clip(CircleShape)
             .clickable(role = Role.Button, onClick = click)
@@ -115,10 +128,11 @@ internal fun Modifier.earbudHero(key: String, dashboard: Boolean = false): Modif
 }
 
 @Composable internal fun DetailIcon(@DrawableRes icon: Int, modifier: Modifier = Modifier, tint: Color = colors.primary) {
+    val shape = if (kit === PrismKit) com.prismui.AppShape.sm.asShape() else RoundedCornerShape(10.dp)
     Box(
         modifier.size(34.dp).background(
             if (LocalFilledIcons.current) tint.copy(.11f) else Color.Transparent,
-            RoundedCornerShape(10.dp),
+            shape,
         ),
         contentAlignment = Alignment.Center,
     ) {

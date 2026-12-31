@@ -1,4 +1,11 @@
 pluginManagement {
+    resolutionStrategy {
+        eachPlugin {
+            if (requested.id.id == "com.android.library") {
+                useModule("com.android.tools.build:gradle:${requested.version}")
+            }
+        }
+    }
     repositories {
         google()
         mavenCentral()
@@ -7,6 +14,7 @@ pluginManagement {
 }
 plugins {
     id("com.android.application") version "9.5.3" apply false
+    id("com.android.library") version "9.5.3" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
 }
 dependencyResolutionManagement {
@@ -20,4 +28,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "OPods"
-include(":app")
+include(":app", ":prismui")

@@ -41,7 +41,7 @@ OPods 通过蓝牙直接连接耳机。你可以在手机上调整降噪与音�
 - **蓝牙音频**　Android 13 及以上可查看系统返回的 A2DP 编码。支持修改时，可为每副耳机保存参数并选择是否在重连时自动应用。优先使用已授权的 Shizuku，其次使用后台伴随。
 - **系统快捷操作**　通过快捷设置磁贴、桌面小组件和通知控制耳机。Android 13 及以上可在授权 Shizuku 13+ 后向系统同步左右耳和充电盒电量，部分 Android 16 及以上系统还可以在蓝牙详情页直接控制耳机。
 - **听音与姿态**　回看听音记录、定时播放白噪音，在支持的耳机上查看姿态统计和活动度记录。
-- **主题与外观**　可选 Material 3 Expressive 或 Miuix，支持深浅色、自定义配色与应用图标。
+- **主题与外观**　可选 Material 3 Expressive、Miuix 或 Prism，支持深浅色、自定义配色与应用图标。
 
 ## 数据与备份
 
@@ -67,4 +67,4 @@ bash android/gradlew -p android :app:assembleDebug
 
 © PedroZ · [GPL-3.0-only](LICENSE)。[Android 依赖](licenses/android.txt)、[Rust 依赖](licenses/rust.txt)和 [Filament](licenses/filament.txt) 各自保留原有许可。
 
-感谢 [HeyMelody for Windows](https://github.com/swift-lee/heymelody-windows) 和 [Miuix](https://github.com/compose-miuix-ui/miuix)。OPods 是独立项目，与 OPPO、一加无隶属关系。商标及产品图片归各自权利人所有。
+感谢 [HeyMelody for Windows](https://github.com/swift-lee/heymelody-windows)、[Miuix](https://github.com/compose-miuix-ui/miuix)、[PrismUI](https://github.com/chen08209/prism_ui) 及其 [Compose 移植版](https://github.com/xiaomianguan/prismui-compose)。OPods 是独立项目，与 OPPO、一加无隶属关系。商标及产品图片归各自权利人所有。

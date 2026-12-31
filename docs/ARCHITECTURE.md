@@ -11,7 +11,7 @@
 | 首个里程碑 | 在 Android 上完成 OPPO 和一加耳机的日常管理与状态显示。优先验证 Enco X3 和 Enco Clip2，暂缓 realme 适配与验收 |
 | 协议实现 | Rust 驱动处理 OPlus 协议和型号、固件差异，Kotlin 管理蓝牙链路 |
 | 平台集成 | Kotlin 持有 Android 蓝牙连接和后台服务，使用公开 API 管理权限、生命周期和系统显示入口 |
-| 应用界面 | Kotlin 与 Jetpack Compose 实现。页面使用 `PodsKit` 声明的控件，支持 `MiuixKit` 与 `Md3eKit` 两套实现。图表、模型和动效使用 Compose Foundation、Canvas 与 AndroidView |
+| 应用界面 | Kotlin 与 Jetpack Compose 实现。页面使用 `PodsKit` 声明的控件，支持 `MiuixKit`、`Md3eKit` 与 `PrismKit` 三套实现。图表、模型和动效使用 Compose Foundation、Canvas 与 AndroidView |
 | 扩展方向 | 新协议族可实现独立的驱动。当前客户端只面向 Android |
 
 ## 2. 一次连接由谁管理
@@ -119,7 +119,7 @@ Rust 按设备和连接会话保存状态。每次重连分配新的会话标识
 
 ### 替换 Compose 组件库
 
-页面入口 [OPodsApp.kt](../android/app/src/main/kotlin/dev/pedroz/opods/OPodsApp.kt) 按 `uiStyle` 选择 [MiuixKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/MiuixKit.kt) 或 [Md3eKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/Md3eKit.kt)。两套实现通过 [PodsKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/PodsKit.kt) 提供颜色、标题栏、导航、卡片、选项、输入框、滑块和对话框。
+页面入口 [OPodsApp.kt](../android/app/src/main/kotlin/dev/pedroz/opods/OPodsApp.kt) 按 `uiStyle` 选择 [MiuixKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/MiuixKit.kt)、[Md3eKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/Md3eKit.kt) 或 [PrismKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/PrismKit.kt)。各套实现通过 [PodsKit.kt](../android/app/src/main/kotlin/dev/pedroz/opods/PodsKit.kt) 提供颜色、标题栏、导航、卡片、选项、输入框、滑块和对话框。
 
 新增组件时先定义页面所需的行为，避免让页面依赖某个库的状态对象。系统通知、磁贴和桌面组件由 Android 原生接口绘制。
 

@@ -18,12 +18,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.prismui.drawLiquidGlass
+import com.prismui.liquidGlassPane
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.material.GlassShape
 
@@ -42,8 +47,26 @@ internal fun TabletNavigationRail(
     AnimatedDock(dockVisible, dockPeekProgress, floating, 0.dp, selected, select) { selectTab ->
         val palette = colors
         val backdrop = LocalGlassBackdrop.current
+        val prismGlass = kit === PrismKit && floating && com.prismui.LocalLiquidGlass.current.enabled
+        val prismPane = if (prismGlass) com.prismui.rememberLiquidGlassPane() else null
+        val prismCtx = if (prismGlass) com.prismui.rememberGlassContext() else null
+        val prismCs = if (kit === PrismKit) com.prismui.Theme.colorScheme else null
         val panel = when {
             !floating -> Modifier
+            prismGlass && prismPane != null && prismCtx != null && prismCs != null ->
+                Modifier
+                    .liquidGlassPane(prismPane)
+                    .drawWithContent {
+                        drawLiquidGlass(
+                            state = prismPane,
+                            context = prismCtx,
+                            rect = Rect(Offset.Zero, size),
+                            shape = com.prismui.LiquidGlassShape.Corners(com.prismui.AppRadius.full),
+                            style = com.prismui.LiquidGlassStyle.pill(prismCs),
+                            shadows = com.prismui.dockShadows(prismCs),
+                        )
+                        drawContent()
+                    }
             backdrop != null && LocalGlassMode.current == GlassMode.Ultra ->
                 Modifier.iosLiquidPill(backdrop, palette.surface.luminance() < .35f)
             backdrop != null ->
