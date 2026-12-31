@@ -3,6 +3,9 @@ package dev.pedroz.opods
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.Orientation
@@ -110,6 +113,19 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     return 2 * PI * speed * dt.coerceIn(0.0, .1) * (3 - 2 * t) * t * t
 }
 
+// The shared element draws the lobby's front still from its first frame. Finish
+// the turn on the live renderer before navigation freezes the dashboard.
+internal suspend fun turnHeroToFront(start: Double, pose: (Double) -> Unit) {
+    val arc = abs(Math.IEEEremainder(start, 2 * PI))
+    if (arc > Math.toRadians(1.0) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        val duration = 100 + (160 * sqrt(arc / PI)).roundToInt()
+        animate(0f, 1f, animationSpec = tween(duration, easing = FastOutSlowInEasing)) { progress, _ ->
+            pose(modelReturnYaw(start, 0.0, 1f - progress))
+        }
+    }
+    pose(0.0)
+}
+
 internal object HeroModelMemory {
     data class Entry(
         val paths: List<String>,
@@ -143,6 +159,7 @@ internal object HeroModelMemory {
 @Composable internal fun Screen.HeroProduct(
     modifier: Modifier,
     paused: Boolean,
+    onFront: (() -> Unit)?,
     onClick: (Double, List<String>, Bitmap?) -> Unit,
 ) = key(s.deviceId, s.product, s.color) {
     val color = s.color
@@ -209,8 +226,19 @@ internal object HeroModelMemory {
             }
         }
     }
-    LaunchedEffect(owner, path, loaded, visible, s.online, dragging, paused, freezeTexture) {
-        if (paused || freezeTexture || !loaded || !visible || dragging || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+    val turning = onFront != null
+    val openLobby by rememberUpdatedState(onFront)
+    LaunchedEffect(turning, loaded, visible, paused, freezeTexture) {
+        if (!turning) return@LaunchedEffect
+        release = null
+        if (loaded && visible && !paused && !freezeTexture) {
+            turnHeroToFront(angle) { angle = it }
+        }
+        openLobby?.invoke()
+    }
+    LaunchedEffect(owner, path, loaded, visible, s.online, dragging, paused, freezeTexture, turning) {
+        if (turning || paused || freezeTexture || !loaded || !visible || dragging ||
+            !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             release?.let { velocity ->
                 release = null
@@ -245,13 +273,13 @@ internal object HeroModelMemory {
     }.clickable(
         interactionSource = remember { MutableInteractionSource() },
         indication = null,
-        enabled = !paused && !leaving,
+        enabled = !paused && !leaving && !turning,
     ) {
         val live = captureLiveFrame()
         HeroModelMemory.put(memKey, paths, index, angle, speed, live)
         onClick(angle, paths, live)
     }
-        .draggable(drag, Orientation.Horizontal, enabled = loaded && !paused && !freezeTexture,
+        .draggable(drag, Orientation.Horizontal, enabled = loaded && !paused && !freezeTexture && !turning,
             onDragStarted = { dragging = true }, onDragStopped = { release = it; dragging = false }),
         contentAlignment = Alignment.Center) {
         // WebP keeps its current frame while paused. Only a detached mesh needs a still.

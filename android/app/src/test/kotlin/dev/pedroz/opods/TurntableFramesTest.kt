@@ -5,14 +5,18 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder.LITTLE_ENDIAN
 import kotlin.math.PI
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -20,6 +24,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TurntableFramesTest {
+    @get:Rule val ui = createComposeRule()
+
     // Clip2 timing with synthetic independent rectangles. No device assets are bundled.
     private fun reel(views: Int = 180, payload: ByteArray = ByteArray(8)): ByteArray {
         val data = ByteBuffer.allocate(44 + views * (24 + payload.size)).order(LITTLE_ENDIAN)
@@ -84,7 +90,7 @@ class TurntableFramesTest {
         assertThrows(IllegalArgumentException::class.java) { TurntableFrames(reel().dropLast(1).toByteArray()) }
     }
 
-    @Test fun croppedFramesKeepTheirMarginsOnDisplayAndInSavedStills() {
+    private fun redFrame(): ByteArray {
         val source = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
         source.eraseColor(Color.RED)
         val out = ByteArrayOutputStream()
@@ -99,7 +105,11 @@ class TurntableFramesTest {
         }
         check(offset + 8 <= bytes.size) { bytes.take(64).joinToString { "%02X".format(it) } }
         val length = input.getInt(offset + 4)
-        val frames = TurntableFrames(reel(2, bytes.copyOfRange(offset, offset + 8 + length + (length and 1))))
+        return bytes.copyOfRange(offset, offset + 8 + length + (length and 1))
+    }
+
+    @Test fun croppedFramesKeepTheirMarginsOnDisplayAndInSavedStills() {
+        val frames = TurntableFrames(reel(2, redFrame()))
         val image = frames.decode(1, frames.sampleSize(8))
         val still = image.snapshot()
         assertSame(still, image.snapshot())
@@ -116,5 +126,61 @@ class TurntableFramesTest {
         assertEquals(4, scaled.width)
         assertEquals(Color.RED, scaled.getPixel(0, 1))
         assertEquals(Color.TRANSPARENT, scaled.getPixel(3, 1))
+    }
+
+    @Test fun switchingEarbudsWaitsForTheLiveModelAndNavigatesOnce() {
+        val english = NativeLanguage.english
+        NativeLanguage.resolve("zh", "zh")
+        val file = RuntimeEnvironment.getApplication().filesDir.resolve("artwork/067410_1.model.webp")
+        file.parentFile!!.mkdirs()
+        file.writeBytes(reel(180, redFrame()))
+        val key = HeroModelMemory.key("AA", "067410", 1)
+        val paths = listOf(file.absolutePath)
+        HeroModelMemory.put(key, paths, 0, PI / 2, HOME_MESH_SPIN, null)
+        val vm = PodsViewModel {}
+        val device = json("address" to "AA", "name" to "Test buds", "model" to "Test buds",
+            "product" to "067410", "color" to 1)
+        vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA", "savedDevices" to listOf(device)))
+        vm.accept(json("id" to 1L, "phase" to "connected", "address" to "AA", "device" to device))
+        val visits = mutableListOf<Boolean>()
+        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.setContent {
+                dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+                OPodsApp(vm, { method, args, done ->
+                    if (method == "lobby") visits += args.getBoolean("visible")
+                    done(if (method == "modelFetch") paths else true)
+                }, MiuixKit)
+            }
+            ui.mainClock.advanceTimeBy(80)
+            val switch = ui.onNodeWithContentDescription("切换耳机").assertIsDisplayed()
+            // The placeholder photo disappears only after the WebP decoder supplies a frame.
+            ui.waitUntil(5000) {
+                ui.mainClock.advanceTimeByFrame()
+                ui.onAllNodesWithContentDescription("Test buds", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+            // Back during the turn cancels the pending navigation, not the activity.
+            switch.performClick()
+            ui.mainClock.advanceTimeBy(48)
+            ui.runOnUiThread { dispatcher.onBackPressed() }
+            ui.mainClock.advanceTimeBy(350)
+            ui.runOnIdle { assertEquals(listOf(false), visits) }
+            switch.performClick()
+            ui.mainClock.advanceTimeBy(64)
+            switch.performClick()
+            ui.mainClock.advanceTimeBy(64)
+            ui.runOnIdle { assertEquals(listOf(false), visits) }
+            ui.mainClock.advanceTimeBy(700)
+            ui.runOnIdle {
+                assertEquals(listOf(false, true), visits)
+                assertEquals(0.0, requireNotNull(HeroModelMemory.get(key)).angle, 1e-6)
+            }
+        } finally {
+            ui.mainClock.autoAdvance = true
+            HeroModelMemory.clear()
+            NativeLanguage.resolve(if (english) "en" else "zh", "zh")
+            file.delete()
+        }
     }
 }

@@ -8,12 +8,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -93,8 +96,17 @@ internal fun dashboardColumns(contentWidth: Dp, fontScale: Float): Int {
 // Slot positions are relative to the unscrolled Column. No snapshot writes on every scroll tick.
 internal class DashboardPosition {
     var header = 0
+    var contentTop = 0f
     private val tops = mutableMapOf<String, Int>()
     data class Anchor(val id: String? = null, val offset: Int = 0)
+
+    // The sheet can cover a pinned model without clipping its layout bounds.
+    // In a short window the model itself scrolls past the top edge instead.
+    fun obscuresModel(scroll: ScrollState, model: Rect): Boolean {
+        if (header == 0 || scroll.value == 0) return false
+        val sheetTop = contentTop + header - scroll.value
+        return model.top < contentTop || model.bottom > sheetTop
+    }
 
     fun row(ids: List<String>) = Modifier.onPlaced { coordinates ->
         val top = coordinates.positionInParent().y.roundToInt()
@@ -127,11 +139,14 @@ internal class DashboardPosition {
         panes.tablet -> Modifier.widthIn(max = dashboardMaxWidth)
         else -> Modifier.widthIn(max = 600.dp)
     }
-    BoxWithConstraints(bounds.fillMaxSize()) {
+    val insets = WindowInsets.statusBars
+    val density = LocalDensity.current
+    BoxWithConstraints(bounds.fillMaxSize().onGloballyPositioned {
+        position.contentTop = it.positionInRoot().y + insets.getTop(density)
+    }) {
         // Use the actual viewport even on the first frame of a predictive back gesture.
         // A newly restored ScrollState has no viewportSize until after measurement.
         val viewport = constraints.maxHeight
-        val insets = WindowInsets.statusBars
         val surface = colors.surface
         val gap = 12.dp
         val cardWidth = panes.cardAreaWidth(maxWidth)
