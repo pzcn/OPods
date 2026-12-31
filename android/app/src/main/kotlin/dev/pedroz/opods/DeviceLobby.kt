@@ -161,15 +161,15 @@ internal class HeadsetWatcher(private val app: Context, private val changed: () 
         profiles.clear()
     }
 
-    fun read(): HeadsetRoutes {
+    // Setup can inspect paired candidates without saving them or starting auto-connect.
+    fun read(candidates: Set<String> = DeviceStore.addresses(app)): HeadsetRoutes {
         val allowed = app.btGranted()
         val enabled = allowed && runCatching { adapter?.isEnabled == true }.getOrDefault(false)
-        val saved = DeviceStore.addresses(app)
         val available = mutableSetOf<String>()
         val outputs = mutableSetOf<String>()
         var ready = true
-        fun match(address: String) = saved.firstOrNull { it.equals(address, ignoreCase = true) }
-        if (enabled && saved.isNotEmpty()) {
+        fun match(address: String) = candidates.firstOrNull { it.equals(address, ignoreCase = true) }
+        if (enabled && candidates.isNotEmpty()) {
             ready = bind(BluetoothProfile.A2DP)
             if (!bind(BluetoothProfile.HEADSET)) ready = false
             if (Build.VERSION.SDK_INT >= 33) {
@@ -200,7 +200,7 @@ internal class HeadsetWatcher(private val app: Context, private val changed: () 
                 }
             }
         }
-        return HeadsetRoutes(if (enabled) saved else emptySet(), available + outputs, outputs,
+        return HeadsetRoutes(if (enabled) candidates else emptySet(), available + outputs, outputs,
             ready, allowed, enabled)
     }
 }

@@ -22,6 +22,7 @@ class OnboardingEffectsTest {
     private val vm = PodsViewModel {}
     private val permissions = mutableListOf<(Any?) -> Unit>()
     private val effects = mutableListOf<Pair<Boolean, Boolean>>()
+    private val styles = mutableListOf<Int>()
     private val originalEnglish = NativeLanguage.english
 
     @After fun restoreLanguage() {
@@ -36,6 +37,7 @@ class OnboardingEffectsTest {
             when (method) {
                 "requestMusicAccess" -> permissions.add(done)
                 "playbackEffect" -> {
+                    styles.add(args.getInt("mistStyle"))
                     effects.add(args.getBoolean("playbackEffects") to args.getBoolean("musicReactive"))
                     done(true)
                 }
@@ -53,11 +55,14 @@ class OnboardingEffectsTest {
 
     private fun personalize() {
         ui.onNodeWithText("开始使用").performClick()
-        ui.mainClock.advanceTimeBy(4600)
-        ui.onNodeWithText("个性化设置").assertIsDisplayed()
+        ui.onNodeWithText("界面外观").assertIsDisplayed()
+        ui.onNodeWithText("继续").performClick()
+        ui.onNodeWithText("播放动效").assertIsDisplayed()
+        ui.onNodeWithText("自由流动").assertIsSelected()
+        ui.onNodeWithText("随声波动").performClick()
     }
 
-    @Test fun demoEndsOnWavesButOnlyContinueRequestsAccess() {
+    @Test fun onlyConfirmingSoundWavesRequestsAccess() {
         launch()
         personalize()
         ui.onNodeWithText("随声波动").assertIsSelected()
@@ -65,12 +70,12 @@ class OnboardingEffectsTest {
         ui.runOnIdle { assertTrue(permissions.isEmpty() && effects.isEmpty()) }
         ui.onNodeWithText("继续").performClick()
         ui.onNodeWithText("等待授权…").assertIsNotEnabled()
-        ui.onNodeWithText("权限与服务").assertDoesNotExist()
+        ui.onNodeWithText("添加耳机").assertDoesNotExist()
         ui.runOnIdle {
             assertTrue(effects.isEmpty())
             permissions.single()(true)
         }
-        ui.onNodeWithText("权限与服务").assertIsDisplayed()
+        ui.onNodeWithText("添加耳机").assertIsDisplayed()
         ui.runOnIdle { assertEquals(listOf(true to true), effects) }
     }
 
@@ -93,25 +98,20 @@ class OnboardingEffectsTest {
         }
     }
 
-    @Test fun choosingAmbientDuringTheDemoSurvivesDockingAndRecreation() {
+    @Test fun defaultAmbientAndStyleSurviveRecreationWithoutPermission() {
         val restoration = launch()
-        ui.mainClock.autoAdvance = false
-        try {
-            ui.onNodeWithText("开始使用").performClick()
-            ui.mainClock.advanceTimeBy(2300)
-            ui.onNodeWithText("示例节奏").assertExists()
-            ui.onNodeWithText("自由流动").performClick()
-            ui.mainClock.advanceTimeBy(2500)
-        } finally {
-            ui.mainClock.autoAdvance = true
-        }
+        ui.onNodeWithText("开始使用").performClick()
+        ui.onNodeWithText("继续").performClick()
         ui.onNodeWithText("自由流动").assertIsSelected()
+        ui.onNodeWithText("星云").performClick()
         restoration.emulateSavedInstanceStateRestore()
         ui.onNodeWithText("自由流动").assertIsSelected()
+        ui.onNodeWithText("星云").assertIsSelected()
         ui.onNodeWithText("继续").performClick()
         ui.runOnIdle {
             assertTrue(permissions.isEmpty())
             assertEquals(listOf(true to false), effects)
+            assertEquals(listOf(MistStyle.Nebula.id), styles)
         }
     }
 
@@ -131,27 +131,19 @@ class OnboardingEffectsTest {
         personalize()
         ui.onNodeWithText("继续时申请录音权限", substring = true).assertDoesNotExist()
         ui.onNodeWithText("继续").performClick()
-        ui.onNodeWithText("权限与服务").assertIsDisplayed()
+        ui.onNodeWithText("添加耳机").assertIsDisplayed()
         ui.runOnIdle {
             assertTrue(permissions.isEmpty())
             assertEquals(listOf(true to true), effects)
         }
     }
 
-    @Test fun skippingThePreviewKeepsWavesSelectedButSkippingSetupNeedsNoPermission() {
+    @Test fun skippingEffectsDoesNotChangeSettingsOrRequestPermission() {
         launch()
-        ui.mainClock.autoAdvance = false
-        try {
-            ui.onNodeWithText("开始使用").performClick()
-            ui.mainClock.advanceTimeBy(2300)
-            ui.onNodeWithText("跳过").performClick()
-            ui.mainClock.advanceTimeBy(500)
-        } finally {
-            ui.mainClock.autoAdvance = true
-        }
-        ui.onNodeWithText("随声波动").assertIsSelected()
+        personalize()
+        ui.onNodeWithText("潮汐").performClick()
         ui.onNodeWithText("跳过").performClick()
-        ui.onNodeWithText("添加耳机").assertExists()
+        ui.onNodeWithText("添加耳机").assertIsDisplayed()
         ui.runOnIdle { assertTrue(permissions.isEmpty() && effects.isEmpty()) }
     }
 }

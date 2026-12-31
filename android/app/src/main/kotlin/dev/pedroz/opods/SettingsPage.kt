@@ -139,8 +139,7 @@ internal fun MistStyle.label() = when (this) {
     MistStyle.Nebula -> tr("星云", "Nebula")
 }
 
-@Composable private fun Screen.MistStylePicker(reactive: Boolean) {
-    val selected = env.mistStyle()
+@Composable internal fun Screen.MistStyleCards(selected: MistStyle, reactive: Boolean, select: (MistStyle) -> Unit) {
     val shape = RoundedCornerShape(kit.panelRadius)
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         MistStyle.entries.chunked(2).forEach { pair ->
@@ -151,7 +150,7 @@ internal fun MistStyle.label() = when (this) {
                     Column(
                         Modifier.weight(1f).clip(shape).background(fill)
                             .border(1.5.dp, if (active) colors.primary else Color.Transparent, shape)
-                            .radioChoice(active) { command("playbackEffect", "mistStyle" to style.id) }
+                            .radioChoice(active) { select(style) }
                             .padding(bottom = 12.dp),
                     ) {
                         Box(Modifier.fillMaxWidth().height(78.dp)) {
@@ -167,6 +166,11 @@ internal fun MistStyle.label() = when (this) {
             }
         }
     }
+}
+
+@Composable private fun Screen.MistStylePicker(reactive: Boolean) {
+    val selected = env.mistStyle()
+    MistStyleCards(selected, reactive) { command("playbackEffect", "mistStyle" to it.id) }
     if (reactive) key(selected) {
         val tuning = env.tuning(selected)
         val labels = MistTuning.steps.map { if (it == MistTuning.DEFAULT) tr("标准", "Default") else "${it * 10}%" }

@@ -70,39 +70,35 @@ class NestedBackTest {
         assertTrue(calls.none { it == "selectDevice" || it == "removeDevice" })
     }
 
-    @Test fun onboardingPreviewStaysInsideGuideThenStepsBackWithoutApplyingSettings() {
+    @Test fun onboardingCanPreviewAndCancelBackWithoutApplyingSettings() {
         vm.environment(json(ONBOARDING_COMPLETE to false, "audioAllowed" to true, "liquidGlass" to "off"))
         launch(Md3eKit)
         ui.onNodeWithText("开始使用").performClick()
-        ui.mainClock.advanceTimeBy(4600)
-        ui.onNodeWithText("自由流动").performClick()
+        ui.onNodeWithText("界面外观").assertIsDisplayed()
+        ui.onNodeWithText("继续").performClick()
+        ui.onNodeWithText("极光").performClick()
         preview()
+        ui.onNodeWithText("界面外观").assertExists()
         ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
         ui.onNodeWithText("自由流动").assertIsSelected()
+        ui.onNodeWithText("极光").assertIsSelected()
         ui.onNodeWithText("继续").performClick()
-        ui.onNodeWithText("继续").performClick()
-        ui.onNodeWithText("下一步").performClick()
-        ui.onNodeWithText("自定义首页").assertIsDisplayed()
+        ui.onNodeWithText("添加耳机").assertIsDisplayed()
         preview()
-        ui.onNodeWithText("添加耳机").assertExists()
+        ui.onNodeWithText("播放动效").assertExists()
         ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
-        ui.onNodeWithText("自定义首页").assertIsDisplayed()
+        ui.onNodeWithText("添加耳机").assertIsDisplayed()
         preview(BackEventCompat.EDGE_RIGHT)
         ui.runOnIdle { dispatcher.onBackPressed() }
-        ui.onNodeWithText("添加耳机").assertIsDisplayed()
-        preview()
-        ui.runOnIdle { dispatcher.dispatchOnBackCancelled() }
-        ui.onNodeWithText("添加耳机").assertIsDisplayed()
-        ui.runOnIdle { dispatcher.onBackPressed() }
-        ui.onNodeWithText("权限与服务").assertIsDisplayed()
+        ui.onNodeWithText("极光").assertIsSelected()
         preview(BackEventCompat.EDGE_NONE)
         ui.runOnIdle { dispatcher.onBackPressed() }
-        ui.onNodeWithText("自由流动").assertIsSelected()
+        ui.onNodeWithText("界面外观").assertIsDisplayed()
         preview()
         ui.runOnIdle { dispatcher.onBackPressed() }
         ui.onNodeWithText("开始使用").assertIsDisplayed()
         assertEquals(1, calls.count { it == "playbackEffect" })
-        assertTrue(calls.none { it == "completeOnboarding" || it == "requestMusicAccess" })
+        assertTrue(calls.none { it == "completeOnboarding" || it == "requestMusicAccess" || it == "authorize" })
     }
 
     @Test fun standaloneGuideReturnsToSettingsOnlyFromItsFirstSlide() {

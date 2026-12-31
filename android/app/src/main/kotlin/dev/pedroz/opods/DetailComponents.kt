@@ -172,7 +172,12 @@ internal fun Modifier.earbudHero(key: String, dashboard: Boolean = false): Modif
 ) {
     if (labels.isEmpty()) return
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val padding = if (kit === Md3eKit) 24.dp else 16.dp
+        val padding = when {
+            kit === Md3eKit -> 24.dp
+            // GlassSegmentedTabRow adds 16 dp on each side of a label, plus track spacing.
+            kit === MiuixKit && LocalGlassMode.current == GlassMode.Standard -> 40.dp
+            else -> 16.dp
+        }
         val fitted = when {
             segmentsFit(labels, maxWidth, padding) -> labels
             compactLabels != null && compactLabels.size == labels.size &&

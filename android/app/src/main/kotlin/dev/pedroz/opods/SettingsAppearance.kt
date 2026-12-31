@@ -63,7 +63,7 @@ private val presets get() = linkedMapOf(
 private val hueSpectrum = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
 private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
 
-@Composable internal fun Screen.ThemeSettings() {
+@Composable internal fun Screen.ThemeSettings(initialSetup: Boolean = false) {
     val seed = env.optLong("seedColor", DEFAULT_SEED_COLOR) and 0xFFFFFFFFL
     val dynamic = env.optBoolean("dynamic") && env.optInt("accent") != 0
     val appearance = Appearance(
@@ -74,19 +74,20 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
         glass = parseGlassMode(env.str("liquidGlass")),
     )
 
-    ThemeHeading()
+    if (!initialSetup) ThemeHeading()
     InterfaceStylePicker(appearance) { command("theme", "uiStyle" to it) }
 
-    Section(tr("外观模式", "Appearance"))
-    AppearanceModes(appearance)
+    Section(tr("外观模式", if (initialSetup) "Display mode" else "Appearance"))
+    if (initialSetup) ThemeModeTabs() else AppearanceModes(appearance)
     Section(tr("主题色", "Accent color"))
     kit.Panel {
         if (env.optInt("accent") != 0) {
             kit.Toggle(tr("跟随系统配色", "Use system colors"), dynamic) { command("theme", "dynamic" to it) }
             kit.Divider()
         }
-        AccentGrid(seed, dynamic)
+        AccentGrid(seed, dynamic, presetsOnly = initialSetup)
     }
+    if (initialSetup) return
 
     Section(tr("色彩风格", "Color style"))
     ColorStyles(appearance)
@@ -134,39 +135,46 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     }
 }
 
-@Composable private fun Screen.AppearanceModes(appearance: Appearance) {
+@Composable private fun Screen.ThemeModeTabs(modifier: Modifier = Modifier) {
     val modes = listOf("system", "light", "dark")
+    SegmentedTabs(
+        listOf(tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")),
+        modes.indexOf(env.str("theme")).coerceAtLeast(0),
+        modifier = modifier,
+        compactLabels = listOf(tr("系统", "Auto"), tr("浅色", "Light"), tr("深色", "Dark")),
+    ) { command("theme", "value" to modes[it]) }
+}
+
+@Composable private fun Screen.AppearanceModes(appearance: Appearance) {
     kit.Panel {
-        SegmentedTabs(
-            listOf(tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")),
-            modes.indexOf(env.str("theme")).coerceAtLeast(0),
-            modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 4.dp),
-            compactLabels = listOf(tr("系统", "Auto"), tr("浅色", "Light"), tr("深色", "Dark")),
-        ) { command("theme", "value" to modes[it]) }
+        ThemeModeTabs(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 4.dp))
         kit.Toggle(tr("纯黑模式", "Pure black"), appearance.black) { command("theme", "pureBlack" to it) }
         if (kit.supportsGlass) {
             kit.Divider()
             val options = listOf("off", "standard", "ultra")
             val selected = options.indexOfFirst { parseGlassMode(it) == appearance.glass }
-            val labels = listOf(tr("关闭", "Off"), tr("轻量", "Light"), tr("极致", "Ultra"))
-            val title = tr("液态玻璃", "Liquid glass")
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                val picker: @Composable () -> Unit = {
-                    SegmentedTabs(labels, selected) {
-                        command("theme", "liquidGlass" to options[it])
-                    }
-                }
-                val controlWidth = maxWidth * .62f
-                if (controlWidth >= 144.dp && segmentsFit(labels, controlWidth, 16.dp) &&
-                    segmentsFit(listOf(title), maxWidth - controlWidth, 12.dp, size = 16)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        kit.Label(title, Modifier.weight(1f), size = 16)
-                        Box(Modifier.width(controlWidth)) { picker() }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        kit.Label(title, size = 16)
-                        picker()
+            val labels = listOf(tr("无模糊", "No blur"), tr("磨砂玻璃", "Frosted"), tr("液态玻璃", "Liquid glass"))
+            // Keep the control stable as the renderer changes underneath it. The frosted
+            // tab row reserves 32 dp per label for padding before accounting for gaps.
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
+                val track = colors.text.copy(alpha = .07f)
+                val width = maxWidth
+                Row(
+                    Modifier.fillMaxWidth().clip(CircleShape).background(track).horizontalScroll(rememberScrollState())
+                        .widthIn(min = width).width(IntrinsicSize.Max).selectableGroup().padding(4.dp),
+                ) {
+                    labels.forEachIndexed { index, label ->
+                        val active = index == selected
+                        val fill by animateColorAsState(if (active) colors.card else Color.Transparent)
+                        Box(
+                            Modifier.weight(1f).heightIn(min = 38.dp).clip(CircleShape).background(fill)
+                                .radioChoice(active) { command("theme", "liquidGlass" to options[index]) }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            kit.Label(label, size = 14, color = if (active) colors.primary else colors.text,
+                                bold = active, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -232,10 +240,10 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
     }
 }
 
-@Composable private fun Screen.AccentGrid(seed: Long, dynamic: Boolean) {
+@Composable private fun Screen.AccentGrid(seed: Long, dynamic: Boolean, presetsOnly: Boolean) {
     val haptics = LocalHapticFeedback.current
     val fixed = presets
-    val custom = buildSet {
+    val custom = if (presetsOnly) emptySet<Long>() else buildSet {
         val stored = env.arr("customColors")
         repeat(stored.length()) {
             val argb = stored.optLong(it) and 0xFFFFFFFFL
@@ -276,6 +284,7 @@ private fun hexColor(argb: Long) = "%06X".format(argb and 0xFFFFFFL)
                 color = if (checked) colors.primary else colors.text, bold = checked)
         }
     }
+    if (presetsOnly) return
     kit.Divider()
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button) { editing = 0L }

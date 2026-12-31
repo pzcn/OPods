@@ -267,6 +267,11 @@ private fun rememberPagePositions(
     val liveDashboard = remember {
         movableContentOf<Screen, ScrollState, Dp> { owner, scroll, bottom -> owner.Dashboard(scroll, bottom) }
     }
+    // Changing UI style replaces the shell while setup is open. Keep the current
+    // step and any unconfirmed choices attached to the same composition.
+    val liveWelcome = remember {
+        movableContentOf<Screen> { owner -> owner.Welcome() }
+    }
     val screen = Screen(s, vm, dispatch, { p ->
         if (p == Page.Lobby) auto = false
         if (p.name != visibleStack.last()) stack = visibleStack + p.name
@@ -517,12 +522,12 @@ private fun rememberPagePositions(
                 val scroll = position.scroll
                 if (destination == Page.Welcome) {
                     Box(Modifier.fillMaxSize()) {
-                        with(screen) { ConnectionPage(Page.Welcome) }
+                        liveWelcome(screen)
                         if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                     }
                 } else if (destination == Page.Guide) {
                     Box(Modifier.fillMaxSize()) {
-                        screen.QuickGuideScreen(standalone = true, onDone = screen.back)
+                        screen.QuickGuideScreen(onDone = screen.back)
                         if (leaving) Box(Modifier.matchParentSize().clickable(enabled = false) {})
                     }
                 } else if (destination == Page.About) {

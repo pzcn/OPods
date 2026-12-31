@@ -75,11 +75,16 @@ class IntroPanelsTest {
         assertTrue(bounds("OPods").right < 386f)
         assertTrue(bounds("Get started").left > 414f)
         ui.onNodeWithText("Get started").performClick()
-        ui.mainClock.advanceTimeBy(4600)
+        ui.mainClock.advanceTimeBy(1000)
+        assertTrue(bounds("Appearance").left > 414f)
+        ui.onNodeWithText("Continue").performClick()
+        ui.mainClock.advanceTimeBy(1000)
+        ui.onNodeWithText("Sound waves").performClick()
+        ui.mainClock.advanceTimeBy(300)
         ui.onNodeWithText("Sound waves").assertIsSelected()
         ui.runOnIdle { hinge.value = PodsHinge(false, 280.dp, 300.dp) }
         ui.mainClock.advanceTimeBy(96)
-        assertTrue(bounds("Personalize").top > 300f)
+        assertTrue(bounds("Playback effects").top > 300f)
         assertTrue(bounds("Continue").top > 300f)
         ui.onNodeWithText("Sound waves").assertIsSelected()
     }

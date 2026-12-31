@@ -11,7 +11,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -51,12 +50,7 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
     return EaseInOutCubic.transform(((t - start) / (end - start)).coerceIn(0f, 1f))
 }
 
-@Composable internal fun Screen.QuickGuideScreen(
-    standalone: Boolean,
-    onDone: () -> Unit,
-    onBack: (() -> Unit)? = null,
-    active: Boolean = true,
-) {
+@Composable internal fun Screen.QuickGuideScreen(onDone: () -> Unit) {
     val slides = listOf(
         GuideSlide(
             tr("添加耳机", "Add your earbuds"),
@@ -98,14 +92,9 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
         }
     }
 
-    val handleBack: (() -> Unit)? = when {
-        current > 0 -> { { goTo(current - 1) } }
-        standalone -> onDone
-        else -> onBack
-    }
     // An offset below half a page keeps the pager on its current step and keeps the
     // nested back handler enabled, even when previewing the first slide.
-    PredictiveBackHandler(enabled = active && !readOnly && !LocalPageLeaving.current && current > 0) { events ->
+    PredictiveBackHandler(enabled = !readOnly && !LocalPageLeaving.current && current > 0) { events ->
         val origin = pagerState.currentPage
         val speed = BackGestureSpeed()
         try {
@@ -149,27 +138,17 @@ private fun guidePhase(t: Float, start: Float, end: Float): Float {
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (handleBack != null) {
-                    DetailAction(R.drawable.ic_sub_back, tr("返回", "Back"), handleBack)
+                DetailAction(R.drawable.ic_sub_back, tr("返回", "Back")) {
+                    if (current > 0) goTo(current - 1) else onDone()
                 }
                 kit.Label(
-                    if (standalone) tr("使用指南", "User guide") else tr("快速上手", "Quick start"),
+                    tr("使用指南", "User guide"),
                     Modifier.weight(1f).padding(start = 6.dp),
                     size = 21,
                     color = colors.text,
                     bold = true,
                     maxLines = 1,
                 )
-                if (!standalone && !last) {
-                    kit.Label(
-                        tr("跳过", "Skip"),
-                        Modifier.clip(CircleShape).clickable(onClick = onDone)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        size = 14,
-                        color = colors.muted,
-                        bold = true,
-                    )
-                }
             }
 
             HorizontalPager(

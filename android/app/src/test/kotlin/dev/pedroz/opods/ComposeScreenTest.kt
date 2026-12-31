@@ -112,6 +112,173 @@ class ComposeScreenTest {
         ui.onNodeWithText("降噪强度").assertIsDisplayed()
     }
 
+    @Test fun onboardingThemeChangesStayOnTheSameStep() {
+        var env = json(ONBOARDING_COMPLETE to false, "accent" to 0xff917587.toInt(), "uiStyle" to "miuix")
+        vm.environment(env)
+        val edit: Dispatch = { method, args, done ->
+            if (method == "theme") {
+                env = env.merged(args)
+                if (args.has("seed")) env.put("seedColor", args.getLong("seed"))
+                if (args.has("value")) env.put("theme", args.getString("value"))
+                vm.environment(env)
+            }
+            done(true)
+        }
+        ui.setContent { OPodsApp(vm, edit, MiuixKit) }
+        ui.onNodeWithText("开始使用").performClick()
+        ui.onNodeWithText("界面外观").assertIsDisplayed()
+        capture("setup-appearance")
+        ui.onNodeWithText("M3E").performClick()
+        // Switching the renderer replaces the entire card, including its semantics.
+        ui.mainClock.advanceTimeBy(300)
+        capture("setup-switch")
+        ui.onNodeWithText("M3E").assertIsSelected()
+        ui.onNodeWithText("界面外观").assertIsDisplayed()
+        ui.onNodeWithText("深色").performClick()
+        ui.onNodeWithText("跟随系统配色").performScrollTo().performClick()
+        ui.onNodeWithText("翠青").performScrollTo().performClick()
+        ui.onNodeWithText("翠青").assertIsSelected()
+        capture("setup-material")
+        ui.onNodeWithText("自定义").assertDoesNotExist()
+        ui.onNodeWithText("恢复默认主题").assertDoesNotExist()
+        ui.onNodeWithText("继续").performClick()
+        ui.onNodeWithText("播放动效").assertIsDisplayed()
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.onNodeWithText("M3E").assertIsSelected()
+        ui.onNodeWithText("翠青").assertIsSelected()
+        ui.runOnIdle {
+            assertEquals("dark", env.str("theme"))
+            assertEquals(false, env.optBoolean("dynamic"))
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun narrowSetupKeepsEffectsReadableAndActionsReachable() {
+        vm.environment(json(ONBOARDING_COMPLETE to false, "liquidGlass" to "standard", "textScale" to 1.35))
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("开始使用").performClick()
+        ui.onNodeWithText("岩灰").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("继续").assertIsDisplayed().performClick()
+        for (label in listOf("关闭", "自由流动", "随声波动")) {
+            val result = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            ui.onNodeWithText(label, useUnmergedTree = true).performScrollTo()
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
+                    org.junit.Assert.assertTrue(it(result))
+                }
+            org.junit.Assert.assertFalse(label, result.single().isLineEllipsized(0))
+        }
+        ui.onNodeWithText("星云").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("继续").assertIsDisplayed().performClick()
+        ui.onNodeWithText("稍后添加").assertIsDisplayed()
+        ui.onNodeWithText("允许访问附近的设备").assertIsDisplayed()
+    }
+
+    @Test fun nearbyPermissionCanBeDeniedAndPairingCanResumeFromSystemSettings() {
+        var env = json(ONBOARDING_COMPLETE to false, "allowed" to false)
+        val targets = mutableListOf<String>()
+        val setup: Dispatch = { method, args, done ->
+            if (method == "settings") targets += args.str("target")
+            done(env)
+        }
+        fun refresh(vararg pairs: Pair<String, Any?>) {
+            ui.runOnIdle {
+                env = env.merged(json(*pairs))
+                vm.environment(env)
+            }
+        }
+        vm.environment(env)
+        ui.setContent { OPodsApp(vm, setup, Md3eKit) }
+        ui.onNodeWithText("开始使用").performClick()
+        ui.onNodeWithText("继续").performClick()
+        ui.onNodeWithText("跳过").performClick()
+        ui.onNodeWithText("允许访问附近的设备").performClick()
+        ui.onNodeWithText("应用权限详情").performClick()
+        refresh("allowed" to true, "enabled" to false)
+        ui.onNodeWithText("蓝牙已关闭").assertIsDisplayed()
+        ui.onNodeWithText("前往系统蓝牙设置").performClick()
+        refresh("enabled" to true)
+        ui.onNodeWithText("没有已配对的耳机").assertIsDisplayed()
+        refresh("devices" to listOf(json("name" to "Enco Air4", "address" to "CC")))
+        ui.onNodeWithText("添加 Enco Air4").assertIsDisplayed()
+        ui.onNodeWithText("稍后添加").assertIsDisplayed()
+        ui.runOnIdle { assertEquals(listOf("app", "bluetooth"), targets) }
+    }
+
+    @Test fun setupAllowsNearbyAccessOnlyOnTapAndRequiresSuccessfulAdd() {
+        var env = json(ONBOARDING_COMPLETE to false, "api" to 35, "companionSupported" to true)
+        val attempts = mutableListOf<String>()
+        val calls = mutableListOf<String>()
+        val devices = listOf(json("address" to "AA", "name" to "Enco X3", "suggested" to true),
+            json("address" to "BB", "name" to "Enco Clip2"))
+        vm.environment(env)
+        val setup: Dispatch = { method, args, done ->
+            calls += method
+            when (method) {
+                "authorize" -> {
+                    env = env.merged(json("allowed" to true, "enabled" to true, "devices" to devices,
+                        "connectedAddresses" to listOf("BB")))
+                    vm.environment(env)
+                    done(env)
+                }
+                "addDevice" -> {
+                    attempts += args.str("address")
+                    if (attempts.size == 1) done(null) else {
+                        env = env.merged(json("savedDevices" to listOf(devices.first()), "selectedDevice" to "AA"))
+                        vm.environment(env)
+                        done(env)
+                    }
+                }
+                "completeOnboarding" -> {
+                    env = env.merged(json(ONBOARDING_COMPLETE to true))
+                    vm.environment(env)
+                    done(env)
+                }
+                else -> done(true)
+            }
+        }
+        ui.setContent { OPodsApp(vm, setup, MiuixKit) }
+        ui.onNodeWithText("开始使用").performClick()
+        ui.onNodeWithText("继续").performClick()
+        ui.onNodeWithText("继续").performClick()
+        ui.onNodeWithText("添加耳机").assertIsDisplayed()
+        ui.runOnIdle { assertEquals(0, calls.count { it == "authorize" }) }
+        ui.onNodeWithText("允许访问附近的设备").performClick()
+        ui.onNodeWithText("Enco Clip2").assertIsSelected()
+        ui.onNodeWithText("系统蓝牙已连接").assertIsDisplayed()
+        ui.onNodeWithText("添加 Enco Clip2").assertIsDisplayed()
+        capture("setup-devices")
+        ui.onNodeWithText("Enco X3").performClick()
+        ui.onNodeWithText("添加 Enco X3").performClick()
+        ui.onNodeWithText("添加耳机").assertIsDisplayed()
+        ui.runOnIdle { assertEquals(false, env.optBoolean(ONBOARDING_COMPLETE)) }
+        ui.onNodeWithText("添加 Enco X3").performClick()
+        ui.onNodeWithText("已添加耳机").assertIsDisplayed()
+        ui.onNodeWithText("通知权限").assertIsDisplayed()
+        ui.onNodeWithText("关联伴随设备").assertIsDisplayed()
+        capture("setup-added")
+        ui.runOnIdle {
+            assertEquals(true, env.optBoolean(ONBOARDING_COMPLETE))
+            assertEquals(listOf("AA", "AA"), attempts)
+            assertEquals(0, calls.count { it == "authorizeNotifications" || it == "companionAssociate" })
+        }
+        ui.onNodeWithText("进入仪表盘").performClick()
+        ui.onNodeWithContentDescription("仪表盘").assertExists()
+    }
+
+    @Test @Config(qualifiers = "w738dp-h754dp-xhdpi")
+    fun unfoldedSetupKeepsVisualOnLeftAndEffectsOnRight() {
+        vm.environment(json(ONBOARDING_COMPLETE to false, "theme" to "dark", "liquidGlass" to "standard"))
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithText("开始使用").performClick()
+        ui.onNodeWithText("继续").performClick()
+        ui.onNodeWithText("随声波动").performClick()
+        ui.onNodeWithText("极光").performClick().assertIsSelected()
+        val visual = ui.onNodeWithText("OPods").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val button = ui.onNodeWithText("继续").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(visual.right < button.left)
+        capture("setup-book")
+    }
+
     @Test fun welcomeToDemoAndSettings() {
         ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
         ui.onNodeWithText("OPods").assertIsDisplayed().assertWidthIsEqualTo(222.dp)
@@ -119,22 +286,17 @@ class ComposeScreenTest {
         ui.onNodeWithText("从备份恢复").assertDoesNotExist()
         capture("welcome")
         ui.onNodeWithText("开始使用").performClick()
-        ui.mainClock.advanceTimeBy(4600)
-        capture("welcome-personalize")
+        ui.onNodeWithText("界面外观").assertIsDisplayed()
+        capture("welcome-appearance")
         ui.onNodeWithText("继续").performClick()
+        ui.onNodeWithText("播放动效").assertIsDisplayed()
+        ui.onNodeWithText("自由流动").assertIsSelected()
+        capture("welcome-effects")
         ui.onNodeWithText("继续").performClick()
         ui.onNodeWithText("添加耳机").assertIsDisplayed()
-        ui.mainClock.advanceTimeBy(1800)
-        capture("guide-1")
-        ui.onNodeWithText("下一步").performClick()
-        ui.mainClock.advanceTimeBy(1400)
-        ui.onNodeWithText("自定义首页").assertIsDisplayed()
-        capture("guide-2")
-        ui.onNodeWithText("下一步").performClick()
-        ui.mainClock.advanceTimeBy(1800)
-        ui.onNodeWithText("随时掌控").assertIsDisplayed()
-        capture("guide-3")
-        ui.onNodeWithText("完成").performClick()
+        ui.onNodeWithText("允许访问附近的设备").assertIsDisplayed()
+        capture("welcome-add")
+        ui.onNodeWithText("稍后添加").performClick()
         ui.onNodeWithText("OPods").assertIsDisplayed()
         ui.onNodeWithText("添加耳机").assertExists()
         ui.onNodeWithText("模拟体验").assertDoesNotExist()
@@ -1044,6 +1206,30 @@ class ComposeScreenTest {
         ui.runOnIdle { assertEquals(listOf(3), changes) }
     }
 
+    private fun assertGlassLabelsFit() {
+        val centers = listOf("无模糊", "磨砂玻璃", "液态玻璃").map { name ->
+            val layout = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            val item = ui.onNodeWithText(name, useUnmergedTree = true).assertIsDisplayed()
+            item.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
+                org.junit.Assert.assertTrue(it(layout))
+            }
+            org.junit.Assert.assertFalse(name, layout.single().isLineEllipsized(0))
+            item.fetchSemanticsNode().boundsInRoot.center.y
+        }
+        org.junit.Assert.assertTrue(centers.max() - centers.min() < 2f)
+    }
+
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    @Test fun frostedGlassFitsOneRowAtLargeScale() {
+        vm.environment(json(ONBOARDING_COMPLETE to true, "liquidGlass" to "standard", "textScale" to 1.35))
+        ui.setContent { OPodsApp(vm, dispatch, MiuixKit) }
+        ui.onNodeWithContentDescription("设置").performClick()
+        ui.onNodeWithText("主题与外观").performScrollTo().performClick()
+        ui.onNodeWithText("磨砂玻璃").performScrollTo().assertIsSelected()
+        assertGlassLabelsFit()
+        capture("glass-narrow")
+    }
+
     @Test fun liquidGlassModesSwitchAndRender() {
         val modes = mutableListOf<String>()
         var current = "ultra"
@@ -1064,13 +1250,16 @@ class ComposeScreenTest {
         ui.onNodeWithText("主题与外观").performScrollTo().performClick()
         ui.onNodeWithText("遵循系统触感设置").assertDoesNotExist()
         ui.onNodeWithText("液态玻璃").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("轻量").performScrollTo()
+        ui.onNodeWithText("磨砂玻璃").performScrollTo()
         fun rowY(text: String) = ui.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
         org.junit.Assert.assertTrue(rowY("纯黑模式") < rowY("液态玻璃") && rowY("液态玻璃") < rowY("主题色"))
         capture("appearance")
-        ui.onNodeWithText("轻量").performClick()
-        ui.onNodeWithText("关闭").performClick()
-        ui.onNodeWithText("极致").performClick()
+        for (mode in listOf("磨砂玻璃", "无模糊", "液态玻璃")) {
+            ui.onNodeWithText(mode).performClick()
+            ui.onNodeWithText(mode).assertIsSelected()
+            assertGlassLabelsFit()
+            if (mode == "磨砂玻璃") capture("glass-frosted")
+        }
         ui.runOnIdle { assertEquals(listOf("standard", "off", "ultra"), modes) }
         ui.onNodeWithContentDescription("返回").performClick()
         ui.onNodeWithContentDescription("仪表盘").performClick()
