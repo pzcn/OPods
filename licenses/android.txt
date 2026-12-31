@@ -97,14 +97,14 @@ org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0
 org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3
 org.jetbrains:annotations:23.0.0
 org.jspecify:jspecify:1.0.0
-top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc07
-top.yukonga.miuix.kmp:miuix-core-android:0.9.5-rc07
-top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc07
-top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc07
-top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc07
-top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc07
-top.yukonga.miuix.kmp:miuix-squircle-android:0.9.5-rc07
-top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc07
+top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-core-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-squircle-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc08
 
 Apache License
                            Version 2.0, January 2004
