@@ -2,6 +2,7 @@ package dev.pedroz.opods
 
 import android.content.ComponentName
 import android.graphics.Color
+import android.os.Looper
 import android.view.WindowManager.LayoutParams
 import org.junit.Assert.*
 import org.junit.Test
@@ -9,7 +10,9 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30, 35], application = App::class)
@@ -43,8 +46,11 @@ class SystemBarsTest {
     @Suppress("DEPRECATION")
     @Test fun mainWindowKeepsBothBarsTransparent() {
         WhitelistStore.setAutoEnabled(RuntimeEnvironment.getApplication(), false)
+        // The welcome screen keeps scheduling frames. Bound the clock during setup on API 30.
+        ShadowChoreographer.setPaused(true)
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
+            shadowOf(Looper.getMainLooper()).idleFor(ShadowChoreographer.getFrameDelay().multipliedBy(2))
             val window = controller.get().window
             val flags = window.attributes.flags
             assertTrue(flags and LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS != 0)
