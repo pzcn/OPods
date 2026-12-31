@@ -5,12 +5,21 @@
 | 项目 | 当前状态 |
 | --- | --- |
 | 最近的稳定标签 | [v0.16.0](https://github.com/pzcn/OPods/tree/v0.16.0) |
-| 1.0 候选版 | [v1.0.0-rc4](https://github.com/pzcn/OPods/releases/tag/v1.0.0-rc4)，使用正式包名和签名 |
+| 1.0 候选版 | [v1.0.0-rc5](https://github.com/pzcn/OPods/releases/tag/v1.0.0-rc5)，使用正式包名和签名 |
 | 构建产物 | [Android Build](https://github.com/pzcn/OPods/actions/workflows/android.yml?query=branch%3Amain) 中的 ARM64 APK，开发包文件名含提交短哈希 |
 | 支持环境 | Android 8.0 及以上，ARM64，简体中文和英文 |
 | 技术栈 | Kotlin、Jetpack Compose、Material 3 Expressive / Miuix / PrismUI、Rust 和 JNI |
 | 设备范围 | [92 个 OPPO 和一加候选产品 ID](DEVICES.md)，重点验证 Enco X3 和 Enco Clip2 |
 | 验证范围 | 自动化覆盖模拟协议、配置和界面。固件差异、系统权限、通知提升、模型渲染和长期后台行为需要真机复核 |
+
+## 1.0.0-rc5 更新
+
+- 开启自动连接后，OPods 会跟随系统当前使用的已保存耳机，通知和桌面小组件同步更新。多副耳机同时在线且系统未指明媒体输出时，保留当前连接。
+- 点耳机名称或仪表盘的编码卡片，在「耳机信息」查看当前蓝牙协议。支持修改时，可分别设置耳机端编码和手机端音频参数。
+- 积累足够的播放记录后，仪表盘显示预计剩余听音时间。「电量与续航」可分别查看左右耳估算，并在数据充足时对比开关降噪后的可听时长。
+- 首次使用时可预览 M3E、Miuix 和四种播放动效，再添加耳机。触感反馈跟随系统设置。
+- 优化折叠屏分栏，打开详情或调整窗口时复用仪表盘上的耳机模型，减少重复加载。
+- 「听音健康」按系统音量 1%–20%、21%–50%、51%–100% 分档，更新前的记录保留原分档。
 
 ## 1.0.0-rc4 更新
 
