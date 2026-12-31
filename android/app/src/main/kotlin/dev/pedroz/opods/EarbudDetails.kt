@@ -35,7 +35,7 @@ private fun productDate(raw: String): String? {
         onPauseOrDispose { command("earbudInfo", "active" to false) }
     }
     val details = if (canRead) s.device.optJSONObject("earbudInfo") else null
-    key(s.session) {
+    key(s.session, s.deviceId) {
         HardwareIdentity(details?.optJSONObject("identity") ?: JSONObject())
         details?.optJSONObject("readings")?.let { HardwareReadings(it) }
     }
@@ -44,8 +44,6 @@ private fun productDate(raw: String): String? {
 @Composable private fun Screen.HardwareIdentity(id: JSONObject) {
     val rows = listOfNotNull(
         s.product.takeIf { it.isNotBlank() }?.let { tr("产品 ID", "Product ID") to it },
-        s.artwork.str("colorName").trim().takeIf { s.color != null && it.isNotEmpty() }
-            ?.let { tr("耳机配色", "Earbud color") to it },
         id.str("model").takeIf { it.isNotBlank() && it != s.name }?.let { tr("硬件型号", "Hardware model") to it },
         id.number("brand")?.takeIf { it in 0..254 }?.let { tr("品牌编号", "Brand ID") to it.toString() },
         productDate(id.str("productDate"))?.let { tr("生产日期", "Manufactured") to it },
@@ -60,13 +58,14 @@ private fun productDate(raw: String): String? {
     var reveal by remember { mutableStateOf(false) }
     Section(tr("硬件信息", "Hardware"))
     kit.Panel {
-        rows.forEachIndexed { index, (label, value) ->
-            if (index > 0) kit.Divider()
-            kit.Info(label, value = value)
+        if (rows.isNotEmpty()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                rows.forEach { (label, value) -> DeviceValue(label, value) }
+            }
         }
         if (serials.isNotEmpty()) {
             if (rows.isNotEmpty()) kit.Divider()
-            kit.Link(title) { reveal = true }
+            kit.Link(title, enabled = !readOnly) { reveal = true }
         }
     }
     if (!readOnly && reveal && serials.isNotEmpty()) {

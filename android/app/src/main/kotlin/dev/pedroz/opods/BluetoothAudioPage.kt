@@ -7,6 +7,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -46,10 +48,8 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
     var requested by remember(s.deviceId, s.session, current, options) { mutableStateOf<Int?>(null) }
     val spatial = listOf("spatial", "surround").any { (s.effective(it) ?: 0) > 0 }
     val enabled = !readOnly && available && !spatial && s.canEdit(k)
-    kit.Panel {
-        kit.Choice(controlName(k), options.map(::codec), options.indexOf(current),
-            enabled, R.drawable.ic_control_phones, ChoiceStyle.Menu) { requested = options[it].takeUnless { it == current } }
-    }
+    kit.Choice(controlName(k), options.map(::codec), options.indexOf(current),
+        enabled, R.drawable.ic_control_phones, ChoiceStyle.Menu) { requested = options[it].takeUnless { it == current } }
     if (spatial) Hint(tr("请先关闭空间音频，再切换耳机编码。", "Turn off spatial audio before changing the earbud codec."))
     requested?.let { target ->
         val name = codec(target)
@@ -73,55 +73,85 @@ internal fun PodsState.audioForDevice(state: AudioPanelState) = state.takeIf {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { BluetoothAudio.refresh(s.deviceId) }
     }
 
-    AudioFormatCard(state, codec(s.value("codec")))
     val options = if (!s.preview && state?.le != true) s.visibleOptions("earbudCodec") else emptyList()
     val earbudCodec = s.value("earbudCodec")?.takeIf { options.size >= 2 && it in options }
-    val canCustomize = Build.VERSION.SDK_INT >= 33 && state != null && state.connected &&
-        !state.le && state.canWrite && state.choices.isNotEmpty()
-    if (earbudCodec != null || canCustomize) {
-        Section(tr("自定义蓝牙协议", "Codec preferences"))
-    }
-    if (earbudCodec != null) {
-        EarbudCodecPicker(earbudCodec, options, state?.result != AudioResult.APPLYING)
-    }
-    when {
-        s.preview -> Hint(tr("连接真实耳机后可查看系统音频参数。", "Connect your earbuds to view system audio details."))
-        Build.VERSION.SDK_INT < 33 -> Hint(tr("查看系统音频参数需要 Android 13 或更高版本。",
-            "System audio details require Android 13 or later."))
-        state?.le == true -> Hint(tr("使用 LE Audio 时暂停应用 A2DP 偏好。",
-            "A2DP preferences are paused while LE Audio is in use."))
-        state == null || !state.connected -> kit.Panel {
+    val systemAudio = !s.preview && Build.VERSION.SDK_INT >= 33 && state?.le != true
+    val phone = state?.takeIf { systemAudio && it.connected && it.canWrite && it.choices.isNotEmpty() }
+
+    AudioFormatCard(state, codec(s.value("codec"))) {
+        if (systemAudio && state?.connected != true) {
+            kit.Divider()
             kit.Link(tr("系统蓝牙设置", "Bluetooth settings"),
                 tr("请确认已连接媒体音频", "Check that media audio is connected"),
                 enabled = !readOnly, icon = R.drawable.ic_dash_bluetooth) { system("bluetooth") }
-        }
-        canCustomize -> key(s.session, state.address) {
-            AudioPreferenceEditor(state, active,
-                apply = { if (active) BluetoothAudio.apply(state.address, it) },
-                reset = { if (active) BluetoothAudio.reset(state.address) })
-        }
-        else -> {
+        } else if (systemAudio && state != null && phone == null) {
             if (state.choices.isNotEmpty()) {
-                Section(tr("可选编码", "Available codecs"))
-                kit.Panel {
-                    state.choices.forEach { format -> kit.Info(format.name, summary = format.capabilitySummary()) }
-                }
+                kit.Divider()
+                key(s.session, state.address) { AvailableCodecs(state.choices, active) }
             }
-            if (state.waitingForRoute) {
-                Hint(tr("请通过这副耳机播放音频，再刷新参数。", "Play audio through these earbuds, then refresh."))
-            } else {
-                Hint(audioResultHint(state.result) ?: tr("当前仅可查看音频参数。", "Audio settings are currently read-only."))
-            }
-            if (!state.waitingForRoute && state.access != AudioAccess.SHIZUKU) kit.Panel {
-                kit.Link("Shizuku", enabled = active, icon = R.drawable.ic_dash_sliders) { go(Page.Advanced) }
+            if (!state.waitingForRoute && state.access != AudioAccess.SHIZUKU) {
+                kit.Divider(if (state.choices.isEmpty()) 16 else 66)
+                kit.Link("Shizuku", tr("管理手机端音频权限", "Manage phone audio access"),
+                    enabled = active, icon = R.drawable.ic_dash_sliders) { go(Page.Advanced) }
             }
         }
     }
-    if (state != null && !canCustomize && state.preference.codec.isNotBlank()) {
+    val hint = when {
+        s.preview -> tr("连接真实耳机后可查看系统音频参数。", "Connect your earbuds to view system audio details.")
+        Build.VERSION.SDK_INT < 33 -> tr("查看系统音频参数需要 Android 13 或更高版本。",
+            "System audio details require Android 13 or later.")
+        state?.le == true -> tr("使用 LE Audio 时暂停应用 A2DP 偏好。", "A2DP preferences are paused while LE Audio is in use.")
+        state == null || !state.connected || phone != null -> null
+        state.waitingForRoute -> tr("请通过这副耳机播放音频，再刷新参数。", "Play audio through these earbuds, then refresh.")
+        state.access == AudioAccess.BASIC -> audioResultHint(state.result)
+        else -> audioResultHint(state.result) ?: tr("当前仅可查看手机端音频参数。", "Phone audio settings are currently read-only.")
+    }
+    if (hint != null) Hint(hint)
+
+    if (earbudCodec != null || phone != null) {
+        Section(tr("自定义蓝牙协议", "Codec preferences"))
+        kit.Panel {
+            if (earbudCodec != null) {
+                EarbudCodecPicker(earbudCodec, options, state?.result != AudioResult.APPLYING)
+            }
+            if (phone != null) key(s.session, phone.address) {
+                if (earbudCodec != null) kit.Divider(66)
+                AudioPreferenceEditor(phone, active,
+                    apply = { if (active) BluetoothAudio.apply(phone.address, it) },
+                    reset = { if (active) BluetoothAudio.reset(phone.address) })
+            }
+        }
+    }
+    if (state != null && phone == null && state.preference.codec.isNotBlank()) {
         kit.Panel {
             kit.CommandRow(tr("清除音频偏好", "Clear audio preferences"),
                 enabled = active && state.result != AudioResult.APPLYING) {
                 if (active) BluetoothAudio.reset(state.address)
+            }
+        }
+    }
+}
+
+@Composable private fun AvailableCodecs(choices: List<AudioFormatInfo>, enabled: Boolean) {
+    val title = tr("可选编码", "Available codecs")
+    val formats = choices.groupBy { it.key }
+    var open by remember { mutableStateOf(false) }
+    kit.Link(title, formats.values.joinToString(" · ") { it.first().name },
+        enabled = enabled, icon = R.drawable.ic_card_choices) { open = true }
+    if (open && enabled) {
+        val close = { open = false }
+        kit.Dialog(title, null, close, actions = { DialogDone(close) }) {
+            formats.values.forEachIndexed { index, records ->
+                if (index > 0) kit.Divider(0)
+                Column(
+                    Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    kit.Label(records.first().name, bold = true)
+                    records.mapNotNull { it.capabilitySummary() }.distinct().forEach { parameters ->
+                        kit.Label(parameters, size = 13, color = colors.muted)
+                    }
+                }
             }
         }
     }
@@ -138,7 +168,9 @@ internal fun AudioFormatInfo.capabilitySummary(): String? = with(AudioParameters
     ).filter(String::isNotEmpty).joinToString(" · ").ifEmpty { null }
 }
 
-@Composable internal fun AudioFormatCard(state: AudioPanelState?, reported: String) {
+@Composable internal fun AudioFormatCard(
+    state: AudioPanelState?, reported: String, actions: @Composable ColumnScope.() -> Unit = {},
+) {
     val le = state?.le == true
     val current = if (!le && state?.connected == true) state.current else null
     val title = when {
@@ -151,36 +183,46 @@ internal fun AudioFormatInfo.capabilitySummary(): String? = with(AudioParameters
         listOf(rateLabel(current.rate), bitsLabel(current.bits), channelLabel(current.channel),
             qualityLabel(current.quality)).filterNot { it == "—" }
     }
+    val access = if (le || state?.connected != true) null else when (state.access) {
+        AudioAccess.SHIZUKU -> "Shizuku"
+        AudioAccess.COMPANION -> tr("后台伴随", "Companion")
+        AudioAccess.BASIC -> tr("只读", "Read-only")
+    }
+    val accessTitle = tr("访问方式", "Access")
     kit.Panel {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.size(48.dp).background(colors.primarySoft, RoundedCornerShape(16.dp)),
-                    contentAlignment = Alignment.Center) {
-                    Glyph(R.drawable.ic_card_codec, colors.primary, 26.dp)
-                }
-                Column(Modifier.weight(1f)) {
-                    kit.Label(title, size = 13, color = colors.muted)
-                    kit.Label(if (le) "LE Audio" else current?.name ?: reported,
-                        size = 26, color = colors.primary, bold = true)
-                }
-            }
-            if (details.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    details.forEach {
-                        kit.Label(it, Modifier.background(colors.primarySoft, RoundedCornerShape(9.dp))
-                            .padding(horizontal = 9.dp, vertical = 5.dp), size = 13, color = colors.primary, bold = true)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(16.dp)) {
+            // Leave room for the icon and both text columns. Stack the access row on narrow panes.
+            val showAccessInline = maxWidth >= 58.dp + 210.dp * LocalDensity.current.fontScale
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(46.dp).background(colors.primarySoft, RoundedCornerShape(15.dp)),
+                        contentAlignment = Alignment.Center) {
+                        Glyph(R.drawable.ic_card_codec, colors.primary, 25.dp)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        kit.Label(title, size = 13, color = colors.muted)
+                        kit.Label(if (le) "LE Audio" else current?.name ?: reported,
+                            size = 23, color = colors.primary, bold = true)
+                    }
+                    if (showAccessInline && access != null) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            kit.Label(accessTitle, size = 13, color = colors.muted)
+                            kit.Label(access, size = 15)
+                        }
                     }
                 }
+                if (details.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        details.forEach {
+                            kit.Label(it, Modifier.background(colors.primarySoft, RoundedCornerShape(9.dp))
+                                .padding(horizontal = 9.dp, vertical = 5.dp), size = 13, color = colors.primary, bold = true)
+                        }
+                    }
+                }
+                if (!showAccessInline && access != null) DeviceValue(accessTitle, access)
             }
         }
-        if (!le && state?.connected == true) {
-            kit.Divider()
-            kit.Info(tr("访问方式", "Access"), value = when (state.access) {
-                AudioAccess.SHIZUKU -> "Shizuku"
-                AudioAccess.COMPANION -> tr("后台伴随", "Companion")
-                AudioAccess.BASIC -> tr("只读", "Read-only")
-            })
-        }
+        actions()
     }
 }
 
@@ -198,43 +240,41 @@ internal fun AudioFormatInfo.capabilitySummary(): String? = with(AudioParameters
     val formats = choices.distinctBy { it.key }
     val index = formats.indexOfFirst { it.key == draft.codec }
     val selected = formats.getOrNull(index)
-    kit.Panel {
-        kit.Choice(tr("手机端编码", "Phone codec"), listOf(tr("跟随系统", "System default")) + formats.map { it.name },
-            index + 1, enabled = editable, icon = R.drawable.ic_card_phone, style = ChoiceStyle.CompactMenu) { choice ->
-            draft = if (choice == 0) AudioPreference() else AudioPreference(codec = formats[choice - 1].key, auto = draft.auto)
+    kit.Choice(tr("手机端编码", "Phone codec"), listOf(tr("跟随系统", "System default")) + formats.map { it.name },
+        index + 1, enabled = editable, icon = R.drawable.ic_card_phone, style = ChoiceStyle.CompactMenu) { choice ->
+        draft = if (choice == 0) AudioPreference() else AudioPreference(codec = formats[choice - 1].key, auto = draft.auto)
+    }
+    if (selected != null) {
+        with(AudioParameters) {
+            AudioOption(tr("采样率", "Sample rate"), rates(choices, draft), draft.rate, editable, ::rateLabel) {
+                draft = draft.copy(rate = it)
+            }
+            AudioOption(tr("位深", "Bit depth"), depths(choices, draft), draft.bits, editable, ::bitsLabel) {
+                draft = draft.copy(bits = it)
+            }
+            AudioOption(tr("声道", "Channels"), channels(choices, draft), draft.channel, editable, ::channelLabel) {
+                draft = draft.copy(channel = it)
+            }
+            if (selected.ldac) AudioOption(tr("LDAC 音质", "LDAC quality"), (1000..1003).toList(),
+                draft.quality, editable, ::qualityLabel) { draft = draft.copy(quality = it) }
         }
-        if (selected != null) {
-            with(AudioParameters) {
-                AudioOption(tr("采样率", "Sample rate"), rates(choices, draft), draft.rate, editable, ::rateLabel) {
-                    draft = draft.copy(rate = it)
-                }
-                AudioOption(tr("位深", "Bit depth"), depths(choices, draft), draft.bits, editable, ::bitsLabel) {
-                    draft = draft.copy(bits = it)
-                }
-                AudioOption(tr("声道", "Channels"), channels(choices, draft), draft.channel, editable, ::channelLabel) {
-                    draft = draft.copy(channel = it)
-                }
-                if (selected.ldac) AudioOption(tr("LDAC 音质", "LDAC quality"), (1000..1003).toList(),
-                    draft.quality, editable, ::qualityLabel) { draft = draft.copy(quality = it) }
-            }
-            kit.Toggle(tr("重连时自动应用", "Apply on reconnect"), draft.auto, enabled = editable) {
-                draft = draft.copy(auto = it)
-            }
+        kit.Toggle(tr("重连时自动应用", "Apply on reconnect"), draft.auto, enabled = editable) {
+            draft = draft.copy(auto = it)
         }
-        val button = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 8.dp)
-        if (selected != null) {
-            val applied = draft == state.preference && AudioParameters.matches(state.current, draft)
-            val action = when {
-                state.result == AudioResult.APPLYING -> tr("正在应用…", "Applying…")
-                applied -> tr("已应用", "Applied")
-                else -> tr("应用", "Apply")
-            }
-            kit.Action(action, button, enabled = editable && !applied && AudioParameters.supports(choices, draft), primary = true) {
-                apply(draft)
-            }
-        } else if (saved) {
-            kit.Action(tr("清除偏好", "Clear preferences"), button, enabled = editable, click = reset)
+    }
+    val button = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 8.dp)
+    if (selected != null) {
+        val applied = draft == state.preference && AudioParameters.matches(state.current, draft)
+        val action = when {
+            state.result == AudioResult.APPLYING -> tr("正在应用…", "Applying…")
+            applied -> tr("已应用", "Applied")
+            else -> tr("应用", "Apply")
         }
+        kit.Action(action, button, enabled = editable && !applied && AudioParameters.supports(choices, draft), primary = true) {
+            apply(draft)
+        }
+    } else if (saved) {
+        kit.Action(tr("清除偏好", "Clear preferences"), button, enabled = editable, click = reset)
     }
     val hint = when {
         saved && !supported && selected == null -> tr("已保存的组合当前不可用，请重新选择或清除偏好。",

@@ -1,7 +1,5 @@
 package dev.pedroz.opods
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,7 +15,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -235,110 +232,6 @@ internal class DashboardPosition {
                 }
             }
         })
-    }
-}
-
-@Composable internal fun Screen.EarbudInfo(audio: AudioPanelState? = audioState()) {
-    val art = s.artwork
-    kit.Panel {
-        kit.Info(tr("型号", "Model"), value = s.name.removePrefix("OPPO "), icon = R.drawable.ic_control_phones)
-        kit.Divider(66)
-        kit.Info(
-            tr("固件版本", "Firmware"),
-            value = s.device.str("firmware").ifBlank { tr("未上报", "Not reported") },
-            icon = R.drawable.ic_dash_info,
-        )
-        if (!s.preview && s.selected.isNotBlank()) {
-            kit.Divider(66)
-            kit.Info(tr("蓝牙地址", "Bluetooth address"), value = s.selected, icon = R.drawable.ic_dash_bluetooth)
-        }
-    }
-    BluetoothAudioSection(audio)
-    EarbudDetails()
-    val choices = art.arr("choices").objects()
-    if (choices.isNotEmpty()) {
-        Section(tr("选择耳机配色", "Choose earbud color"))
-        kit.Panel {
-            choices.forEachIndexed { i, choice ->
-                if (i > 0) kit.Divider(66)
-                val image = choice.str("image")
-                val selected = image.isNotBlank() && image == art.str("selectedImage")
-                kit.Radio(
-                    title = choice.str("name").ifBlank { tr("配色", "Color") + " " + (i + 1) },
-                    selected = selected,
-                    enabled = image.isNotBlank() && s.color != null,
-                    icon = R.drawable.ic_dash_theme,
-                ) {
-                    command("artworkSelect", "product" to s.product, "color" to s.color, "image" to image)
-                }
-            }
-        }
-    }
-    Section(tr("进阶配置", "Advanced"))
-    kit.Panel {
-        val saved = s.saved
-        val address = saved?.str("address").orEmpty()
-        if (env.optBoolean("companionSupported") && saved != null && address.isNotBlank()) {
-            key(address) { CompanionAccess(address, saved.optBoolean("companion")) }
-            kit.Divider(66)
-        }
-        val count = s.device.obj("discovery").arr("enabled").length()
-        val status = when {
-            !s.online -> tr("需连接耳机", "Connect earbuds")
-            s.syncingControls -> tr("正在同步…", "Syncing…")
-            !s.ready -> tr("暂不支持", "Unavailable")
-            count > 0 -> tr("已启用 $count 项", "$count enabled")
-            else -> null
-        }
-        kit.Link(Page.Unlock.title, status, enabled = s.ready, icon = R.drawable.ic_dash_sliders) { go(Page.Unlock) }
-    }
-}
-
-@Composable private fun Screen.CompanionAccess(address: String, associated: Boolean) {
-    val allowed = env.optBoolean("allowed")
-    val bluetooth = env.optBoolean("enabled")
-    val autoConnect = env.optBoolean("autoConnect", true)
-    val granted = allowed && associated && autoConnect
-    val summary = when {
-        !allowed -> tr("请先允许 OPods 访问附近设备", "Allow access to nearby devices first")
-        associated && !autoConnect -> tr("已授权 · 自动连接已关闭", "Access granted · Auto-connect is off")
-        associated -> tr("已授权", "Access granted")
-        !bluetooth -> tr("请先打开蓝牙，再授权后台伴随", "Turn on Bluetooth to grant companion access")
-        autoConnect -> tr("未授权", "Not authorized")
-        else -> tr("授权后需开启自动连接，才能在后台同步", "After granting access, turn on auto-connect to sync in the background")
-    }
-    // Only animate labels and the trailing glyph. The entire row always acts on current system state.
-    val action = if (granted) Modifier else Modifier.clickable(role = Role.Button) {
-        when {
-            !allowed -> command("authorize")
-            associated -> go(Page.Connect)
-            !bluetooth -> system("bluetooth")
-            else -> command("companionAssociate", "address" to address)
-        }
-    }
-    Row(
-        Modifier.fillMaxWidth().then(action).heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        DetailIcon(R.drawable.ic_dash_devices)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            kit.Label(tr("后台伴随", "Companion access"), size = if (kit === MiuixKit) 16 else 15)
-            AnimatedContent(
-                targetState = summary,
-                transitionSpec = { fadeIn(tween(150, 65)) togetherWith fadeOut(tween(85)) },
-                label = "Companion status",
-            ) { text -> kit.Label(text, size = 13, color = colors.muted) }
-        }
-        AnimatedContent(
-            targetState = granted, contentAlignment = Alignment.Center,
-            transitionSpec = {
-                (fadeIn(tween(150, 50)) + scaleIn(tween(190), initialScale = .72f)) togetherWith fadeOut(tween(90))
-            },
-            label = "Companion access",
-        ) { checked ->
-            if (checked) Glyph(R.drawable.ic_card_check, colors.primary, 18.dp)
-            else Glyph(R.drawable.ic_card_go, colors.muted, 16.dp)
-        }
     }
 }
 

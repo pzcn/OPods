@@ -31,7 +31,7 @@ internal fun Screen.PrivacyPage() {
         ),
         tr(
             "打开「耳机信息」时，OPods 可读取耳机返回的序列号、生产日期、电压、温度及耳间信号强度。这些信息只在该页面临时使用，不写入备份或协议日志。",
-            "Opening Earbud information can retrieve serial numbers, production dates, voltage, temperature and inter-earbud signal strength. These details are used temporarily on that page and excluded from backups and protocol logs.",
+            "Opening Earbud info can retrieve serial numbers, production dates, voltage, temperature and inter-earbud signal strength. These details are used temporarily on that page and excluded from backups and protocol logs.",
         ),
         tr(
             "OPods 会读取手机品牌和系统版本，适配连接和通知功能。授权后台伴随并开启自动连接后，已授权的耳机连接时，系统可唤醒 OPods 同步状态。关闭自动连接后，打开应用时仍可能同步耳机状态。",

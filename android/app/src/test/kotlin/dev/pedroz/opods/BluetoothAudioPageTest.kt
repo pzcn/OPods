@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -98,6 +99,18 @@ class BluetoothAudioPageTest {
         ui.onNodeWithText("耳机端编码").assertExists()
         ui.onNodeWithText("可选编码").assertExists()
         ui.onNodeWithText("跟随系统").assertDoesNotExist()
+        ui.onNodeWithText("AAC · LDAC").assertExists()
+        val options = live.choices.filter { it.ldac }.map { requireNotNull(it.capabilitySummary()) }
+        options.forEach { ui.onNodeWithText(it).assertDoesNotExist() }
+        ui.onNodeWithText("可选编码").performScrollTo().performClick()
+        ui.mainClock.advanceTimeBy(400)
+        // Both codecs advertise 48 kHz. Only LDAC also advertises the 96 kHz combination.
+        fun group(name: String) = ui.onNode(hasText(name) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        group("LDAC").assertTextEquals("LDAC", *options.toTypedArray())
+        group("AAC").assertTextEquals("AAC", requireNotNull(aac.capabilitySummary()))
+        ui.onNodeWithText("完成").performClick()
+        ui.mainClock.advanceTimeBy(400)
+        options.forEach { ui.onNodeWithText(it).assertDoesNotExist() }
     }
 
     private fun capture(name: String) {
@@ -107,6 +120,53 @@ class BluetoothAudioPageTest {
         java.io.File(path, "$name.png").outputStream().use {
             bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    @Test fun colorPickerAppearsOnlyWithArtworkChoicesAndShowsTheSelectionOnce() {
+        val product = "067410"
+        val white = "https://example.com/white.png"
+        val black = "https://example.com/black.png"
+        val choices = listOf(
+            json("image" to "", "name" to "无效配色"),
+            json("image" to white, "name" to "白色"), json("image" to black, "name" to "黑色"),
+        )
+        fun pods(art: JSONObject) = PodsState(
+            env = json("artwork" to json(ArtworkResolver.cacheKey(product, 3) to art)),
+            frame = json("id" to 8L, "phase" to "connected", "address" to live.address,
+                "device" to json("product" to product, "color" to 3, "model" to "OPPO Enco X3")),
+        )
+        val state = mutableStateOf(pods(json()))
+        val requests = mutableListOf<JSONObject>()
+        val vm = PodsViewModel {}
+        val dispatch: Dispatch = { method, args, done ->
+            if (method == "artworkSelect") requests += args
+            done(true)
+        }
+        ui.setContent {
+            MiuixKit.Theme(Appearance(false, Color(DEFAULT_SEED_COLOR), "vivid", false, GlassMode.Off)) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    Screen(state.value, vm, dispatch, {}, {}, {}).EarbudInfo(null)
+                }
+            }
+        }
+        ui.onNodeWithText("选择耳机配色").assertDoesNotExist()
+        ui.onNodeWithText("耳机配色").assertDoesNotExist()
+        ui.runOnIdle { state.value = pods(json("status" to "choose", "choices" to choices)) }
+        ui.onNodeWithText("选择耳机配色").assertIsDisplayed().performClick()
+        ui.mainClock.advanceTimeBy(400)
+        ui.onNodeWithText("无效配色").assertDoesNotExist()
+        ui.onNodeWithText("黑色").performClick()
+        ui.runOnIdle {
+            val request = requests.single()
+            assertEquals(product, request.str("product"))
+            assertEquals(3, request.getInt("color"))
+            assertEquals(black, request.str("image"))
+            state.value = pods(json("status" to "ready", "choices" to choices, "selectedImage" to black, "colorName" to "黑色"))
+        }
+        ui.mainClock.advanceTimeBy(400)
+        ui.onNodeWithText("耳机配色").assertIsDisplayed()
+        ui.onNodeWithText("黑色").assertIsDisplayed()
+        ui.onNodeWithText("白色").assertDoesNotExist()
     }
 
     @Test fun leMediaHidesClassicCodecAndPreferences() {
@@ -139,10 +199,12 @@ class BluetoothAudioPageTest {
                 Column(Modifier.fillMaxSize().background(colors.surface).verticalScroll(rememberScrollState())
                     .padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     AudioFormatCard(state.value, reported = "LHDC")
-                    AudioPreferenceEditor(state.value, true, {
-                        requests += it
-                        state.value = live.copy(preference = it, result = AudioResult.FALLBACK)
-                    }, { resets++ })
+                    kit.Panel {
+                        AudioPreferenceEditor(state.value, true, {
+                            requests += it
+                            state.value = live.copy(preference = it, result = AudioResult.FALLBACK)
+                        }, { resets++ })
+                    }
                 }
             }
         }

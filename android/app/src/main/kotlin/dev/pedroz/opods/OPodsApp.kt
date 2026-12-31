@@ -45,7 +45,7 @@ internal enum class Page(val zh: String, val en: String) {
     BackupCloud("云端备份", "Cloud backups"), BackupServer("服务器设置", "Server settings"),
     Advanced("高级设置", "Advanced settings"),
     Actions("快捷操作", "Quick actions"), LiveSettings("实时通知", "Live updates"), Debug("调试设置", "Debug settings"),
-    Unlock("功能解锁", "Feature unlock"), Features("隐藏功能", "Hidden features"), Device("耳机信息", "Earbud information"), Board("编辑仪表盘", "Edit dashboard"),
+    Unlock("功能解锁", "Feature unlock"), Features("隐藏功能", "Hidden features"), Device("耳机信息", "Earbud info"), Board("编辑仪表盘", "Edit dashboard"),
     Noise("降噪控制", "Noise control"), Gestures("耳机手势", "Gestures"), EQ("均衡器与音效", "Equalizer"),
     EqEditor("编辑均衡器", "Edit EQ"), LicenseText("开源许可", "License"),
     Game("游戏模式", "Game mode"), Tones("耳机提示音", "Earbud tones"),
