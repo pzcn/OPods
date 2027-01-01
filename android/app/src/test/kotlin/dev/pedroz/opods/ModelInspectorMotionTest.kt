@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -113,25 +112,16 @@ class ModelInspectorMotionTest {
 
     @Test fun lobbyTurnUsesTheNearestFrontFromEitherDirection() {
         val starts = listOf(PI / 2, -PI, 4 * PI - .6, -6 * PI + .6, 2 * PI)
-        val turns = starts.map { mutableListOf<Double>() }
-        ui.setContent {
-            starts.forEachIndexed { i, start ->
-                LaunchedEffect(start) { turnHeroToFront(start) { turns[i].add(it) } }
-            }
-        }
-        ui.mainClock.advanceTimeBy(350)
-        for ((i, start) in starts.withIndex()) {
-            val poses = turns[i]
+        for (start in starts) {
+            val poses = (0..20).map { lobbyYaw(start, it / 20f) }
             assertEquals(0.0, poses.last(), 0.0)
-            if (start == 2 * PI) {
-                assertEquals(1, poses.size)
-                continue
-            }
             assertEquals(start, poses.first(), 1e-6)
             val distance = abs(Math.IEEEremainder(start, 2 * PI))
             val steps = poses.zipWithNext { a, b -> abs(Math.IEEEremainder(b - a, 2 * PI)) }
             assertEquals(distance, steps.sum(), 1e-5)
-            assertTrue(steps.max() < distance / 2)
+            for ((i, pose) in poses.withIndex()) {
+                assertEquals(distance * (1 - i / 20.0), abs(Math.IEEEremainder(pose, 2 * PI)), 1e-5)
+            }
         }
     }
 

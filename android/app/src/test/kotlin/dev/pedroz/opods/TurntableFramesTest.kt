@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import java.io.ByteArrayOutputStream
@@ -27,8 +28,9 @@ class TurntableFramesTest {
     @get:Rule val ui = createComposeRule()
 
     // Clip2 timing with synthetic independent rectangles. No device assets are bundled.
-    private fun reel(views: Int = 180, payload: ByteArray = ByteArray(8)): ByteArray {
-        val data = ByteBuffer.allocate(44 + views * (24 + payload.size)).order(LITTLE_ENDIAN)
+    private fun reel(views: Int = 180, frame: (Int) -> ByteArray = { ByteArray(8) }): ByteArray {
+        val frames = List(views, frame)
+        val data = ByteBuffer.allocate(44 + frames.sumOf { 24 + it.size }).order(LITTLE_ENDIAN)
         fun tag(name: String) { data.put(name.toByteArray(Charsets.US_ASCII)) }
         fun value(n: Int) { repeat(3) { data.put((n ushr (8 * it)).toByte()) } }
         tag("RIFF")
@@ -41,6 +43,7 @@ class TurntableFramesTest {
         tag("ANIM")
         data.putInt(6).putInt(0).putShort(0)
         repeat(views) { i ->
+            val payload = frames[i]
             tag("ANMF")
             data.putInt(16 + payload.size)
             value(i % 2) // Alternating x = 0 and x = 2
@@ -90,9 +93,9 @@ class TurntableFramesTest {
         assertThrows(IllegalArgumentException::class.java) { TurntableFrames(reel().dropLast(1).toByteArray()) }
     }
 
-    private fun redFrame(): ByteArray {
+    private fun solidFrame(color: Int): ByteArray {
         val source = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
-        source.eraseColor(Color.RED)
+        source.eraseColor(color)
         val out = ByteArrayOutputStream()
         assertTrue(source.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, out))
         val bytes = out.toByteArray()
@@ -109,7 +112,7 @@ class TurntableFramesTest {
     }
 
     @Test fun croppedFramesKeepTheirMarginsOnDisplayAndInSavedStills() {
-        val frames = TurntableFrames(reel(2, redFrame()))
+        val frames = TurntableFrames(reel(2) { solidFrame(Color.RED) })
         val image = frames.decode(1, frames.sampleSize(8))
         val still = image.snapshot()
         assertSame(still, image.snapshot())
@@ -128,12 +131,19 @@ class TurntableFramesTest {
         assertEquals(Color.TRANSPARENT, scaled.getPixel(3, 1))
     }
 
-    @Test fun switchingEarbudsWaitsForTheLiveModelAndNavigatesOnce() {
+    @Test fun switchingEarbudsTurnsAndShrinksTheLiveModelTogether() {
         val english = NativeLanguage.english
         NativeLanguage.resolve("zh", "zh")
         val file = RuntimeEnvironment.getApplication().filesDir.resolve("artwork/067410_1.model.webp")
         file.parentFile!!.mkdirs()
-        file.writeBytes(reel(180, redFrame()))
+        val side = solidFrame(Color.RED)
+        val middle = solidFrame(Color.GREEN)
+        val front = solidFrame(Color.MAGENTA)
+        file.writeBytes(reel { when (it) {
+            0 -> front
+            in 1..40 -> middle
+            else -> side
+        } })
         val key = HeroModelMemory.key("AA", "067410", 1)
         val paths = listOf(file.absolutePath)
         HeroModelMemory.put(key, paths, 0, PI / 2, HOME_MESH_SPIN, null)
@@ -143,11 +153,19 @@ class TurntableFramesTest {
         vm.environment(json(ONBOARDING_COMPLETE to true, "selectedDevice" to "AA", "savedDevices" to listOf(device)))
         vm.accept(json("id" to 1L, "phase" to "connected", "address" to "AA", "device" to device))
         val visits = mutableListOf<Boolean>()
-        lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+        fun modelWidth(color: Int): Int {
+            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            val row = IntArray(image.width)
+            var width = 0
+            for (y in 0 until image.height step 4) {
+                image.getPixels(row, 0, row.size, 0, y, row.size, 1)
+                width = maxOf(width, row.count { it == color })
+            }
+            return width
+        }
         ui.mainClock.autoAdvance = false
         try {
             ui.setContent {
-                dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
                 OPodsApp(vm, { method, args, done ->
                     if (method == "lobby") visits += args.getBoolean("visible")
                     done(if (method == "modelFetch") paths else true)
@@ -160,18 +178,17 @@ class TurntableFramesTest {
                 ui.mainClock.advanceTimeByFrame()
                 ui.onAllNodesWithContentDescription("Test buds", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
             }
-            // Back during the turn cancels the pending navigation, not the activity.
+            val start = modelWidth(Color.RED)
+            assertTrue("Side view missing", start > 0)
             switch.performClick()
             ui.mainClock.advanceTimeBy(48)
-            ui.runOnUiThread { dispatcher.onBackPressed() }
-            ui.mainClock.advanceTimeBy(350)
-            ui.runOnIdle { assertEquals(listOf(false), visits) }
-            switch.performClick()
-            ui.mainClock.advanceTimeBy(64)
-            switch.performClick()
-            ui.mainClock.advanceTimeBy(64)
-            ui.runOnIdle { assertEquals(listOf(false), visits) }
-            ui.mainClock.advanceTimeBy(700)
+            ui.runOnIdle { assertEquals(listOf(false, true), visits) }
+            assertTrue("Side view replaced on navigation", modelWidth(Color.RED) > 0)
+            ui.mainClock.advanceTimeBy(144)
+            val mid = modelWidth(Color.GREEN)
+            assertTrue("Expected a rotated, smaller model: $start -> $mid", mid in 1 until start)
+            ui.mainClock.advanceTimeBy(500)
+            ui.onNodeWithText("我的耳机").assertIsDisplayed()
             ui.runOnIdle {
                 assertEquals(listOf(false, true), visits)
                 assertEquals(0.0, requireNotNull(HeroModelMemory.get(key)).angle, 1e-6)

@@ -327,6 +327,14 @@ private fun rememberPagePositions(
     }
     val previousDepth = if (previousPage == defaultDetail && master != null) masterDepth + 1 else backStack.size.coerceAtLeast(1)
     val navTransition = updateTransition(page to visibleStack.size, label = "Navigation")
+    val lobbyProgress = navTransition.animateFloat(
+        transitionSpec = {
+            if (initialState.first == Page.Home && targetState.first == Page.Lobby)
+                tween(DeviceTransitionMillis, easing = FastOutSlowInEasing)
+            else snap()
+        },
+        label = "Earbud turn",
+    ) { if (it.first == Page.Lobby) 1f else 0f }
     val latestRoute by rememberUpdatedState(stack to (page to visibleStack.size))
     LaunchedEffect(page) {
         if (!backCommitting && peeking != null && peeking?.fromPage != page) {
@@ -890,6 +898,9 @@ private fun rememberPagePositions(
                                 CompositionLocalProvider(
                                     LocalAnimatedScope provides this@AnimatedContent,
                                     LocalLobbyThumbnail provides (returning?.thumbnail ?: lobbyThumbnail),
+                                    LocalLobbyProgress provides lobbyProgress.takeIf {
+                                        destination == Page.Home && toPage == Page.Lobby && snap == null
+                                    },
                                     LocalPageLeaving provides leaving,
                                 ) {
                                     holder.SaveableStateProvider(destination.name) {

@@ -3,9 +3,6 @@ package dev.pedroz.opods
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.Orientation
@@ -113,18 +110,8 @@ internal fun spinStep(elapsed: Double, dt: Double, speed: Double): Double {
     return 2 * PI * speed * dt.coerceIn(0.0, .1) * (3 - 2 * t) * t * t
 }
 
-// The shared element draws the lobby's front still from its first frame. Finish
-// the turn on the live renderer before navigation freezes the dashboard.
-internal suspend fun turnHeroToFront(start: Double, pose: (Double) -> Unit) {
-    val arc = abs(Math.IEEEremainder(start, 2 * PI))
-    if (arc > Math.toRadians(1.0) && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-        val duration = 100 + (160 * sqrt(arc / PI)).roundToInt()
-        animate(0f, 1f, animationSpec = tween(duration, easing = FastOutSlowInEasing)) { progress, _ ->
-            pose(modelReturnYaw(start, 0.0, 1f - progress))
-        }
-    }
-    pose(0.0)
-}
+internal fun lobbyYaw(start: Double, progress: Float): Double =
+    if (progress >= 1f) 0.0 else modelReturnYaw(start, 0.0, 1f - progress)
 
 internal object HeroModelMemory {
     data class Entry(
@@ -159,7 +146,6 @@ internal object HeroModelMemory {
 @Composable internal fun Screen.HeroProduct(
     modifier: Modifier,
     paused: Boolean,
-    onFront: (() -> Unit)?,
     onClick: (Double, List<String>, Bitmap?) -> Unit,
 ) = key(s.deviceId, s.product, s.color) {
     val color = s.color
@@ -210,7 +196,12 @@ internal object HeroModelMemory {
         return chosen
     }
     val drag = rememberDraggableState { dx -> angle += dx / width * 2 * PI }
-    val freezeTexture = leaving || sharedTransitioning || thumbnail != null
+    val lobbyProgress = LocalLobbyProgress.current
+    val turning = lobbyProgress != null
+    val leavingForLobby by rememberUpdatedState(turning)
+    // The navigation clock moves the bounds and turns the same live frame along the short arc.
+    fun yaw() = if (lobbyProgress != null) lobbyYaw(angle, lobbyProgress.value) else angle
+    val freezeTexture = !turning && (leaving || sharedTransitioning || thumbnail != null)
     val snap = remember(freezeTexture, loaded, frozenFrame) {
         if (freezeTexture && mesh && loaded) {
             captureLiveFrame()
@@ -220,21 +211,11 @@ internal object HeroModelMemory {
     }
     DisposableEffect(memKey) {
         onDispose {
-            val frame = captureLiveFrame()
+            val frame = if (leavingForLobby) null else captureLiveFrame()
             if (paths.isNotEmpty() || frame != null) {
-                HeroModelMemory.put(memKey, paths, index, angle, speed, frame)
+                HeroModelMemory.put(memKey, paths, index, if (leavingForLobby) 0.0 else angle, speed, frame)
             }
         }
-    }
-    val turning = onFront != null
-    val openLobby by rememberUpdatedState(onFront)
-    LaunchedEffect(turning, loaded, visible, paused, freezeTexture) {
-        if (!turning) return@LaunchedEffect
-        release = null
-        if (loaded && visible && !paused && !freezeTexture) {
-            turnHeroToFront(angle) { angle = it }
-        }
-        openLobby?.invoke()
     }
     LaunchedEffect(owner, path, loaded, visible, s.online, dragging, paused, freezeTexture, turning) {
         if (turning || paused || freezeTexture || !loaded || !visible || dragging ||
@@ -297,23 +278,23 @@ internal object HeroModelMemory {
         if (path != null && (loaded || !freezeTexture)) key(path) {
             val fail = { if (paths.getOrNull(index) == path) index++ }
             if (mesh) {
-                // Unmount Filament TextureView during shared-element transitions so GL swapchain resizes cannot fight Compose bounds morphing.
+                // Outbound shared bounds scale the layer without resizing Filament's swapchain.
                 if (!freezeTexture) {
                     AndroidView(
                         factory = { ctx ->
                             ModelTexture(
                                 ctx,
                                 File(path),
-                                initialYaw = angle,
+                                initialYaw = yaw(),
                                 initialPitch = FilamentModel.HOME_PITCH,
                                 onFirstFrame = { speed = HOME_MESH_SPIN; loaded = true; frozenFrame = null },
                                 onError = fail,
                             ).also { textureRef = it }
                         },
                         modifier = Modifier.fillMaxSize(),
-                        update = { it.pose(angle, FilamentModel.HOME_PITCH) },
+                        update = { it.pose(yaw(), FilamentModel.HOME_PITCH) },
                         onRelease = { view ->
-                            if (loaded && frozenFrame == null && view.isAvailable && view.width > 0 && view.height > 0) {
+                            if (!leavingForLobby && loaded && frozenFrame == null && view.isAvailable && view.width > 0 && view.height > 0) {
                                 frozenFrame = runCatching { view.bitmap }.getOrNull()
                             }
                             if (textureRef === view) textureRef = null
@@ -324,7 +305,7 @@ internal object HeroModelMemory {
             } else {
                 Turntable(
                     path,
-                    { angle },
+                    { yaw() },
                     width.roundToInt(),
                     ready = { rate -> speed = rate; loaded = true; frozenFrame = null },
                     onFrame = { turntableFrame = it },

@@ -2,10 +2,15 @@ package dev.pedroz.opods
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -43,9 +48,9 @@ internal val LocalSharedScope = staticCompositionLocalOf<SharedTransitionScope?>
 
 internal val LocalAnimatedScope = staticCompositionLocalOf<AnimatedVisibilityScope?> { null }
 
-// The shared overlay draws the incoming content from frame one. A blank path is
-// the generic earbuds icon, whereas null means there is no matching lobby row.
+// A blank path is the generic earbuds icon, whereas null means there is no matching lobby row.
 internal val LocalLobbyThumbnail = compositionLocalOf<String?> { null }
+internal val LocalLobbyProgress = compositionLocalOf<State<Float>?> { null }
 internal const val DeviceTransitionMillis = 420
 
 // The read-only predictive preview lives outside AnimatedContent. Measure its
@@ -95,9 +100,14 @@ internal fun Modifier.earbudHero(key: String, dashboard: Boolean = false): Modif
         }.graphicsLayer { alpha = if (returning.measured) 0f else 1f }
     } else if (key.isBlank() || shared == null || animated == null) this
     else with(shared) {
-        this@composed.sharedElement(
+        // Keep the dashboard renderer at its native size in the overlay. A sharedElement
+        // would replace it with the list's front-facing still on the very first frame.
+        this@composed.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "earbud:$key"),
             animatedVisibilityScope = animated,
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
+            enter = if (dashboard) EnterTransition.None else fadeIn(tween(60, DeviceTransitionMillis - 60)),
+            exit = if (dashboard) ExitTransition.None else fadeOut(snap()),
             boundsTransform = { _, _ -> tween(DeviceTransitionMillis, easing = FastOutSlowInEasing) },
         )
     }

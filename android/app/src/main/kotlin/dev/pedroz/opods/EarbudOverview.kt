@@ -84,15 +84,6 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
     val opacity = remember(skipFade) { Animatable(1f) }
     val exiting = !skipFade && displayed.value.s.deviceId != s.deviceId
     val hero = if (exiting) displayed.value else this
-    // Cancel a pending turn if navigation or a device handoff replaces this dashboard.
-    var openingLobby by remember(s.deviceId, LocalPageLeaving.current, LocalDashboardDetail.current) {
-        mutableStateOf(false)
-    }
-    BackHandler(enabled = openingLobby) { openingLobby = false }
-    fun openLobby() {
-        openingLobby = false
-        go(Page.Lobby)
-    }
     LaunchedEffect(s.deviceId, skipFade) {
         if (exiting) opacity.animateTo(0f, tween(120))
         displayed = current
@@ -130,7 +121,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
             .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = overviewBottom)) {
             DeviceHeader(playing, accent, heroBackdrop, hero.s.name, fade.clickable(enabled = !exiting) { go(Page.Device) }) {
-                if (exiting) openLobby() else openingLobby = true
+                go(Page.Lobby)
             }
             Spacer(Modifier.height(if (hasVisual) 2.dp else 10.dp))
             val stage = if (fixed) Modifier.weight(1f) else Modifier
@@ -151,7 +142,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
                         Box(Modifier.align(Alignment.TopCenter).size(model)
                             .onGloballyPositioned { modelCenterY = it.positionInRoot().y + it.size.height / 2f }
                             .earbudHero(hero.s.deviceId.lowercase(), dashboard = true).then(fade)) {
-                            hero.ProductStage(hasVisual, choose, exiting, scroll, position, if (openingLobby) ::openLobby else null)
+                            hero.ProductStage(hasVisual, choose, exiting, scroll, position)
                         }
                     }
                     key(s.deviceId) {
@@ -252,13 +243,12 @@ private fun secondaryAccent(primary: Color): Color {
 
 @Composable private fun Screen.ProductStage(
     hasVisual: Boolean, choose: Boolean, exiting: Boolean, scroll: ScrollState, position: DashboardPosition,
-    onFront: (() -> Unit)?,
 ) {
     val dark = colors.surface.luminance() < .35f
     val inspector = LocalModelInspect.current
     val inspecting = inspector?.active == true
     var heroBounds by remember { mutableStateOf<Rect?>(null) }
-    var pendingZoom by remember(inspector, scroll, exiting, onFront != null) { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingZoom by remember(inspector, scroll, exiting, LocalPageLeaving.current) { mutableStateOf<(() -> Unit)?>(null) }
     BackHandler(enabled = pendingZoom != null) { pendingZoom = null }
     pendingZoom?.let { zoom ->
         LaunchedEffect(zoom) {
@@ -288,7 +278,7 @@ private fun secondaryAccent(primary: Color): Color {
         }
         .graphicsLayer {
             alpha = if (inspecting) 0f else 1f
-        }, paused = inspecting || exiting || pendingZoom != null, onFront = onFront) { yaw, paths, snapshot ->
+        }, paused = inspecting || exiting || pendingZoom != null) { yaw, paths, snapshot ->
         if (choose || (s.color == null && !s.preview)) go(Page.Device)
         else if (inspector != null) {
             val zoom = { inspector.show(heroBounds, yaw, paths, snapshot) }
